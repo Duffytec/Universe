@@ -10,14 +10,18 @@ uniform sampler2D rippleField;
 float displacement(vec2 pos){
     return textureLod(rippleField,(pos-field.xy)*field.z+.5,0.).r;
 }
+out float whitewater;
 vec3 ripple(vec2 pos){
+    whitewater=0.;
     if(field.z<=0.) return vec3(0.);
     vec2 d=(pos-field.xy)*field.z;
     if(max(abs(d.x),abs(d.y))>.5)return vec3(0.);
     const vec2 stepX=vec2(.28125,0);
     float x=displacement(pos-stepX)-displacement(pos+stepX);
     float y=displacement(pos-stepX.yx)-displacement(pos+stepX.yx);
-    return vec3(x/.5625,y/.5625,displacement(pos));
+    vec2 h=textureLod(rippleField,d+.5,0.).rg;
+    whitewater=h.g*(1.-smoothstep(.38,.495,max(abs(d.x),abs(d.y))));
+    return vec3(x/.5625,y/.5625,h.r);
 }
 out vec3 wavePos;
 out vec3 waveNormal;

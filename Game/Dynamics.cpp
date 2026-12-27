@@ -295,7 +295,8 @@ Probe skiffMotion(Game& g, const Sea& sea, Piece& hull, const Control& keys, dou
         lateral += sway;
         torque += arm.Dot(f) * sway - arm.Dot(x) * surge;
         if (std::abs(force) > 18. && head < 1.11)
-            g.water.add(viewer, pos, .36, std::min(.95, std::abs(force) * .00133), -vec * .008);
+            g.water.add(viewer, pos, .36, std::min(.95, std::abs(force) * .00133), -vec * .008,
+                        WaterFrame::Nozzle, pos.y + head);
     };
     jet(-1, h.port);
     jet(1, h.starboard);
@@ -436,7 +437,7 @@ void Game::groundForces(const Control& in, double dt) {
         if (s.wet > .01) {
             if (s.depth < 2.26)
                 water.add(eye(), body.pos, .36, std::min(1., s.splash + .18 * flat(start, body.pos) / dt + .05),
-                          (body.pos - start) / dt - person.flow);
+                          (body.pos - start) / dt - person.flow, WaterFrame::Contact, person.surface);
             if (walking && s.wet > .54 && s.depth < 1.86) {
                 // Each hand impulse is opposite the power stroke. The resulting
                 // short waves travel independently on the moving local mesh.
@@ -446,7 +447,8 @@ void Game::groundForces(const Control& in, double dt) {
                     V p = body.pos + right(body.yaw) * (.34 * side) +
                           forward(body.yaw) * (.47 + .151 * sin(stroke));
                     if (hit > .12)
-                        water.add(eye(), p, .205, hit * .55, -forward(body.yaw) * 1.7 - V(0., .7, 0.));
+                        water.add(eye(), p, .205, hit * .55, -forward(body.yaw) * 1.7 - V(0., .7, 0.),
+                                  WaterFrame::Contact, person.surface);
                 }
             }
             ++water.submerged;
@@ -479,7 +481,7 @@ void Game::groundForces(const Control& in, double dt) {
             else
                 restOn(ev.pos, streetSpeed, floorAt(ev.pos), dt);
             if (q.wet > .01)
-                water.add(eye(), ev.pos, 1.4, .9, (ev.pos - old) / dt - q.flow);
+                water.add(eye(), ev.pos, 1.4, .9, (ev.pos - old) / dt - q.flow, WaterFrame::Contact, q.surface);
         }
         nearby.add(-2, old + V(0, .76, 0), ev.pos + V(0, .76, 0), {1.7, .76, 1.7});
     }
@@ -597,7 +599,8 @@ void Game::groundForces(const Control& in, double dt) {
             ++water.submerged;
             if (q.surface - p.p.y < half + .39)
                 water.add(viewer, p.p, r, std::min(1., .09 + length(p.v - q.flow) * .17 + length(p.v) * .071),
-                          p.v - q.flow + p.v * .17);
+                          p.v - q.flow + p.v * .17, p.helm >= 0 ? WaterFrame::Bow : WaterFrame::Contact,
+                          q.surface);
         }
         if (auto boat = nearFerry(p.p)) {
             V keel = p.p - V(0., half, 0.);

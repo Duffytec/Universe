@@ -89,15 +89,17 @@ struct Immersion {
     double depth = 0, wet = 0, air = 36, splash = 0;
 };
 struct WaterFrame {
+    enum Source : unsigned char { Contact, Downwash, Nozzle, Bow };
     struct Wake {
         V p{};
         double width = 0, level = 0;
         V speed{};
-        bool wash = false;
+        Source source = Contact;
+        double surface = -1.e7;
     };
     std::array<Wake, 8> wakes{};
     int count = 0, moving = 0, sleeping = 0, submerged = 0, contacts = 0;
-    void add(V eye, V p, double width, double level, V speed, bool wash = false) {
+    void add(V eye, V p, double width, double level, V speed, Source source = Contact, double surface = -1.e7) {
         if (level < .01 || length(eye - p) > 85.)
             return;
         int i = count;
@@ -105,7 +107,7 @@ struct WaterFrame {
             if (i < 8)
                 wakes[i] = wakes[i - 1];
         if (i < 8)
-            wakes[i] = {p, width, level, speed, wash};
+            wakes[i] = {p, width, level, speed, source, surface};
         count = std::min(count + 1, 8);
     }
 };

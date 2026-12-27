@@ -63,7 +63,8 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             ripple.ripples.update(world, 0, push, 1. / 40.);
         auto& ring = ripple.ripples;
         sample(9, r.rippleField);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, Ripples::side, Ripples::side, GL_RED, GL_FLOAT, ring.h.data());
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, Ripples::side, Ripples::side, GL_RG, GL_FLOAT,
+                        ring.cells.data());
         grid.set("seaLevel", -2.f);
         grid.set("eye", world - offset);
         grid.set("localPatch", 1);

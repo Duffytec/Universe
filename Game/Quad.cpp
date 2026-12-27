@@ -335,7 +335,7 @@ void Game::flyQuad(const Control& in, double dt) {
                     return;
                 double intensity = strength * smooth((3.7 - gap) / 2.65) * direction.y;
                 V wind = d.velocity * .135 - direction * (2.71 + .31 * sin(proper * 27.));
-                water.add(pos, jet, radius, std::min(1.48, intensity), wind, true);
+                water.add(pos, jet, radius, std::min(1.48, intensity), wind, WaterFrame::Downwash);
             };
             double near = 1. - smooth((gap - .47) / .82);
             if (near > .01)

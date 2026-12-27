@@ -11,7 +11,7 @@ int main() {
     WaterFrame sources;
     V at{10463954., 0., -1320329.};
     a.update(at, 0, sources, .04);
-    need(!a.active() && a.h.empty(), "dry grid");
+    need(!a.active() && a.cells.empty(), "dry grid");
     a.centre(at, 0);
     a.impulse(at, {0, -6., 0}, .68, 1.);
     double high = 0., travel = 0.;
@@ -39,10 +39,46 @@ int main() {
     }
     std::cout << "forward height " << before[8] * 1000 << "mm vs aft " << before[0] * 1000 << "mm" << std::endl;
     need(before[8] > before[0], "bow");
-    for (float h : a.h)
-        need(std::abs(h) <= .19, "stability");
+    float peak = 0.f;
+    for (auto cell : a.cells) {
+        need(std::abs(cell.height) <= .19 && cell.foam >= 0.f && cell.foam <= 1.f, "stability");
+        peak = std::max(peak, cell.foam);
+    }
+    need(peak > .22f, "aeration");
+    sources = {};
+    for (int i = 0; i < 40; i++)
+        a.update(at, 0, sources, Ripples::interval);
+    float faded = 0.f;
+    for (auto cell : a.cells)
+        faded = std::max(faded, cell.foam);
+    need(faded > .36 * peak && faded < .44 * peak, "foam decay");
+    std::cout << "Foam " << peak << " -> " << faded << " in one second\n";
     sources = {};
     for (int i = 0; i < 180; i++)
         a.update(at, 0, sources, Ripples::interval);
     need(!a.active() && a.sample(at.x, at.z) == 0., "sleep");
+    // The foam and spray are passive. Even at full throttle their presence
+    // cannot alter the pressure field, or the velocity of a passing swimmer.
+    Ripples jet, body;
+    WaterFrame pumps, control;
+    for (int i = 0; i < 8; ++i) {
+        V p = at + V(.27 * i, 0., 0.);
+        pumps.add(at, p, .36, .84, {.1, 0., -6.}, WaterFrame::Nozzle, .12);
+        control.add(at, p, .36, .84, {.1, 0., -6.});
+    }
+    for (int i = 0; i < 27; ++i) {
+        jet.update(at, 0, pumps, Ripples::interval);
+        body.update(at, 0, control, Ripples::interval);
+    }
+    need(jet.bursts == Ripples::capacity && !body.bursts, "bounded near spray");
+    need(jet.v == body.v, "passive tracers");
+    for (int k = 0; k < Ripples::total; ++k)
+        need(jet.cells[k].height == body.cells[k].height, "unchanged elevation");
+    for (int i = 0; i < 16; ++i)
+        jet.update(at, 0, sources, Ripples::interval);
+    need(!jet.bursts && jet.active(), "spray settles before wave");
+    jet.update(at, 0, pumps, Ripples::interval);
+    need(jet.bursts > 0, "resume");
+    jet.centre(at + V(72., 0., 0.), 0);
+    need(!jet.bursts, "reset on teleport");
 }

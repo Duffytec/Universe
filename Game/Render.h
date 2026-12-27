@@ -82,7 +82,7 @@ struct Grove {
     ~Grove();
 };
 struct Render {
-    Program world, shadow, shore, post, terrainProgram, terrainShadow, mist, leaves, jet, rotor;
+    Program world, shadow, shore, post, terrainProgram, terrainShadow, mist, leaves, jet, rotor, spray;
     // Mutually exclusive skies share textures and uniform binding, but each
     // executable needs only the radiance paths visible in this view.
     struct Background {

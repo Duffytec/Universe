@@ -509,6 +509,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     moonMesh.map.submit(path, "screen.vert", "luna_map.frag");
     moonMesh.shader.submit(path, "regolith.vert", "regolith.frag");
     jet.submit(path, "exhaust.vert", "exhaust.frag");
+    spray.submit(path, "spray.vert", "spray.frag");
     rotor.submit(path, "rotor.vert", "rotor.frag");
     world.submit(path, "world.vert", "world.frag");
     leaves.submit(path, "grove.vert", "grove.frag");
@@ -641,7 +642,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
                 sea.push_back(GLushort(v));
         }
     localIndices = int(sea.size()) - oceanIndices;
-    rippleField = texture(GL_R16F, GL_FLOAT, GL_RED, Ripples::side, Ripples::side, nullptr, false, false);
+    rippleField = texture(GL_RG16F, GL_FLOAT, GL_RG, Ripples::side, Ripples::side, nullptr, false, false);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sea.size() * sizeof(GLushort), sea.data(), GL_STATIC_DRAW);
     progress(3);
     auto raster = [&](const char* name, int w, int h, int n, bool repeat) {
@@ -747,8 +748,8 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         p.link();
     };
     double queueStart = glfwGetTime();
-    for (Program* p : {&moonMesh.map, &moonMesh.shader, &rotor, &jet, &terrainShadow, &terrainProgram, &leaves,
-                       &world, &shadow, &shore, &post, &mist})
+    for (Program* p : {&moonMesh.map, &moonMesh.shader, &rotor, &jet, &spray, &terrainShadow, &terrainProgram,
+                       &leaves, &world, &shadow, &shore, &post, &mist})
         link(*p);
     for (auto& shader : background.programs)
         link(shader);
@@ -1659,10 +1660,16 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             GLfloat foam[32], velocities[16];
             for (int j = 0; j < n; ++j) {
                 auto& a = g.water.wakes[j];
-                foam[j * 4] = float(a.p.x - shift.x);
-                foam[j * 4 + 1] = float(a.p.z - shift.z);
-                foam[j * 4 + 2] = float(a.wash ? -a.width : a.width);
-                foam[j * 4 + 3] = float(a.level);
+                V source = a.p;
+                double radius = a.source == WaterFrame::Downwash ? -a.width : a.width;
+                if (a.source == WaterFrame::Bow) {
+                    radius = .525;
+                    source += a.speed * std::min(.21, .74 / std::max(.01, length(a.speed)));
+                }
+                foam[j * 4] = float(source.x - shift.x);
+                foam[j * 4 + 1] = float(source.z - shift.z);
+                foam[j * 4 + 2] = float(radius);
+                foam[j * 4 + 3] = float(a.source == WaterFrame::Nozzle ? -a.level : a.level);
                 velocities[j * 2] = float(a.speed.x);
                 velocities[j * 2 + 1] = float(a.speed.z);
             }
@@ -1681,8 +1688,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         const auto& ring = g.ripples;
         if (ring.site == g.site() &&
             (rippleUpdate != ring.sequence || std::abs(rippleTime - g.proper) > .053)) {
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, Ripples::side, Ripples::side, GL_RED, GL_FLOAT,
-                            ring.h.data());
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, Ripples::side, Ripples::side, GL_RG, GL_FLOAT,
+                            ring.cells.data());
             rippleUpdate = ring.sequence;
             rippleTime = g.proper;
         }
@@ -1888,6 +1895,43 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             glEnable(GL_BLEND);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             glDrawArraysInstanced(GL_TRIANGLES, 0, 6, 384);
+            glDisable(GL_BLEND);
+            ++stats.calls;
+        }
+    }
+    if ((waterVisible || patchVisible) && g.ripples.bursts && g.ripples.site == g.site()) {
+        // Batch the entire near field in one draw. Transfer only origins and
+        // launch properties. The GPU reconstructs all trajectories analytically.
+        const auto& ring = g.ripples;
+        static_assert(Ripples::capacity == 64);
+        GLfloat data[8 * Ripples::capacity];
+        int count = 0;
+        for (int j = 0; j < ring.bursts; ++j) {
+            const auto& burst = ring.spray[j];
+            if (!v.visible(burst.p, 3.2))
+                continue;
+            V d = burst.p - v.pos;
+            if (d.Dot(d) > 22. * 22.)
+                continue;
+            auto a = data + 8 * count++;
+            a[0] = float(d.x);
+            a[1] = float(d.y);
+            a[2] = float(d.z);
+            a[3] = float(burst.age * Ripples::interval + ring.time);
+            a[4] = float(burst.v.x);
+            a[5] = float(burst.v.z);
+            a[6] = burst.amount;
+            a[7] = float(burst.seed);
+        }
+        if (count) {
+            spray.use();
+            spray.frame("camera", v.x, v.y, v.z);
+            spray.set("fov", float(v.sx), float(v.sy));
+            spray.set("light", float(.24 + .75 * smooth((groundLight.y + .09) * 4.6)));
+            glUniform4fv(spray.get("emission[0]"), count * 2, data);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDrawArraysInstanced(GL_TRIANGLES, 0, 6, count * 16);
             glDisable(GL_BLEND);
             ++stats.calls;
         }

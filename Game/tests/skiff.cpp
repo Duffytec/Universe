@@ -53,6 +53,7 @@ void verifyCraft(const char* legacy) {
     need(std::abs(g.velocity - initial) < .33 && pod.drive.port < .21, "spool-up");
     wait(g, 690, in);
     need(g.sailing() && g.velocity > 2.1 && g.ripples.active(), "underway");
+    need(g.ripples.bursts > 0, "twin discharge spray");
     auto path = fs::path("test-waterjet.sav");
     auto restore = std::make_unique<Game>();
     need(g.save(path) && restore->load(path) && restore->sailing(), "read occupied boat");

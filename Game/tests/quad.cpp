@@ -148,8 +148,8 @@ int main(int argc, char** argv) {
     run(g, {}, 1.);
     CHECK(g.ripples.active() && g.water.count >= 4);
     double depression = 0.;
-    for (float h : g.ripples.h)
-        depression = std::min(depression, double(h));
+    for (auto cell : g.ripples.cells)
+        depression = std::min(depression, double(cell.height));
     std::cout << "Quad rotor downwash, depression " << depression << " m, " << g.water.count << " wakes, "
               << g.ripples.sequence << " updates\n";
     CHECK(depression < -.001 && depression > -.09);
@@ -160,7 +160,7 @@ int main(int argc, char** argv) {
     // No rotor impulse should remain after a climb to six metres.
     CHECK(g.ripples.active() && g.water.count > 0);
     for (int j = 0; j < g.water.count; ++j)
-        CHECK(!g.water.wakes[j].wash);
+        CHECK(g.water.wakes[j].source != WaterFrame::Downwash);
     run(g, {}, 6.7);
     CHECK(!g.ripples.active() && !g.water.count);
     // Independent rotor-only case, away from the service channel.
@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
     run(g, {}, 1.);
     CHECK(g.ripples.active() && g.water.count == 4);
     for (int j = 0; j < g.water.count; ++j)
-        CHECK(g.water.wakes[j].wash);
+        CHECK(g.water.wakes[j].source == WaterFrame::Downwash);
     g.drone.pos.y = 6.;
     g.quad.start(g.drone);
     run(g, {}, 4.6);

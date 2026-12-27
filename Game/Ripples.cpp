@@ -1,5 +1,6 @@
 #include "Ripples.h"
 #include <cstring>
+#include <type_traits>
 namespace tide {
 WindSea::WindSea(V p, double t) {
     phase = {wrap(.64 * p.x + .32 * p.z - 2.65 * t), wrap(-.43 * p.x + 1.43 * p.z - 3.82 * t),
@@ -40,16 +41,18 @@ V WindSea::flow(double x, double z, double depth) const {
 }
 void Ripples::stop() {
     site = -1;
+    bursts = 0;
     quiet = time = 0.;
 }
 void Ripples::centre(V eye, int location) {
     V p(std::round(eye.x / spacing), 0., std::round(eye.z / spacing));
     V offset = p - center / spacing;
     if (site != location || fabs(offset.x) > side - 8 || fabs(offset.z) > side - 8) {
-        h.assign(total, 0.f);
+        cells.assign(total, Cell{});
         v.assign(total, 0.f);
         center = p * spacing;
         site = location;
+        bursts = 0;
         quiet = time = 0.;
         ++sequence;
         return;
@@ -59,26 +62,28 @@ void Ripples::centre(V eye, int location) {
     int dx = int(std::round(offset.x)), dz = int(std::round(offset.z));
     // Overlap copies keep waves stationary in the world as the player moves.
     // The vacant strip stays at rest. No allocation on a boundary crossing.
-    for (auto* field : {&h, &v}) {
-        auto data = field->data();
+    auto shift = [&](auto* data) {
+        using T = std::remove_reference_t<decltype(*data)>;
         const int count = side - std::abs(dx);
         int start = dz < 0 ? side - 1 : 0, end = dz < 0 ? -1 : side, step = dz < 0 ? -1 : 1;
         for (int z = start; z != end; z += step) {
             auto dst = data + z * side;
             if (z + dz < 0 || z + dz >= side)
-                std::fill_n(dst, side, 0.f);
+                std::fill_n(dst, side, T{});
             else {
                 auto source = data + (z + dz) * side;
-                std::memmove(dst + std::max(-dx, 0), source + std::max(dx, 0), count * sizeof(float));
-                std::fill_n(dst, std::max(-dx, 0), 0.f);
-                std::fill_n(dst + side - std::max(dx, 0), std::max(dx, 0), 0.f);
+                std::memmove(dst + std::max(-dx, 0), source + std::max(dx, 0), count * sizeof(T));
+                std::fill_n(dst, std::max(-dx, 0), T{});
+                std::fill_n(dst + side - std::max(dx, 0), std::max(dx, 0), T{});
             }
         }
-        std::fill_n(data, side, 0.f);
-        std::fill_n(data + side * (side - 1), side, 0.f);
+        std::fill_n(data, side, T{});
+        std::fill_n(data + side * (side - 1), side, T{});
         for (int z = 0; z < side; ++z)
-            data[z * side] = data[z * side + side - 1] = 0.f;
-    }
+            data[z * side] = data[z * side + side - 1] = T{};
+    };
+    shift(cells.data());
+    shift(v.data());
     center = p * spacing;
     ++sequence;
 }
@@ -87,13 +92,12 @@ double Ripples::sample(double x, double z, bool speed) const {
     z = (z - center.z) / spacing + mid;
     if (!active() || !(x >= 0. && z >= 0. && x < side - 1 && z < side - 1))
         return 0.;
-    auto& data = speed ? v : h;
+    auto at = [&](int k) { return speed ? v[k] : cells[k].height; };
     int i = int(x) + side * int(z);
     double a = x - int(x), b = z - int(z);
-    return (data[i] * (1. - a) + data[i + 1] * a) * (1. - b) +
-           (data[i + side] * (1. - a) + data[i + side + 1] * a) * b;
+    return (at(i) * (1. - a) + at(i + 1) * a) * (1. - b) + (at(i + side) * (1. - a) + at(i + side + 1) * a) * b;
 }
-void Ripples::impulse(V p, V move, double width, double energy) {
+void Ripples::impulse(V p, V move, double width, double energy, WaterFrame::Source source) {
     if (!active() || flat(p, center) > mid * spacing - 1.)
         return;
     double r = std::clamp(width * .79, .375, 1.7);
@@ -106,6 +110,11 @@ void Ripples::impulse(V p, V move, double width, double energy) {
     // drives a dipole ahead of / behind a moving hull.
     double horizontal = hypot(move.x, move.z);
     double scale = std::min(.25, energy * .075 * (1. + horizontal * .3));
+    // Entrained air is a passive field. Store it next to elevation for the
+    // existing texture upload. It cannot feed energy into the wave solver.
+    double air = std::min(.91, energy * .245 * std::max(0., horizontal + .54 * std::abs(move.y) - .51));
+    if (source == WaterFrame::Bow)
+        air *= .45;
     double pulse = std::clamp(move.y * .49, -1.5, 1.5);
     double along = std::min(1.75, horizontal * .71) / std::max(.01, horizontal);
     for (int j = z0; j <= z1; ++j)
@@ -114,9 +123,40 @@ void Ripples::impulse(V p, V move, double width, double energy) {
             if (q > 5.)
                 continue;
             int k = j * side + i;
-            float dv = float(scale * exp(-q) * (pulse * (1. - q) + (u * move.x + w * move.z) * along));
+            double bell = exp(-q);
+            cells[k].foam = std::max(cells[k].foam, float(air * bell));
+            float dv = float(scale * bell * (pulse * (1. - q) + (u * move.x + w * move.z) * along));
             v[k] = std::clamp(v[k] + dv, -2.45f, 2.45f);
         }
+}
+void Ripples::eject(const WaterFrame::Wake& a, unsigned seed) {
+    if (bursts >= capacity || a.surface < -1.e6 || a.level < .21 || flat(a.p, center) > 11.)
+        return;
+    const bool nozzle = a.source == WaterFrame::Nozzle;
+    V relative(a.speed.x, 0., a.speed.z);
+    double horizontal = length(relative);
+    V axis = relative / std::max(.01, horizontal);
+    V contact(a.p.x, a.surface, a.p.z);
+    double energy = a.level * smooth((horizontal + std::abs(a.speed.y) - .82) * .37);
+    if (nozzle) {
+        energy *= smooth((.58 - (a.surface - a.p.y)) * 3.4);
+        contact += axis * .21;
+        relative *= .59;
+    } else if (a.source == WaterFrame::Bow) {
+        // The pressure footprint still covers the full hull. Only the spray
+        // features follow the forward edge of the waterline.
+        V side(-axis.z, 0., axis.x);
+        double sign = sequence % 2 ? 1. : -1.;
+        contact += axis * .74 + side * (sign * .439);
+        relative = relative * .57 + side * (sign * 2.12);
+        energy *= .76;
+    } else {
+        contact += axis * std::min(.69, a.width * .56);
+        relative *= .29;
+        energy *= .58;
+    }
+    if (energy > .072)
+        spray[bursts++] = {contact, relative, float(energy), seed, 0};
 }
 void Ripples::update(V eye, int location, const WaterFrame& water, double dt) {
     if (location > 1 || (site >= 0 && site != location))
@@ -140,11 +180,16 @@ void Ripples::update(V eye, int location, const WaterFrame& water, double dt) {
     time = std::min(time + dt, .1);
     while (time + 1.e-9 >= interval) {
         time -= interval;
+        for (int i = bursts - 1; i >= 0; --i)
+            if (++spray[i].age >= 16)
+                spray[i] = spray[--bursts];
         if (drive)
             for (int j = 0; j < water.count; ++j) {
                 const auto& a = water.wakes[j];
-                if (a.level > .074)
-                    impulse(a.p, a.speed, a.width, a.level);
+                if (a.level > .074) {
+                    impulse(a.p, a.speed, a.width, a.level, a.source);
+                    eject(a, unsigned((sequence * 11 + j) % 1021));
+                }
             }
         // c dt / dx = 0.369, safely below 1/sqrt(2) for the five-point
         // stencil. A sponge boundary absorbs waves before the grid edge.
@@ -152,14 +197,18 @@ void Ripples::update(V eye, int location, const WaterFrame& water, double dt) {
         constexpr float k = float(c * c * interval / (spacing * spacing));
         for (int z = 1; z < side - 1; ++z) {
             for (int x = 1, i = z * side + 1; x < side - 1; ++x, ++i) {
-                float lap = h[i + 1] + h[i - 1] + h[i + side] + h[i - side] - 4.f * h[i];
+                float lap = cells[i + 1].height + cells[i - 1].height + cells[i + side].height +
+                            cells[i - side].height - 4.f * cells[i].height;
                 float sponge = std::max(0.f, 1.f - std::min({x, z, side - 1 - x, side - 1 - z}) * .1f);
                 float gain = .976f - .74f * sponge * sponge;
                 v[i] = gain * (v[i] + k * lap);
             }
         }
-        for (int i = side; i < total - side; ++i)
-            h[i] = std::clamp((h[i] + v[i] * float(interval)) * .997f, -.19f, .19f);
+        for (int i = side; i < total - side; ++i) {
+            auto& point = cells[i];
+            point.height = std::clamp((point.height + v[i] * float(interval)) * .997f, -.19f, .19f);
+            point.foam = point.foam > .004f ? point.foam * .977f : 0.f;
+        }
         ++sequence;
     }
 }

@@ -2,6 +2,7 @@
 #ifdef TIDAL_GRID
 in vec3 wavePos,waveNormal;
 in vec2 breaker;
+in float whitewater;
 #else
 in vec2 uv;
 #endif
@@ -596,6 +597,26 @@ float disturbance(vec2 p, float distanceToEye, inout vec2 slope){
             foam+=envelope*(.014+.32*ridge+.055*smoothstep(.19,.45,fine.z));
             continue;
         }
+        // A submerged outlet transfers momentum down its own axis. The
+        // converging stream at each intake cannot draw a hull wake upstream.
+        if(wave.w<0.) {
+            if(r>15.) continue;
+            vec2 flow=wakeFlow[i];
+            vec2 f=flow*inversesqrt(max(.0001,dot(flow,flow)));
+            float a=dot(f,q);
+            if(a<-.12) continue;
+            vec2 side=vec2(f.y,-f.x);
+            float w=.114+a*.163;
+            float b=dot(q,side)/w;
+            if(abs(b)>2.6) continue;
+            vec3 flake=textureLod(noiseMap,p*.156-flow*time*.08,0.).rgb-.5;
+            b+=flake.r*.64;
+            float core=exp(-b*b)*smoothstep(-.12,.24,a)*(1.-smoothstep(.55,3.8,a));
+            float strength=(-wave.w)*core;
+            slope+=strength*(flake.gb*.61+side*b*.34);
+            foam+=strength*(.61+.51*flake.g);
+            continue;
+        }
         float radius=wave.z+6.;
         if(r>=radius*radius)continue;
         vec2 v=wakeFlow[i];
@@ -616,7 +637,7 @@ float disturbance(vec2 p, float distanceToEye, inout vec2 slope){
         float phase=(mix(u,wakeEdge,trail)+.45*eddy.y)*7.-time*5.3;
         slope+=envelope*(.1*q/d*(bow+roll)*cos(phase)+.16*eddy);
         float lace=smoothstep(.33,.76,bubbles+.26*eddy.x);
-        foam+=envelope*(bow+roll+.24*trail*exp(-lateral*.76))*(.18+.87*lace);
+        foam+=envelope*(bow*.82+roll+.21*trail*exp(-lateral*.76))*(.18+.87*lace);
     }
     return clamp(foam,0.,1.);
 }
@@ -659,6 +680,17 @@ vec3 water(vec3 d,vec2 coord,vec2 patchPos,vec2 localGradient){
     sw+=localGradient;
     float churn=disturbance(p,t,sw);
     churn=max(churn,shipWake(p,t,sw));
+#ifdef TIDAL_GRID
+    if(whitewater>.005){
+        // A burst leaves a world-space trail even after the nozzle turns.
+        // The vertex shader already fetched the mask with the wave height.
+        vec2 lace=p*.176+wind*.46+sw*.052;
+        float cells=fb(lace)+.41*fb(lace*3.17-wind);
+        float fizz=smoothstep(.42,1.08,cells+.172*whitewater);
+        churn=max(churn,min(.965,whitewater*(.194+1.32*fizz)));
+        sw+=whitewater*vec2(cells-.72,.49-fizz)*.26;
+    }
+#endif
     vec3 n=normalize(vec3(sw.x,1.,sw.y));
     vec3 reflected=reflect(d,n);
     reflected.y=abs(reflected.y);
@@ -715,7 +747,7 @@ void main() {
     vec2 ripple=small*(.106+.18*nearField)+.164*swell-travelling*(.19+.81*nearField);
     ripple+=vec2(.028*cos(dot(p,vec2(.22,-.18))-time*1.76),
                  .025*sin(dot(p,vec2(.15,.26))-time*1.68));
-    float churn=disturbance(p,dist,ripple);
+    float churn=max(disturbance(p,dist,ripple),whitewater*.97);
     vec3 n=normalize(waveNormal+vec3(ripple.x,0.,ripple.y));
     vec3 reflected=reflect(ray,n);
     reflected.y=abs(reflected.y);
