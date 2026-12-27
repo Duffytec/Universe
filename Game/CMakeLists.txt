@@ -1,4 +1,4 @@
-add_library(tide_sim STATIC World.cpp Geography.cpp Landscape.cpp Blueprint.cpp CadWorker.cpp Workshop.cpp Assembly.cpp Rig.cpp Quad.cpp Snow.cpp WheelDrive.cpp Ripples.cpp Dynamics.cpp Entry.cpp Ascent.cpp Maneuver.cpp Lunar.cpp Orbit.cpp Drive.cpp Throat.cpp Flight.cpp Astronomy.cpp Surface.cpp Traffic.cpp Save.cpp Relay.cpp Sound.cpp)
+add_library(tide_sim STATIC World.cpp Geography.cpp Landscape.cpp Blueprint.cpp CadWorker.cpp Workshop.cpp Assembly.cpp Rig.cpp Quad.cpp Snow.cpp WheelDrive.cpp Ripples.cpp Dynamics.cpp Entry.cpp Ascent.cpp Maneuver.cpp Preview.cpp Lunar.cpp Orbit.cpp Drive.cpp Throat.cpp Flight.cpp Astronomy.cpp Surface.cpp Traffic.cpp Save.cpp Relay.cpp Sound.cpp)
 target_compile_features(tide_sim PUBLIC cxx_std_17)
 find_package(Threads REQUIRED)
 target_link_libraries(tide_sim PUBLIC Threads::Threads)

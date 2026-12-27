@@ -715,6 +715,17 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         press(GLFW_KEY_O);
         clickAction(GLFW_KEY_5);
         require(app.ui.lunarCourse && g.flight.plan.count == 2, "TLI planner");
+        // An unsuccessful solve must not execute the old, still
+        // physically valid transfer when Enter is pressed.
+        double fuel = g.flight.propellant;
+        g.flight.propellant = .01;
+        clickAction(GLFW_KEY_5);
+        g.flight.propellant = fuel;
+        paint();
+        require(app.ui.moonError, "failed TLI flagged");
+        press(GLFW_KEY_ENTER);
+        require(app.ui.planning && !g.flight.plan.armed, "stale TLI inhibited");
+        clickAction(GLFW_KEY_5);
         clickAction(plotPlus + 4);
         auto prediction = predictMoon(g, g.flight, true);
         require(prediction.patch.found && fabs(prediction.floor - app.ui.lunarAltitude) < .2,
@@ -749,6 +760,19 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         press(GLFW_KEY_O);
         clickAction(GLFW_KEY_6);
         require(app.ui.earthCourse && g.flight.plan.count == 1 && g.flight.plan.cost() > 550., "TEI program");
+        require(hud.pathPreview.returning() && app.ui.timeSpan > hud.pathPreview.arrival,
+                "Earth return timeline");
+        auto savedNode = g.flight.plan.burns[0];
+        for (double f : {.04, .7, .964}) {
+            auto& u = app.ui;
+            u.pointerX = (47. + (u.canvasX - 318. - 94.) * f) / u.canvasX;
+            u.pointerY = 1. - 54. / u.canvasY;
+            paint();
+            require(u.hit() == plotTime && std::abs(u.timelineTime() - u.timeSpan * f) < 1.e-6,
+                    "hover timeline");
+        }
+        require(g.flight.plan.burns[0].time == savedNode.time && !g.flight.plan.armed,
+                "non-mutating TEI preview");
         clickAction(GLFW_KEY_ENTER);
         run([&] { return g.phase == Phase::Space; }, 134);
         require(g.entering() && !g.flight.lunar && !g.flight.transferWarp && !r.lunarTiles.handle,

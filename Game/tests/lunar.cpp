@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Preview.h"
 #include <iostream>
 #include <chrono>
 using namespace tide;
@@ -16,7 +17,8 @@ int main(int argc, char** argv) {
     std::cout << std::unitbuf;
     double maxDelay = 0., maxCost = 0., maxError = 0., maxMS = 0.;
     int cases = 0;
-    double actualError = 0., residual = 0.;
+    double actualError = 0., residual = 0., plotMiss = 0., geoMiss = 0., edgeMiss = 0.;
+    Preview view;
     for (int j = 0; j < 30; ++j) {
         Game g;
         g.stage = 5;
@@ -61,6 +63,32 @@ int main(int argc, char** argv) {
                   << cost << " m/s, MCC " << prediction.correction << "\n";
         REQUIRE(cost < f.budget(g.boost));
         g.flight.plan = f.plan;
+        REQUIRE(view.refresh(g, finite, true));
+        REQUIRE(view.valid && view.finite == finite && view.moon.patch.found);
+        REQUIRE(!view.refresh(g, finite, true));
+        auto station = view.sample(view.moon.event());
+        REQUIRE(station.primary == moonGravity);
+        auto pre = view.sample(view.moon.event() - 1.e-5);
+        REQUIRE(pre.primary == 0);
+        edgeMiss = std::max(edgeMiss, length(pre.plot - station.plot));
+        REQUIRE(edgeMiss < .0001);
+        auto low = view.sample(view.arrival);
+        REQUIRE(fabs(length(low.state.r) - bodies[moonId].radiusKm - target) < .22);
+        if (finite) {
+            auto halfway = view.sample(g.flight.plan.burns[0].time);
+            REQUIRE(halfway.firing);
+            REQUIRE(length(halfway.state.r - view.at[0].r) < .00001);
+            REQUIRE(fabs(g.flight.propellant - halfway.fuel -
+                         g.flight.flow(g.boost) * (f.plan.burns[0].time - view.model.program[0].wait)) <
+                    .00001);
+        }
+        auto startPos = view.sample(0.).plot;
+        auto mass = g.flight.cargo;
+        g.flight.cargo += 2.;
+        REQUIRE(view.refresh(g, finite, true));
+        REQUIRE(length(view.sample(0.).plot - startPos) < .000001);
+        g.flight.cargo = mass;
+        REQUIRE(view.refresh(g, finite, true));
         REQUIRE(g.armPlan(finite));
         REQUIRE(g.flight.transferWarp > 0.);
         int steps = 0;
@@ -73,6 +101,9 @@ int main(int argc, char** argv) {
                       << g.message << "\n";
             return 1;
         }
+        plotMiss = std::max(plotMiss, length(g.orbitState().r - station.state.r));
+        REQUIRE(plotMiss < .25);
+        REQUIRE(fabs(g.flight.propellant - station.fuel) < .003);
         auto inbound = elements(g.orbitState(), lunarMu);
         double miss = std::abs(inbound.low - bodies[moonId].radiusKm - prediction.floor);
         std::cout << "actual +" << g.earth - start << " s, " << miss * 1000. << " m difference, approach "
@@ -122,6 +153,21 @@ int main(int argc, char** argv) {
         }
         REQUIRE(landingForecast.result == Entry::Contact);
         g.flight.plan = path.plan;
+        REQUIRE(view.refresh(g, finite, false) && view.returning());
+        REQUIRE(!view.refresh(g, finite, false));
+        auto exitPoint = view.sample(view.moon.event());
+        pre = view.sample(view.moon.event() - 1.e-5);
+        REQUIRE(pre.primary == moonGravity && exitPoint.primary == 0);
+        REQUIRE(length(exitPoint.plot - view.moon.patch.earth.r) < .00001);
+        edgeMiss = std::max(edgeMiss, length(pre.plot - exitPoint.plot));
+        REQUIRE(edgeMiss < .0001);
+        REQUIRE(view.arrival > view.moon.event() && view.span >= view.arrival);
+        auto endPos = view.sample(view.arrival);
+        geoMiss = std::max(geoMiss, fabs(length(endPos.plot) - bodies[3].radiusKm - entryHeight));
+        REQUIRE(geoMiss < .2);
+        auto preEntry = view.sample(view.moon.event() + intercept);
+        REQUIRE(length(preEntry.state.r - request.atAir.r) < .00001);
+        REQUIRE(fabs(preEntry.fuel - request.fuel) < .0001);
         REQUIRE(g.armPlan(finite));
         REQUIRE(g.toEarth());
         while (g.phase == Phase::Space && ++steps < 135000)
@@ -136,6 +182,8 @@ int main(int argc, char** argv) {
         REQUIRE(fabs(g.descent.peakLoad - landingForecast.peak) < .02);
         REQUIRE(g.descent.peakLoad < 7.5);
     }
+    std::cout << "Maximum preview error, m: lunar entry " << plotMiss * 1000. << ", closest approach to Earth "
+              << geoMiss * 1000. << ", across 10us at transition " << edgeMiss * 1000. << "\n";
     std::cout << "live error km " << actualError << " post-capture eccentricity " << residual << "\n";
     std::cout << cases << " transfers max error " << maxError << " km, total " << maxCost << " m/s, "
               << maxDelay / 86400. << " d, " << maxMS << " ms\n";

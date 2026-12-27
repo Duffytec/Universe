@@ -2684,7 +2684,7 @@ int main(int argc, char** argv) {
                         continue;
                     }
                     bool home = i == 66 || i == 67 || (i >= 367 && i <= 375);
-                    auto g = scene(home ? 7 : i);
+                    auto g = scene(home ? 7 : i == 383 ? 280 : i == 384 ? 266 : i == 385 ? 94 : i);
                     Display ui;
                     Pilot opening;
                     if (home) {
@@ -2811,6 +2811,14 @@ int main(int argc, char** argv) {
                     }
                     if (i == 320)
                         ui.curve.begin(g);
+                    if (i >= 383 && i <= 385) {
+                        ui.beginPlan(g, i == 385);
+                        if (i != 385)
+                            ui.planAction(g, i == 383 ? GLFW_KEY_6 : GLFW_KEY_5);
+                        double d = std::min(height / 720., width / 1160.);
+                        ui.pointerX = (47. * d + (width - 412. * d) * .628) / width;
+                        ui.pointerY = 1. - 54. * d / height;
+                    }
                     if (i == 280) {
                         ui.beginPlan(g, false);
                         ui.planAction(g, GLFW_KEY_6);

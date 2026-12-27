@@ -2,6 +2,7 @@
 #include <future>
 #include "Render.h"
 #include "Survey.h"
+#include "Preview.h"
 #include <string_view>
 namespace tide {
 struct HotArea {
@@ -239,6 +240,7 @@ struct Hud {
         std::array<V, 9> points;
     };
     EphemerisCache tracks;
+    Preview pathPreview;
     std::future<Footprint> coastJob;
     Footprint footprint;
     bool synchronous = false;
