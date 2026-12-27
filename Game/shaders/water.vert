@@ -41,6 +41,9 @@ void main(){
     vec2 id=vec2(gl_VertexID%193,gl_VertexID/193);
     vec2 a=(id-vec2(96.,80.))/vec2(96.,144.);
     vec2 p=a*(vec2(102.,181.)+vec2(1210.,1360.)*a*a);
+    // Extend the back rows offshore. Keep the surf-line spacing unchanged.
+    float tail=max(0.,(-p.y-100.)/234.);
+    p.y-=1134.*tail*tail;
     float m=coast(p);
     float gradient=tide.y*(coast(p+vec2(0,.6))-m)/.6;
     float gx=tide.y*(coast(p+vec2(.6,0))-m)/.6;

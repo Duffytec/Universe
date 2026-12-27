@@ -1382,7 +1382,7 @@ void Scene::update(const Game& g, bool exterior) {
         launch.rod(-Y * .65, -Y * (.9 + 1.1 * std::abs(sin(t * 37.))), .14, amber, Light);
     }
     if (system != 3 && g.phase == Phase::Ground && g.stage >= 3 && flat(eye, g.pad()) < 500.) {
-        Model hull(moving, g.pad());
+        Model hull(moving, g.pad(), g.system ? g.approach.yaw : 0.);
         if (g.outpost() && g.pad().y < -1.99) {
             V p = g.pad();
             double tilt = (g.waterAt(p + X * 1.83) - g.waterAt(p - X * 1.83)) / 3.66;
@@ -1535,10 +1535,10 @@ void Scene::vehicleView(const Game& g) {
     m.w = cam(Z);
     auto hull = [&](Model& h) {
         shipShell(h, g.flight.kit, view.distance > 89., g.flight.burn, -1,
-                  g.landingMoon() ? smooth((400. - g.luna.radar.clearance) / 300.)
+                  g.onThrusters() ? smooth((400. - g.luna.radar.clearance) / 300.)
                   : g.entering()  ? smooth((480. - g.descent.clearance) / 357.)
                                   : 0.);
-        if (g.landingMoon())
+        if (g.onThrusters())
             jets(h, g, g.luna.nozzle);
         for (auto& p : g.work.pieces)
             if (p.onboard()) {

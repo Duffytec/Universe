@@ -220,7 +220,7 @@ void Hud::drawScope(const Game& g, const View& v, const Display& u, const Stats&
         text(fmt("%.1f ms", stats.gpu), width - 35, 68, 13, faint, 1.);
 }
 void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats) {
-    if (g.onMoon()) {
+    if (g.onMoon() || g.lowFlight()) {
         lunarDeck(g, v, ui);
         return;
     }
@@ -525,7 +525,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             hint = g.stage < 5 ? "使用制造台" : g.sampled && !g.returned ? "提交观测记录" : "补充生命维持";
         else if (near.type == Target::Ship)
             hint = g.outpost() ? "登船返回轨道    R   回收至港区"
-                   : g.system  ? "登船并升空"
+                   : g.system  ? "快速升空    G 手动起飞"
                                : "快速升空    G 分级发射    U 装配";
         else if (near.type == Target::Beacon)
             hint = "记录两地时差";

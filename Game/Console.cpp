@@ -20,10 +20,10 @@ void Console::action(Game& g, int key, double y, double h) {
         bank = key - navBank;
         return;
     }
-    if (g.landingMoon() && g.luna.crash)
+    if (g.onThrusters() && g.luna.crash)
         return;
     if (key >= cruiseKey && key < cruiseKey + 16) {
-        if (g.landingMoon()) {
+        if (g.onThrusters()) {
             if (key == moonHand || key == moonTrim) {
                 g.luna.setProgram(Lander::Hand);
                 g.luna.warp = 0;
@@ -43,7 +43,7 @@ void Console::action(Game& g, int key, double y, double h) {
         return;
     }
     if (key == engineCut) {
-        if (g.landingMoon()) {
+        if (g.onThrusters()) {
             g.luna.setProgram(Lander::Hand);
             g.luna.throttle = 0.;
             g.luna.warp = 0;
@@ -77,7 +77,7 @@ void Console::action(Game& g, int key, double y, double h) {
     }
     if (key == lever || (key >= thrustKey && key <= thrustKey + 4)) {
         double value = key == lever ? leverPower(y, h) : (key - thrustKey) * .25;
-        if (g.landingMoon()) {
+        if (g.onThrusters()) {
             g.luna.setProgram(Lander::Hand);
             g.luna.throttle = drive.propellant > .0001 ? value : 0.;
             g.luna.warp = 0;
@@ -270,7 +270,7 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     auto& a = g.descent;
     auto state = g.orbitState();
     bool orbit = g.phase == Phase::Space, pad = g.powered(), fall = g.entering(), deep = g.deep();
-    bool moon = g.landingMoon();
+    bool moon = g.onThrusters();
     auto& m = g.luna;
     auto& radar = m.radar;
     bool sequence = orbit && route.armed && route.count;
@@ -442,7 +442,7 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     };
     if (moon) {
         three(0, "手动", moonHand, m.program == Lander::Hand);
-        three(1, "逆速", GLFW_KEY_G, m.program == Lander::Retrograde);
+        three(1, g.lowFlight() ? "平移制动" : "逆速", GLFW_KEY_G, m.program == Lander::Retrograde);
         three(2, m.leg >= Lander::Rise ? "辅助上升" : "辅助下降", GLFW_KEY_F, m.program == Lander::Guide);
         pairKeys(0, "抬头", "低头", stickKey, stickKey + 1);
         pairKeys(1, "左倾", "右倾", moonLeft, moonRight);
@@ -456,7 +456,7 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
             keycap(721., 293., 313., 51., "硬着陆    /    重试", GLFW_KEY_R, false, red);
         else if (m.seated)
             keycap(721., 293., 313., 51., "离开着陆器", GLFW_KEY_R);
-        else if (m.safe())
+        else if (!g.lowFlight() && m.safe())
             keycap(721., 293., 313., 51., "接入月球轨道", GLFW_KEY_L);
         else {
             rect(722., 289., 311., 1., grid);
@@ -504,7 +504,8 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
                    : g.toGate     ? "目标  虫洞"
                                   : "目标  着陆区",
                    GLFW_KEY_G);
-            keycap(881., 307., 153., 42., "自动接驳", GLFW_KEY_F);
+            keycap(881., 307., 153., 42., g.system && !g.toGate ? "手动进近" : "自动接驳",
+                   g.system && !g.toGate ? GLFW_KEY_L : GLFW_KEY_F);
         } else {
             bool jets = ui.deck.bank == 1;
             const char* translation[] = {"向上", "向下", "向右", "向左", "向前", "向后"};
@@ -575,12 +576,17 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     // A single, reachable row of bezel switches. No permanent heading bar.
     double y = 399.;
     if (moon) {
-        keycap(0., y, 150., 40., "月图    M", GLFW_KEY_M);
-        keycap(158., y, 160., 40.,
-               g.mapped()            ? "测绘完成"
-               : g.lunarSurvey >= 0. ? "测绘中"
-                                     : "发射卫星",
-               GLFW_KEY_H, g.lunarSurvey >= 0.);
+        if (g.lowFlight()) {
+            keycap(0., y, 150., 40., "地形    M", GLFW_KEY_M);
+            label(238., y + 19., val("%.2f m/s²", radar.gravity), 17., cyan, .5);
+        } else {
+            keycap(0., y, 150., 40., "月图    M", GLFW_KEY_M);
+            keycap(158., y, 160., 40.,
+                   g.mapped()            ? "测绘完成"
+                   : g.lunarSurvey >= 0. ? "测绘中"
+                                         : "发射卫星",
+                   GLFW_KEY_H, g.lunarSurvey >= 0.);
+        }
     } else if (orbit || deep) {
         keycap(0., y, 150., 40., "星图    M", GLFW_KEY_M);
         bool remote = deep && g.localOrbit().status != Game::LocalOrbit::Ready;

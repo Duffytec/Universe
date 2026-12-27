@@ -575,13 +575,13 @@ Game::Tracking Game::trackingView() const {
         angle = .87;
         tilt = -.30 + descent.canopy * .13;
     }
-    if (landingMoon()) {
+    if (onThrusters()) {
         up = V(0., 1., 0.);
         front = forward(ship.yaw);
         side = front.Cross(up);
         distance = 14.3;
         angle = .71;
-        tilt = -.39;
+        tilt = lowFlight() ? -.42 - .44 * smooth((luna.radar.clearance - 28.) / 450.) : -.39;
     }
     angle += panShip;
     tilt = std::clamp(tilt + tiltShip, -1.50, 1.50);

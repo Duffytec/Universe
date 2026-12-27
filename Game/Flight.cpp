@@ -34,6 +34,7 @@ void Game::syncAttitude() {
 // In the degenerate case (occluded, too close or radial) use local guidance
 // with limb avoidance. The pilot's propellant belongs to the free-flight stage.
 void Game::setGuidance(bool enabled) {
+    approach.requested = false;
     if (!flight.valid)
         setParking();
     if (enabled && !system && toGate && !flight.lunar) {
@@ -111,6 +112,7 @@ bool Game::armPlan(bool continuous) {
         return false;
     }
     autoNav = false;
+    approach.requested = false;
     flight.approach = false;
     flight.throttle = 0;
     flight.burn = 0;
@@ -204,6 +206,10 @@ bool Game::orbitContact(V old, V q, bool managed) {
         return true;
     }
     if (!toGate && managed && hitSphere(old, q, landing, landingRange, u)) {
+        if (approach.requested && system) {
+            startVertical(false);
+            return true;
+        }
         entryNormal = unit(mix(old, q, u) - landing);
         if (length(entryNormal) < .5)
             entryNormal = {0, 1, 0};

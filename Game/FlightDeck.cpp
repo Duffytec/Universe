@@ -1126,10 +1126,14 @@ void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
         text(deltaTime(drive.transferWarp), width - 39., y + 66., 15., amber, 1.);
         text("空格  结束加速    V  视角", rightX + 16., y + 101., 14., quiet);
     } else {
-        text(g.autoNav ? "F 取消接驳" : "Tab 驾驶舱    W/S 油门    空格切断    V 视角", rightX + 16, y + 66,
-             14., quiet);
-        text(g.autoNav ? "O 轨道    M 星图" : "O 轨道    F 接驳    G 目标    J 巡航    M 星图", rightX + 16,
-             y + 101, 14., quiet);
+        text(g.approach.requested ? "L 取消手动进近"
+             : g.autoNav          ? "F 取消接驳"
+                                  : "Tab 驾驶舱    W/S 油门    空格切断    V 视角",
+             rightX + 16, y + 66, 14., quiet);
+        text(g.autoNav  ? "O 轨道    M 星图"
+             : g.system ? "L 手动着陆   F 接驳   O 轨道   G 目标   M 星图"
+                        : "O 轨道    F 接驳    G 目标    J 巡航    M 星图",
+             rightX + 16, y + 101, 14., quiet);
     }
     double yc = height - 85.;
     auto marker = [&](V ray, double size, Color col, bool hollow) {

@@ -155,6 +155,7 @@ void Game::through(double dt, const Control& input) {
         system = destination();
         ++trips;
     }
+    approach = {};
     focus = system ? central(system) : 3;
     toGate = autoNav = false;
     duration = 0.;
@@ -183,8 +184,8 @@ void Game::through(double dt, const Control& input) {
     flight.attitude = attitude;
     syncAttitude();
     say(!passed       ? "已退回入口"
-        : system == 2 ? "穿越完成   /   比邻星   F 着陆"
-        : system      ? "穿越完成   /   回声星域   F 着陆"
+        : system == 2 ? "穿越完成   /   比邻星    L 手动着陆    F 快速着陆"
+        : system      ? "穿越完成   /   回声星域    L 手动着陆    F 快速着陆"
                       : "土星近旁   /   F 返回地球轨道");
     passage = {};
 }

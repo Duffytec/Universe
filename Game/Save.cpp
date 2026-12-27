@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 25\n"
+    f << std::setprecision(17) << "FARTIDE 26\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -83,6 +83,17 @@ bool Game::save(const fs::path& path) const {
         passage.save(f);
     traffic.save(f);
     f << "MOTORS " << quad.stopped << '\n';
+    f << "FIELD ";
+    vec(approach.parking);
+    f << approach.yaw << " " << approach.requested << "\n";
+    if (lowFlight()) {
+        const auto& a = luna;
+        f << "VERTICAL ";
+        vec(a.radar.speed);
+        f << a.bank << " " << a.throttle << " " << a.nozzle << " " << int(a.leg) << " " << int(a.program) << " "
+          << a.warp << " " << a.seated << " " << a.crash << " " << a.lastImpact << " " << a.lastDrift << " "
+          << a.fuel << " " << a.time << "\n";
+    }
     f << "END\n";
     f.close();
     if (!f)
@@ -103,7 +114,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 25))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 26))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -126,11 +137,12 @@ bool Game::load(const fs::path& path) {
                                        : p == 4 ? 300.
                                                 : 200.) ||
         !bounded(std::abs(g.vertical), 128) || !bounded(m, 3) ||
-        !bounded(p, v >= 20  ? 8
-                    : v >= 9 ? 7
-                    : v >= 7 ? 6
-                    : v >= 4 ? 5
-                             : 3) ||
+        !bounded(p, v >= 26   ? 9
+                    : v >= 20 ? 8
+                    : v >= 9  ? 7
+                    : v >= 7  ? 6
+                    : v >= 4  ? 5
+                              : 3) ||
         ((m == 3) != (p != 0)) || ((g.system || m == 3) && g.stage != 5) || (m == 2 && g.stage < 2) ||
         (m == 1 && g.stage < 1 && v < 6))
         return false;
@@ -312,10 +324,44 @@ bool Game::load(const fs::path& path) {
         return false;
     if (v >= 24 && (!(f >> tag >> g.quad.stopped) || tag != "MOTORS" || (g.quad.stopped && !g.quad.live)))
         return false;
+    if (v >= 26) {
+        auto& site = g.approach;
+        if (!(f >> tag) || tag != "FIELD" || !vec(site.parking, 1.e7) || !(f >> site.yaw >> site.requested) ||
+            !bounded(fabs(site.yaw), 2. * pi) || !bounded(fabs(site.parking.y), 1500.) ||
+            (site.requested && (!g.system || p != 2 || !g.autoNav || g.toGate)) ||
+            (!g.system && (flat(site.parking, pads[1]) > .001 || fabs(site.parking.y) > .001)))
+            return false;
+        if (p == 9) {
+            auto& a = g.luna;
+            int leg, program;
+            if (!g.system || g.autoNav || g.flight.valid || g.flight.plan.count || g.work.pilot || g.ski.on ||
+                !(f >> tag) || tag != "VERTICAL" || !vec(a.radar.speed, 4500.) ||
+                !(f >> a.bank >> a.throttle >> a.nozzle >> leg >> program >> a.warp >> a.seated >> a.crash >>
+                  a.lastImpact >> a.lastDrift >> a.fuel >> a.time) ||
+                !bounded(fabs(a.bank), 1.56) || !bounded(fabs(g.ship.pitch), 1.78) ||
+                !bounded(a.throttle, 1.) || !bounded(a.nozzle, 1.) ||
+                (leg != Lander::Approach && leg != Lander::Rise) || !bounded(program, Lander::Guide) ||
+                !bounded(a.warp, 5) || !bounded(a.lastImpact, 4500.) || !bounded(a.lastDrift, 4500.) ||
+                !bounded(a.time, 1.e10) || !bounded(a.fuel, g.flight.kit.capacity() + 1.e-5) ||
+                g.flight.propellant > a.fuel + 1.e-5 || !bounded(length(g.ship.pos), 1.e7) ||
+                !bounded(fabs(g.ship.pos.y), 1500.) ||
+                (a.seated && (a.crash || leg != Lander::Rise || length(g.ship.pos - site.parking) > .001)))
+                return false;
+            a.heading = g.ship.yaw;
+            a.pitch = g.ship.pitch;
+            a.leg = Lander::Leg(leg);
+            a.program = Lander::Program(program);
+            a.epoch = g.earth - a.time * g.ratio();
+        }
+    }
     if (!(f >> tag) || tag != "END")
         return false;
     g.mode = Mode(m);
     g.phase = Phase(p);
+    if (g.lowFlight()) {
+        g.external = true;
+        g.syncVertical();
+    }
     if (g.onMoon()) {
         if (g.flight.valid || g.flight.plan.count || g.work.pilot || g.ski.on || g.outpost() ||
             g.luna.fuel > g.flight.kit.capacity() + 1.e-6 || g.flight.propellant > g.luna.fuel + 1.e-6)

@@ -418,7 +418,7 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
         if (g.stage >= 1 && !g.work.stripped && flat(g.car.pos, {}) > 24.)
             symbol(g.car.pos, "07", gold, false);
     } else {
-        symbol(pads[g.system], "飞船", paper);
+        symbol(g.pad(), "飞船", paper);
         if (g.system == 1)
             symbol(beacon, "测时点", gold);
         if (g.system == 2)
@@ -737,7 +737,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
             tile(x + 13, y - 12, 70, 24, dark);
             text(name, x + 48, y, 14, tint, .5);
         };
-        icon(pads[1], "飞船", paper);
+        icon(g.pad(), "飞船", paper);
         icon(beacon, "测时点", gold);
         tile(22, 96, 171, 29, dark);
         text("仅按潮位推算岸线", 35, 110, 14, paper);

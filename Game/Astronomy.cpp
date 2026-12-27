@@ -277,6 +277,7 @@ void Game::pursueGate(bool assisted) {
     say(assisted ? "飞向土星虫洞   /   T 加速航程   F 接管" : "目标   /   土星虫洞");
 }
 void Game::startCruise() {
+    approach.requested = false;
     if (phase != Phase::Space)
         return;
     observe(false);

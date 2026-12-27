@@ -1413,6 +1413,39 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     for (int i = 0; i < 70 && g.transit(); i++)
         advance(48);
     require(g.system == 1, "trial transit");
+    press(GLFW_KEY_L);
+    require(g.approach.requested && g.autoNav, "request low approach");
+    for (int j = 0; j < 75 && g.phase == Phase::Space; ++j)
+        advance(36);
+    require(g.lowFlight() && g.luna.program == Lander::Hand && g.tracking(), "low manual hand-off");
+    press(GLFW_KEY_V);
+    press(GLFW_KEY_TAB);
+    clickAction(GLFW_KEY_G);
+    require(g.luna.program == Lander::Retrograde, "landing horizontal brake");
+    clickAction(GLFW_KEY_F);
+    require(g.luna.program == Lander::Guide, "approach toggled");
+    press(GLFW_KEY_TAB);
+    press(GLFW_KEY_V);
+    Control finalTime;
+    finalTime.wait = true;
+    for (int j = 0; j < 108 && g.lowFlight() && !g.luna.crash; ++j)
+        advance(36, finalTime);
+    require(g.phase == Phase::Ground && flat(g.pad(), pads[1]) < .3, "landing at first island");
+    press(GLFW_KEY_R);
+    Control toward;
+    toward.move = -1.;
+    advance(62, toward);
+    press(GLFW_KEY_G);
+    require(g.lowFlight() && g.luna.seated, "VTOL from rock");
+    press(GLFW_KEY_Z);
+    advance(355);
+    require(g.lowFlight() && !g.luna.seated && g.luna.radar.speed.y > 3., "pilot full power");
+    press(GLFW_KEY_F);
+    for (int j = 0; j < 108 && g.lowFlight(); ++j)
+        advance(22, finalTime);
+    require(g.phase == Phase::Space && g.flight.valid, "away departure");
+    log << "Night Sea direct hand-off and cockpit brake, landing and pilot lift confirmed. Propellant "
+        << g.flight.propellant << " kg\n";
     press(GLFW_KEY_F5);
     press(GLFW_KEY_F6);
     require(!g.orbit() && !app.ui.trial && g.stage == 0 && g.earth == before, "restored original game");

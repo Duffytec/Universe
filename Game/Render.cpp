@@ -257,7 +257,7 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
         y = q.turn({0, 1, 0});
         z = q.turn({0, 0, -1});
     }
-    if (g.landingMoon() ||
+    if (g.onThrusters() ||
         ((g.powered() || g.entering() || g.deep() || g.transit() || g.phase == Phase::Space) &&
          g.flight.valid)) {
         x = g.flight.attitude.turn({1, 0, 0});
@@ -972,7 +972,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 V key = g.deep() ? unit(-g.cruisePos) : light;
                 pr.set("cabinLight", V(key.Dot(v.x), key.Dot(v.y), -key.Dot(v.z)));
                 double illumination = 1.;
-                if (g.landingMoon())
+                if (g.onThrusters())
                     illumination = .06 + .94 * smooth((light.y + .034) * 16.);
                 else if (g.tracking() && !g.deep()) {
                     V r = g.entering() ? V(0., bodies[3].radiusKm + g.descent.altitude * .001, 0.)
@@ -1356,7 +1356,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         shade.resize(dim, dim, true);
         lastSystem = -1;
     }
-    double level = g.onMoon()                             ? 0.
+    double level = (g.onMoon() || g.lowFlight())          ? 0.
                    : g.entering()                         ? smooth((g.descent.clearance - 105.) / 610.)
                    : g.powered()                          ? smooth((g.launch.altitude() - .08) / .65)
                    : (!g.orbit() && g.mode == Mode::Ship) ? smooth((v.pos.y - 160) / 4800.)
@@ -1455,7 +1455,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             glClear(GL_DEPTH_BUFFER_BIT);
             glEnable(GL_POLYGON_OFFSET_FILL);
             glPolygonOffset(1.5f, 2.f);
-            if (g.landingMoon() && g.ship.pos.y < 118.) {
+            if (g.onThrusters() && g.luna.radar.clearance < 118.) {
                 // The visible craft is drawn in camera coordinates. Include
                 // its world-space geometry only during a shadow refresh.
                 std::array<size_t, Count> sizes;
@@ -1832,10 +1832,11 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         else
             scenes[g.site()].console(g, width, height);
         geometry(g, v, 3);
-        double power = g.entering()  ? g.descent.throttle
-                       : g.powered() ? (g.launch.running ? g.launch.throttle : 0.)
-                       : g.deep()    ? g.beta()
-                                     : g.flight.burn;
+        double power = g.onThrusters() ? g.luna.nozzle
+                       : g.entering()  ? g.descent.throttle
+                       : g.powered()   ? (g.launch.running ? g.launch.throttle : 0.)
+                       : g.deep()      ? g.beta()
+                                       : g.flight.burn;
         double plasma = g.entering() ? smooth((g.descent.heat - 40000.) / 1.37e6) : 0.;
         if (g.tracking() && (power > .002 || plasma > .002)) {
             glDisable(GL_CULL_FACE);
@@ -1862,7 +1863,14 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                 glDrawArrays(GL_TRIANGLES, 0, 6);
                 ++stats.calls;
             };
-            if (g.entering()) {
+            if (g.onThrusters()) {
+                // Four belly nozzles use the same ports as the landing rig.
+                jet.set("axis", cam({0., -1., 0.}));
+                double length = std::clamp(g.luna.radar.clearance + .28, .3, g.lowFlight() ? 3.75 : 2.51);
+                for (int i : {-1, 1})
+                    for (int k : {-1, 1})
+                        flame({i * 1.45, -g.flight.kit.body().span.y * .5 + .29, k * 1.36}, length, .227, .325);
+            } else if (g.entering()) {
                 V up = g.vessel().local(V(0., 1., 0.));
                 center -= cam(up) * (10. * g.descent.canopy);
                 if (plasma > .002) {

@@ -118,7 +118,7 @@ struct Control {
     double brake = 0., collective = -1.;
 };
 enum class Mode { Foot, Car, Drone, Ship };
-enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise, Ascent, Entry, Lander };
+enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise, Ascent, Entry, Lander, Vertical };
 enum class Target { Node, Station, Ship, Beacon, Gate, Land, Survey, Part, Ferry, None };
 struct Goal {
     Target type;
@@ -223,6 +223,25 @@ struct Game {
     bool moonBeacon = true;
     double lunarCabin() const { return flight.kit.body().span.y * .5 + .04; }
     bool landingMoon() const { return phase == Phase::Lander; }
+    bool lowFlight() const { return phase == Phase::Vertical; }
+    bool onThrusters() const { return landingMoon() || lowFlight(); }
+    // Non-lunar powered flight in the local surface frame, SI units.
+    // The moon and low-altitude modes share the same four-axis cockpit.
+    struct Approach {
+        V parking = pads[1];
+        double yaw = 0.;
+        bool requested = false, wet = false, unstable = false, occupied = false;
+        double stop = 0.;
+        bool unsafe() const { return wet || unstable || occupied; }
+    } approach;
+    void requestApproach();
+    void startVertical(bool rising);
+    void stepVertical(const Control&, double dt);
+    void verticalCommand(Command);
+    void syncVertical();
+    void finishVertical();
+    V landingGround(V p, double yaw, double& grade, bool& unstable) const;
+    void parkVertical();
     bool onMoon() const { return landingMoon() || luna.landed; }
     void moonTrial(double altitude = 100.);
     void moonPractice(int preset);
@@ -236,7 +255,7 @@ struct Game {
     void landerControl(Lander::Program);
     void retryTouchdown();
     V earthPad = pads[0];
-    V pad() const { return onMoon() ? V{} : system ? pads[system] : earthPad; }
+    V pad() const { return onMoon() ? V{} : system ? approach.parking : earthPad; }
     bool outpost() const { return !onMoon() && !system && flat(earthPad, pads[0]) > 1.; }
     bool entering() const { return phase == Phase::Entry; }
     void planReturn();
@@ -256,11 +275,11 @@ struct Game {
     bool lookDown = false;
     bool hasDeck() const {
         return mode == Mode::Ship &&
-               (landingMoon() || powered() || entering() || phase == Phase::Space || deep());
+               (onThrusters() || powered() || entering() || phase == Phase::Space || deep());
     }
     bool atPanel() const { return lookDown && hasDeck() && !external && !freeLook; }
     double engineSetting() const {
-        if (landingMoon())
+        if (onThrusters())
             return luna.nozzle;
         if (powered())
             return launch.throttle;
@@ -279,7 +298,7 @@ struct Game {
     }
     bool tracking() const {
         return external && !freeLook &&
-               (landingMoon() || powered() || entering() || phase == Phase::Space || deep());
+               (onThrusters() || powered() || entering() || phase == Phase::Space || deep());
     }
     struct Tracking {
         V x, y, z;
@@ -452,7 +471,7 @@ struct Game {
         if (onMoon())
             return moonGeo(landingMoon() ? luna.radar.normal
                                          : MoonGround(luna.anchor).normal(active().pos.x, active().pos.z));
-        return mapGeo(phase == Phase::Ground ? active().pos : entering() ? ship.pos : initial);
+        return mapGeo(phase == Phase::Ground ? active().pos : (entering() || lowFlight()) ? ship.pos : initial);
     }
     bool expedition(Geo site);
     int64_t lastDelivery = 0;

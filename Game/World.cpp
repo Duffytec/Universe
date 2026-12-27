@@ -163,7 +163,7 @@ Pilot& Game::active() {
     return const_cast<Pilot&>(std::as_const(*this).active());
 }
 V Game::eye() const {
-    if (landingMoon()) {
+    if (onThrusters()) {
         auto rig = trackingView();
         V cabin = ship.pos + V(0., lunarCabin(), 0.);
         return tracking() ? cabin - rig.z * rig.distance : cabin;
@@ -320,7 +320,7 @@ Goal Game::goal() const {
     if (stage == 5) {
         if (!system && sampled && !returned)
             return {Target::Station, fabricator, "提交观测记录"};
-        return {Target::Ship, pads[system], "登船"};
+        return {Target::Ship, pad(), "登船"};
     }
     auto needed = plans[stage].bill();
     if (work.store.can(needed))
@@ -397,7 +397,7 @@ Goal Game::interact() const {
     } else if (mode == Mode::Foot)
         offer(Target::Beacon, beacon, "测定时差");
     if (stage == 5 && mode == Mode::Foot)
-        offer(Target::Ship, pad(), "登船", -1, outpost() ? 5.6 : 2.);
+        offer(Target::Ship, pad(), "登船", -1, outpost() ? 5.6 : system ? 3.36 : 2.);
     return result;
 }
 void Game::board() {
@@ -409,13 +409,13 @@ void Game::board() {
     swim = {};
     water = {};
     ripples.stop();
-    if (!outpost())
+    if (!system && !outpost())
         flight.propellant = flight.kit.capacity();
     cruiseVector = {};
     mode = Mode::Ship;
     phase = Phase::Climbing;
     duration = 0;
-    ship = {pads[system], 0, .1};
+    ship = {pad(), 0, .1};
     toGate = true;
     autoNav = false;
     velocity = 0;
@@ -454,7 +454,7 @@ void Game::dock() {
     water = {};
     ripples.stop();
     attach();
-    body = {pads[system] + V(0, 0, 6), system ? pi : 0, system == 1 ? .29 : .035};
+    body = {pad() + V(0, 0, 6), system ? pi : 0, system == 1 ? .29 : .035};
     body.pos.y = floorAt(body.pos);
     say(system == 2 ? "比邻星 b   /   赤原勘探区"
         : system    ? "夜海   /   地球时钟正在走快"
@@ -467,6 +467,10 @@ void Game::command(Command c) {
             say("月球测绘卫星已释放   /   M 查看覆盖");
         } else
             say(lunarSurvey >= scanTime ? "月球测绘数据已就绪" : "正在接收月面影像");
+        return;
+    }
+    if (lowFlight()) {
+        verticalCommand(c);
         return;
     }
     if (onMoon()) {
@@ -499,6 +503,12 @@ void Game::command(Command c) {
     if (mode == Mode::Foot && phase == Phase::Ground &&
         ((c == Command::Alternate && (ski.on || powder(body.pos))) || (c == Command::TideWait && alpine))) {
         changeSkis(c == Command::TideWait);
+        return;
+    }
+    if (c == Command::Alternate && system && phase == Phase::Ground && mode == Mode::Foot && stage == 5 &&
+        length(body.pos - pad()) < 6.61) {
+        attach();
+        startVertical(true);
         return;
     }
     if (c == Command::Alternate && !system && !outpost() && stage == 5 && mode == Mode::Foot && !alpine &&
@@ -633,7 +643,7 @@ void Game::command(Command c) {
         velocity = vertical = 0;
         charge = 100;
         body = alpine   ? Pilot{{0, 0, 0}, 0, .035}
-               : system ? Pilot{pads[system] + V(0, 0, 6), pi, .15}
+               : system ? Pilot{pad() + V(0, 0, 6), pi, .15}
                         : Pilot{initial};
         body.pos.y = floorAt(body.pos);
         say("应急回收完成   /   物资已保留");
@@ -854,7 +864,9 @@ void Game::moveSurface(V& p, V diff, Mode mode) {
                 return false;
             if (alpine)
                 return true;
-            return (mode == Mode::Drone && v.y > 4.) || !inside({pads[system], {2, 0, 3.2}}, v, .4);
+            V d = v - pad();
+            V rel{d.Dot(right(approach.yaw)), d.y, -d.Dot(forward(approach.yaw))};
+            return (mode == Mode::Drone && rel.y > 4.) || !inside({{}, {2, 0, 3.2}}, rel, .4);
         }
         double clearance = mode == Mode::Car ? 1.15 : .32;
         if (outpost() && (mode != Mode::Drone || v.y < earthPad.y + 4.) &&
@@ -907,7 +919,7 @@ void Game::fly(const Control& in, double dt) {
         double t = saturate(duration / 6.);
         bool up = phase == Phase::Climbing;
         double h = up ? t : 1. - t;
-        ship.pos = pads[system] + V(0, 6000 * h * h * h, 0);
+        ship.pos = pad() + V(0, 6000 * h * h * h, 0);
         velocity = (up ? 1. : -1.) * 3. * h * h;
         if (up)
             ship.pitch = .1 + .165 * h;
@@ -920,6 +932,7 @@ void Game::fly(const Control& in, double dt) {
         }
         if (t >= 1.) {
             if (up) {
+                approach = {};
                 ship.pos = landing;
                 phase = Phase::Space;
                 toGate = true;
@@ -979,6 +992,10 @@ void Game::fly(const Control& in, double dt) {
     ship.pos = q;
 }
 void Game::step(const Control& in, double dt) {
+    if (lowFlight()) {
+        stepVertical(in, dt);
+        return;
+    }
     if (landingMoon()) {
         approachMoon(in, dt);
         return;

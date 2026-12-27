@@ -242,7 +242,10 @@ void aim(Lander& l, V desired, double dt) {
 }
 } // namespace
 
-void Lander::advance(const Control& in, double dt, Orbit& orbit, bool fast) {
+// Shared actuator model. Return the thrust delta-v for this
+// step, in local metres per second. A guidance request is never an override
+// of stick authority, throttle slew, dry mass or available propellant.
+V Lander::impulse(const Control& in, double dt, Orbit& orbit, bool fast, V demand, V retro) {
     double thrust = orbit.thrust(fast), maxAccel = thrust / orbit.mass();
     bool manual = in.turn || in.roll || in.tilt || in.strafe;
     if (manual || in.move || in.jump)
@@ -250,9 +253,7 @@ void Lander::advance(const Control& in, double dt, Orbit& orbit, bool fast) {
     if (manual || (program == Guide && (in.move || in.jump)))
         setProgram(Hand);
     double fine = in.sprint ? .19 : 1.;
-    V demand{};
     if (program == Guide) {
-        demand = leg >= Rise ? ascend(*this, maxAccel) : descend(*this, maxAccel);
         aim(*this, demand, dt);
         V actual = attitude().turn({0., 1., 0.});
         double alignment = actual.Dot(unit(demand));
@@ -262,7 +263,7 @@ void Lander::advance(const Control& in, double dt, Orbit& orbit, bool fast) {
         if (in.jump)
             throttle = saturate(radar.gravity / maxAccel);
         if (program == Retrograde)
-            aim(*this, radar.speed * (-1.), dt);
+            aim(*this, retro, dt);
         else {
             pitch = std::clamp(pitch + in.tilt * dt * fine * .68, -1.78, 1.78);
             bank = std::clamp(bank + in.strafe * dt * fine * .86, -1.56, 1.56);
@@ -270,11 +271,20 @@ void Lander::advance(const Control& in, double dt, Orbit& orbit, bool fast) {
         }
     }
     nozzle = approach(nozzle, orbit.propellant <= 1.e-7 ? 0. : throttle, dt * 3.8);
-    V axis = radar.local.global(attitude().turn({0., 1., 0.}));
+    V axis = attitude().turn({0., 1., 0.});
     double dm = std::min(orbit.propellant, nozzle * thrust * dt / orbit.exhaust(fast));
     double dv = -orbit.exhaust(fast) * std::log1p(-dm / orbit.mass());
     orbit.propellant -= dm;
-    if (seated && axis.Dot(radar.radial) * dv < radar.gravity * dt + 1.e-8) {
+    return axis * dv;
+}
+void Lander::advance(const Control& in, double dt, Orbit& orbit, bool fast) {
+    V demand{};
+    if (program == Guide && !in.turn && !in.roll && !in.tilt && !in.strafe && !in.move && !in.jump) {
+        double maxAccel = orbit.thrust(fast) / orbit.mass();
+        demand = leg >= Rise ? ascend(*this, maxAccel) : descend(*this, maxAccel);
+    }
+    V change = radar.local.global(impulse(in, dt, orbit, fast, demand, -radar.speed));
+    if (seated && change.Dot(radar.radial) < radar.gravity * dt + 1.e-8) {
         // No sideways skating while secured to the landing struts.
         time += dt;
         auto r = moonFrame(epoch + time).global(anchor);
@@ -283,7 +293,7 @@ void Lander::advance(const Control& in, double dt, Orbit& orbit, bool fast) {
         return;
     }
     seated = false;
-    coastGravity(p, dt, axis * (dv * .001));
+    coastGravity(p, dt, change * .001);
     time += dt;
 }
 } // namespace tide
@@ -407,12 +417,19 @@ bool Game::orbitMoon() {
     return true;
 }
 void Game::landerControl(Lander::Program which) {
-    if (!landingMoon() || luna.crash)
+    if (!onThrusters() || luna.crash)
         return;
     if (luna.program == which)
         which = Lander::Hand;
     luna.setProgram(which);
     luna.warp = 0;
+    if (lowFlight()) {
+        say(which == Lander::Guide
+                ? (luna.leg >= Lander::Rise ? "辅助爬升   /   目标 1200 m" : "辅助着陆   /   操纵即可接管")
+            : which == Lander::Retrograde ? "水平制动   /   油门由你控制"
+                                          : "手动接管   /   空格配平");
+        return;
+    }
     say(which == Lander::Guide        ? (luna.leg >= Lander::Rise ? "辅助上升   /   目标高度 60 km"
                                                                   : "辅助下降   /   操纵油门或姿态即可接管")
         : which == Lander::Retrograde ? "逆速姿态   /   手动油门"

@@ -1364,6 +1364,51 @@ Game scene(int n) {
         }
         g.toastTime = 0.;
     }
+    if (n >= 590 && n < 610) {
+        g = Game();
+        int k = (n - 590) % 10;
+        g.stage = 5;
+        g.system = g.route = n < 600 ? 1 : 2;
+        g.phase = Phase::Space;
+        g.mode = Mode::Ship;
+        g.focus = central(g.system);
+        g.ship.pos = gate + unit(landing - gate) * (throat + .24);
+        g.toGate = false;
+        g.earth = 15.;
+        g.proper = 12.;
+        g.setParking(true);
+        Control fast;
+        fast.wait = true;
+        if (k == 0)
+            g.toastTime = 0.;
+        else {
+            g.startVertical(false);
+            if (k >= 2 && k != 7)
+                g.command(Command::Pilot);
+            if (k == 7)
+                g.luna.throttle = 0.;
+            double goal = k == 2 ? 310. : k == 3 ? 65. : k == 4 ? 15. : k == 5 ? 2.7 : -1.;
+            for (int i = 0;
+                 i < 3400 && k >= 2 && g.lowFlight() && !g.luna.crash && g.luna.radar.clearance > goal; i++)
+                g.step(fast);
+            if (k == 4 || k == 5)
+                g.external = false;
+            if (k == 5)
+                g.lookDown = true;
+            if (k == 8 || k == 9) {
+                g.body.pos = g.pad() + V(0., 0., 4.6);
+                g.command(Command::Alternate);
+                if (k == 9) {
+                    g.command(Command::Pilot);
+                    for (int j = 0; j < 2400 && g.lowFlight() && g.luna.radar.height < 62.; ++j)
+                        g.step(fast);
+                    g.panShip = pi;
+                }
+            }
+            if (k != 1 && k != 8)
+                g.toastTime = 0.;
+        }
+    }
     return g;
 }
 } // namespace
@@ -1582,7 +1627,7 @@ struct Controller {
         } else {
             if (fire(Stick::A) && (game.powered() || game.entering()))
                 cmd = GLFW_KEY_SPACE;
-            else if (fire(Stick::B) && (game.powered() || game.landingMoon()))
+            else if (fire(Stick::B) && (game.powered() || game.onThrusters()))
                 cmd = GLFW_KEY_X;
             else if (fire(Stick::X) && game.deep())
                 cmd = GLFW_KEY_Z;
@@ -1714,13 +1759,13 @@ struct Controller {
                 ui.deck.action(game, k, ui.pointerY * ui.canvasY, ui.canvasY);
                 return;
             }
-            if (k == GLFW_KEY_TAB || k == GLFW_KEY_ESCAPE || (k == GLFW_KEY_X && !game.landingMoon())) {
+            if (k == GLFW_KEY_TAB || k == GLFW_KEY_ESCAPE || (k == GLFW_KEY_X && !game.onThrusters())) {
                 seat(false);
                 return;
             }
             if (k == GLFW_KEY_M || k == GLFW_KEY_O || k == GLFW_KEY_V || k == GLFW_KEY_F1 || k == GLFW_KEY_F6 ||
                 k == GLFW_KEY_F9 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 || k == GLFW_KEY_R ||
-                k == GLFW_KEY_U || k == GLFW_KEY_J || (k == GLFW_KEY_L && game.landingMoon()))
+                k == GLFW_KEY_U || k == GLFW_KEY_J || (k == GLFW_KEY_L && game.onThrusters()))
                 seat(false);
         }
         if (ui.map && ui.search) {
@@ -2233,12 +2278,19 @@ struct Controller {
             game.moonPractice(k - GLFW_KEY_1);
             return;
         }
-        if (k == GLFW_KEY_X && ui.stick.absolute && (game.powered() || game.landingMoon()))
+        if (k == GLFW_KEY_X && ui.stick.absolute && (game.powered() || game.onThrusters()))
             ui.stick.block();
-        if (game.landingMoon()) {
+        if (k == GLFW_KEY_L && game.system && (game.phase == Phase::Space || game.phase == Phase::Descending)) {
+            game.requestApproach();
+            return;
+        }
+        if (game.onThrusters()) {
             auto& l = game.luna;
             if (k == GLFW_KEY_L) {
-                game.orbitMoon();
+                if (game.lowFlight())
+                    game.say("上升到 1200 m 接入停泊轨道");
+                else
+                    game.orbitMoon();
                 return;
             }
             if (k == GLFW_KEY_G) {
@@ -2340,7 +2392,7 @@ struct Controller {
             cursor();
             break;
         case GLFW_KEY_M:
-            if (game.transit() || (game.mode == Mode::Ship && !game.orbit() && !game.landingMoon())) {
+            if (game.transit() || (game.mode == Mode::Ship && !game.orbit() && !game.onThrusters())) {
                 game.say("航行转换中   /   请稍候");
                 break;
             }
@@ -2459,7 +2511,7 @@ struct Controller {
             game.command(Command::Battery);
             break;
         case GLFW_KEY_V:
-            if (game.mode == Mode::Ship && (game.landingMoon() || game.powered() || game.entering() ||
+            if (game.mode == Mode::Ship && (game.onThrusters() || game.powered() || game.entering() ||
                                             game.deep() || game.phase == Phase::Space)) {
                 game.observe(false);
                 game.external = !game.external;
@@ -2971,8 +3023,9 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
     if (onlyScene == -4)
         cases.clear();
     if (onlyScene == -4 || onlyScene == -2)
-        cases.insert(cases.end(), {449, 452, 455, 459, 462, 465, 468, 472, 476, 478, 480, 482, 484,
-                                   487, 489, 494, 496, 497, 499, 507, 511, 516, 549, 565, 582, 588});
+        cases.insert(cases.end(),
+                     {449, 452, 455, 459, 462, 465, 468, 472, 476, 478, 480, 482, 484, 487, 489, 494,
+                      496, 497, 499, 507, 511, 516, 549, 565, 582, 588, 591, 593, 599, 601, 603, 609});
     if (onlyScene >= 0 && onlyScene <= 640)
         cases = {onlyScene};
     for (int n : cases) {

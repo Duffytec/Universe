@@ -318,19 +318,23 @@ void Hud::lunarDeck(const Game& g, const View& v, const Display& ui) {
     const auto& r = l.radar;
     double x = width * .5, b = height - 90., rightEdge = width - 36.;
     auto p = g.location();
-    bool flying = g.landingMoon(), rover = g.mode == Mode::Car;
+    bool local = g.lowFlight(), flying = g.onThrusters(), rover = g.mode == Mode::Car;
     double delta = g.flight.budget(g.boost);
     bool guide = l.program == Lander::Guide;
     edgeLights(129., 229.);
     drawCompass(g, v, false);
     marker(42., 38., 9., ice);
-    text(flying  ? "月球   /   轨道与地表"
-         : rover ? "月球   /   勘探车"
-                 : "月球   /   舱外",
+    text(local    ? (g.system == 1 ? "夜海   /   垂直飞行" : "赤原   /   垂直飞行")
+         : flying ? "月球   /   轨道与地表"
+         : rover  ? "月球   /   勘探车"
+                  : "月球   /   舱外",
          65., 37., 20., white);
-    text(fmt("%.3f° %c    %.3f° %c", fabs(p.lat) * 180 / pi, p.lat > 0. ? 'N' : 'S', fabs(p.lon) * 180 / pi,
-             p.lon > 0. ? 'E' : 'W'),
-         65., 64., 14., ice);
+    if (local)
+        text(fmt("%.2f m/s²     %.2f t", r.gravity, g.flight.mass() * .001), 65., 64., 14., ice);
+    else
+        text(fmt("%.3f° %c    %.3f° %c", fabs(p.lat) * 180 / pi, p.lat > 0. ? 'N' : 'S', fabs(p.lon) * 180 / pi,
+                 p.lon > 0. ? 'E' : 'W'),
+             65., 64., 14., ice);
     if (ui.trial)
         text("F6   返回原进度", 65., 88., 13., muted);
     if (ui.lunarPractice)
@@ -373,7 +377,9 @@ void Hud::lunarDeck(const Game& g, const View& v, const Display& ui) {
     }
 
     const char* steps[] = {"轨道接入", "降低近月点", "无动力滑行", "制动", "上升", "滑向远月点", "修圆"};
-    const char* label = guide ? steps[int(l.leg)] : l.program == Lander::Retrograde ? "逆速锁定" : "手动";
+    const char* label = guide ? (local && l.leg < Lander::Rise ? "辅助着陆" : steps[int(l.leg)])
+                        : l.program == Lander::Retrograde ? (local ? "水平制动" : "逆速锁定")
+                                                          : "手动";
     text(label, rightEdge - 92., 37., 18., guide ? ice : amber, 1.);
     tile(rightEdge - 75., 28., 1., 18., rule);
     text(fmt("%.0f ×", l.rate), rightEdge, 37., 19., l.rate > 1. ? amber : white, 1.);
@@ -387,7 +393,10 @@ void Hud::lunarDeck(const Game& g, const View& v, const Display& ui) {
     text(fmt("垂直  %+.2f m/s", vel.y), 177., b + 7., 16., heightM < 62. && vel.y < -2.7 ? alarm : ice);
     text(fmt("水平    %.2f m/s", r.lateral), 177., b + 34., 15.,
          heightM < 62. && r.lateral > 1.8 ? alarm : white);
-    if (heightM < 1200.) {
+    if (local && g.approach.wet) {
+        text(fmt("水面    姿态   %.1f°", acos(std::clamp(cos(l.pitch) * cos(l.bank), -1., 1.)) * 180. / pi),
+             37., b - 104., 15., amber);
+    } else if (local || heightM < 1200.) {
         text(fmt("坡度   %.1f°    姿态   %.1f°", r.grade * 180. / pi,
                  acos(std::clamp(cos(l.pitch) * cos(l.bank), -1., 1.)) * 180. / pi),
              37., b - 104., 15., r.grade > .39 ? alarm : white);
@@ -395,6 +404,39 @@ void Hud::lunarDeck(const Game& g, const View& v, const Display& ui) {
         auto e = elements(l.p, lunarMu);
         text(fmt("近月点   %.1f km", e.low - 1737.4), 36., b - 104., 15., e.low < 1748.4 ? amber : ice);
         text(e.closed ? fmt("远月点   %.1f km", e.high - 1737.4) : "逃逸轨道", 204., b - 104., 15., white);
+    }
+    if (local && !l.crash) {
+        const auto& field = g.approach;
+        // Heading-up plan view. Amber is the selected landing point,
+        // ice is a two-second horizontal velocity vector, not a flight aid.
+        double cy = b - 84.;
+        V delta = pads[g.system] - g.ship.pos;
+        delta.y = 0.;
+        double d = length(delta), range = std::max({5., 1.18 * d, 2.38 * r.lateral});
+        double factor = 48. / range;
+        V rightward = right(l.heading) * factor, nose = -forward(l.heading) * factor;
+        dial(x, cy, 48., 1., fade(ice, .42));
+        line(x - 43., cy, x + 43., cy, 1., rule);
+        line(x, cy - 43., x, cy + 43., 1., rule);
+        if (l.leg < Lander::Rise) {
+            double ix = x + delta.Dot(rightward), iy = cy + delta.Dot(nose);
+            circle(ix, iy, 6.5, amber, 1.6, 22);
+            text(fmt("%.1f m", d), x, cy - 62., 15., amber, .5);
+        } else
+            text("1200 m", x, cy - 62., 15., amber, .5);
+        double vx = x + vel.Dot(rightward) * 2., vy = cy + vel.Dot(nose) * 2.;
+        line(x, cy, vx, vy, 2., ice);
+        diamond(vx, vy, 3.6, ice);
+        if (l.leg < Lander::Rise) {
+            if (field.unsafe())
+                text(field.wet        ? "水面"
+                     : field.occupied ? "落点有物件"
+                                      : "地形不平",
+                     x, cy + 64., 14., amber, .5);
+            else
+                text(fmt("制动   %.1f m", field.stop), x, cy + 64., 14.,
+                     field.stop > heightM * .78 && vel.y < -2.7 ? alarm : ice, .5);
+        }
     }
     double match = r.gravity * g.flight.mass() / g.flight.thrust(g.boost);
     text(fmt("推力   %.1f %%", 100. * l.nozzle), rightEdge, b - 74., 18., ice, 1.);
@@ -408,16 +450,21 @@ void Hud::lunarDeck(const Game& g, const View& v, const Display& ui) {
     text("W S   油门     空格   配平     X   关机", rightEdge, b + 10., 15., white, 1.);
     text("上下   俯仰    A D   侧倾    Q E   航向", rightEdge, b + 39., 14., muted, 1.);
     text(guide                   ? "F   接管"
-         : l.leg >= Lander::Rise ? "F   辅助入轨"
+         : l.leg >= Lander::Rise ? (local ? "F   辅助爬升" : "F   辅助入轨")
                                  : "F   辅助下降",
          x, b + 14., 17., guide ? amber : white, .5);
-    text(l.safe()   ? "L   回轨     Tab   仪表"
-         : l.seated ? "R   离座     Tab   仪表"
-                    : "G   逆速     Tab   仪表",
+    text(local && !l.seated   ? "G   平移制动     Tab   仪表"
+         : !local && l.safe() ? "L   回轨     Tab   仪表"
+         : l.seated           ? "R   离座     Tab   仪表"
+                              : "G   逆速     Tab   仪表",
          x, b + 41., 14., muted, .5);
     if (l.crash) {
         tile(x - 218., height * .5 - 52., 436., 118., fade(night, .92));
-        text("着陆架过载", x, height * .5 - 26., 21., alarm, .5);
+        text(local && g.approach.unsafe() ? (g.approach.wet        ? "落入海面"
+                                             : g.approach.occupied ? "撞击物件"
+                                                                   : "着陆地形不平")
+                                          : "着陆架过载",
+             x, height * .5 - 26., 21., alarm, .5);
         text(fmt("下沉 %.1f    水平 %.1f m/s    坡度 %.1f°", l.lastImpact, l.lastDrift, r.grade * 180. / pi), x,
              height * .5 + 4., 16., white, .5);
         text("R   返回本次点火前", x, height * .5 + 39., 16., ice, .5);

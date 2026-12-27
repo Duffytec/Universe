@@ -326,16 +326,29 @@ vec3 daylight(vec3 d){
 vec3 air(vec3 d){
     if(world==0)return daylight(d);
     if(world==2){
+        // Below the ridge silhouette the high altitude view looks down
+        // on dusty plains, even after the streamed height rings run out.
+        if (d.y<-.003) {
+            float range=max(53.,eye.y)/max(.003,-d.y);
+            vec2 p=(skyPosition+d.xz*range)*.00027;
+            float ridge=abs(fb(p+fb(p*.51)*.33)-.47);
+            float light=fb(p*4.17)+ridge*.87;
+            vec3 floorCol=mix(vec3(.27,.066,.035),vec3(.73,.267,.092),light);
+            vec3 haze=vec3(.744,.354,.205)+vec3(.23,.131,.077)*pow(max(0.,dot(sun,d)),6.);
+            return mix(floorCol,haze,.49+.51*smoothstep(1510.,5790.,range));
+        }
         vec3 c=redSky(d);
         float dust=.4*exp(-max(0.,d.y)*8.);
         return c+vec3(1.,.52,.292)*dust*(1.+fb(d.xz/(.08+abs(d.y))*.081+time*.0005));
     }
     vec3 dusk=lens(d);
-    return mix(dusk,vec3(.435,.31,.249),.29*exp(-max(d.y,0.)*13.));
+    vec3 sky=mix(dusk,vec3(.435,.31,.249),.29*exp(-max(d.y,0.)*13.));
+    float edge=.006+.03*smoothstep(40.,670.,eye.y);
+    return mix(vec3(.246,.238,.27),sky,smoothstep(-.002,edge,d.y));
 }
 vec3 mountain(vec3 sky,vec3 d){
     float slope=d.y/max(.01,length(d.xz));
-    float scale=site==3?mix(.94,.42,smoothstep(74.,479.,eye.y)):world==0?.39:world==2?.83:.23;
+    float scale=site==3?mix(.94,.42,smoothstep(74.,479.,eye.y)):world==0?.39:world==2?mix(.71,.40,smoothstep(20.,119.,eye.y)):.23;
     if(world==1)scale*=.23+.76*smoothstep(.24,.96,abs(d.x));
     float altitude=max(0.,eye.y);
     if(site==3)altitude*=.386;
@@ -711,6 +724,9 @@ void main() {
     color=mix(color,vec3(.882,.904,.875)*(.54+.48*swash)+vec3(.32,.156,.03)*scatter,froth);
     color+=vec3(1.,.86,.691)*.32*pow(saturate(dot(reflected,sun)),327.);
     color=mix(color,vec3(.205,.237,.265),smoothstep(520.,1930.,dist));
+    float edge=length(p)/1310.;
+    if(edge>.61)
+        color=mix(color,water(ray,gl_FragCoord.xy/resolution,p,vec2(0.)),smoothstep(.61,.97,edge));
     if(alt>0.)color=mix(color,air(ray),smoothstep(0.,.29,alt));
     pixel=vec4(color,1.);
 }

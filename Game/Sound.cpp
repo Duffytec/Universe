@@ -53,6 +53,10 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent, double
         air = .09 + .83 * saturate(g.descent.pressure / 27000.) + .22 * g.descent.canopy;
         freq = 32. * saturate(g.descent.pressure / 16000.) + 44. * g.descent.throttle;
     }
+    if (g.lowFlight()) {
+        air = .08 + (g.system == 1 ? .32 : .12) * saturate(g.velocity / .071);
+        freq = std::sqrt(g.luna.nozzle) * 72.;
+    }
     if (g.onMoon()) {
         // No surf or air rush in vacuum. The pilot hears vibration
         // conducted through the hull, drivetrain or suit.

@@ -57,7 +57,7 @@ int Stick::mode(const Game& g) const {
     if (g.mode == Mode::Drone && g.quad.mode == Quad::Height)
         ++m;
     if (g.mode == Mode::Ship && (g.autoNav || g.flight.plan.armed || (g.powered() && g.launch.guided) ||
-                                 (g.landingMoon() && g.luna.program == Lander::Guide)))
+                                 (g.onThrusters() && g.luna.program == Lander::Guide)))
         m += 2;
     return m;
 }
@@ -71,7 +71,7 @@ double Stick::pickUp(const Game& g) const {
             return .5;
         if (g.powered())
             return g.launch.throttle;
-        if (g.landingMoon())
+        if (g.onThrusters())
             return g.luna.throttle;
         if (g.phase == Phase::Space)
             return g.flight.throttle;
@@ -247,7 +247,7 @@ void Stick::mix(Control& c, const Game& g) const {
         set(c.tilt, -pitch);
         return;
     }
-    if (g.landingMoon()) {
+    if (g.onThrusters()) {
         c.jump |= down(A);
         set(c.strafe, roll);
         set(c.tilt, -pitch);
@@ -266,11 +266,11 @@ void Stick::mix(Control& c, const Game& g) const {
         // For a non-centring throttle the target is absolute, while the
         // vehicle still limits lever speed and stages remain discrete.
         double wanted = .5 * (power + 1.);
-        double current = g.landingMoon() ? g.luna.throttle
+        double current = g.onThrusters() ? g.luna.throttle
                          : g.powered()   ? g.launch.throttle
                                          : g.flight.throttle;
         if (!g.autoNav && !g.flight.plan.armed && !(g.powered() && g.launch.guided) &&
-            !(g.landingMoon() && g.luna.program == Lander::Guide) && std::abs(current - wanted) > .006)
+            !(g.onThrusters() && g.luna.program == Lander::Guide) && std::abs(current - wanted) > .006)
             set(c.move, std::clamp((wanted - current) * 9., -1., 1.));
     } else
         set(c.move, absolute ? .5 * (1. + power) : power);

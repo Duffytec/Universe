@@ -32,6 +32,7 @@ struct Lander {
     void measure(double now);
     void start(KeplerState state, double now, double tank);
     double limit(const Control&, double delta) const;
+    V impulse(const Control&, double dt, Orbit&, bool boost, V demand, V retro);
     void advance(const Control&, double dt, Orbit&, bool boost);
     void setProgram(Program which);
     bool safe() const;
