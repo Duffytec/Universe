@@ -354,6 +354,7 @@ struct Game {
     void waitOnShore(double localSeconds);
     bool targetBody(int id);
     void cruise(const Control& in, double dt);
+    void cruiseSlice(const Control&, double dt, double elapsed, const struct GravityField&);
     V positionKm() const;
     Drive drive;
     V cruiseGoal() const { return drive.gateTarget && !system ? saturnMouth(earth) : positionOf(focus, earth); }

@@ -304,14 +304,9 @@ void Game::coast(const Control& in, double dt) {
         setGuidance(true);
         say("进入再入走廊   /   终端飞控接管");
     } else if (length(p.r) > 2.e6) {
-        V dir = unit(p.v);
-        if (!system)
-            dir = earthFrame(parkingEpoch()).global(dir);
+        // startCruise preserves the parent body's translation as well as
+        // our relative motion. Do not overwrite that vector with local v.
         startCruise();
-        cruiseVector = dir * length(p.v);
-        velocity = length(p.v);
-        ship.yaw = azimuth(dir);
-        ship.pitch = asin(std::clamp(dir.y, -1., 1.));
         say("离开近轨计算区   /   深空巡航");
     }
 }

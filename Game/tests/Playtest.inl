@@ -947,6 +947,10 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     press(GLFW_KEY_J);
     require(!app.ui.map, "J from map");
     advance(80, warp);
+    if (g.deep())
+        log << "Lunar return target " << g.focus << " auto " << g.autoNav << " centre distance "
+            << length(g.cruisePos - positionOf(3, g.earth)) << " speed " << g.velocity << " warp "
+            << g.drive.active << "\n";
     require(!g.deep() && g.phase == Phase::Space, "lunar recovery");
     press(GLFW_KEY_F6);
     press(GLFW_KEY_F6);

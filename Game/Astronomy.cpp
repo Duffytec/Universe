@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Gravity.h"
 #include <fstream>
 #include <stdexcept>
 
@@ -284,6 +285,7 @@ void Game::startCruise() {
                        : Frame(targetDir(system, earth)).apply(Frame(lightSource(system)).inv(v));
     };
     V aim = local(forward(ship.yaw, ship.pitch));
+    V right = local(vessel().turn({1., 0., 0.}));
     // Preserve the orbital tangent and the reference body's translation.
     // Echo coordinates already co-move with the water planet.
     int originId = home(system);
@@ -306,6 +308,9 @@ void Game::startCruise() {
     ship.yaw = azimuth(aim);
     ship.pitch = asin(std::clamp(aim.y, -1., 1.));
     flight.attitude = Quaternion::view(ship.yaw, ship.pitch);
+    V horizontal = flight.attitude.local(right);
+    if (hypot(horizontal.x, horizontal.y) > .999)
+        flight.attitude = flight.attitude * Quaternion::axis({0., 0., atan2(horizontal.y, horizontal.x)});
     say("深空巡航    1–4 换挡    W 加速    S 减速    F 领航");
 }
 void Game::leaveCruise() {
@@ -340,8 +345,7 @@ void Game::cruise(const Control& in, double dt) {
         flight.valid = true;
     }
     bool portal = drive.gateTarget && !system;
-    V toward = cruiseGoal() - cruisePos;
-    double stop = portal ? mouthKm : safeDistance(system, focus), remaining = length(toward) - stop;
+    const GravityField initial(system, earth);
     double factor = Drive::rates[drive.warp];
     if (in.wait)
         factor = std::max(factor, 72.);
@@ -349,7 +353,7 @@ void Game::cruise(const Control& in, double dt) {
         drive.warp = 0;
         factor = 1.;
     }
-    double near = system ? 1.e20 : length(cruisePos - saturnMouth(earth)) - mouthKm;
+    double near = system ? 1.e20 : length(cruisePos - initial.mouth) - mouthKm;
     if (portal || near < 1.e5) {
         // Bring the pilot back to local time for the final optical approach.
         double ratio = std::max(0., near) / (std::max(1., velocity) + 360.);
@@ -357,14 +361,39 @@ void Game::cruise(const Control& in, double dt) {
         if (near < 2500.)
             factor = 1.;
     }
-    drive.active = factor;
     double elapsed = dt * factor;
+    // A 3600x coast in low orbit is still 3600x. Limit the angle per
+    // substep rather than slowing the player's clocks near every planet.
+    double step =
+        elapsed > tick ? initial.stepCap(cruisePos, cruiseVector, !autoNav && !in.move && !in.jump) : elapsed;
+    int n = 1;
+    if (!autoNav && !in.move && !in.jump && step < elapsed) {
+        n = std::clamp(int(std::ceil(elapsed / step)), 1, 48);
+        elapsed = std::min(elapsed, step * n);
+    } else if (elapsed > step)
+        elapsed = step;
+    int speedScale = drive.warp;
+    cruiseSlice(in, dt / n, elapsed / n, initial);
+    double amount = drive.active;
+    for (int k = 1; k < n && deep() && drive.warp == speedScale; ++k) {
+        cruiseSlice(in, dt / n, elapsed / n, GravityField(system, earth));
+        amount += drive.active;
+    }
+    if (deep() && n > 1)
+        drive.active = std::max(1., amount / n);
+}
+void Game::cruiseSlice(const Control& in, double dt, double elapsed, const GravityField& initial) {
+    bool portal = drive.gateTarget && !system;
+    V toward = (portal ? initial.mouth : initial.bodiesAt[focus]) - cruisePos;
+    double stop = portal ? mouthKm : safeDistance(system, focus), remaining = length(toward) - stop;
     V d = forward(ship.yaw, ship.pitch);
     if (length(cruiseVector) < 1.e-8 && velocity > 0.)
         cruiseVector = d * velocity;
     V old = cruisePos;
     double before = earth;
     Drive::Leg leg;
+    double boostFactor =
+        std::clamp(22200. / flight.mass() * flight.thrust(boost) / (boost ? 615000. : 408000.), .34, 2.);
     if (autoNav) {
         d = unit(toward);
         double allowance = std::max(0., remaining);
@@ -375,7 +404,7 @@ void Game::cruise(const Control& in, double dt) {
             int i = j < 0 ? -1 : systemMember(system, j);
             if (!portal && i == focus)
                 continue;
-            V c = j < 0 ? saturnMouth(earth) : positionOf(i, earth), rel = old - c;
+            V c = j < 0 ? initial.mouth : initial.bodiesAt[i], rel = old - c;
             double dst = length(rel),
                    r = j < 0 ? mouthKm * 1.115 : bodies[i].radiusKm * (i == 6 ? 2.78 : 1.082), f;
             if (i == 9)
@@ -394,37 +423,39 @@ void Game::cruise(const Control& in, double dt) {
                 allowance = .55 * r;
             }
         }
-        ship.yaw = azimuth(d);
-        ship.pitch = asin(std::clamp(d.y, -1., 1.));
-        flight.attitude = Quaternion::view(ship.yaw, ship.pitch);
-        flight.mouse = flight.omega = {};
-        // The terminal controller can vector thrust. Brake using the
-        // relativistic stopping distance c²(gamma-1)/a.
-        double accel = Drive::force[drive.gear] * 1.51;
-        double brake = 1. + allowance * .83 * accel / (lightSpeed * lightSpeed);
+        // Match the translating target in its own frame for final approach.
+        // Far away, aim at the current waypoint. No position or velocity
+        // is changed here, including when the pilot switches targets.
+        V drift{};
+        double arrival = std::clamp(stop * .00025, 95., 1000.);
+        bool final = !portal && remaining < arrival;
+        if (nearest >= 1. && remaining < 8.e6) {
+            if (portal)
+                drift = saturnMouth(earth + .5) - saturnMouth(earth - .5);
+            else
+                drift = positionOf(focus, earth + .5) - positionOf(focus, earth - .5);
+            if (system == 1)
+                drift =
+                    (drift - positionOf(10, earth + .5) + positionOf(10, earth - .5)) / sqrt(1. - 3. / orbitM);
+            drift *= smooth((8.e6 - remaining) / 6.e6);
+        }
+        // Do not give the distant black-hole waypoint an artificial speed
+        // in the frame that co-moves with its planet.
+        if (system == 1 && focus == 9)
+            drift = {};
+        const double accel = Drive::force[drive.gear] * 1.51 * boostFactor;
+        double brake = 1. + allowance * .72 * accel / (lightSpeed * lightSpeed);
         double wanted = std::min(
             {.91 * lightSpeed, drive.top(), lightSpeed * sqrt(std::max(0., 1. - 1. / (brake * brake)))});
         double terminal = portal ? std::max(86., allowance * .525) : allowance * .96;
-        wanted = std::min(wanted, terminal);
-        bool slowing = velocity > wanted;
-        leg = Drive::advance(d * velocity, d * accel, elapsed, wanted, slowing);
-        if (slowing && length(leg.v) < wanted) {
-            leg.v = d * wanted;
-            leg.seconds = elapsed * gammaOf(wanted / lightSpeed);
-            leg.km = leg.v * leg.seconds;
-        }
-        double room = portal ? allowance + 2. : allowance * .966;
-        if (length(leg.km) > room && room > 0.) {
-            double fraction = room / length(leg.km);
-            leg.km *= fraction;
-            leg.seconds *= fraction;
-            elapsed *= fraction;
-            leg.v = d * std::min(length(leg.v), terminal);
-        }
-        drive.command = slowing ? -.65 : length(leg.v) > velocity + 1.e-6 ? .94 : 0.;
-        if (!portal && remaining < std::max(95., stop * .00025)) {
-            velocity = 0.;
-            cruiseVector = {};
+        wanted = final ? 0. : std::min(wanted, terminal);
+        if (nearest < 1.)
+            wanted = std::min(wanted, sqrt(.28 * allowance * accel));
+        V desired = d * wanted + drift;
+        if (length(desired) > drive.top() && !final)
+            desired = unit(desired) * drive.top();
+        if (final && length(cruiseVector - drift) < .12) {
+            drive.active = 1.;
             drive.warp = 0;
             drive.command = 0.;
             autoNav = false;
@@ -434,6 +465,26 @@ void Game::cruise(const Control& in, double dt) {
                 say("已到达观测距离   /   M 换目标   R 返航");
             return;
         }
+        // Finite thrust requires resolving the stopping manoeuvre even if
+        // the selected warp could otherwise cover the whole remaining leg.
+        double fast = std::max(length(cruiseVector), length(desired));
+        double travel = fast * gammaOf(fast / lightSpeed);
+        if (travel > .001)
+            elapsed = std::min(elapsed, std::max(dt, (terminal * .96 <= wanted && nearest >= 1. ? .265 : .092) *
+                                                         allowance / travel));
+        V v = initial.kick(old, cruiseVector, .5 * elapsed);
+        leg = Drive::approach(v, desired, accel, elapsed);
+        drive.command = length(leg.v) < length(v) - 1.e-6 ? -.65 : length(leg.v - v) > 1.e-6 ? .94 : 0.;
+        // Bounded gimbal slew leaves a continuous horizon when the
+        // pilot takes over or turns to face a new planet.
+        V bore = flight.attitude.turn({0., 0., -1.});
+        V axle = bore.Cross(d);
+        double separation = acos(std::clamp(bore.Dot(d), -1., 1.));
+        V axis = length(axle) > 1.e-8 ? unit(axle) : flight.attitude.turn({0., 1., 0.});
+        flight.attitude = Quaternion::axis(axis * std::min(separation, 1.83 * elapsed)) * flight.attitude;
+        flight.attitude.normalize();
+        flight.mouse = flight.omega = {};
+        syncAttitude();
     } else {
         flight.steer(in, dt, {}, unit(toward), freeLook);
         syncAttitude();
@@ -442,26 +493,28 @@ void Game::cruise(const Control& in, double dt) {
         double a = Drive::force[drive.gear];
         if (brake)
             a = std::max(a, velocity * (in.jump ? .69 : .18));
-        double boostFactor =
-            std::clamp(22200. / flight.mass() * flight.thrust(boost) / (boost ? 615000. : 408000.), .34, 2.);
         double cmd = in.jump ? 2.6 : in.move < 0. ? 1.47 : in.move > 0. ? (in.sprint ? 1.8 : 1.) : 0.;
         if (!brake && velocity >= drive.top() - 1.e-7 && cruiseVector.Dot(d) > 0.)
             cmd = 0.;
         drive.command = brake ? -1. : saturate(cmd);
-        leg = Drive::advance(cruiseVector, d * (a * cmd * boostFactor), elapsed, drive.top(), brake);
+        auto v = initial.kick(old, cruiseVector, .5 * elapsed);
+        leg = Drive::advance(v, d * (a * cmd * boostFactor), elapsed, drive.top(), brake);
     }
     // Sweep in moving body frames. No close pass can step over a body
     // or over the mouth, even if a warp step covers millions of km.
     double dilation = system == 1 ? 1. / sqrt(1. - 3. / orbitM) : 1.;
     double end = before + leg.seconds * dilation;
+    drive.active = elapsed / dt;
+    const GravityField finish(system, end);
     V next = old + leg.km;
     if (system == 1)
-        next += positionOf(10, end) - positionOf(10, before);
+        next += finish.bodiesAt[10] - initial.bodiesAt[10];
+    leg.v = finish.kick(next, leg.v, .5 * elapsed);
     int blocked = -1;
     double first = 1.;
     for (int j = 0; j < systemSize(system); ++j) {
         int i = systemMember(system, j);
-        V from = positionOf(i, before), to = positionOf(i, end);
+        V from = initial.bodiesAt[i], to = finish.bodiesAt[i];
         double bound = bodies[i].radiusKm * (i == 6 ? 2.45 : 1.004);
         if (i == 9)
             bound = echoRadius * .981;
@@ -477,7 +530,7 @@ void Game::cruise(const Control& in, double dt) {
         }
     }
     if (!system) {
-        V a = old - saturnMouth(before), b = next - saturnMouth(end);
+        V a = old - initial.mouth, b = next - finish.mouth;
         double q;
         if (hitSphere(a, b, {}, mouthKm, q) && q <= first) {
             first = q;
@@ -495,8 +548,9 @@ void Game::cruise(const Control& in, double dt) {
         drive.gateTarget = false;
         drive.warp = 0;
         cruiseVector = {};
-        velocity = length(leg.v);
-        cross(gate + normal * throat, d);
+        V relative = leg.v - (saturnMouth(earth + .5) - saturnMouth(earth - .5));
+        velocity = length(relative);
+        cross(gate + normal * throat, velocity > .001 ? unit(relative) : -normal);
         return;
     }
     if (blocked >= 0) {

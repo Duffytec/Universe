@@ -32,4 +32,28 @@ Drive::Leg Drive::advance(V v, V force, double proper, double speedLimit, bool b
     V displacement = side * (c * powered) + axis * (c * span * sinh(mid));
     return {result, displacement + result * (drift * after), coord + drift * after};
 }
+Drive::Leg Drive::approach(V v, V desired, double force, double proper) {
+    const double c = lightSpeed;
+    double a = length(desired);
+    if (a > .95 * c)
+        desired *= .95 * c / a;
+    V u = v * (gammaOf(length(v) / c) / c), w = desired * (gammaOf(length(desired) / c) / c);
+    V delta = w - u;
+    if (force <= 0. || length(delta) < 1.e-15)
+        return advance(v, {}, proper, .95 * c, false);
+    V axis = delta / length(delta);
+    double parallel = u.Dot(axis);
+    V side = u - axis * parallel;
+    double q = sqrt(1. + side.Dot(side));
+    double until = (asinh(w.Dot(axis) / q) - asinh(parallel / q)) * c / force;
+    double powered = std::clamp(until, 0., proper);
+    Leg initial = advance(v, axis * force, powered, .95 * c, false);
+    if (proper >= until) {
+        double drift = gammaOf(length(desired) / c) * (proper - powered);
+        initial.v = desired;
+        initial.km += desired * drift;
+        initial.seconds += drift;
+    }
+    return initial;
+}
 } // namespace tide

@@ -20,6 +20,7 @@ struct Drive {
     // Constant spatial force per unit rest mass, km/s², for a clock
     // interval measured on board. Integrates momentum, not a camera offset.
     static Leg advance(V v, V force, double proper, double speedLimit, bool brake);
+    static Leg approach(V v, V desired, double force, double proper);
     void shift(int i) { gear = std::clamp(i, 0, 3); }
 };
 } // namespace tide
