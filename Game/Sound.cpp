@@ -42,6 +42,12 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent) {
         air *= smooth((outside - 2.7) / 3.3);
         freq *= smooth((6. - outside) / .7);
     }
+    if (g.powered()) {
+        double thrust = g.launch.running ? g.launch.throttle : 0.;
+        air = .4 * exp(-std::max(0., g.launch.altitude()) * .15) + .5 * saturate(g.launch.q / 33000.) +
+              .86 * thrust;
+        freq = thrust * (33. + g.launch.acceleration * 7. + (g.launch.level ? 12. : 0.));
+    }
     const double strain = g.vibration();
     double under = g.immersed(), splash = g.mode == Mode::Foot ? g.swim.splash : 0.;
     for (int i = 0; i < count; i++) {

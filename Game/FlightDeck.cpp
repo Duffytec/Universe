@@ -425,7 +425,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
     text("远地点", x0 + 139., 34, 13, quiet);
     text(number("%.0f km", then.low - rad), x0, 61., 21, then.low < cutoff ? danger : ivory);
     text(then.closed ? number("%.0f km", then.high - rad) : "逃逸", x0 + 139., 61., 21, ivory);
-    text(number("倾角  %.2f°", then.inclination * 180 / pi), x0, 94., 14., quiet);
+    text(number("倾角  %.2f°", tiltToPole(then.normal, g.system) * 180 / pi), x0, 94., 14., quiet);
     text(then.closed ? "周期  " + deltaTime(then.period) : "开放轨道", r, 94., 14., quiet, 1.);
     tile(x0, 116, w2, 1., grid);
     double pitch = (w2 - 12.) / 2.;
@@ -485,7 +485,7 @@ void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
     text(number("Pe   %.0f", el.low - rad), 40, y + 61., 14.,
          el.low - rad < safeHeight(g.system) ? danger : quiet);
     text(el.closed ? number("Ap   %.0f", el.high - rad) : "逃逸", 165, y + 61., 14., quiet, .5);
-    text(number("i  %.1f°", el.inclination * 180 / pi), 291, y + 61., 14., quiet, 1.);
+    text(number("i  %.1f°", tiltToPole(el.normal, g.system) * 180 / pi), 291, y + 61., 14., quiet, 1.);
     text(number("Δv  %.0f m/s", drive.budget(g.boost)), 40, y + 89, 15., link);
     text(number("%.0f kg", drive.propellant), 291, y + 89, 14., ivory, 1);
     tile(40, y + 108, 252, 3, grid);

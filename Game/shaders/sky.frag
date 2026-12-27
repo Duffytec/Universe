@@ -54,10 +54,12 @@ vec3 redSky(vec3 d){
     return sky;
 }
 vec3 cosmos(vec3 d,int side){return side==1?lens(d):side==2?redSky(d):solar(d);}
+#include "air.glsl"
 vec3 globe(vec3 d,vec3 p,int side,vec3 ro){
     vec3 rel=p-ro;
     float t=dot(rel,d);
     float b=length(rel-t*d);
+    if(side==0)return earthRadiance(d,rel,b,t);
     vec3 ld=side==1?hole:side==2?normalize(vec3(.21,.14,1.)):solarAxis;
     vec3 haze=side==2?vec3(.825,.328,.142):side==1?vec3(.55,.261,.097):vec3(.154,.53,.95);
     if(t<=0. || b>rad){
@@ -67,7 +69,6 @@ vec3 globe(vec3 d,vec3 p,int side,vec3 ro){
     }
     vec3 n=(d*(t-sqrt(max(0.,rad*rad-b*b)))-rel)/rad;
     vec3 loc=vec3(n.y*.857167+n.z*.515038,n.y*.515038-n.z*.857167,n.x);
-    if(side==0)loc=toGeo*n;
     vec2 q=sphereUV(loc);
     if(side!=0)q+=vec2(.338889,0.);
     vec2 warp=textureLod(noiseMap,q*1.4,0.).rg;
@@ -79,16 +80,7 @@ vec3 globe(vec3 d,vec3 p,int side,vec3 ro){
     vec3 land=mix(vec3(.179,.336,.212),vec3(.617,.52,.353),smoothstep(.46,.65,a));
     if(side!=0)land=vec3(.32,.205,.16)*a;
     vec3 rgb=mix(ocean,land,smoothstep(.475,.496,a));
-    if(side==0){
-        float dry=pow(max(0.,1.-abs(abs(loc.y)-.39)*3.8),1.4);
-        float mask=textureLod(coast,q,0.).r;
-        vec3 earth=mix(vec3(.113,.234,.104),vec3(.672,.542,.327),saturate(dry*.8+a-.34));
-        earth*=.69+.62*fb(q*11.);
-        earth=mix(earth,clamp((textureLod(earthRaster,q,0.).rgb-.386)*1.83,vec3(.1,.16,.08),vec3(.93,.883,.809)),.78);
-        rgb=mix(mix(ocean*(.74+.26*a),earth,mask),mapColor(2,q,0.),.74);
-        cloud=.42*cloud+.58*(.38+.33*cloudMask(q,0.));
-        rgb=mix(rgb,vec3(.857,.91,.974),smoothstep(.879,.996,abs(loc.y)+.088*a));
-    }else rgb=mix(rgb,vec3(.887,.91,.94),smoothstep(.57,.67,a+abs(loc.y)*.09));
+    rgb=mix(rgb,vec3(.887,.91,.94),smoothstep(.57,.67,a+abs(loc.y)*.09));
     rgb=mix(rgb,vec3(.93),smoothstep(.49,.652,cloud)*(side==0?.88:.4));
     if(side==2)rgb=mix(vec3(.365,.174,.139),vec3(.98,.58,.29),a)*(.69+fb(q*12.)*.56);
     rgb*=.21+min(1.,l*1.52);
@@ -522,7 +514,7 @@ void main(){
             weight=0.;
         }
     }else{
-        base=site<2&&ray.y<0.?water(ray):openSky(ray);
+        if(alt<.999)base=site<2&&ray.y<0.?water(ray):openSky(ray);
         weight=alt;origin=localObserver;
     }
     if(weight>.001)base=mix(base,flight(direction,origin),weight);

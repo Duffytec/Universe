@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 6\n"
+    f << std::setprecision(17) << "FARTIDE 7\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -34,6 +34,8 @@ bool Game::save(const fs::path& path) const {
     vec(streetSpeed);
     vec(roadCar.pos);
     f << roadCar.yaw << " " << roadCar.pitch << "\n";
+    if (powered())
+        launch.save(f);
     f << "END\n";
     f.close();
     if (!f)
@@ -54,7 +56,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 6))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 7))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -74,7 +76,10 @@ bool Game::load(const fs::path& path) {
         !bounded(g.scanned, g.earth) || !bounded(g.charge, 100) || !bounded(g.droneCharge, 100) ||
         !bounded(g.duration, p == 4 ? transitTime : 7.) ||
         !bounded(std::abs(g.velocity), p == 5 ? lightSpeed * .950001 : 200.) ||
-        !bounded(std::abs(g.vertical), 128) || !bounded(m, 3) || !bounded(p, v >= 4 ? 5 : 3) ||
+        !bounded(std::abs(g.vertical), 128) || !bounded(m, 3) ||
+        !bounded(p, v >= 7   ? 6
+                    : v >= 4 ? 5
+                             : 3) ||
         ((m == 3) != (p != 0)) || ((g.system || m == 3) && g.stage != 5) || (m == 2 && g.stage < 2) ||
         (m == 1 && g.stage < 1 && v < 6))
         return false;
@@ -122,6 +127,13 @@ bool Game::load(const fs::path& path) {
             return false;
     } else
         g.work.migrate(metal, cells, g.stage);
+    if (p == 6) {
+        if (g.system || !g.flight.valid || !g.launch.load(f) || g.flight.cargo > 22000. ||
+            fabs(g.flight.epoch + g.launch.age - g.earth) > .5)
+            return false;
+        g.external = true;
+        g.syncLaunch();
+    }
     if (!(f >> tag) || tag != "END")
         return false;
     g.mode = Mode(m);

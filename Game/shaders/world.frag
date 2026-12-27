@@ -7,7 +7,7 @@ uniform sampler2DArray soilColor,soilSlope;
 uniform float seaLevel;
 uniform vec2 climate,geoShift;
 uniform vec3 eye,sun;
-uniform int pass,world;
+uniform int pass,world,ascending;
 out vec4 pixel;
 float hash(vec2 s){
     vec3 p=fract(vec3(s.xyx)*vec3(.1031,.1030,.0973));
@@ -29,6 +29,7 @@ float edge(vec2 coord,float thickness){
     return 1.-smoothstep(.0,thickness,min(f.x,f.y));
 }
 uniform vec3 cabinLight,dial;
+uniform float eclipse;
 vec3 panelColor(){
     vec2 q=(P.xy-vec2(sign(P.x)*.8,-.436))/vec2(.083,.0445);
     // Aspect compensation for a physical panel in cockpit coordinates.
@@ -80,6 +81,7 @@ void main(){
         body+=vec3(.236,.429,.61)*(.32*edge+.079*stripe+.128*max(0.,normal.y));
         body+=warm*(.047*max(0.,-normal.z)+.44*gloss+.36*dial.z*edge);
         body*=.854+.29*grain;
+        body*=mix(vec3(.195,.285,.412),vec3(1.),eclipse);
         if(mat.w==1.)body=mat.rgb*1.19;
         if(mat.w==14.)body=panelColor();
         pixel=vec4(body,1);return;
@@ -302,6 +304,12 @@ void main(){
         fog*=.83+.17*day;
     }
     if(world==2)fog*=.69;
+    float opacity=1.;
+    if(ascending!=0&&pass==0){
+        float lift=smoothstep(97.,622.,eye.y);
+        opacity=1.-max(lift,smoothstep(597.,1693.,dist)*smoothstep(94.,345.,eye.y));
+        fog*=mix(1.,.13,smoothstep(60.,289.,eye.y));
+    }
     result=mix(result,haze,fog);
-    pixel=vec4(result,1.);
+    pixel=vec4(result,opacity);
 }

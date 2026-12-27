@@ -2,6 +2,7 @@
 #include "Basis.h"
 #include "Geography.h"
 #include "Orbit.h"
+#include "Ascent.h"
 #include "Relay.h"
 #include "Workshop.h"
 #include "Spatial.h"
@@ -69,6 +70,7 @@ constexpr double orbitM = 12.; // areal radius in GM/c² of the distant planet
 inline const V landing(0, orbitEntry, 0);
 inline const V fabricator(-5.5, 0, -7.);
 inline const V pads[3] = {{-0.5, 0, -32}, {0, 0, -12}, {0, 0, -12}};
+inline const V launchDeck(-78., 4., -54.);
 inline const V beacon(-3, 0, 12);
 inline const V initial(0, 0, 16);
 inline const V blackHole = lightSource(1);
@@ -94,7 +96,7 @@ struct Control {
     bool rcs = false;
 };
 enum class Mode { Foot, Car, Drone, Ship };
-enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise };
+enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise, Ascent };
 enum class Target { Node, Station, Ship, Beacon, Gate, Land, Survey, Part, None };
 struct Goal {
     Target type;
@@ -161,6 +163,22 @@ struct Game {
     double immersed() const;
     void moveSurface(V& p, V diff, Mode type);
     Orbit flight;
+    Ascent launch;
+    bool powered() const { return phase == Phase::Ascent; }
+    bool external = false;
+    bool tracking() const { return external && !freeLook && (powered() || phase == Phase::Space || deep()); }
+    struct Tracking {
+        V x, y, z;
+        double distance, offset;
+    };
+    Tracking trackingView() const;
+    double panShip = 0., tiltShip = 0., zoomShip = 1., released = 0.;
+    Quaternion vessel() const { return deep() ? Quaternion::view(ship.yaw, ship.pitch) : flight.attitude; }
+    void startLaunch();
+    void syncLaunch();
+    void stepLaunch(const Control&, double dt);
+    void fireStage();
+    void releaseStage();
     V cruiseVector{};
     KeplerState orbitState() const;
     void setParking(bool backwards = false);
@@ -171,7 +189,9 @@ struct Game {
     void coast(const Control&, double dt);
     void manualAttitude(const Control&, double dt);
     bool orbitContact(V prev, V q, bool managed);
-    double parkingEpoch() const { return phase == Phase::Space && flight.valid ? flight.epoch : earth; }
+    double parkingEpoch() const {
+        return (phase == Phase::Space || powered()) && flight.valid ? flight.epoch : earth;
+    }
     V course() const {
         if (deep() && length(cruiseVector) > .000001)
             return unit(cruiseVector);

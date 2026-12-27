@@ -384,6 +384,45 @@ Game scene(int n) {
             g.focus = 9;
         }
     }
+    if (n >= 178 && n <= 187) {
+        double seconds[] = {3., 8., 11., 13., 16., 18., 22., 29., 35., 68.};
+        g.stage = 5;
+        g.startLaunch();
+        g.fireStage();
+        g.launch.warp = 2;
+        while (g.powered() && g.launch.age < seconds[n - 178])
+            g.step({});
+        g.tiltShip = -.67;
+        g.toastTime = 0.;
+    }
+    if (n >= 170 && n <= 177) {
+        double hours[] = {0., .86, 3., 5., 8., 10., 11., 15.};
+        g.earth = g.proper = hours[n - 170] * 3600.;
+        g.stage = 5;
+        g.startLaunch();
+        g.fireStage();
+        g.launch.warp = 3;
+        while (g.powered() && g.launch.age < 215.)
+            g.step({});
+        g.panShip = .96;
+        g.tiltShip = -.53;
+        g.toastTime = 0.;
+    }
+    if (n >= 156 && n <= 169) {
+        g.stage = 5;
+        g.boost = true;
+        g.startLaunch();
+        double sec[] = {0., 3., 12., 27., 54., 82., 123., 134., 150., 206., 373., 440., 242., 451.};
+        if (n > 156) {
+            g.fireStage();
+            g.launch.warp = 3;
+            while (g.powered() && g.launch.age < sec[n - 156])
+                g.step({});
+        }
+        if (n == 168 || n == 169)
+            g.external = false;
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -648,7 +687,7 @@ struct Controller {
             }
             return;
         }
-        if (k == GLFW_KEY_F6 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12) {
+        if (k == GLFW_KEY_F6 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 || (ui.title && k == GLFW_KEY_F7)) {
             ui.printer = Printer{};
             ui.actions.clear();
             ui.guided = false;
@@ -662,7 +701,9 @@ struct Controller {
                 game.boost = true;
                 game.taken = 31;
                 game.work.store = components(5400., 1200.);
-                if (k == GLFW_KEY_F12) {
+                if (k == GLFW_KEY_F7) {
+                    game.startLaunch();
+                } else if (k == GLFW_KEY_F12) {
                     game.body = {{.4, 0., 21.}, 0., -.16};
                     game.toastTime = 0.;
                     ui.printer.order.product = Rover;
@@ -951,6 +992,29 @@ struct Controller {
                 cursor();
             return;
         }
+        if (game.powered()) {
+            auto& l = game.launch;
+            if (!l.running &&
+                (k == GLFW_KEY_LEFT || k == GLFW_KEY_RIGHT || k == GLFW_KEY_UP || k == GLFW_KEY_DOWN)) {
+                double h = l.target + 20. * ((k == GLFW_KEY_UP) - (k == GLFW_KEY_DOWN));
+                double heading = l.heading + 15. * ((k == GLFW_KEY_RIGHT) - (k == GLFW_KEY_LEFT));
+                bool guidance = l.guided;
+                int warp = l.warp;
+                l.setup(game.flight.mass(), h, heading);
+                l.guided = guidance;
+                l.warp = warp;
+                game.syncLaunch();
+                return;
+            }
+            if (k == GLFW_KEY_SPACE) {
+                game.fireStage();
+                return;
+            }
+            if (k == GLFW_KEY_COMMA || k == GLFW_KEY_PERIOD) {
+                l.warp = std::clamp(l.warp + (k == GLFW_KEY_COMMA ? -1 : 1), 0, 3);
+                return;
+            }
+        }
         switch (k) {
         case GLFW_KEY_ESCAPE:
         case GLFW_KEY_F1:
@@ -1026,7 +1090,13 @@ struct Controller {
             game.command(Command::Battery);
             break;
         case GLFW_KEY_V:
-            game.command(Command::Drone);
+            if (game.mode == Mode::Ship && (game.powered() || game.deep() || game.phase == Phase::Space)) {
+                game.observe(false);
+                game.external = !game.external;
+                game.zoomShip = 1.;
+                game.panShip = game.tiltShip = 0.;
+            } else
+                game.command(Command::Drone);
             break;
         case GLFW_KEY_F:
             game.command(Command::Pilot);
@@ -1161,8 +1231,13 @@ struct Controller {
                     ui.dragY = y;
                 }
             }
-        } else if (!menu() && !first && !ui.guided)
-            game.look((x - lastX) * .00255, (lastY - y) * .00255);
+        } else if (!menu() && !first && !ui.guided) {
+            if (game.tracking()) {
+                game.panShip = wrap(game.panShip - (x - lastX) * .0033);
+                game.tiltShip = std::clamp(game.tiltShip + (lastY - y) * .0033, -1.33, 1.65);
+            } else
+                game.look((x - lastX) * .00255, (lastY - y) * .00255);
+        }
         lastX = x;
         lastY = y;
         first = false;
@@ -1226,8 +1301,12 @@ struct Controller {
             static_cast<Controller*>(glfwGetWindowUserPointer(w))->character(code);
         });
         glfwSetScrollCallback(win, [](GLFWwindow* w, double, double y) {
-            auto& ui = static_cast<Controller*>(glfwGetWindowUserPointer(w))->ui;
-            if (ui.printer.active)
+            auto& ctl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
+            auto& ui = ctl.ui;
+            if (!ctl.menu() && ctl.game.tracking()) {
+                auto& g = ctl.game;
+                g.zoomShip = std::clamp(g.zoomShip * exp(-y * .104), .52, 3.);
+            } else if (ui.printer.active)
                 ui.printer.magnify = std::clamp(ui.printer.magnify * exp(y * .13), .42, 3.6);
             else if (ui.planning)
                 ui.scroll(static_cast<Controller*>(glfwGetWindowUserPointer(w))->game, y);
@@ -1408,8 +1487,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
     out << "scene,fps,wall50_ms,wall95_ms,wall99_ms,cpu50_ms,cpu95_ms,gpu50_ms,gpu95_ms,calls,visible,total,"
            "working_set_MiB,peak_MiB,present95_ms,present99_ms,frames_over_16_67ms,terrain_patches,celestial_"
            "bodies,cpu99_ms,gpu99_ms,gpu_samples,wall_max_ms\n";
-    for (int n : {0,  1,  3,  5,  7,  8,  14, 22,  26,  30,  33,  35,  38,  39,  41,  42, 48,
-                  68, 70, 83, 85, 93, 96, 99, 108, 114, 117, 126, 127, 136, 141, 142, 150}) {
+    for (int n : {0,  1,  3,  5,  7,  8,   14,  22,  26,  30,  33,  35,  38,  39,  41,  42,  48,  68,  70,
+                  83, 85, 93, 96, 99, 108, 114, 117, 126, 127, 136, 141, 142, 150, 156, 158, 160, 165, 174}) {
         if ((onlyScene == -2 && n < 93) || (onlyScene == -1 && n >= 93) || (onlyScene >= 0 && n != onlyScene))
             continue;
         measured = true;
@@ -1447,6 +1526,12 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             double unitTime = double(std::max(0, i)) / frames;
             if (ui.printer.active) {
                 ui.printer.spin = unitTime * 2. * pi;
+            } else if (n >= 156 && n <= 174) {
+                if (n != 156)
+                    g.launch.warp = 0;
+                g.panShip = (n == 174 ? 1. : 0.) + sin(unitTime * 2. * pi) * 1.15;
+                g.step({});
+                g.step({});
             } else if (n == 126) {
                 for (int j = 0; j < 2; ++j) {
                     Control c;

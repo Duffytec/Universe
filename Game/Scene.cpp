@@ -193,9 +193,11 @@ void part(Model& m, const Piece& p, double distance, double spin) {
     int id = p.order.product;
     auto size = p.size;
     V f = forward(p.yaw, p.pitch), u = right(p.yaw);
-    m.u = u * cos(p.bank) + u.Cross(f) * sin(p.bank);
-    m.w = -f;
-    m.v = m.u.Cross(f);
+    V rolled = u * cos(p.bank) + u.Cross(f) * sin(p.bank);
+    V side = m.axis(rolled), behind = m.axis(-f), up = m.axis(rolled.Cross(f));
+    m.u = side;
+    m.w = behind;
+    m.v = up;
     V color = feeds[int(p.order.feed)].color;
     if (id == Rover) {
         if (distance > 63.) {
@@ -515,6 +517,55 @@ void Scene::update(const Game& g) {
         l.clear();
     if (g.phase != Phase::Ground && g.ship.pos.y > 240)
         return;
+    if (g.powered()) {
+        // A mobile launch barge appears only for a staged departure.
+        Model rig(moving, launchDeck);
+        rig.gem({0., -6.62, 0.}, {25., 7.34, 34.}, ink);
+        rig.box({0., -3.21, 0.}, {25.5, .73, 34.5}, pewter);
+        rig.box({0., -2.815, 0.}, {13., .17, 15.}, black);
+        for (int s : {-1, 1}) {
+            rig.box({s * 10.4, -2.78, 0.}, {.3, .16, 32.}, amber, Paint);
+            rig.box({s * 2.75, -1.29, 0.}, {1.95, 2.82, 7.}, ink);
+            rig.box({s * 2.75, .13, 0.}, {2.04, .21, 7.}, brass);
+            for (int i = -1; i <= 1; i += 2) {
+                rig.rod({s * 11.8, -2.9, i * 16.1}, {s * 11.8, 1.8, i * 16.1}, .082, white);
+                rig.gem({s * 11.8, 1.86, i * 16.1}, {.24, .29, .24}, amber, Light);
+                rig.rod({s * 2.85, -2.3, i * 2.2}, {s * 1.88, 2.08, i * 1.47}, .19, pewter);
+            }
+            for (int j = -6; j <= 6; j++) {
+                V p(s * 12.47, -2.82, j * 2.2);
+                rig.rod(p, p + Y * 1.05, .041, ink);
+                if (j < 6)
+                    rig.rod(p + Y * 1.05, p + Y * 1.05 + Z * 2.2, .038, amber);
+            }
+        }
+        V base(1., 0., -10.);
+        for (int s : {-1, 1})
+            for (int n : {-1, 1}) {
+                auto a = base + V(2.03 * s, 0, 1.83 * n);
+                rig.rod(a - Y * 3., a + Y * 53.8, .29, sand, Metal, Box);
+                for (int j = 0; j < 10; j++) {
+                    V start = a + Y * (j * 5.2);
+                    V p = start + (s == n ? X * (-4.06 * s) : Z * (-3.66 * n));
+                    rig.rod(start, p + Y * 5.2, .117, pewter, Metal, Box);
+                    rig.rod(p, start + Y * 5.2, .10, pewter, Metal, Box);
+                }
+            }
+        for (int i = 0; i <= 10; i++) {
+            V a = base + Y * (i * 5.2);
+            rig.box(a, {5.1, .36, 4.59}, i == 10 || i == 1 ? amber : ink);
+            rig.box(a + Z * 2.30, {4.7, .069, .09}, amber, Paint);
+            if (i == 8 || i == 4) {
+                double reach = 5.8 - 4.5 * smooth(g.launch.age / 2.);
+                rig.box(a + Z * (2.26 + reach * .5), {1.42, 1.07, reach}, sand);
+                rig.box(a + Z * (2.26 + reach * .5) + Y * .44, {1.5, .14, reach}, amber);
+            }
+        }
+        rig.box(base + Y * 49., {3.65, 5.78, 4.1}, white);
+        rig.box(base + Y * 50., {3.71, 1.38, 4.18}, glass, Glass);
+        rig.rod(base + Y * 51., base + Y * 61.8, .14, pewter);
+        rig.gem(base + Y * 61.89, {.52, .42, .52}, red, Light);
+    }
     Model m(moving);
     double t = fmod(g.earth, 3600.);
     if (!system && !g.work.stripped && (g.mode != Mode::Car || g.work.pilot)) {
@@ -605,7 +656,8 @@ void Scene::update(const Game& g) {
         }
     }
     for (auto& p : g.work.pieces) {
-        if (p.site != system || p.id == g.work.pilot || (g.work.pilot && p.order.parent == g.work.pilot))
+        if ((g.mode == Mode::Ship && p.order.socket == Hull) || p.site != system || p.id == g.work.pilot ||
+            (g.work.pilot && p.order.parent == g.work.pilot))
             continue;
         double d = length(p.p - g.eye());
         if (d > 228. || d > 300. * length(p.size))
@@ -663,6 +715,105 @@ double Scene::exhibit(const Game& g, int id, Order a) {
         }
     return span;
 }
+// The vehicle and any cargo use their actual metre dimensions. They share
+// the hull frame even while the observer orbits the stack with the mouse.
+void Scene::vehicleView(const Game& g) {
+    moving.origin = {};
+    for (auto& a : moving)
+        a.clear();
+    auto view = g.trackingView();
+    auto q = g.vessel();
+    auto cam = [&](V local) {
+        V p = q.turn(local);
+        return V(p.Dot(view.x), p.Dot(view.y), -p.Dot(view.z));
+    };
+    Model m(moving, V(0., 0., -view.distance) - cam(Z) * view.offset);
+    m.u = cam(X);
+    m.v = cam(Y);
+    m.w = cam(Z);
+    auto hull = [&](Model& h) {
+        h.box({}, {6.42, 2.87, 6.354}, V(1.), Metal, Tender);
+        for (int s : {-1, 1}) {
+            h.rod({s * 1.71, -.015, 2.985}, {s * 1.71, -.015, 3.02}, .276, g.flight.burn > .02 ? cyan : brass,
+                  Light);
+            h.box({s * .762, .028, -2.665}, {.249, .062, .102}, cyan, Light);
+            h.box({s * 3.14, .234, 1.31}, {.065, .073, .245}, s < 0 ? red : mint, Light);
+        }
+        for (auto& p : g.work.pieces)
+            if (p.order.socket == Hull) {
+                Model a = h;
+                a.p += a.axis(V(0, 1.545 + p.size.y * .5, .954));
+                part(a, p, 1., 0.);
+            }
+    };
+    hull(m);
+    if (!g.powered())
+        return;
+    const V coat(.917, .915, .855), blackBand(.064, .082, .102), tile(.81, .821, .783);
+    auto band = [](Model& m, double z, double w, double r, V col) { m.rod(Z * z, Z * (z + w), r, col); };
+    auto tank = [&](Model& a, double low, double high, double r, int count) {
+        for (int i = 0; i < count; i++) {
+            double pitch = (high - low) / count, z = low + pitch * i;
+            band(a, z, pitch, r, i % 3 == 0 ? tile : coat);
+            band(a, z, .042, r + .014, pewter);
+            if (i == 2 || i == count - 2)
+                band(a, z + .10, .10, r + .014, amber);
+        }
+        for (int i = 0; i < 4; ++i) {
+            V side = right(i * pi / 2. + .2);
+            V offset = V(side.x, side.z, 0) * (r - .04);
+            a.rod(offset + Z * low, offset + Z * high, .085, i % 2 == 0 ? pewter : ink);
+            for (int n = 0; n < 4; ++n) {
+                auto pos = offset + Z * (low + (high - low) * (n + .5) / 4);
+                a.rod(pos, pos + Z * .13, .116, coat);
+            }
+        }
+        band(a, low, .52, r + .022, blackBand);
+        band(a, high - .24, .23, r + .022, ink);
+    };
+    auto bell = [](Model& a, V root, double scale) {
+        V v = Z * scale;
+        a.rod(root, root + v * .77, .26 * scale, black);
+        a.rod(root + v * .66, root + v * .98, .37 * scale, pewter);
+        a.rod(root + v * .94, root + v * 1.33, .46 * scale, ink);
+        a.rod(root + v * 1.32, root + v * 1.38, .49 * scale, brass);
+        a.rod(root + v * 1.376, root + v * 1.395, .412 * scale, amber, Light);
+    };
+    band(m, 1.67, 1.69, 1.42, blackBand);
+    band(m, 3.3, .2, 1.87, amber);
+    tank(m, 3.5, 17.8, 1.95, 6);
+    band(m, 4.31, .89, 1.968, ink);
+    band(m, 17.8, .35, 1.86, blackBand);
+    bell(m, Z * 18.11, 1.89);
+    if (g.launch.level && g.launch.since > 7.5)
+        return;
+    Model lower = m;
+    if (g.launch.level) {
+        double t = g.launch.since;
+        lower.p += m.axis(V(-.75 * t, -.4 * t * t, 3.1 * t + 4.8 * t * t));
+        lower.u = m.axis(right(.036 * t));
+        lower.w = m.axis(-forward(.036 * t));
+    }
+    band(lower, 17.83, 3.37, 2.04, blackBand);
+    band(lower, 19.07, .14, 2.06, pewter);
+    band(lower, 20.84, .22, 2.06, brass);
+    tank(lower, 21.2, 51.85, 2.04, 11);
+    band(lower, 22.41, 1.67, 2.062, blackBand);
+    band(lower, 49.12, .83, 2.058, amber);
+    band(lower, 51.85, 1.58, 1.977, ink);
+    for (int i = 0; i < 4; ++i) {
+        double a = pi * .5 * i;
+        V dir(cos(a), sin(a), 0), along(-dir.y, dir.x, 0);
+        lower.put(dir * 2.16 + Z * 23.25, dir * .58, along * .37, Z * 1.97, pewter, Metal, Bevel);
+        lower.put(dir * 2.31 + Z * 49., dir * .678, along * .16, Z * 3.7, ink, Metal, Bevel);
+        lower.put(dir * 2.31 + Z * 50.3, dir * .704, along * .172, Z * .14, amber, Metal, Bevel);
+    }
+    for (int i = 0; i < 9; ++i) {
+        double angle = i * pi * .25;
+        V tip = Z * 53.35 + (i ? V(cos(angle), sin(angle), 0) * 1.38 : V{});
+        bell(lower, tip, 1.1);
+    }
+}
 // Cockpit coordinates are camera-relative, with x/y scaled by the view frustum.
 void Scene::console(const Game& g) {
     moving.origin = {};
@@ -678,9 +829,10 @@ void Scene::console(const Game& g) {
     V trimDark(.117, .162, .202), steel(.318, .383, .441);
     if (!car) {
         // Recessed dashboard, keel line and individually lit thrust segments.
-        double power = g.transit() ? g.pathPhase()
-                       : g.deep()  ? g.beta()
-                                   : saturate(std::abs(g.velocity) / (g.boost ? 110. : 72.));
+        double power = g.powered()   ? (g.launch.running ? g.launch.throttle : 0.)
+                       : g.transit() ? g.pathPhase()
+                       : g.deep()    ? g.beta()
+                                     : saturate(std::abs(g.velocity) / (g.boost ? 110. : 72.));
         m.gem({0, -.782, -1.08}, {.608, .022, .149}, trimDark, Cabinet);
         m.box({0, -.769, -1.097}, {.537, .009, .061}, V(.011, .034, .049), Cabinet);
         for (int j = 0; j < 29; ++j) {
@@ -716,9 +868,15 @@ void Scene::console(const Game& g) {
                 m.rod(mix(p, q, phase) + Z * .013, mix(p, q, phase + .119) + Z * .013, .0029, cyan * .81, Light,
                       Box);
             }
+            m.rod({s * .878, -.84, -1.088}, {s * .813, -.475, -1.082}, .053, trimDark, Cabinet, Box);
+            m.rod({s * .92, -.85, -1.065}, {s * .848, -.491, -1.037}, .008, steel, Cabinet, Box);
+            m.rod({s * 1.16, -.417, -1.189}, {s * .895, -.444, -1.097}, .026, trimDark, Cabinet, Box);
+            m.gem({s * .828, -.553, -1.072}, {.119, .068, .081}, steel, Cabinet);
             m.box({s * .80, -.448, -1.015}, {.319, .189, .164}, V(1.), Cabinet, FlightPanel);
             m.box({s * .80, -.436, -.943}, {.17, .093, .004}, V(.037, .123, .17), Instrument);
-            double handle = g.phase == Phase::Space ? g.flight.throttle : saturate(std::abs(g.velocity) / 86.);
+            double handle = g.powered()               ? (g.launch.running ? g.launch.throttle : 0.)
+                            : g.phase == Phase::Space ? g.flight.throttle
+                                                      : saturate(std::abs(g.velocity) / 86.);
             m.box({s * .506, -.798, -.985 - .072 * handle}, {.151, .179, .23}, V(.84), Cabinet, ThrustHandle);
             m.rod({s * .771, -.933, -.887}, {s * .627, -.756, -.989}, .062, black, Cabinet, Box);
             m.rod({s * .763, -.912, -.866}, {s * .625, -.721, -.98}, .007, steel, Cabinet, Box);

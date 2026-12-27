@@ -13,6 +13,10 @@ double orbitalScale(int world) {
 double safeHeight(int world) {
     return world == 2 ? 52. : world == 1 ? 90. : 100.;
 }
+double tiltToPole(V normal, int world) {
+    V pole = world ? V(-1., 0., 0.) : unit(groundSpin());
+    return acos(std::clamp(pole.Dot(normal), -1., 1.));
+}
 Axes rtn(const KeplerState& p) {
     V out = unit(p.r), normal = unit(p.r.Cross(p.v));
     if (length(normal) < .99)
@@ -31,7 +35,7 @@ Apsides elements(const KeplerState& p, double mu) {
     e.eccentricity = length(e.eccentric);
     e.energy = .5 * p.v.Dot(p.v) - mu / r;
     e.low = h.Dot(h) / mu / (1. + e.eccentricity);
-    e.inclination = acos(std::clamp(-e.normal.x, -1., 1.));
+    e.inclination = tiltToPole(e.normal, 0);
     e.closed = e.energy < -1.e-10 && e.eccentricity < 1.;
     if (e.closed) {
         double a = e.semiMajor = -.5 * mu / e.energy;

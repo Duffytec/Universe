@@ -176,6 +176,7 @@ struct Hud {
     bool hotspot(double x, double y, double w, double h, int code);
     void dot(double x, double y, double r, Color color, int steps = 20);
     void drawTransfer(const Game&, const Display&);
+    void drawLaunch(const Game&, const Display&);
     void drawPilot(const Game&, const View&, const Display&);
     void glowLine(V a, V b, double size, Color c);
     void drawAtlas(const Game&, const Catalog&, const Display&);

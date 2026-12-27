@@ -1,0 +1,99 @@
+// Offline camera-independent four-level ground cache around the launch point.
+// Uses the same terrain function and the same immutable meshes as gameplay.
+#include "Scene.h"
+#include <fstream>
+#include <iostream>
+using namespace tide;
+constexpr int n = 512;
+static uint8_t byte(double d) {
+    return uint8_t(std::clamp(std::round(d * 255.), 0., 255.));
+}
+int main(int argc, char** argv) {
+    if (argc != 2)
+        return 1;
+    std::filesystem::path data(argv[1]);
+    loadRelief(data);
+    std::ofstream f(data / "overflight.bin", std::ios::binary);
+    Scene town;
+    Game g;
+    town.build(0, g);
+    for (double step : {2., 8., 32., 128.}) {
+        struct Sample {
+            V albedo{};
+            double h = 0, top = -1.e9;
+            bool roof = false;
+        };
+        std::vector<Sample> map(n * n);
+        auto world = [=](int i) { return (i + .5 - n / 2) * step; };
+        auto idx = [=](double p) { return int(std::clamp(floor(p / step + n / 2.), 0., n - 1.)); };
+        for (int j = 0; j < n; j++)
+            for (int i = 0; i < n; i++) {
+                double x = world(i), z = world(j);
+                auto& cell = map[i + n * j];
+                cell.h = cell.top = earthKnot(x, z);
+                if (cell.h < -2.)
+                    cell.albedo = {.022, .204, .273};
+                else if (portDeck(x, z) || cell.h < 0.)
+                    cell.albedo = {.36, .41, .42};
+                else {
+                    V c = mix({.232, .348, .137}, {.105, .247, .168}, smooth((cell.h - 17.) / 91.));
+                    if (std::abs(x - highway(z)) < std::max(step * .5, 6.) && std::abs(z) < 16500. &&
+                        step <= 16.)
+                        c = {.41, .435, .456};
+                    cell.albedo = c;
+                }
+            }
+        if (step <= 32.)
+            for (const auto& shape : town.staticObjects) {
+                double w = 0, d = 0, h = 0;
+                for (auto a : {shape.x, shape.y, shape.z}) {
+                    w += std::abs(a.x) * .5;
+                    d += std::abs(a.z) * .5;
+                    h += std::abs(a.y) * .5;
+                }
+                if (w * d < .5 * step * step || shape.center.y + h < -.01)
+                    continue;
+                int x0 = idx(shape.center.x - w), x1 = idx(shape.center.x + w);
+                int z0 = idx(shape.center.z - d), z1 = idx(shape.center.z + d);
+                for (int j = z0; j <= z1; ++j)
+                    for (int i = x0; i <= x1; ++i) {
+                        auto& v = map[i + n * j];
+                        if (shape.center.y + h <= v.top)
+                            continue;
+                        v.top = shape.center.y + h;
+                        v.roof = true;
+                        v.albedo = V(shape.color.x, shape.color.y, shape.color.z) * .69 + V(.091, .114, .133);
+                    }
+            }
+        for (int j = 0; j < n; ++j)
+            for (int i = 0; i < n; ++i) {
+                auto at = [&](int x, int z) -> auto& {
+                    return map[std::clamp(x, 0, n - 1) + n * std::clamp(z, 0, n - 1)];
+                };
+                auto& v = at(i, j);
+                V col = v.albedo;
+                if (!v.roof && v.h >= -2.) {
+                    auto p =
+                        unit(V(at(i - 1, j).h - at(i + 1, j).h, 2. * step, at(i, j - 1).h - at(i, j + 1).h));
+                    double lambert = p.Dot(unit(V(1., .61, -1.)));
+                    col *= .58 + .88 * std::max(0., lambert);
+                    col = mix(col, V(.43, .461, .478), smooth((.92 - p.y) * 6.));
+                }
+                if (step <= 8.) {
+                    double shade = 0.;
+                    for (int k = 1; k < 35; ++k) {
+                        double excess = at(i + k, j - k).top - v.top - k * step * .77;
+                        shade = std::max(shade, smooth(excess / 9.));
+                    }
+                    col *= 1. - .48 * shade;
+                }
+                const uint8_t pixel[4] = {byte(col.x), byte(col.y), byte(col.z),
+                                          byte(v.roof       ? .92
+                                               : v.h >= -2. ? .16
+                                                            : .0)};
+                f.write(reinterpret_cast<const char*>(pixel), 4);
+            }
+    }
+    std::cout << "overflight.bin " << f.tellp() << "\n";
+    return f ? 0 : 1;
+}

@@ -156,8 +156,95 @@ void Hud::key(const char* s, double x, double y) {
     tile(x, y - 11, w, 22, white);
     text(s, x + w * .5, y - .6, 13, solid, .5);
 }
+void Hud::drawLaunch(const Game& g, const Display& u) {
+    auto& l = g.launch;
+    double x = width * .5, y = height * .5;
+    auto orbit = elements(l.p, gravityKm(0));
+    double h = l.altitude(), vy = 1000. * unit(l.p.r).Dot(l.p.v);
+    double ap = orbit.high - bodies[3].radiusKm, pe = orbit.low - bodies[3].radiusKm;
+    auto c = l.level ? gold : aqua;
+    double b = height - 147.;
+    tile(24, 22, 215, 38, ink);
+    tile(24, 22, 3, 38, c);
+    text(l.running ? (l.level ? "二级" : "一级") : "待发", 40, 40, 17, c);
+    text("T + " + elapsed(l.age), 221, 40, 15, white, 1.);
+    if (u.trial)
+        text("F6   退出试飞", 39, 80, 14, gold);
+    tile(width - 214, 22, 190, 38, ink);
+    text(l.guided ? "自动制导" : "手动", width - 199, 40, 16, l.guided ? aqua : gold);
+    text(fmt("%.0fx", Ascent::rate[l.warp]), width - 40, 40, 16, white, 1.);
+    if (g.toastTime > 0) {
+        double w = measure(g.message, 16) + 38;
+        tile(x - .5 * w, 26, w, 34, ink);
+        text(g.message, x, 42, 16, aqua, .5);
+    }
+    double v = width - 307;
+    if (!l.running) {
+        double a = std::max(105., y - 148.);
+        panel(24, a, 283, 253);
+        text("目标高度", 41, a + 26, 15, faint);
+        text(fmt("%.0f km", l.target), 288, a + 26, 22, white, 1.);
+        for (int i = 0; i < 17; ++i) {
+            double u = (l.target - 180) / 20.;
+            tile(41 + i * 15.13, a + 48, 7, 3 + (u == i ? 6 : 0), i <= u ? aqua : lineColor);
+        }
+        text("发射方位", 41, a + 86, 15, faint);
+        text(fmt("%03.0f°", l.heading), 288, a + 86, 21, white, 1.);
+        text("船载货物", 41, a + 120, 15, faint);
+        text(fmt("%.1f kg", g.flight.cargo), 288, a + 120, 16, white, 1.);
+        tile(41, a + 140, 248, 1, lineColor);
+        text(l.reachable ? "预计二级余量" : "预计推力或燃料不足", 41, a + 165, 15, l.reachable ? faint : gold);
+        if (l.reachable)
+            text(fmt("%.0f kg", l.predicted), 288, a + 165, 16, aqua, 1.);
+        text(l.reachable ? ("预计入轨    " + elapsed(l.estimate)) : "可降低高度或向东发射", 41, a + 197, 15,
+             l.reachable ? aqua : gold);
+        text("上下调高度     左右调方位", 41, a + 229, 14, faint);
+    } else {
+        tile(24, 101, 215, 85, ink);
+        text("动压", 40, 121, 14, faint);
+        text(fmt("%.1f kPa", l.q * .001), 221, 121, 17, l.q > 45000 ? gold : white, 1.);
+        tile(40, 141, 181, 3, lineColor);
+        tile(40, 141, 181 * saturate(l.q / 50000.), 3, c);
+        tile(40 + 181 * saturate(l.maxQ / 50000.), 138, 1, 9, gold);
+        text("MAX Q", 40, 165, 13, faint);
+        text(fmt("%.1f kPa", l.maxQ * .001), 221, 165, 14, gold, 1.);
+    }
+    panel(24, b, 283, 127);
+    text(h < 1. ? fmt("%.0f m", 1000 * h) : fmt("%.2f km", h), 41, b + 24, 21, white);
+    text(fmt("%+.0f m/s", vy), 288, b + 24, 15, c, 1.);
+    tile(41, b + 45, 247, 1, lineColor);
+    text(fmt("惯性  %.0f m/s", g.velocity * 1000.), 41, b + 67, 14, white);
+    text(fmt("空速  %.0f m/s", l.airSpeed), 288, b + 67, 14, faint, 1.);
+    text(orbit.closed ? fmt("Ap   %.1f km", ap) : "逃逸", 41, b + 101, 14, aqua);
+    text(pe < 0 ? "Pe   地表以下" : fmt("Pe   %.1f km", pe), 288, b + 101, 14, pe < 100 ? gold : aqua, 1.);
+    panel(v, b, 283, 127);
+    text(fmt("推进剂   %.1f t", l.fuel * .001), v + 17, b + 22, 16, white);
+    text(fmt("%.2f g", l.acceleration), width - 41, b + 22, 15, faint, 1.);
+    tile(v + 17, b + 42, 249, 3, lineColor);
+    tile(v + 17, b + 42, 249 * l.fuel / Ascent::tank[l.level], 3, c);
+    text(fmt("Δv  %.0f m/s", l.reserve(g.flight.mass())), v + 17, b + 66, 14, faint);
+    text(fmt("总重  %.1f t", l.mass(g.flight.mass()) * .001), width - 41, b + 66, 14, white, 1.);
+    text(fmt("油门  %02.0f%%", l.running ? 100 * l.throttle : 0.), v + 17, b + 101, 14, aqua);
+    text(fmt("俯仰   %+.1f°", l.pitch), width - 41, b + 101, 14, white, 1.);
+    double w = std::min(440., width - 642.);
+    tile(x - w * .5, b + 40, w, 87, ink);
+    if (!l.running) {
+        text("空格    点火", x, b + 65, 20, white, .5);
+        tile(x - 42, b + 83, 84, 1, aqua);
+    } else {
+        text(l.guided  ? "T 快进     ,  .  倍速     空格 关机"
+             : l.level ? "W/S 油门    方向键 姿态    空格 释放"
+                       : "W/S 油门    方向键 姿态    空格 分级",
+             x, b + 65, w < 315 ? 13 : 15, white, .5);
+    }
+    text(l.guided ? "F 手动    V 视角    R 逃逸" : "F 制导    V 视角    R 逃逸", x, b + 104, 14, faint, .5);
+}
 void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats) {
     double x = width * .5, y = height * .5;
+    if (g.powered()) {
+        drawLaunch(g, ui);
+        return;
+    }
     bool space = g.orbit();
     bool onFoot = g.mode == Mode::Foot, drone = g.mode == Mode::Drone, car = g.mode == Mode::Car;
     if (ui.guided) {
@@ -400,7 +487,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         } else if (near.type == Target::Station)
             hint = g.stage < 5 ? "使用制造台" : g.sampled && !g.returned ? "提交观测记录" : "补充生命维持";
         else if (near.type == Target::Ship)
-            hint = "登船并升空";
+            hint = g.system ? "登船并升空" : "快速升空       G   分级发射";
         else if (near.type == Target::Beacon)
             hint = "记录两地时差";
         double w = measure(hint, 16) + 68;
@@ -647,7 +734,7 @@ void Hud::drawTitle(const Game& g, const Display& ui) {
     tile(x - 7., y + 32., 196., 95., white, 0., 1. - dv * 3.6f, du * 7.4f, dv * 3.6f);
     text("F A R    T I D E", x + 2, y + 149, 18, aqua);
     auto row = [&](int i, const char* caption, const char* key, int code) {
-        double yy = y + 202 + i * 54.;
+        double yy = y + 186 + i * 50.;
         bool over = hotspot(x - 3, yy, 310, 46, code);
         if (over || i == 0) {
             tile(x - 3, yy, 310, 46, over ? Color{.062, .325, .346, .965} : Color{.063, .227, .25, .91});
@@ -660,13 +747,15 @@ void Hud::drawTitle(const Game& g, const Display& ui) {
         text(key, x + 286, yy + 22, 14, over || i == 0 ? aqua : faint, 1.);
     };
     row(0, ui.hasSave ? "继续航程" : "在昼岸醒来", "Enter", GLFW_KEY_ENTER);
-    row(1, "轨道试飞", "F6", GLFW_KEY_F6);
-    row(2, "打印与装配试验", "F12", GLFW_KEY_F12);
-    row(3, "虫洞与潮汐演示", "F10", GLFW_KEY_F10);
-    row(4, "操作与设置", "F1", GLFW_KEY_F1);
-    row(5, "退出游戏", "Q", GLFW_KEY_Q);
+    row(1, "分级发射", "F7", GLFW_KEY_F7);
+    row(2, "轨道试飞", "F6", GLFW_KEY_F6);
+    row(3, "打印与装配", "F12", GLFW_KEY_F12);
+    row(4, "虫洞与潮汐", "F10", GLFW_KEY_F10);
+    row(5, "操作与设置", "F1", GLFW_KEY_F1);
+    row(6, "退出游戏", "Q", GLFW_KEY_Q);
     if (ui.hasSave) {
-        const char* place = g.transit()     ? "虫洞内部"
+        const char* place = g.powered()     ? "分级发射"
+                            : g.transit()   ? "虫洞内部"
                             : g.deep()      ? "深空"
                             : g.orbit()     ? "近轨"
                             : g.system == 1 ? "夜海"

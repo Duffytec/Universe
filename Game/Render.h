@@ -74,7 +74,7 @@ struct Grove {
     ~Grove();
 };
 struct Render {
-    Program world, shadow, sky, post, terrainProgram, terrainShadow, swell, mist, leaves;
+    Program world, shadow, sky, post, terrainProgram, terrainShadow, swell, mist, leaves, jet;
     Grove grove;
     GLuint oceanVAO = 0, oceanIndex = 0;
     int oceanIndices = 0;
@@ -92,6 +92,7 @@ struct Render {
     GLuint landMesh = 0, landIndex = 0, landVao = 0, landOrigins = 0, elevation[3]{};
     GLuint soil[2]{};
     void surfaceMaterials(const fs::path& assets);
+    GLuint airTable = 0, night = 0, overflight = 0;
     GLuint snow = 0, landscape = 0, atlas = 0, spectrum = 0;
     // One 16-bit pattern, reused at the base vertex of each visible patch.
     static constexpr int side = 16, grid = (terrainN - 1) / side, patches = grid * grid;

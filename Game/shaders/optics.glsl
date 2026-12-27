@@ -2,9 +2,11 @@ vec3 stars(vec3 d,int side){
     vec2 q=sphereUV(d);
     vec3 s=side==0?textureLod(skyA,q,0.).rgb:side==2?textureLod(skyC,q,0.).rgb:textureLod(skyB,q,0.).rgb;
     vec3 n=normalize(vec3(.32,.76,.57));
-    vec2 cell=vec2(atan(dot(d,vec3(.9,0,-.5)),dot(d,vec3(-.26,.68,-.65)))/PI,dot(d,n));
-    float nebula=fb(cell*.51+fb(cell*.9)*.052);
-    float band=exp(-pow(abs(cell.y+nebula*.075)*3.9,1.33));
+    // Cartesian projections keep the dust continuous across the longitude seam.
+    vec3 u=vec3(dot(d,vec3(.89,-.47,.08)),dot(d,n),dot(d,vec3(-.37,-.48,.81)));
+    float warp=fb(u.zx*.52);
+    float nebula=.58*fb(u.xy*vec2(.37,.54)+warp*.069)+.42*fb(u.zy*vec2(.32,.47)+warp*.033);
+    float band=exp(-pow(abs(u.y+nebula*.075)*3.9,1.33));
     vec3 dust=mix(vec3(.103,.15,.245),vec3(.29,.186,.124),smoothstep(.45,.75,nebula));
     return vec3(.014,.027,.059)+s+band*dust*pow(max(.0,nebula*1.53),2.6);
 }

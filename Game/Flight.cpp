@@ -1,6 +1,8 @@
 #include "World.h"
 namespace tide {
 KeplerState Game::orbitState() const {
+    if (powered())
+        return launch.p;
     KeplerState p{(ship.pos - core) * orbitalScale(system), flight.velocity};
     if (!flight.valid) {
         V n = unit(p.r), along = unit(V(-1., 0., 0.).Cross(n));

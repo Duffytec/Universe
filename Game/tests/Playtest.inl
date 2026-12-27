@@ -123,6 +123,34 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     app.assets = base;
     app.ui.title = true;
     paint();
+    clickAction(GLFW_KEY_F7);
+    require(g.powered() && g.tracking() && !g.launch.running && app.ui.trial, "open staged launch");
+    press(GLFW_KEY_UP);
+    press(GLFW_KEY_RIGHT);
+    require(g.launch.heading == 105 && g.launch.target == 320, "launch configuration");
+    press(GLFW_KEY_LEFT);
+    press(GLFW_KEY_DOWN);
+    for (int i = 0; i < 3; ++i)
+        press(GLFW_KEY_PERIOD);
+    press(GLFW_KEY_SPACE);
+    advance(135);
+    press(GLFW_KEY_V);
+    require(!g.tracking() && g.launch.running && g.launch.age > 44., "onboard launch");
+    advance(170);
+    press(GLFW_KEY_V);
+    advance(174);
+    require(g.launch.level == 1 && g.launch.q < 1000. && r.stats.terrainPatches == 0, "upper stage");
+    advance(850);
+    require(g.phase == Phase::Space && g.tracking() && !g.autoNav, "release");
+    auto parking = elements(g.orbitState(), gravityKm(0));
+    log << "Staged flight ap/pe " << parking.high - 6371. << " " << parking.low - 6371. << " km, i "
+        << parking.inclination * 180 / pi << " deg, q " << g.launch.maxQ << " Pa\n";
+    require(fabs(parking.inclination * 180 / pi - 31.) < .1 && fabs(parking.low - 6671.) < 3., "coast plane");
+    press(GLFW_KEY_O);
+    require(app.ui.planning, "insertion planner");
+    press(GLFW_KEY_ESCAPE);
+    press(GLFW_KEY_F6);
+    require(app.ui.title && !fs::exists(app.path), "staged flight isolation");
     clickAction(GLFW_KEY_F12);
     require(app.ui.trial && app.ui.printer.active && app.ui.printer.order.product == Rover,
             "open fabrication sandbox");

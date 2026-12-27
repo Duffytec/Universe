@@ -140,6 +140,12 @@ Pilot& Game::active() {
 V Game::eye() const {
     if (orbit())
         return ship.pos;
+    if (powered()) {
+        auto mount = trackingView();
+        // The stack point follows the engines. Move the eye to the command module.
+        V cabin = ship.pos + launch.direction() * (launch.level ? 20.8 : 55.);
+        return tracking() ? cabin - launch.direction() * mount.offset - mount.z * mount.distance : cabin;
+    }
     if (mode == Mode::Ship) {
         V camera = ship.pos + V(0, 2.6, 0);
         if (phase == Phase::Descending && duration > 4.9) {
@@ -254,6 +260,9 @@ Goal Game::interact() const {
     return result;
 }
 void Game::board() {
+    external = false;
+    released = panShip = tiltShip = 0.;
+    zoomShip = 1.;
     attach();
     flight.reset();
     swim = {};
@@ -271,6 +280,7 @@ void Game::board() {
     say("升空序列启动   /   已锁定虫洞坐标");
 }
 void Game::dock() {
+    external = false;
     mode = Mode::Foot;
     phase = Phase::Ground;
     velocity = vertical = 0;
@@ -285,6 +295,23 @@ void Game::dock() {
                     : "昼岸   /   已返回太阳系");
 }
 void Game::command(Command c) {
+    if (powered()) {
+        if (c == Command::Pilot) {
+            launch.guided = !launch.guided;
+            launch.warp = 0;
+            say(launch.guided ? "自动制导" : "手动控制");
+        }
+        if (c == Command::Recall) {
+            dock();
+            say("发射取消   /   返回泊位");
+        }
+        return;
+    }
+    if (c == Command::Alternate && !system && stage == 5 && mode == Mode::Foot && !alpine &&
+        flat(body.pos, pads[0]) < 6.) {
+        startLaunch();
+        return;
+    }
     if (transit())
         return;
     if (c == Command::Peaks) {
@@ -727,6 +754,11 @@ void Game::fly(const Control& in, double dt) {
     ship.pos = q;
 }
 void Game::step(const Control& in, double dt) {
+    if (powered()) {
+        stepLaunch(in, dt);
+        return;
+    }
+    released = std::max(0., released - dt);
     if (factory)
         return;
     const bool fast = in.wait && mode == Mode::Foot;

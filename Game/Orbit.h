@@ -19,6 +19,7 @@ struct Axes {
     V vector(V x) const { return along * x.x + out * x.y + normal * x.z; }
 };
 Axes rtn(const KeplerState& p);
+double tiltToPole(V normal, int world);
 Apsides elements(const KeplerState& p, double mu);
 KeplerState kepler(KeplerState p, double dt, double mu);
 bool lambert(V start, V end, double seconds, double mu, V& velocity);

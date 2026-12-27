@@ -89,3 +89,11 @@ python Game/tools/habitat.py --fetch build/inputs/forest
 blender -b --factory-startup -Y --python-exit-code 1 --python Game/tools/grove.py -- build/inputs/forest
 python Game/tools/impostors.py build/inputs/forest
 ```
+
+### Earth at orbital altitude
+
+The night-light intensity in `night.bin` is from the [2016 Black Marble grayscale world map](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/), NASA Earth Observatory, Joshua Stevens, using Suomi NPP VIIRS data. The [3 km JPEG](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144897/BlackMarble_2016_3km_gray.jpg) is checked, downsampled to 4096 × 2048 and stored in an RGTC1 mip chain by `python Game/tools/night.py BlackMarble_2016_3km_gray.jpg`. Street-level glints and the harbour are fictional. The map records 2016 brightness, not a future census or a live observation. No NASA affiliation or endorsement.
+
+`air.bin` is our integral table from `python Game/tools/air.py`, with exponential Rayleigh and aerosol profiles, a triangular ozone distribution and a spherical 100 km shell. The split at the horizon follows the principle of separate ground and sky paths discussed in [Bruneton's atmospheric model](https://github.com/ebruneton/precomputed_atmospheric_scattering/blob/master/atmosphere/model.h). We use a centroid approximation for solar illumination, not a full multiple-scattering solver.
+
+`overflight.bin` is generated from the playable harbour terrain and the bounding volumes of its actual city meshes. Build the optional `overflight` target and run `overflight Game/data` from the repository root to regenerate the four levels after changing the terrain or the buildings.

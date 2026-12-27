@@ -31,7 +31,7 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
             s.insert(s.find('\n') + 1, "#define HEIGHTFIELD\n");
         if (type == GL_FRAGMENT_SHADER && std::string(vs) == "water.vert")
             s.insert(s.find('\n') + 1, "#define TIDAL_GRID\n");
-        for (const std::string include : {"stellar.glsl", "optics.glsl", "waves.glsl"}) {
+        for (const std::string include : {"stellar.glsl", "optics.glsl", "waves.glsl", "air.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -233,10 +233,16 @@ View::View(const Game& g, int w, int h) {
     x = right(p.yaw);
     z = forward(p.yaw, p.pitch);
     y = x.Cross(z);
-    if (g.phase == Phase::Space && g.flight.valid) {
+    if ((g.powered() || g.phase == Phase::Space) && g.flight.valid) {
         x = g.flight.attitude.turn({1, 0, 0});
         y = g.flight.attitude.turn({0, 1, 0});
         z = g.flight.attitude.turn({0, 0, -1});
+    }
+    if (g.tracking()) {
+        auto t = g.trackingView();
+        x = t.x;
+        y = t.y;
+        z = t.z;
     }
     if (g.orbit() && g.freeLook) {
         V horizontal = x * sin(g.gazeYaw) + z * cos(g.gazeYaw);
@@ -354,6 +360,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     sky.submit(path, "screen.vert", "sky.frag");
     swell.submit(path, "water.vert", "sky.frag");
     mist.submit(path, "mist.vert", "mist.frag");
+    jet.submit(path, "exhaust.vert", "exhaust.frag");
     world.submit(path, "world.vert", "world.frag");
     leaves.submit(path, "grove.vert", "grove.frag");
     shadow.submit(path, "world.vert", "depth.frag");
@@ -494,6 +501,47 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     spectrum = texture(GL_RGBA16F, GL_FLOAT, GL_RGBA, thermalSamples, 1, makeSpectrum().data(), false, false);
     landscape = raster("range.rgba", 3072, 512, 4, false);
     atlas = raster("earth.rgb", 2048, 1024, 3, false);
+    {
+        std::ifstream f(assets / "data" / "air.bin", std::ios::binary);
+        std::vector<unsigned short> table(320 * 160 * 4);
+        if (!f.read(reinterpret_cast<char*>(table.data()), table.size() * 2) || f.peek() != EOF)
+            throw std::runtime_error("Incomplete air column table");
+        airTable = texture(GL_RGBA16F, GL_HALF_FLOAT, GL_RGBA, 320, 160, table.data(), false, false);
+        std::ifstream cache(assets / "data" / "overflight.bin", std::ios::binary);
+        std::vector<uint8_t> groundImages(512 * 512 * 4 * 4);
+        if (!cache.read(reinterpret_cast<char*>(groundImages.data()), groundImages.size()) ||
+            cache.peek() != EOF)
+            throw std::runtime_error("Invalid overflight cache");
+        glGenTextures(1, &overflight);
+        glActiveTexture(GL_TEXTURE15);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, overflight);
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 512, 512, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                     groundImages.data());
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+        glActiveTexture(GL_TEXTURE0);
+        std::ifstream lights(assets / "data" / "night.bin", std::ios::binary);
+        glGenTextures(1, &night);
+        glBindTexture(GL_TEXTURE_2D, night);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        std::vector<uint8_t> blocks;
+        for (int i = 0; i <= 12; ++i) {
+            int w = 4096 >> i, h = std::max(1, 2048 >> i);
+            blocks.resize(((w + 3) / 4) * ((h + 3) / 4) * 8);
+            if (!lights.read(reinterpret_cast<char*>(blocks.data()), blocks.size()))
+                throw std::runtime_error("Incomplete night lighting map");
+            glCompressedTexImage2D(GL_TEXTURE_2D, i, GL_COMPRESSED_RED_RGTC1, w, h, 0, GLsizei(blocks.size()),
+                                   blocks.data());
+        }
+        if (lights.peek() != EOF)
+            throw std::runtime_error("Invalid night texture");
+    }
     glBindVertexArray(landVao);
     glGenBuffers(1, &landIndex);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, landIndex);
@@ -542,7 +590,8 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     progress(5);
     // Queue all shader jobs before doing any blocking status queries. This
     // lets the driver link in parallel with terrain and starfield generation.
-    for (Program* p : {&terrainShadow, &terrainProgram, &leaves, &world, &shadow, &post, &mist, &swell, &sky}) {
+    for (Program* p :
+         {&jet, &terrainShadow, &terrainProgram, &leaves, &world, &shadow, &post, &mist, &swell, &sky}) {
         while (p->pending()) {
             progress(5);
             glfwWaitEventsTimeout(.025);
@@ -591,6 +640,11 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         backdrop.set("mouth", gate);
         backdrop.set("relief", 7);
         backdrop.set("earthRaster", 8);
+        backdrop.set("overflight", 15);
+        auto ref = earthFrame(0.);
+        backdrop.frame("portAxes", ref.geographic(ref.x), ref.geographic(ref.y), ref.geographic(ref.z));
+        backdrop.set("airProfile", 13);
+        backdrop.set("cityLight", 14);
         backdrop.set("spectrumTable", 9);
         PlanetMaps::assign(backdrop);
     }
@@ -641,13 +695,26 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             if (pass == 3) {
                 pr.frame("camera", {1, 0, 0}, {0, 1, 0}, {0, 0, -1});
                 pr.set("eye", V{});
-                pr.set("fov", 1.f, 1.f);
-                const double strain = g.vibration(), t = g.proper;
+                pr.set("fov", g.tracking() ? float(v.sx) : 1.f, g.tracking() ? float(v.sy) : 1.f);
+                const double strain = g.powered() && !g.external && g.launch.running
+                                          ? .21 * g.launch.throttle + .20 * saturate(g.launch.q / 34000.)
+                                          : g.vibration(),
+                             t = g.proper;
                 pr.set("cabinShift", float(strain * .00141 * sin(t * 55.7)),
                        float(strain * .00275 * sin(t * 76.1)));
                 V key = g.deep() ? unit(-g.cruisePos) : light;
                 pr.set("cabinLight", V(key.Dot(v.x), key.Dot(v.y), -key.Dot(v.z)));
-                double power = g.deep() ? g.beta() : saturate(std::abs(g.velocity) / (g.boost ? 110. : 72.));
+                double illumination = 1.;
+                if (g.tracking() && !g.deep()) {
+                    V r = g.orbitState().r;
+                    double t = r.Dot(key), b = length(r - key * t);
+                    if (t < 0.)
+                        illumination = smooth((b - bodies[home(g.system)].radiusKm + 33.) / 66.);
+                }
+                pr.set("eclipse", float(illumination));
+                double power = g.powered() ? (g.launch.running ? g.launch.throttle : 0.)
+                               : g.deep()  ? g.beta()
+                                           : saturate(std::abs(g.velocity) / (g.boost ? 110. : 72.));
                 pr.set(
                     "dial",
                     V(power, g.transit() ? g.pathPhase() : std::clamp(.5 + g.ship.pitch / pi, 0., 1.), strain));
@@ -660,6 +727,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         if (pass != 2) {
             pr.set("sun", light);
             pr.set("world", g.site());
+            pr.set("ascending", int(g.powered()));
         }
     };
     bindPass(pass == 2 ? shadow : world);
@@ -886,7 +954,9 @@ void Render::draw(const Game& g, int width, int height) {
         shade.resize(dim, dim, true);
         lastSystem = -1;
     }
-    double level = (!g.orbit() && g.mode == Mode::Ship) ? smooth((v.pos.y - 160) / 4800.) : 0;
+    double level = g.powered()                            ? smooth((g.launch.altitude() - .08) / .65)
+                   : (!g.orbit() && g.mode == Mode::Ship) ? smooth((v.pos.y - 160) / 4800.)
+                                                          : 0;
     stats.tiles = stats.uploaded = 0;
     stats.calls = stats.visible = stats.total = stats.terrainPatches = 0;
     glEnable(GL_DEPTH_TEST);
@@ -900,7 +970,7 @@ void Render::draw(const Game& g, int width, int height) {
     EarthFrame earth = earthView ? earthFrame(g.earth, g.alpine) : EarthFrame{};
     if (!g.site() && g.phase == Phase::Ground)
         earth = earthFrame(g.earth, g.location(), gridNorth(v.pos));
-    if (earthView && !g.system && g.phase == Phase::Space && g.flight.valid) {
+    if (earthView && !g.system && (g.powered() || g.phase == Phase::Space) && g.flight.valid) {
         auto inertial = earthFrame(g.parkingEpoch());
         earth.x = inertial.x;
         earth.y = inertial.y;
@@ -980,6 +1050,8 @@ void Render::draw(const Game& g, int width, int height) {
     sample(7, landscape);
     sample(8, atlas);
     sample(9, spectrum);
+    sample(13, airTable);
+    sample(14, night);
     const auto shift = ground ? scenes[g.site()].moving.origin : V{};
     auto viewSky = [&](const Program& prog) {
         prog.use();
@@ -1036,8 +1108,9 @@ void Render::draw(const Game& g, int width, int height) {
         sky.frame("earthBasis", earth.meridian, earth.pole, earth.west);
         sky.frame("toGeo", earth.geographic(earth.x), earth.geographic(earth.y), earth.geographic(earth.z));
         if (!g.system && !g.deep()) {
-            V eyeKm = g.orbit() ? (v.pos - core) * (bodies[3].radiusKm / radius)
-                                : v.pos * .001 + V(0, bodies[3].radiusKm, 0);
+            V eyeKm = g.powered() ? g.launch.p.r
+                      : g.orbit() ? (v.pos - core) * (bodies[3].radiusKm / radius)
+                                  : v.pos * .001 + V(0, bodies[3].radiusKm, 0);
             V moon = earth.local(moonOffset(g.earth)) - eyeKm;
             V normal = unit(moon);
             glUniform4f(sky.get("groundMoon"), float(normal.x), float(normal.y), float(normal.z),
@@ -1047,6 +1120,12 @@ void Render::draw(const Game& g, int width, int height) {
     sky.set("inThroat", g.transit() ? float(g.pathPhase()) : -1.f);
     sky.set("exitAxis", g.entryNormal);
     V localCamera(0, level * orbitEntry, 0);
+    if (g.powered())
+        localCamera =
+            core +
+            (g.launch.p.r +
+             Quaternion::axis(groundSpin() * g.launch.age).turn(v.pos - g.ship.pos + launchDeck) * .001) /
+                orbitalScale(0);
     if (g.phase == Phase::Descending)
         localCamera = mix(landing + g.entryNormal * landingRange, localCamera, smooth(g.duration / 2.17));
     sky.set("localObserver", localCamera);
@@ -1102,7 +1181,20 @@ void Render::draw(const Game& g, int width, int height) {
         }
     }
     glDepthMask(GL_FALSE);
+    // Blend the already depth-resolved town over the four ground caches.
+    // Destination alpha stores the fade of the closest visible surface.
+    bool coastBlend = g.powered() && ground && level > 0.;
+    if (coastBlend) {
+        glDisable(GL_DEPTH_TEST);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE_MINUS_DST_ALPHA, GL_DST_ALPHA);
+    }
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (coastBlend) {
+        glEnable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    }
     if (waterVisible && stats.quality > 0 && tide.amplitude > 8. && tide.centre > 26. && tide.centre < 546.) {
         bool forwardSheet = v.visible({0., waterline + tide.amplitude, tide.centre}, 303.);
         if (forwardSheet) {
@@ -1118,8 +1210,55 @@ void Render::draw(const Game& g, int width, int height) {
         glDepthMask(GL_TRUE);
         glDepthRange(0., .04);
         glEnable(GL_CULL_FACE);
-        scenes[g.site()].console(g);
+        if (g.tracking())
+            scenes[g.site()].vehicleView(g);
+        else
+            scenes[g.site()].console(g);
         geometry(g, v, 3);
+        double power = g.powered() ? (g.launch.running ? g.launch.throttle : 0.)
+                       : g.deep()  ? g.beta()
+                                   : g.flight.burn;
+        if (g.tracking() && power > .002) {
+            glDisable(GL_CULL_FACE);
+            glDepthMask(GL_FALSE);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_ONE, GL_ONE);
+            jet.use();
+            glBindVertexArray(blank);
+            sample(0, tex[0]);
+            jet.set("noiseMap", 0);
+            jet.set("fov", float(v.sx), float(v.sy));
+            auto t = g.trackingView();
+            auto cam = [&](V local) {
+                V d = g.vessel().turn(local);
+                return V(v.x.Dot(d), v.y.Dot(d), v.z.Dot(d));
+            };
+            V axis = cam({0., 0., 1.}), center = V(0., 0., t.distance) - axis * t.offset;
+            jet.set("axis", axis);
+            jet.set("power", V(fmod(g.proper * .89, 24.), sqrt(saturate(power)),
+                               g.powered() ? g.launch.level * .69 : 1.));
+            auto flame = [&](V p, double length, double size, double spread) {
+                jet.set("start", center + cam(p));
+                jet.set("settings", V(length * (.21 + .79 * power), size, spread));
+                glDrawArrays(GL_TRIANGLES, 0, 6);
+                ++stats.calls;
+            };
+            if (!g.powered()) {
+                for (int s : {-1, 1})
+                    flame({s * 1.71, -.015, 3.01}, 5.5, .63, 1.1);
+            } else if (g.launch.level)
+                flame({0, 0, 20.72}, 14., 1.9, 5.2);
+            else {
+                double expansion = smooth(g.launch.altitude() / 30.);
+                flame({0, 0, 54.84}, 26., 3.8, 4.3 + 9. * expansion);
+                for (int i = 0; i < 8; i++) {
+                    double angle = pi * .25 * i;
+                    flame({1.38 * cos(angle), 1.38 * sin(angle), 54.82}, 7., .89, 1.5);
+                }
+            }
+            glDepthMask(GL_TRUE);
+            glDisable(GL_BLEND);
+        }
         glDepthRange(0., 1.);
         glDisable(GL_CULL_FACE);
     }
@@ -1182,6 +1321,9 @@ Render::~Render() {
     glDeleteTextures(1, &snow);
     glDeleteTextures(2, soil);
     glDeleteTextures(1, &landscape);
+    glDeleteTextures(1, &overflight);
+    glDeleteTextures(1, &airTable);
+    glDeleteTextures(1, &night);
     glDeleteTextures(1, &atlas);
     glDeleteTextures(1, &spectrum);
     glDeleteBuffers(1, &oceanIndex);

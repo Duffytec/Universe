@@ -88,6 +88,7 @@ struct Scene {
     void update(const Game& g);
     void scatter(const Landscape::Tile& tile, V eye, int quality);
     void console(const Game& g);
+    void vehicleView(const Game&);
     double exhibit(const Game&, int subject, Order);
 };
 struct Vertex {
