@@ -1516,6 +1516,55 @@ Game scene(int n) {
                 throw std::runtime_error("port float");
         }
     }
+    if (n >= 647 && n <= 677) {
+        g = Game();
+        g.stage = 5;
+        g.system = g.route = 1;
+        g.earth = 13487.;
+        g.proper = 8754.;
+        g.board();
+        g.phase = Phase::Space;
+        g.ship.pos = landing;
+        g.setParking();
+        g.startCruise();
+        g.targetBody(9);
+        int index = (n - 647) % ringCount;
+        g.chooseRing(index - g.drive.ring);
+        double phase = n < 671 ? .4 : .23 + (n - 671) * .684;
+        double r = n < 671 ? rings[index] : 8.;
+        g.cruisePos = V(cos(phase), n == 676 ? .279 : 0., -sin(phase)) * (r * massKm);
+        g.cruiseVector = {};
+        g.velocity = 0.;
+        auto axis = g.shadowCone().axis;
+        g.flight.attitude = Quaternion::view(azimuth(axis), asin(axis.y));
+        g.syncAttitude();
+        if (n < 659 || n >= 671)
+            g.centreShadow();
+    }
+    if (n >= 678 && n <= 690) {
+        g = scene(n == 680 ? 667 : n == 681 ? 659 : n == 682 ? 670 : 663);
+        g.toastTime = 0.;
+        if (n == 678) {
+            g.leaveCruise();
+            g.focus = 9;
+        }
+        if (n == 679 || n == 685)
+            g.chooseRing(2);
+        if (n == 680 || n == 683 || n == 684 || n == 686) {
+            g.cruiseVector = (n == 683 ? V(36000., 7305., -30560.) : V(0., -20155., 3851.));
+            g.velocity = length(g.cruiseVector);
+        }
+        if (n == 684)
+            g.chooseRing(-2);
+        if (n == 686)
+            g.focus = 10;
+        if (n >= 687) {
+            g.centreShadow();
+            if (n == 687 || n == 689)
+                g.drive.ring = 0;
+            g.cruisePos = unit(V(.737, 0., -.676)) * ((n == 687 || n == 689 ? 3.25 : 13.5) * massKm);
+        }
+    }
     return g;
 }
 } // namespace
@@ -1877,7 +1926,8 @@ struct Controller {
             }
             if (k == GLFW_KEY_M || k == GLFW_KEY_O || k == GLFW_KEY_V || k == GLFW_KEY_F1 || k == GLFW_KEY_F6 ||
                 k == GLFW_KEY_F9 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 || k == GLFW_KEY_R ||
-                k == GLFW_KEY_U || k == GLFW_KEY_J || (k == GLFW_KEY_L && game.onThrusters()))
+                k == GLFW_KEY_U || k == GLFW_KEY_J || (k == GLFW_KEY_H && game.system == 1 && game.deep()) ||
+                (k == GLFW_KEY_L && game.onThrusters()))
                 seat(false);
         }
         if (ui.map && ui.search) {
@@ -2055,6 +2105,11 @@ struct Controller {
                 ui.actions.clear();
                 cursor();
             }
+            return;
+        }
+        if (!ui.paused && game.system == 1 && (game.deep() || (ui.map && ui.layer(game) == 2)) &&
+            (k == GLFW_KEY_PAGE_DOWN || k == GLFW_KEY_PAGE_UP)) {
+            game.chooseRing(k == GLFW_KEY_PAGE_DOWN ? -1 : 1);
             return;
         }
         if (k == GLFW_KEY_O && !ui.paused && game.deep() && !ui.map) {
@@ -2527,7 +2582,10 @@ struct Controller {
             game.nextField(k == GLFW_KEY_RIGHT_BRACKET ? 1 : -1);
             break;
         case GLFW_KEY_H:
-            game.command(Command::Satellite);
+            if (game.system == 1 && game.deep())
+                game.centreShadow();
+            else
+                game.command(Command::Satellite);
             break;
         case GLFW_KEY_TAB:
             if (game.hasDeck())
@@ -3141,9 +3199,9 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
     if (onlyScene == -4)
         cases.clear();
     if (onlyScene == -4 || onlyScene == -2)
-        cases.insert(cases.end(), {449, 452, 455, 459, 462, 465, 468, 472, 476, 478, 480, 482, 484,
-                                   487, 489, 494, 496, 497, 499, 507, 511, 516, 549, 565, 582, 588,
-                                   591, 593, 599, 601, 603, 609, 611, 614, 628, 633, 636, 638});
+        cases.insert(cases.end(), {449, 452, 455, 459, 462, 465, 468, 472, 476, 478, 480, 482, 484, 487, 489,
+                                   494, 496, 497, 499, 507, 511, 516, 549, 565, 582, 588, 591, 593, 599, 601,
+                                   603, 609, 611, 614, 628, 633, 636, 638, 647, 651, 654, 665, 676, 680});
     if (onlyScene >= 0 && onlyScene <= 1050)
         cases = {onlyScene};
     for (int n : cases) {
@@ -3859,6 +3917,14 @@ int main(int argc, char** argv) {
                         if (i > 434)
                             ui.zoom = i == 435 ? 1.51 : i == 436 ? 2.36 : i == 437 ? 3.24 : 4.11;
                     }
+                    if (i >= 678 && i <= 686) {
+                        ui.map = true;
+                        ui.resetView(g);
+                        if (i == 685)
+                            ui.incline = 1.1;
+                    }
+                    if (i == 689 || i == 690)
+                        ui.hidden = true;
                     ui.perf = false;
                     ui.quality = quality;
                     ui.automatic = false;

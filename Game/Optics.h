@@ -3,6 +3,11 @@
 namespace tide {
 constexpr int columns = 2048, angles = 512;
 std::vector<float> opticalTable();
+// The travelling observer uses a universal null-orbit atlas. Two patches
+// meet at the critical impact parameter. Each column contains a turning
+// radius and a pair of inverse functions linking azimuth and radius.
+constexpr int lensHalf = 768, lensSegments = 256, lensWidth = lensHalf * 2, lensHeight = 2 * lensSegments + 3;
+std::vector<float> rayAtlas();
 constexpr int skyWidth = 3072, skyHeight = 1536;
 using Sidereal = std::vector<uint8_t>;
 constexpr int cellCount = 1024;

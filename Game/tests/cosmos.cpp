@@ -266,14 +266,16 @@ int main(int argc, char** argv) {
             q.command(Command::Pilot);
             Control warp;
             warp.wait = true;
-            for (int j = 0; j < 3800 && q.autoNav; ++j)
+            for (int j = 0; j < (id == 1 ? 26000 : 3800) && q.autoNav; ++j)
                 q.step(warp);
             double d = length(q.cruisePos);
-            double target = id == 1 ? length(positionOf(home(id), q.earth)) * .985 : bodies[11].radiusKm * 3.8;
+            double target = id == 1 ? 6.25 * massKm : bodies[11].radiusKm * 3.8;
             std::cout << "System " << id << " epoch " << date << " range / standoff " << d / target << "\n";
             TEST(q.deep() && !q.autoNav && std::abs(d / target - 1.) < .002);
+            if (id == 1)
+                TEST(std::abs(d - target) < 3. && q.velocity < .125);
             q.command(Command::Recall);
-            for (int j = 0; j < 3800 && q.deep() && q.autoNav; ++j)
+            for (int j = 0; j < (id == 1 ? 26000 : 3800) && q.deep() && q.autoNav; ++j)
                 q.step(warp);
             TEST(q.phase == Phase::Space && !q.toGate);
         }

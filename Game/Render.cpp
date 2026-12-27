@@ -382,7 +382,14 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
         ground = 43.;
     double orbit = g.orbit() ? 1. : g.mode == Mode::Ship ? smooth((pos.y - 160.) / 4800.) : 0.;
     sy = tan(pi / 180. * (ground + (35. - ground) * orbit));
-    if (g.orbit() && g.freeLook)
+    // The finder can contain a shadow larger than a cockpit window.
+    // Stereographic projection preserves circles even beyond a 180° field.
+    spherical = g.system == 1 && g.deep() && g.freeLook;
+    if (spherical) {
+        double shadow = acos(std::clamp(g.shadowCone().cosine, -1., 1.));
+        double field = std::clamp(shadow * 1.48, 35. * pi / 180., 2.71);
+        sy = tan(.5 * field) / g.magnification;
+    } else if (g.orbit() && g.freeLook)
         sy /= g.magnification;
     sx = sy * double(w) / h;
     nx = sqrt(1 + sx * sx);
@@ -391,6 +398,10 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
 bool View::visible(V c, double r) const {
     V v = c - pos;
     double d = v.Dot(z);
+    if (spherical) {
+        double limit = 2. * atan(hypot(sx, sy)) + asin(saturate(r / std::max(r + .00001, length(v))));
+        return limit >= pi || d >= length(v) * cos(limit);
+    }
     if (d < -r)
         return false;
     return std::abs(v.Dot(x)) <= d * sx + r * nx && std::abs(v.Dot(y)) <= d * sy + r * ny;
@@ -398,6 +409,8 @@ bool View::visible(V c, double r) const {
 bool View::project(V p, double& u, double& v) const {
     V d = p - pos;
     double f = d.Dot(z);
+    if (spherical)
+        f += length(d);
     u = d.Dot(x) / (std::max(f, .01) * sx);
     v = d.Dot(y) / (std::max(f, .01) * sy);
     return f > .05 && std::abs(u) < .97 && std::abs(v) < .95;
@@ -717,6 +730,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     }
     tex[6] = texture(GL_RGBA8, GL_UNSIGNED_BYTE, GL_RGBA, cellCount, cellCount / 2,
                      sharpSources(catalog).data(), true, false);
+    nullOrbits = texture(GL_R32F, GL_FLOAT, GL_RED, lensWidth, lensHeight, rayAtlas().data(), false, false);
     tex[3] = texture(GL_R16F, GL_FLOAT, GL_RED, columns, angles + 1, opticalTable().data(), false, false);
     {
         std::vector<uint8_t> land(2048 * 1024);
@@ -1572,7 +1586,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     }
     glDisable(GL_CULL_FACE);
     for (int i = 0; i < 4; ++i)
-        sample(i, tex[i]);
+        sample(i, i == 3 && g.system == 1 && g.deep() ? nullOrbits : tex[i]);
     // Water reflections and the orbital optical finder are mutually exclusive.
     sample(4, mirrored                                                   ? reflection.tex
               : (g.onMoon() || (g.orbit() && !g.system && !g.transit())) ? tex[6]
@@ -1805,6 +1819,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     sky.set("inCruise", int(g.deep()));
     const V beta = g.course() * g.beta();
     sky.set("boostVelocity", beta);
+    sky.set("wideFinder", int(v.spherical));
     if (!g.system && !g.transit() && (!ground || level > .001 || g.entering() || g.onMoon())) {
         V eyeKm = ((g.orbit() ? v.pos : localCamera) - core) * orbitalScale(0);
         if (g.onMoon())
@@ -1824,11 +1839,26 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         };
         std::array<Body, 10> list{};
         int count = 0;
+        if (g.system == 1) {
+            EchoObserver a(g.cruisePos);
+            sky.set("hole", -a.normal);
+            sky.set("circular", a.spin);
+            sky.set("orbitView", V(1. / a.radius, a.lapse, a.shadow()));
+        } else
+            sky.set("hole", blackHole);
         for (int j = 0; j < systemSize(g.system); ++j) {
             int i = systemMember(g.system, j);
+            if (i == 9)
+                continue;
             V p = positionOf(i, g.earth), to = p - g.cruisePos, dir = unit(to);
             double range = std::max(1., length(to)), r = bodies[i].radiusKm / range;
-            if (i != 9) {
+            if (g.system == 1) {
+                // Do not draw a straight-line planet through the shadow.
+                double hit;
+                if (hitSphere(g.cruisePos, p, {}, 3. * massKm, hit))
+                    continue;
+            }
+            if (!v.spherical) {
                 double extent = i == central(g.system) ? 5.5 : i == 6 ? 2.4 : 1.03;
                 double disk = std::max(8. * v.sy / h, extent * r);
                 auto cone = observedCone(dir, sqrt(std::max(0., 1. - disk * disk)), beta);
@@ -2141,6 +2171,7 @@ Render::~Render() {
     glDeleteBuffers(1, &landIndex);
     glDeleteVertexArrays(1, &landVao);
     glDeleteTextures(7, tex);
+    glDeleteTextures(1, &nullOrbits);
     glDeleteBuffers(Count, mesh);
     glDeleteBuffers(Count, faces);
     glDeleteBuffers(Count, instances);

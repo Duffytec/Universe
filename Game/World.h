@@ -3,6 +3,7 @@
 #include "Geography.h"
 #include "Orbit.h"
 #include "Drive.h"
+#include "Echo.h"
 #include "Throat.h"
 #include "Quad.h"
 #include "Ascent.h"
@@ -26,7 +27,7 @@ inline V lightSource(int id) {
 inline const V gate(0, 675. * std::cos(.67) - 550., -675. * std::sin(.67));
 inline const V core(0, -550, 0);
 constexpr double radius = 550., throat = 44., landingRange = 9., orbitEntry = 60.;
-constexpr double lightSpeed = 299792.458, au = 149597870.7, scanTime = 18.;
+constexpr double au = 149597870.7, scanTime = 18.;
 // Solar-system portal follows Saturn, with its own inclined circular
 // station orbit outside the main rings. Distances in kilometres.
 constexpr double mouthKm = throat * 6371. / radius;
@@ -80,7 +81,6 @@ struct RayCone {
     double cosine;
 };
 RayCone observedCone(V source, double cosine, V beta);
-constexpr double orbitM = 12.; // areal radius in GM/c² of the distant planet
 inline const V landing(0, orbitEntry, 0);
 inline const V fabricator(-5.5, 0, -7.);
 inline const V pads[3] = {{-0.5, 0, -32}, {0, 0, -12}, {0, 0, -12}};
@@ -396,6 +396,9 @@ struct Game {
     V observedAxis(V sidereal) const;
     void pointScope(V eq, const std::string& label);
     void nextField(int step);
+    void centreShadow();
+    RayCone shadowCone() const;
+    double skyShift(V measured) const;
     std::pair<double, double> sightAngles() const;
     double gazeYaw = 0, gazePitch = 0, magnification = 1.;
     void magnify(double turns) {
@@ -433,6 +436,8 @@ struct Game {
     Drive drive;
     Drive::Sight lead(const GravityField* snapshot = nullptr) const;
     double driveFactor() const;
+    double orbitTarget() const { return massKm * rings[drive.ring]; }
+    void chooseRing(int step);
     V cruiseGoal() const { return drive.gateTarget && !system ? saturnMouth(earth) : positionOf(focus, earth); }
     const char* cruiseName() const { return drive.gateTarget && !system ? "土星虫洞" : bodies[focus].name; }
     void pursueGate(bool assisted);

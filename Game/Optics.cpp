@@ -34,6 +34,58 @@ std::vector<float> opticalTable() {
     }
     return table;
 }
+std::vector<float> rayAtlas() {
+    std::vector<float> table(lensWidth * lensHeight);
+    constexpr int subs = 4, total = lensSegments * subs;
+    constexpr double critical = 5.196152422706632;
+    for (int x = 0; x < lensWidth; ++x) {
+        bool escape = x < lensHalf;
+        double s = ((escape ? x : lensWidth - 1 - x) + .5) / lensHalf;
+        // Quadratic spacing at both normal incidence and the critical ray.
+        double q = s * s / (s * s + (1. - s) * (1. - s));
+        double impact = escape ? critical / q : critical * q;
+        double inv = 1. / (impact * impact);
+        double peak = 1. / 3.;
+        if (escape) {
+            // First root of 1/b²-u²(1-2u)=0 outside the photon sphere.
+            double low = 0., high = peak;
+            for (int k = 0; k < 52; ++k) {
+                double u = (low + high) * .5;
+                (u * u * (1. - 2. * u) < inv ? low : high) = u;
+            }
+            peak = (low + high) * .5;
+        }
+        table[x] = float(peak);
+        // u=peak*(1-(1-t)^2) removes the square-root singularity at the
+        // turning point. On the captured branch we need only r >= 3 M,
+        // since neither the observer nor the emitting disk is inside it.
+        auto radius = [&](double t) { return peak * t * (2. - t); };
+        auto rate = [&](double t) {
+            double u = radius(t);
+            if (escape)
+                return 2. * sqrt(peak / (peak + u - 2. * (peak * peak + peak * u + u * u)));
+            return 2. * peak * (1. - t) / sqrt(inv - u * u * (1. - 2. * u));
+        };
+        std::array<double, total + 1> phase{};
+        constexpr double h = 1. / total;
+        for (int j = 1; j <= total; ++j) {
+            double m = h * (j - .5), k = h * .288675134594812882;
+            phase[j] = phase[j - 1] + .5 * h * (rate(m - k) + rate(m + k));
+        }
+        int k = 1;
+        for (int j = 0; j <= lensSegments; ++j) {
+            // Row 257 stores Phi_max. The inverse uses the same fraction
+            // of Phi_max on every ray, even when its physical length is tiny.
+            table[(1 + j) * lensWidth + x] = float(phase[j * subs]);
+            double phi = phase[total] * j / lensSegments;
+            while (k < total && phase[k] < phi)
+                ++k;
+            double t = (k - 1 + (phi - phase[k - 1]) / (phase[k] - phase[k - 1])) * h;
+            table[(2 + lensSegments + j) * lensWidth + x] = float(radius(t));
+        }
+    }
+    return table;
+}
 // The Gaia background can be shared by all three paths at this resolution.
 // The orbital views keep their own nearby star colours and parallax.
 Sidereal loadSidereal(const std::filesystem::path& folder) {

@@ -45,25 +45,33 @@ V GravityField::force(V point) const {
         int id = systemMember(system, i);
         V p = bodiesAt[id];
         double mu = fieldMu(id);
+        if (system == 1 && id == 9) {
+            double blend = patchWeight(length(point - bodiesAt[10]));
+            if (blend < 1.)
+                f += (pull(p - point, mu, bodies[id].radiusKm) -
+                      pull(p - bodiesAt[10], mu, bodies[id].radiusKm)) *
+                     (1. - blend);
+            continue;
+        }
         f += pull(p - point, mu, bodies[id].radiusKm);
         if (!system && id != 0)
             f -= pull(p, mu, 1.);
-        if (system == 1 && id == 9)
-            f -= pull(p - bodiesAt[10], mu, bodies[id].radiusKm);
         if (system == 2 && id == 12)
             f -= pull(p, mu, 1.);
     }
     return f;
 }
 V GravityField::kick(V point, V velocity, double proper) const {
-    // Weak-field approximation: split Newtonian external forces around
-    // the exact SR engine drift in spatial four-velocity. This is not a
-    // general-relativistic metric solver.
+    // The primary's relativistic field is applied by EchoObserver. Split
+    // weak-field perturbations (planets) around the engine/geodesic step.
     V u = (velocity + force(point) * proper) * gammaOf(length(velocity) / lightSpeed);
     double s = length(u);
     double factor = 1. / sqrt(1. + u.Dot(u) / (lightSpeed * lightSpeed));
-    if (s * factor > .95 * lightSpeed)
-        factor = .95 * lightSpeed / s;
+    // Gears bound commanded speed. Gravity and a moving reference frame
+    // can carry a coasting pilot above it. Reserve headroom for FP32 optics.
+    constexpr double numericalLimit = .999999 * lightSpeed;
+    if (s * factor > numericalLimit)
+        factor = numericalLimit / s;
     return u * factor;
 }
 double GravityField::stepCap(V point, V velocity, bool ballistic) const {
@@ -79,6 +87,8 @@ double GravityField::stepCap(V point, V velocity, bool ballistic) const {
         if (speed > 0. && r < speed * gamma * cap * 6. && fieldMu(id) / (r * r) > 1.e-8)
             cap = std::min(cap, .18 * r / (speed * gamma));
     }
+    if (system == 1)
+        cap = std::min(cap, EchoObserver(point).maxStep(velocity));
     return std::max(cap, tick);
 }
 } // namespace tide

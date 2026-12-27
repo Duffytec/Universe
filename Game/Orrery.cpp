@@ -87,6 +87,13 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
     double pane = width - 296., cx = pane * .518, cy = (height - 74.) * .5;
     double size = std::min((height - 116.) * .592, (pane - 42.) * .486) * u.zoom;
     double reference = g.system ? length(positionOf(home(g.system), epoch)) : 1.;
+    const bool observing = g.system == 1 && focus == 9;
+    if (g.system == 1) {
+        double span = std::max(reference, length(g.positionKm()));
+        if (observing)
+            span = std::max(span, g.orbitTarget());
+        size *= reference / span;
+    }
     V centre = {}, earthKm = u.lunar ? positionOf(3, epoch) : V{};
     auto scaleDistance = [&](V q) {
         if (u.lunar)
@@ -115,6 +122,7 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
     };
     auto onScreen = [&](V a) { return a.x > 10. && a.x < pane - 6. && a.y > 6. && a.y < height - 105.; };
     if (tracks.epoch != epoch || tracks.system != chartId || tracks.scale != layout) {
+        tracks.echoSamples = 0;
         tracks.epoch = epoch;
         tracks.system = chartId;
         tracks.scale = layout;
@@ -149,6 +157,14 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
         if (layout == 2)
             r *= j <= 4 ? .14 + .86 * smooth((u.zoom - 1.) / 18.) : .68 + .32 * smooth((u.zoom - 1.) / 2.);
         r *= std::clamp(sqrt(u.zoom), .7, 1.51);
+        if (body == 9) {
+            // Keep the stylised disk clear of even the innermost selectable orbit.
+            double closest = length(g.positionKm()) / massKm;
+            if (observing)
+                closest = std::min(closest, rings[g.drive.ring]);
+            double scale = std::clamp(closest / 5.9, .45, 1.);
+            r = std::max(8., std::min(76., scale * size * .731 * 2. * massKm / reference));
+        }
         int k = j * 4;
         markers[k] = float(pos.x);
         markers[k + 1] = float(pos.y);
@@ -235,7 +251,66 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
     double d = length(destination - site);
     V start = project(scaleDistance(site));
     V end = project(scaleDistance(destination));
-    if (onScreen(start) && onScreen(end) && length(end - start) > 56.) {
+    if (observing) {
+        // Plot the requested areal radius in the same linear coordinates as
+        // the planet. Six M is the innermost stable circular orbit.
+        auto ring = [&](double radius, Tint hue, bool highlight) {
+            bool ready = false;
+            V prev;
+            for (int j = 0; j <= pathSteps; ++j) {
+                double t = 2. * pi * j / pathSteps;
+                V point = project(scaleDistance(V(cos(t), 0., -sin(t)) * radius));
+                bool show = onScreen(point) && !covered(point);
+                if (ready && show && (highlight ? j % 5 != 0 : j % 3 == 1)) {
+                    line(prev.x, prev.y, point.x, point.y, highlight ? 1.68 : 1.12,
+                         fade(hue, highlight ? .91 : .64));
+                }
+                ready = show;
+                prev = point;
+            }
+        };
+        if (fabs(rings[g.drive.ring] - 6.) > .13)
+            ring(6. * massKm, amber, false);
+        ring(g.orbitTarget(), rings[g.drive.ring] < 6. ? amber : violet, true);
+    }
+    const bool coast = g.deep() && g.system == 1 && !future && length(site - positionOf(10, epoch)) >= 2.e6;
+    if (coast) {
+        // The chart is inertial. Compute the force-free prediction once,
+        // keeping unprojected samples for subsequent pans and zooms.
+        auto& path = tracks.path[1];
+        if (tracks.echoSamples < 1 || length(site - tracks.echoStart) > .001 ||
+            length(g.cruiseVector - tracks.echoVelocity) > 1.e-7) {
+            V p = tracks.echoStart = site, v = tracks.echoVelocity = g.cruiseVector;
+            double m = length(p) / massKm;
+            double limit = 2. * pi * massTime * sqrt(m * m * (m - 3.));
+            double elapsed = 0.;
+            tracks.echoSamples = 0;
+            for (int j = 0; j <= pathSteps; ++j) {
+                path[tracks.echoSamples++] = scaleDistance(p);
+                EchoObserver o(p);
+                if (o.radius <= minOrbit || o.radius >= maxOrbit || elapsed > limit * .9999)
+                    break;
+                double dt =
+                    std::min({limit / pathSteps, limit - elapsed,
+                              1.92 * o.maxStep(v) / std::max(.1, length(o.stationary(v)) / lightSpeed)});
+                auto next = o.coast(v, dt);
+                elapsed += dt;
+                p = next.p;
+                v = next.v;
+            }
+        }
+        V prev;
+        bool ready = false;
+        for (int j = 0; j < tracks.echoSamples; j++) {
+            V pt = project(path[j]);
+            bool show = onScreen(pt) && !covered(pt);
+            if (ready && show)
+                glowLine(prev, pt, 1.52, fade(ice, 1. - j * .75 / tracks.echoSamples));
+            prev = pt;
+            ready = show;
+        }
+    }
+    if (!observing && onScreen(start) && onScreen(end) && length(end - start) > 56.) {
         V axis = unit(end - start);
         double l = length(end - start) - extent[selected] - 12.;
         for (double i = 12.; i + 6. < l; i += 13.) {
@@ -343,19 +418,27 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
             break;
         }
     }
-    if ((g.deep() || future) && onScreen(start) && !covered(start)) {
-        V dir = unit(end - start), side = V(-dir.y, dir.x, 0.);
+    if ((g.deep() || future) && onScreen(start) && (g.system == 1 || !covered(start))) {
+        V dir = coast && tracks.echoSamples > 1 ? unit(project(tracks.path[1][1]) - start) : unit(end - start);
+        V side = V(-dir.y, dir.x, 0.);
         if (length(dir) < .1) {
             dir = {0., -1., 0.};
             side = {1., 0., 0.};
         }
         for (int s : {-1, 1}) {
             auto p = start - dir * 8. + side * (7. * s);
+            if (g.system == 1) {
+                line(p.x, p.y, start.x + dir.x * 10., start.y + dir.y * 10., 4., night);
+                line(p.x, p.y, start.x - dir.x * 3., start.y - dir.y * 3., 3., night);
+            }
             glowLine(p, start + dir * 10., 1.6, amber);
             line(p.x, p.y, start.x - dir.x * 3., start.y - dir.y * 3., 1.4, amber);
         }
-        if (start.y > 96 && start.y < height - 130.)
+        if (start.y > 96 && start.y < height - 130.) {
+            if (g.system == 1)
+                text(future ? "出发点" : "飞船", start.x + 1., start.y - 22., 14., night, .5);
             text(future ? "出发点" : "飞船", start.x, start.y - 23., 14., amber, .5);
+        }
     }
     // Text tabs leave the sky unobstructed. All of these are real hit
     // regions, not a strip of passive keyboard hints.
@@ -390,6 +473,22 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
         mapLink(width - 329, 35, 193, g.mapped() ? "H  查看测绘" : "H  释放测绘卫星", GLFW_KEY_H, true);
     mapLink(width - 119., 35, 94, "M  返回", GLFW_KEY_M);
     // Scale bar in physical modes. Objects themselves are symbolic.
+    if (g.system == 1) {
+        double y = 81.;
+        auto legend = [&](Tint c, const char* name) {
+            tile(34., y - 1., 24., 2., c);
+            text(name, 69., y, 13.5, c);
+            y += 24.;
+        };
+        if (coast)
+            legend(ice, "关机轨迹");
+        if (observing) {
+            legend(rings[g.drive.ring] < 6. ? amber : violet, "目标圆轨道");
+            if (fabs(rings[g.drive.ring] - 6.) > .13)
+                legend(amber, "稳定内界   6 M");
+        }
+        text("1 M    1.477 亿 km", 34., y + 4., 13., muted);
+    }
     if (layout || u.lunar) {
         double scale = layout == 1 ? 2. : layout == 2 ? 31. : 400000. / .84;
         double val = layout == 1 ? .5 : layout == 2 ? 5. : 100000.;
@@ -444,20 +543,32 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
         text(val, b, y, 15., white, 1.);
     };
     tile(a, top + 85., b - a, 1., rule);
-    row(top + 111., future ? "出发点光程" : "单程光时", lightTime(d / lightSpeed));
-    row(top + 145.,
-        portal       ? "距土星中心"
-        : focus == 9 ? "视界半径"
-                     : "平均半径",
-        distanceText(portal ? length(destination - positionOf(6, epoch)) : def.radiusKm));
-    if (portal)
-        row(top + 179., "出口", g.route == 2 ? "比邻星 b" : "夜海");
-    else if (def.periodDays)
-        row(top + 179., "公转周期", periodText(day * def.periodDays));
-    else
-        row(top + 179., "参考系", focus == 9 ? "回声" : focus == 0 ? "日心" : "比邻星");
-    if (u.lunar)
-        row(top + 213., "地月间距", distanceText(length(moonOffset(epoch))));
+    if (observing) {
+        auto target = rings[g.drive.ring];
+        auto warning = target < 6.;
+        mapLink(a, top + 111., 42., "-", GLFW_KEY_PAGE_DOWN, true);
+        mapLink(b - 42., top + 111., 42., "+", GLFW_KEY_PAGE_UP, true);
+        text(fmt("目标  %.2f M", target), fx, top + 111., 16.5, warning ? amber : ice, .5);
+        row(top + 151., "圆轨道钟速", fmt("%.3f ×", 1. / sqrt(1. - 3. / target)));
+        row(top + 182., "地球时周期", periodText(2. * pi * massTime * pow(target, 1.5)));
+        text(warning ? "不稳定   /   注意径向漂移" : "PgUp    /    PgDn", fx, top + 215., 13.,
+             warning ? amber : muted, .5);
+    } else {
+        row(top + 111., future ? "出发点光程" : "单程光时", lightTime(d / lightSpeed));
+        row(top + 145.,
+            portal       ? "距土星中心"
+            : focus == 9 ? "视界半径"
+                         : "平均半径",
+            distanceText(portal ? length(destination - positionOf(6, epoch)) : def.radiusKm));
+        if (portal)
+            row(top + 179., "出口", g.route == 2 ? "比邻星 b" : "夜海");
+        else if (def.periodDays)
+            row(top + 179., "公转周期", periodText(day * def.periodDays));
+        else
+            row(top + 179., "参考系", focus == 9 ? "回声" : focus == 0 ? "日心" : "比邻星");
+        if (u.lunar)
+            row(top + 213., "地月间距", distanceText(length(moonOffset(epoch))));
+    }
     if (future)
         text("预览位置   /   飞船未移动", fx, height - 126, 13.5, amber, .5);
     else

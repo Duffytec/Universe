@@ -161,6 +161,8 @@ void Hud::drawScope(const Game& g, const View& v, const Display& u, const Stats&
     // A finder overlay has no nav axes or engine controls. Its own readout
     // follows the direction of the photons rather than the ship nose.
     double x = width * .5, y = height * .5;
+    if (v.spherical)
+        edgeLights(110., 96.);
     auto c = g.sightLabel.empty() ? faint : aqua;
     auto eq = g.catalogueAxis(v.z);
     double ra = atan2(eq.z, eq.x) * 12. / pi;
@@ -197,25 +199,41 @@ void Hud::drawScope(const Game& g, const View& v, const Display& u, const Stats&
             text(std::string(clipped) + "遮挡", x + 31, y - 16, 13, gold);
     }
     std::string sky =
-        g.system ? "舷窗"
-                 : fmt("J2000    %02dh %02dm %02ds    %+.3f°", sec / 3600, sec / 60 % 60, sec % 60, dec);
+        v.spherical ? "广角观测"
+        : g.system  ? "舷窗"
+                    : fmt("J2000    %02dh %02dm %02ds    %+.3f°", sec / 3600, sec / 60 % 60, sec % 60, dec);
     text(sky, 35, 39, 14, white);
-    text(fmt("%.1fx      %.2f°", g.magnification, atan(v.sy) * 360. / pi), width - 35, 39, 16, aqua, 1.);
-    double D = doppler(g.beta(), g.course().Dot(v.z));
+    text(fmt("%.1fx      %.2f°", g.magnification, atan(v.sy) * (v.spherical ? 720. : 360.) / pi), width - 35,
+         39, 16, aqua, 1.);
+    double D = g.skyShift(v.z);
     text(fmt("%s    %.3f",
              D < .999    ? "红移"
              : D > 1.001 ? "蓝移"
                          : "频率比",
              D),
          35, height - 38, 15, D < .999 ? gold : white);
-    text(g.system ? "滚轮 变焦     X 返回驾驶" : "[   ]   观测目标       滚轮 变焦       X 返回驾驶", x,
-         height - 38, 14, faint, .5);
-    text(fmt("%s     %.1f km/s",
-             g.autoNav  ? "领航"
-             : g.deep() ? "巡航"
-                        : "近轨",
-             g.velocity),
-         width - 35, height - 38, 15, white, 1.);
+    if (g.system == 1 && g.deep()) {
+        auto observer = EchoObserver(g.cruisePos);
+        text(fmt("%.3f M    %.3f ×    %s", observer.radius, g.ratio(),
+                 observer.radius < 6. ? "不稳定区" : "地球钟速"),
+             35., 69., 15., observer.radius < 6. ? gold : aqua);
+    }
+    text(g.system == 1 && g.deep() ? "H 追踪黑洞     滚轮 变焦     X 返回"
+         : g.system                ? "滚轮 变焦     X 返回驾驶"
+                                   : "[   ]   观测目标       滚轮 变焦       X 返回驾驶",
+         x, height - 38, 14, faint, .5);
+    if (g.system == 1 && g.deep()) {
+        EchoObserver frame(g.cruisePos);
+        text(fmt("当地静止系    %.4f c", length(frame.stationary(g.cruiseVector)) / lightSpeed), width - 35,
+             height - 65, 15, aqua, 1.);
+        text(fmt("相对圆轨道    %.1f km/s", g.velocity), width - 35, height - 38, 15, white, 1.);
+    } else
+        text(fmt("%s     %.1f km/s",
+                 g.autoNav  ? "领航"
+                 : g.deep() ? "巡航"
+                            : "近轨",
+                 g.velocity),
+             width - 35, height - 38, 15, white, 1.);
     if (u.perf)
         text(fmt("%.1f ms", stats.gpu), width - 35, 68, 13, faint, 1.);
 }
@@ -411,7 +429,8 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
     }
     if (g.deep()) {
         V delta = g.cruiseGoal() - g.cruisePos;
-        auto aim = sourceRay(unit(delta), g.course() * (-g.beta()));
+        auto aim = g.system == 1 && g.focus == 9 ? g.shadowCone().axis
+                                                 : sourceRay(unit(delta), g.course() * (-g.beta()));
         double u, h;
         bool visible = v.project(v.pos + aim * 100., u, h);
         if (visible && std::abs(u) < .86 && std::abs(h) < .6) {

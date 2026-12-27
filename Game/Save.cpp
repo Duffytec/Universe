@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 27\n"
+    f << std::setprecision(17) << "FARTIDE 28\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -78,7 +78,7 @@ bool Game::save(const fs::path& path) const {
         prefs.customTurn = launch.customTurn;
         prefs.savePilot(f);
     }
-    f << "DRIVE " << drive.gear << " " << drive.warp << " " << drive.gateTarget << "\n";
+    f << "DRIVE " << drive.gear << " " << drive.warp << " " << drive.gateTarget << " " << drive.ring << "\n";
     if (transit())
         passage.save(f);
     traffic.save(f);
@@ -114,7 +114,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 27))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 28))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -133,7 +133,7 @@ bool Game::load(const fs::path& path) {
         !bounded(g.earth, 1e13) || g.lastDelivery < 0 || g.lastDelivery > g.earth / 3600. ||
         !bounded(g.proper, g.earth) || !bounded(g.scanned, g.earth) || !bounded(g.charge, 100) ||
         !bounded(g.droneCharge, 100) || !bounded(g.duration, p == 4 ? 1.e12 : 7.) ||
-        !bounded(std::abs(g.velocity), p == 5   ? lightSpeed * .950001
+        !bounded(std::abs(g.velocity), p == 5   ? lightSpeed * .9999991
                                        : p == 4 ? 300.
                                                 : 200.) ||
         !bounded(std::abs(g.vertical), 128) || !bounded(m, v >= 27 ? 4 : 3) ||
@@ -161,6 +161,11 @@ bool Game::load(const fs::path& path) {
             return false;
         if (g.focus < 0 || g.focus > moonId || (p == 5 && !inSystem(g.system, g.focus)))
             return false;
+        if (p == 5 && g.system == 1) {
+            double radius = length(g.cruisePos) / massKm;
+            if (!std::isfinite(radius) || radius < minOrbit - .0001 || radius > maxOrbit + .0001)
+                return false;
+        }
         for (double age : g.satellites)
             if (age != -1. && !bounded(age, scanTime))
                 return false;
@@ -194,7 +199,7 @@ bool Game::load(const fs::path& path) {
         g.launch.kit = g.flight.kit;
     }
     if (v >= 5 && (!g.flight.load(f) || !(f >> g.cruiseVector.x >> g.cruiseVector.y >> g.cruiseVector.z) ||
-                   !bounded(length(g.cruiseVector), lightSpeed)))
+                   !bounded(length(g.cruiseVector), lightSpeed * .9999991)))
         return false;
     auto vec = [&](V& a, double bound) { return bool(f >> a.x >> a.y >> a.z) && length(a) < bound; };
     if (v >= 6) {
@@ -309,6 +314,7 @@ bool Game::load(const fs::path& path) {
         g.launch.forecast = g.launch.predictTurn(g.flight.mass(), g.launch.turn);
     if (v >= 18 && (!(f >> tag >> g.drive.gear >> g.drive.warp >> g.drive.gateTarget) || tag != "DRIVE" ||
                     !bounded(g.drive.gear, 3) || !bounded(g.drive.warp, 4) ||
+                    (v >= 28 && (!(f >> g.drive.ring) || !bounded(g.drive.ring, ringCount - 1))) ||
                     (g.drive.gateTarget && (g.system || p != 5 || g.focus != 6))))
         return false;
     if (p == 4) {

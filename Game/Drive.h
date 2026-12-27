@@ -4,7 +4,7 @@ namespace tide {
 // The cruise engine is fictional. Rates are selected for playability, not
 // chemical engine figures. A gear limits commanded thrust, not inertial speed.
 struct Drive {
-    int gear = 3, warp = 0;
+    int gear = 3, warp = 0, ring = 4;
     bool gateTarget = false;
     double active = 1., command = 0.;
     static constexpr double rates[] = {1., 10., 72., 600., 3600.};

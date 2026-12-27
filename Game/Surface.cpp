@@ -129,11 +129,10 @@ double knot(int site, double x, double z) {
     double low = smooth((d - 19.) / 24.) * (h + rim + ribs);
     return d <= 217. ? low : low + (uplands(x, z) - low) * smooth((d - 217.) / 269.);
 }
-constexpr double gmTime = 492.54909476; // GM/c^3 in seconds
 constexpr double gravity = 9.81, planetMetres = 6371000., ecc = .00029;
 constexpr double meanDepth = 88., pulse = 92., closestAt = 48.;
 double cycle() {
-    return 2 * pi * gmTime * std::pow(orbitM, 1.5) * sqrt(1. - 3. / orbitM);
+    return 2 * pi * massTime * std::pow(orbitM, 1.5) * sqrt(1. - 3. / orbitM);
 }
 } // namespace
 double surfaceHeight(int site, double x, double z) {
@@ -301,7 +300,8 @@ Tide tideAt(double t) {
     double period = cycle();
     double cs = cos(2 * pi * std::remainder(t, period) / period);
     double q = 1. - ecc * cs;
-    double staticHead = planetMetres * planetMetres / (gravity * gmTime * gmTime * orbitM * orbitM * orbitM);
+    double staticHead =
+        planetMetres * planetMetres / (gravity * massTime * massTime * orbitM * orbitM * orbitM);
     double head = staticHead * (1. / (q * q * q) - 1.);
     double range = 3. * ecc * staticHead;
     double height = -16. + head;

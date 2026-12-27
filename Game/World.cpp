@@ -287,6 +287,8 @@ double Game::ratio() const {
         double s = smooth(pathPhase());
         return gravity(system) * (1. - s) + gravity(destination()) * s;
     }
+    if (system == 1 && deep())
+        return echoRate(cruisePos, cruiseVector, positionOf(10, earth));
     return gravity(system) * gammaOf(beta());
 }
 Goal Game::goal() const {

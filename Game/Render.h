@@ -58,7 +58,7 @@ struct TargetBuffer {
     ~TargetBuffer();
 };
 struct View {
-    bool exterior = false;
+    bool exterior = false, spherical = false;
     V pos, x, y, z;
     double sx, sy, nx, ny;
     View(const Game& g, int width, int height, const Pilot* camera = nullptr);
@@ -255,7 +255,7 @@ struct Render {
         void issue(const View&, int w, int h, GLuint blank, const Program& program, Stats&);
         ~ShoreTest();
     } waterfront;
-    GLuint tex[7]{}, queries[8]{};
+    GLuint tex[7]{}, queries[8]{}, nullOrbits = 0;
     bool pending[8]{};
     int current = 0, lastSystem = -1;
     V lightCenter, groundLight, shadowExtent{73., 73., 180.};

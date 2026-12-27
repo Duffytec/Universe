@@ -94,6 +94,13 @@ int main() {
         check(block != std::string::npos, "missing traffic block");
         old.erase(block + 1);
         old.replace(0, 10, "FARTIDE 22");
+        // v28 adds a fourth field to the drive line. A v22 reader
+        // expects the next tag after the gate flag.
+        auto drive = old.find("\nDRIVE ");
+        check(drive != std::string::npos, "missing drive");
+        auto end = old.find_first_of("\r\n", drive + 1);
+        auto ring = old.rfind(' ', end);
+        old.erase(ring, end - ring);
         std::ofstream out(path, std::ios::binary);
         out << old << "END\n";
         out.close();

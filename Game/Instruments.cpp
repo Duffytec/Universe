@@ -236,9 +236,10 @@ void Hud::drawDrive(const Game& g, const View& v, const std::string& distance) {
     double x = width * .5, b = height - 78;
     auto& d = g.drive;
     bool above = g.velocity > d.top() + .01;
-    double shift = doppler(g.beta(), g.course().Dot(v.z));
+    double shift = g.skyShift(v.z);
     text(fmt(g.beta() < .01 ? "%.5f c" : "%.3f c", g.beta()), 35, b - 33, 28, white);
-    text(fmt("%.1f km/s", g.velocity), 35, b + 2, 18, ice);
+    text(fmt(g.system == 1 ? "相对圆轨道  %.1f km/s" : "%.1f km/s", g.velocity), 35, b + 2,
+         g.system == 1 ? 15. : 18., ice);
     text(fmt("洛伦兹因子   %.3f", gammaOf(g.beta())), 35, b + 40, 14, muted);
     text(fmt("视线频移   %.3f", shift), 193, b + 40, 14, shift < .999 ? amber : ice);
     text(g.cruiseName(), width - 35, b - 31, 21, white, 1.);
@@ -305,6 +306,20 @@ void Hud::drawDrive(const Game& g, const View& v, const std::string& distance) {
             tile(35., 165., 235., 1., rule);
         }
     }
+    if (g.system == 1) {
+        auto o = EchoObserver(g.cruisePos);
+        double radial = o.coordinate(g.cruiseVector).Dot(o.normal);
+        double y = g.localOrbit().status == Game::LocalOrbit::Ready && !g.autoNav ? 198. : 124.;
+        text(fmt("轨道半径   %.4f M", o.radius), 35., y, 15., o.radius < 6. ? amber : ice);
+        text(fmt("径向    %+.2f km/s", radial), 35., y + 26., 14., white);
+        text(fmt("当地静止系   %.4f c", length(o.stationary(g.cruiseVector)) / lightSpeed), 35., y + 52., 14.,
+             white);
+        if (g.focus == 9) {
+            text(fmt("目标   %.2f M   %s", rings[d.ring], rings[d.ring] < 6. ? "不稳定" : ""), 35., y + 81.,
+                 15., rings[d.ring] < 6. ? amber : ice);
+            text("PgUp / PgDn     调半径", 35., y + 108., 13.5, muted);
+        }
+    }
     double vMark = 0.;
     for (int k = 0; k < 4; ++k) {
         double a = x - 206 + k * 104;
@@ -325,9 +340,10 @@ void Hud::drawDrive(const Game& g, const View& v, const std::string& distance) {
     if (vMark == 4)
         px -= 4.;
     tile(px - 1, b - 14, 2.3, 16, white);
-    text(above      ? "高于当前档限速    S 减速或空格制动"
-         : g.system ? ", . 倍速    R 返航    X 观测"
-                    : "G 土星虫洞    , . 倍速    R 返航    X 观测",
+    text(above           ? "高于当前档限速    S 减速或空格制动"
+         : g.system == 1 ? "H 追踪黑洞    , . 倍速    R 返航"
+         : g.system      ? ", . 倍速    R 返航    X 观测"
+                         : "G 土星虫洞    , . 倍速    R 返航    X 观测",
          x, b + 44, 13.5, above ? amber : muted, .5);
     // A reticle and a velocity marker are distinct when drifting sideways.
     if (g.velocity > .001) {

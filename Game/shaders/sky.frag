@@ -19,7 +19,7 @@ uniform vec3 eye,sun,hole,mouth,planet;
 uniform vec2 skyPosition;
 uniform float portDistance;
 uniform float time,rad,throat,alt;
-uniform int world,space,quality,other,site,inCruise;
+uniform int world,space,quality,other,site,inCruise,wideFinder;
 uniform vec3 earthDisc;
 uniform int lunarFar;
 uniform sampler2D relief,earthRaster,spectrumTable;
@@ -475,16 +475,10 @@ vec3 deepFlight(vec3 d,out float temperature) {
     temperature=0.;
     vec3 eq=vec3(d.x,.917482*d.y-.397777*d.z,-.397777*d.y-.917482*d.z);
     vec3 col=world==0?visor(d,opticalField(eq,d)):stars(d,world);
-    if(world==1){
-        // Rotate the optical chart into the current observer frame.
-        vec3 src=systemBody[0].xyz;
-        vec3 y=normalize(cross(src,vec3(0.,1.,0.)));
-        vec3 x=normalize(cross(hole,vec3(0.,1.,0.)));
-        vec3 ray=mat3(x,cross(x,hole),hole)*transpose(mat3(y,cross(y,src),src))*d;
-        col=lens(ray);
-    }
+#ifdef SKY_CRUISE
+    if(world==1) col=travellingLens(d);
+#endif
     for(int i=0;i<bodyCount;i++) {
-        if(world==1 && i==0)continue;
         vec4 body=systemBody[i];
         float mu=dot(d,body.xyz);
         if(mu<=0.)continue;
@@ -797,6 +791,11 @@ void main(){
     }
     pixel=vec4(shifted(base,1.,0.),1.);
 #elif defined(SKY_CRUISE)
+    if(wideFinder!=0) {
+        vec2 p=(uv*2.-1.)*fov;
+        float q=dot(p,p);
+        ray=camera*vec3(2.*p,1.-q)/(1.+q);
+    }
     float D=1.,temperature=0.,rim=0.;
     vec3 direction=restDirection(ray,D);
     bool through=false;

@@ -1483,6 +1483,55 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     for (int i = 0; i < 70 && g.transit(); i++)
         advance(48);
     require(g.system == 1, "trial transit");
+    {
+        auto handoff = std::make_unique<Game>(g);
+        press(GLFW_KEY_M);
+        require(app.ui.map && app.ui.layer(g) == 2, "Echo chart");
+        if (g.focus != 9)
+            clickAction(pickBody + 9);
+        clickAction(GLFW_KEY_PAGE_UP);
+        require(g.drive.ring == 5, "larger ring");
+        clickAction(GLFW_KEY_J);
+        require(g.deep() && !g.autoNav && g.focus == 9, "manual patrol");
+        press(GLFW_KEY_TAB);
+        clickAction(GLFW_KEY_PAGE_DOWN);
+        require(g.drive.ring == 4 && g.atPanel(), "smaller ring");
+        auto trackingHole = [&] {
+            View view(g, width, height);
+            require(g.freeLook && !g.atPanel() && view.spherical && view.z.Dot(g.shadowCone().axis) > .99999,
+                    "track aberrated shadow");
+        };
+        press(GLFW_KEY_H);
+        trackingHole();
+        press(GLFW_KEY_X);
+        press(GLFW_KEY_F);
+        auto follow = [&] {
+            for (int i = 0; i < 4; i++)
+                press(GLFW_KEY_PERIOD);
+            for (int i = 0; i < 160 && g.autoNav; i++)
+                advance(32);
+        };
+        follow();
+        require(!g.autoNav && g.deep() && std::abs(length(g.cruisePos) - g.orbitTarget()) < 3. &&
+                    std::abs(g.ratio() - 1.38675) < .0001,
+                "circular arrival");
+        press(GLFW_KEY_H);
+        trackingHole();
+        for (int i = 0; i < 4; i++)
+            press(GLFW_KEY_PERIOD);
+        double t0 = g.earth, tau0 = g.proper;
+        advance(322);
+        trackingHole();
+        require(g.earth > t0 + 8000. && std::abs((g.earth - t0) / (g.proper - tau0) - g.ratio()) < .0002,
+                "orbital clock while observing");
+        press(GLFW_KEY_X);
+        press(GLFW_KEY_R);
+        follow();
+        require(!g.deep() && g.phase == Phase::Space, "recover near Night Sea");
+        log << "Echo horizon chart, manual handoff, 6.25 M rendezvous, optical tracking and return OK\n";
+        g = *handoff;
+        paint();
+    }
     press(GLFW_KEY_L);
     require(g.approach.requested && g.autoNav, "request low approach");
     for (int j = 0; j < 75 && g.phase == Phase::Space; ++j)

@@ -571,7 +571,13 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
             keycap(721., 243., 153., 45., "对准交会点", GLFW_KEY_Z, f.hold == 6);
             keycap(881., 243., 153., 45., "按住修正", cruiseKey + 4);
         }
-        keycap(721., 302., 313., 45., "返回本地轨道", GLFW_KEY_J);
+        if (g.system == 1) {
+            keycap(721., 302., 64., 45., "-", GLFW_KEY_PAGE_DOWN);
+            label(878., 324., val("%.2f M", rings[g.drive.ring]), 17., rings[g.drive.ring] < 6. ? amber : cyan,
+                  .5);
+            keycap(970., 302., 64., 45., "+", GLFW_KEY_PAGE_UP);
+        } else
+            keycap(721., 302., 313., 45., "返回本地轨道", GLFW_KEY_J);
     }
     // A single, reachable row of bezel switches. No permanent heading bar.
     double y = 399.;

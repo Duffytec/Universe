@@ -272,6 +272,8 @@ struct Hud {
         int system = -1, scale = -1;
         std::array<std::array<V, pathSteps + 1>, 8> path;
         std::array<V, 9> points;
+        V echoStart{}, echoVelocity{};
+        int echoSamples = 0;
     };
     EphemerisCache tracks;
     Preview pathPreview;

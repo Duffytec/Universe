@@ -1,4 +1,5 @@
 #include "World.h"
+#include <optional>
 #include "Regolith.h"
 #include "Gravity.h"
 #include <fstream>
@@ -28,8 +29,6 @@ constexpr Elements jpl[8] = {{{0.38709927, 0.20563593, 7.00497902, 252.2503235, 
                              {{30.06992276, 0.00859048, 1.77004347, -55.12002969, 44.96476227, 131.78422574},
                               {0.00026291, 0.00005105, 0.00035372, 218.45945325, -0.32241464, -0.00508664}}};
 constexpr double deg = pi / 180.;
-constexpr double massTime = 492.54909476; // GM/c^3, imaginary 100 million solar mass primary
-constexpr double echoRadius = orbitM * massTime * lightSpeed;
 constexpr double day = 86400.;
 constexpr double year = 36525. * day;
 using MoonState = std::array<int32_t, 9>;
@@ -55,8 +54,6 @@ V targetDir(int s, double t) {
 }
 double safeDistance(int s, int id) {
     // Keep vessels outside the photosphere, ring plane or station perimeter.
-    if (id == 9)
-        return echoRadius * .985;
     return bodies[id].radiusKm * (id == 6 ? 3.7 : id == home(s) ? 1.3 : id == central(s) ? 3.8 : 2.55);
 }
 } // namespace
@@ -114,7 +111,7 @@ void Game::nextField(int step) {
 std::pair<double, double> Game::sightAngles() const {
     if (sightLabel.empty())
         return {gazeYaw, gazePitch};
-    V d = vessel().local(observedAxis(sightTarget));
+    V d = vessel().local(deep() && system == 1 ? shadowCone().axis : observedAxis(sightTarget));
     return {azimuth(d), asin(std::clamp(d.y, -1., 1.))};
 }
 EarthFrame earthFrame(double elapsed, bool alpine) {
@@ -420,11 +417,21 @@ double Game::driveFactor() const {
 Drive::Sight Game::lead(const GravityField* snapshot) const {
     Drive::Sight s;
     const bool gate = drive.gateTarget && !system;
+    if (system == 1) {
+        V planet = snapshot ? snapshot->bodiesAt[10] : positionOf(10, earth);
+        EchoRoute plot(cruisePos, planet, focus == 9 ? orbitTarget() : 0., earth);
+        s.radius = focus == 9 ? orbitTarget() : bodies[10].radiusKm;
+        s.obstacle = plot.avoid;
+        s.travel = plot.remaining;
+        s.aim = unit(plot.course(std::max(.01, std::min(.91 * lightSpeed, drive.top()))));
+        s.radial = plot.direction.Dot(
+            mix(cruiseVector, plot.observer.coordinate(cruiseVector) - plot.tracking, plot.blend));
+        s.brake = length(drive.slow(cruiseVector, driveFactor(), 240., true).km);
+        return s;
+    }
     auto location = [&](double after) {
-        double epoch = earth + after * (system == 1 ? 1. / sqrt(1. - 3. / orbitM) : 1.);
+        double epoch = earth + after;
         V p = gate ? saturnMouth(epoch) : positionOf(focus, epoch);
-        if (system == 1)
-            p -= positionOf(10, epoch) - positionOf(10, earth);
         return p - cruisePos;
     };
     V now = location(0.);
@@ -450,8 +457,6 @@ Drive::Sight Game::lead(const GravityField* snapshot) const {
             if (along <= 0. || along >= nearest)
                 continue;
             double safe = bodies[id].radiusKm * (id == 6 ? 2.75 : 1.055);
-            if (id == 9)
-                safe = echoRadius * .982;
             if (length(line - intended * along) >= safe)
                 continue;
             nearest = along;
@@ -564,15 +569,24 @@ void Game::cruiseSlice(const Control& in, double dt, double elapsed, const Gravi
         double nearest = 2.;
         // Find the first obscuring limb, including Saturn itself on a
         // far-side pass. Steering here is opt-in, never applied in manual.
-        for (int j = (!system && !portal) ? -1 : 0; j < systemSize(system); ++j) {
+        std::optional<EchoRoute> echo;
+        if (system == 1) {
+            echo.emplace(old, initial.bodiesAt[10], focus == 9 ? orbitTarget() : 0., earth);
+            d = echo->direction;
+            remaining = echo->remaining;
+            allowance = std::max(0., remaining);
+            if (echo->avoid >= 0) {
+                nearest = .5;
+                allowance = std::min(allowance, .5 * length(old - initial.bodiesAt[echo->avoid]));
+            }
+        }
+        for (int j = (!system && !portal) ? -1 : 0; !echo && j < systemSize(system); ++j) {
             int i = j < 0 ? -1 : systemMember(system, j);
             if (!portal && i == focus)
                 continue;
             V c = j < 0 ? initial.mouth : initial.bodiesAt[i], rel = old - c;
             double dst = length(rel),
                    r = j < 0 ? mouthKm * 1.115 : bodies[i].radiusKm * (i == 6 ? 2.78 : 1.082), f;
-            if (i == 9)
-                r = echoRadius * .982;
             if (rel.Dot(toward) > 0. || !hitSphere(old, old + toward, c, r, f) || f >= nearest)
                 continue;
             nearest = f;
@@ -592,21 +606,16 @@ void Game::cruiseSlice(const Control& in, double dt, double elapsed, const Gravi
         // is changed here, including when the pilot switches targets.
         V drift{};
         double arrival = std::clamp(stop * .00025, 95., 1000.);
-        bool final = !portal && remaining < arrival;
-        if (nearest >= 1. && remaining < 8.e6) {
+        if (echo && focus == 9)
+            arrival = 1.5;
+        bool final = !portal && remaining < arrival && nearest >= 1.;
+        if (!echo && nearest >= 1. && remaining < 8.e6) {
             if (portal)
                 drift = saturnMouth(earth + .5) - saturnMouth(earth - .5);
             else
                 drift = positionOf(focus, earth + .5) - positionOf(focus, earth - .5);
-            if (system == 1)
-                drift =
-                    (drift - positionOf(10, earth + .5) + positionOf(10, earth - .5)) / sqrt(1. - 3. / orbitM);
             drift *= smooth((8.e6 - remaining) / 6.e6);
         }
-        // Do not give the distant black-hole waypoint an artificial speed
-        // in the frame that co-moves with its planet.
-        if (system == 1 && focus == 9)
-            drift = {};
         const double accel = Drive::force[drive.gear] * 1.51 * boostFactor;
         double brake = 1. + allowance * .72 * accel / (lightSpeed * lightSpeed);
         double wanted = std::min(
@@ -615,7 +624,9 @@ void Game::cruiseSlice(const Control& in, double dt, double elapsed, const Gravi
         wanted = final ? 0. : std::min(wanted, terminal);
         if (nearest < 1.)
             wanted = std::min(wanted, sqrt(.28 * allowance * accel));
-        V desired = d * wanted + drift;
+        V desired = echo ? echo->course(wanted) : d * wanted + drift;
+        if (echo && wanted > 0.)
+            d = unit(desired);
         if (length(desired) > drive.top() && !final)
             desired = unit(desired) * drive.top();
         if (final && length(cruiseVector - drift) < .12) {
@@ -625,6 +636,9 @@ void Game::cruiseSlice(const Control& in, double dt, double elapsed, const Gravi
             autoNav = false;
             if (focus == home(system))
                 leaveCruise();
+            else if (system == 1 && focus == 9)
+                say(rings[drive.ring] < 6. ? "进入不稳定轨道   /   注意径向速度"
+                                           : "已进入观测轨道   /   R 返回夜海");
             else
                 say("已到达观测距离   /   M 换目标   R 返航");
             return;
@@ -685,13 +699,23 @@ void Game::cruiseSlice(const Control& in, double dt, double elapsed, const Gravi
     }
     // Sweep in moving body frames. No close pass can step over a body
     // or over the mouth, even if a warp step covers millions of km.
-    double dilation = system == 1 ? 1. / sqrt(1. - 3. / orbitM) : 1.;
-    double end = before + leg.seconds * dilation;
-    drive.active = elapsed / dt;
-    const GravityField finish(system, end);
+    double end = before + leg.seconds;
     V next = old + leg.km;
-    if (system == 1)
-        next += finish.bodiesAt[10] - initial.bodiesAt[10];
+    drive.active = elapsed / dt;
+    if (system == 1) {
+        double blend = patchWeight(length(old - initial.bodiesAt[10]));
+        double seconds = leg.seconds / sqrt(1. - 3. / orbitM);
+        if (blend > 0.) {
+            auto arc = EchoObserver(old).propagate(leg.v, leg.km, leg.seconds);
+            seconds = seconds * (1. - blend) + arc.seconds * blend;
+            next = mix(next, arc.p, blend);
+            leg.v = mix(leg.v, arc.v, blend);
+        }
+        end = before + seconds;
+        if (blend < 1.)
+            next += (positionOf(10, end) - initial.bodiesAt[10]) * (1. - blend);
+    }
+    const GravityField finish(system, end);
     leg.v = finish.kick(next, leg.v, .5 * elapsed);
     int blocked = -1;
     double first = 1.;
@@ -700,7 +724,7 @@ void Game::cruiseSlice(const Control& in, double dt, double elapsed, const Gravi
         V from = initial.bodiesAt[i], to = finish.bodiesAt[i];
         double bound = bodies[i].radiusKm * (i == 6 ? 2.45 : 1.004);
         if (i == 9)
-            bound = echoRadius * .981;
+            bound = minOrbit * massKm;
         double q = 0.;
         if (length(old - from) < bound) {
             if (length(next - to) < bound) {
@@ -743,8 +767,8 @@ void Game::cruiseSlice(const Control& in, double dt, double elapsed, const Gravi
         drive.warp = 0;
         say("安全制动   /   天体近界");
     }
-    const V centre = system == 1 ? positionOf(10, earth) : V{};
-    double limit = system == 1 ? echoRadius * .018 : system == 2 ? .21 * au : 37. * au;
+    const V centre{};
+    double limit = system == 1 ? maxOrbit * massKm : system == 2 ? .21 * au : 37. * au;
     if (length(next - centre) > limit) {
         next = centre + unit(next - centre) * limit;
         leg.v = {};
