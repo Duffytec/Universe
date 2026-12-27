@@ -28,7 +28,7 @@ kits = [
     ('space-station-kit','215e79bd5415cff93665183390f0343ed9acf87780306331013b78520170c6d8',
      'computer-system chair-armrest-headrest')
 ]
-original = 'Pathfinder Rim FlightPanel ThrustHandle Tender TenderFar CourierEV RoadWheel Kestrel KestrelFar Foundry FoundryFar LandingGear Flare LongArc Pressure Keel SurveyQuad SurveyRotor Helio EDrive PowerUnit CargoPod ParcelVan Carrier Shuttle'
+original = 'Pathfinder Rim FlightPanel ThrustHandle Tender TenderFar CourierEV RoadWheel Kestrel KestrelFar Foundry FoundryFar LandingGear Flare LongArc Pressure Keel SurveyQuad SurveyRotor Helio EDrive PowerUnit CargoPod ParcelVan Carrier Shuttle Manta'
 
 def unit(v):
     return v/np.maximum(1.e-12, np.linalg.norm(v,axis=-1,keepdims=True))

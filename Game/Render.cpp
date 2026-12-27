@@ -327,8 +327,9 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
     x = right(p.yaw);
     z = forward(p.yaw, p.pitch);
     y = x.Cross(z);
-    if (g.mode == Mode::Car && !exterior) {
-        double bank = (g.roadBank * .68 + g.motion.roll * .9) * cos(g.panSurface);
+    if ((g.mode == Mode::Car || g.sailing()) && !exterior) {
+        double bank = g.sailing() ? g.helmPod()->bank * .72 * cos(g.panSurface)
+                                  : (g.roadBank * .68 + g.motion.roll * .9) * cos(g.panSurface);
         V side = x * cos(bank) + y * sin(bank);
         y = side.Cross(z);
         x = side;

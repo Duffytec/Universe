@@ -260,6 +260,9 @@ Part Workshop::recipe(const Order& a) const {
         case Rover:
             r = {"六轮勘探车", {2.15, 1.62, 3.34}, 162., 520., components(124, 38), V(1.)};
             return r;
+        case JetPod:
+            r = {"双泵水上底盘", {1.06, .96, 2.52}, 30., 356., components(18., 12.), V(1.)};
+            return r;
         case DroneBay:
             r = {"移动充电站", {.85, 1.12, .74}, 34., 76., components(14, 20), V(1.)};
             return r;
@@ -306,8 +309,8 @@ void Workshop::migrate(int metal, int cells, int stage) {
 // Binary only for bounded packed vertex/index blocks, never native object or
 // pointer representations. A complete save is portable with no OBJ path dependency.
 void Workshop::save(std::ostream& f) const {
-    f << "REFINERY2 " << next << " " << pilot << " " << stripped << " " << turbo << " " << library.size() << " "
-      << pieces.size() << " " << mined.size() << "\n";
+    f << "REFINERY3 " << next << " " << pilot << " " << skipper << " " << stripped << " " << turbo << " "
+      << library.size() << " " << pieces.size() << " " << mined.size() << "\n";
     for (auto x : store.kg)
         f << x << ' ';
     f << '\n';
@@ -330,14 +333,20 @@ void Workshop::save(std::ostream& f) const {
           << " ";
         f << p.p.x << " " << p.p.y << " " << p.p.z << " " << p.v.x << " " << p.v.y << " " << p.v.z << " "
           << p.yaw << " " << p.pitch << " " << p.bank << '\n';
+        if (a.product == JetPod) {
+            auto& h = p.drive;
+            f << h.energy << " " << h.port << " " << h.starboard << " " << h.turn << " " << h.trim << " "
+              << h.roll << '\n';
+        }
     }
 }
 bool Workshop::load(std::istream& f) {
     std::string s;
     size_t n, m, b;
-    if (!(f >> s >> next >> pilot >> stripped >> turbo >> n >> m >> b) ||
-        (s != "REFINERY" && s != "REFINERY2") || next < 1 || next > 1000000000 || n > maxBlueprints ||
-        m > maxObjects || b > 65536)
+    skipper = 0;
+    if (!(f >> s >> next >> pilot) || (s == "REFINERY3" && !(f >> skipper)) ||
+        !(f >> stripped >> turbo >> n >> m >> b) || (s != "REFINERY" && s != "REFINERY2" && s != "REFINERY3") ||
+        next < 1 || next > 1000000000 || n > maxBlueprints || m > maxObjects || b > 65536)
         return false;
     for (auto& k : store.kg)
         if (!(f >> k) || !(k >= 0 && k < 1.e10))
@@ -371,13 +380,25 @@ bool Workshop::load(std::istream& f) {
         auto& a = p.order;
         int feed, socket;
         if (!(f >> p.id >> p.site >> a.product >> feed >> a.scale >> a.yaw >> socket >> a.parent) ||
-            (s == "REFINERY2" && !(f >> a.face >> a.along >> a.across)) ||
+            (s != "REFINERY" && !(f >> a.face >> a.along >> a.across)) ||
             !(f >> p.p.x >> p.p.y >> p.p.z >> p.v.x >> p.v.y >> p.v.z >> p.yaw >> p.pitch >> p.bank) ||
             p.id < 1 || p.id >= next || find(p.id) || p.site < 0 || p.site > 3 || feed < 0 ||
             feed >= printable || socket < 0 || socket >= Sockets || a.product < 0 || a.product >= count() ||
             !(length(p.p) < 1.e8 && length(p.v) < 200. && std::abs(a.yaw) <= 2 * pi &&
               std::abs(p.yaw) <= 2 * pi && std::abs(p.bank) <= pi && std::abs(p.pitch) <= pi))
             return false;
+        // Before the first waterjet, blueprint 0 occupied this index.
+        if (s != "REFINERY3" && a.product >= JetPod) {
+            if (++a.product >= count())
+                return false;
+        }
+        if (a.product == JetPod) {
+            auto& h = p.drive;
+            if (!(f >> h.energy >> h.port >> h.starboard >> h.turn >> h.trim >> h.roll) ||
+                !(h.energy >= 0. && h.energy <= 1. && std::abs(h.port) <= 1. && std::abs(h.starboard) <= 1. &&
+                  std::abs(h.turn) <= 4. && std::abs(h.trim) <= 6. && std::abs(h.roll) <= 6.))
+                return false;
+        }
         a.feed = Feed(feed);
         a.socket = Socket(socket);
         auto r = recipe(a);
@@ -388,8 +409,13 @@ bool Workshop::load(std::istream& f) {
             return false;
         pieces.push_back(p);
     }
-    if (composeRig(pieces, s == "REFINERY2"))
+    if (composeRig(pieces, s != "REFINERY"))
         return false;
+    if (skipper) {
+        auto* p = find(skipper);
+        if (pilot || !p || p->order.product != JetPod || p->base < 0 || pieces[p->base].fixed())
+            return false;
+    }
     return !pilot || (find(pilot) && find(pilot)->rover() && find(pilot)->order.socket == Loose);
 }
 } // namespace tide

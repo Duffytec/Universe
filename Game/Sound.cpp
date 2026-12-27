@@ -79,6 +79,12 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent, double
         freq = std::min(280., (surface * 5.1 + 22.) * saturate(surface * .8));
         slip = .055 * smooth(speed / 25.) + d.skid * (g.alpine ? .124 : .181);
     }
+    if (g.sailing()) {
+        const auto& drive = g.helmPod()->drive;
+        double rpm = .5 * (std::abs(drive.port) + std::abs(drive.starboard));
+        freq = std::sqrt(rpm) * 103.;
+        air += .51 * saturate(speed / 8.) + .18 * drive.wet * rpm;
+    }
     const double strain = g.vibration();
     double under = g.immersed(), splash = g.mode == Mode::Foot ? g.swim.splash : 0.;
     for (int i = 0; i < count; i++) {

@@ -216,7 +216,7 @@ void Stick::mix(Control& c, const Game& g) const {
         c.sprint |= down(LB);
         return;
     }
-    if (g.mode == Mode::Car) {
+    if (g.mode == Mode::Car || g.sailing()) {
         set(c.strafe, device.mapped ? yaw : roll);
         if (device.mapped) {
             set(c.move, (down(B) ? -1. : 1.) * trigger(true));

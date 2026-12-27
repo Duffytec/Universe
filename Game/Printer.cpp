@@ -183,7 +183,7 @@ void Printer::action(Game& g, int k) {
         select(g, k - designChoice);
         return;
     }
-    if (k >= GLFW_KEY_1 && k <= GLFW_KEY_6) {
+    if (k >= GLFW_KEY_1 && k <= GLFW_KEY_7) {
         select(g, k - GLFW_KEY_1);
         return;
     }
@@ -325,7 +325,7 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
     bool neutral = b.subject < 0;
     int builtins = Custom;
     auto row = [&](int j, std::string name, int code, bool focus, std::string key) {
-        double y = 77 + j * 34.;
+        double y = 77 + j * (drawing ? std::min(34., (height - 214.) / 15.) : 34.);
         bool over = hotspot(14, y - 16, 216, 32, code);
         if (focus || over) {
             tile(14, y - 16, 216, 32, tint(teal, focus ? .146f : .085f));
@@ -340,7 +340,7 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
             o.product = i;
             row(i, w.recipe(o).name, designChoice + i, drawing && a.product == i, str("%d", i + 1));
         }
-        double mid = 291;
+        double mid = 77 + 7.2 * std::min(34., (height - 214.) / 15.);
         tile(21, mid - 20, 203, 1, low);
         text(str("本地蓝图     %d / %d", n - Custom, maxBlueprints), 24, mid, 14, soft);
         if (n == Custom) {
@@ -435,7 +435,8 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
             button(x + dx * 4 - 35, base + 14, 35, 35, "+", GLFW_KEY_EQUAL);
         } else {
             text(matterChoice(a.product) ? feeds[int(feed)].name : "多材料装配", x + 4, base + 32, 16, teal);
-            text(a.product == Rover       ? "C    接入驾驶"
+            text(a.product == JetPod      ? "E   登船    B   接电"
+                 : a.product == Rover     ? "C    接入驾驶"
                  : a.product == Collector ? "近场光伏充电"
                  : a.product == DroneBay  ? "无人机补能"
                                           : "可移动现有部件",
@@ -451,6 +452,11 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
         if (a.socket >= Roof)
             button(right - 216, base + 117, 194, 36,
                    a.parent ? str("G   上级    %02d", a.parent) : "G   选择上级", GLFW_KEY_G);
+        else if (ui.trial && drawing && a.product == JetPod && a.socket == Loose && !g.site() && !g.outpost() &&
+                 flat(g.body.pos, initial) < 55. && g.body.pos.x > -11.)
+            button(right - 216, base + 117, 194, 36, "Y   去下水坡", GLFW_KEY_Y);
+        else if (a.product == JetPod && a.socket == Loose)
+            text("朝向水面放置", right - 24, base + 135, 14, soft, 1.);
         else
             text(a.socket == Hull    ? "变轨预算按总载荷更新"
                  : a.socket == Fixed ? "固定在当前地表"

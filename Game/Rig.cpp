@@ -86,6 +86,8 @@ const char* composeRig(std::vector<Piece>& parts, bool validate) {
             !(std::abs(a.along) <= 6. && std::abs(a.across) <= 6. && std::abs(a.yaw) <= pi + .00001))
             return "安装参数无效";
         p.first = p.next = p.link = -1;
+        p.helm = -1;
+        p.inertia = {};
         p.top = p.foot = p.size.y * .5;
         p.reach = .5 * std::max(p.size.x, p.size.z);
         p.load = 0.;
@@ -135,6 +137,9 @@ const char* composeRig(std::vector<Piece>& parts, bool validate) {
         auto& p = parts[i];
         for (int j = p.link; j >= 0; j = parts[j].link)
             parts[j].load += p.kg;
+        // The battery and pumps sit inside the two submerged runners.
+        if (!p.onboard() && p.order.product == JetPod)
+            parts[p.base].centreMass.y -= p.kg * .244;
         if (p.onboard()) {
             cargo += p.kg;
             V a = p.offset;
@@ -173,6 +178,31 @@ const char* composeRig(std::vector<Piece>& parts, bool validate) {
             p.centreMass *= 1. / p.mass();
         if (p.link >= 0 && p.mass() > 5000.00001)
             return "连接件载荷超过 5000 kg";
+    }
+    // Cache the diagonal of the inertia tensor in root coordinates. Rebuild
+    // only on assembly edits. Include the rotated size of imported parts and
+    // the parallel-axis contribution from off-centre payloads.
+    for (int i = 0; i < n; ++i) {
+        auto& p = parts[i];
+        if (p.onboard())
+            continue;
+        auto& b = parts[p.base];
+        if (p.order.product == JetPod) {
+            if (b.rover() || b.fixed())
+                return "喷泵需要可漂浮的底盘";
+            if (b.helm >= 0)
+                return "同一船体已有驾驶台";
+            b.helm = i;
+        }
+        V d = p.offset - b.centreMass;
+        if (p.order.product == JetPod)
+            d.y -= .244;
+        double c = cos(p.twist), s = sin(p.twist);
+        double x = p.size.x * p.size.x / 12., z = p.size.z * p.size.z / 12.;
+        double xx = d.x * d.x + x * c * c + z * s * s;
+        double yy = d.y * d.y + p.size.y * p.size.y / 12.;
+        double zz = d.z * d.z + x * s * s + z * c * c;
+        b.inertia += V(yy + zz, xx + zz, xx + yy) * p.kg;
     }
     return nullptr;
 }

@@ -448,7 +448,9 @@ void part(Model& m, const Piece& p, double distance, double spin, double steerin
                       (w * cos(spin) + Y * sin(spin)) * .716, V(1.), Metal, Rim);
             }
         m.box({0, -.118, -1.472}, {.55, .072, .02}, cyan, Light);
-    } else if (id == Collector)
+    } else if (id == JetPod)
+        m.box({}, size, V(1.), RoadCoat, Manta);
+    else if (id == Collector)
         m.box({}, size, V(1.), distance < 122. ? Photovoltaic : Metal, distance < 122. ? Helio : SolarPanel,
               pi);
     else if (id == DroneBay)
@@ -474,7 +476,7 @@ void part(Model& m, const Piece& p, double distance, double spin, double steerin
 // evaluated only for an observable avatar, with no per-frame skinned mesh.
 void explorer(Model& root, const Game& g) {
     const auto& s = g.swim;
-    const double swim = smooth((s.wet - .32) / .40);
+    const double swim = g.sailing() ? 0. : smooth((s.wet - .32) / .40);
     double stroke = g.helm, gait = g.gait * (1. - swim), step = g.bob;
     double lean = -swim * (.31 + .54 * g.gait) - gait * .09;
     const V fabric(.807, .843, .836), trim(.936, .38, .086), rubber(.06, .078, .093), shell(.956, .963, .936);
@@ -492,6 +494,14 @@ void explorer(Model& root, const Game& g) {
         body.p = root.p + root.axis({sk.edge * .296 * power, 1.292 - .12 * power - .074 * sk.brake,
                                      -.195 - .12 * power});
         body.v = unit(root.axis({.19 * sk.edge, 1., -.31 - .25 * power}));
+        body.w = unit(root.u.Cross(body.v));
+        body.u = body.v.Cross(body.w);
+    }
+    if (g.sailing()) {
+        const auto& jet = g.helmPod()->drive;
+        double lean = std::clamp(.07 * jet.turn * std::abs(g.velocity), -.24, .24);
+        body.p = root.p + root.axis({lean * .481, .938, .115});
+        body.v = unit(root.axis({lean, 1., -.259 - .008 * g.velocity}));
         body.w = unit(root.u.Cross(body.v));
         body.u = body.v.Cross(body.w);
     }
@@ -582,6 +592,10 @@ void explorer(Model& root, const Game& g) {
             V bend = unit(-Z - aim * aim.Dot(-Z));
             knee = hip + chord * .52 + bend * sqrt(std::max(.003, .129 - chord.Dot(chord) * .25));
         }
+        if (g.sailing()) {
+            boot = local(root.p + root.axis({.327 * side, .174, .179}));
+            knee = local(root.p + root.axis({.277 * side, .384, -.076}));
+        }
         body.rod(hip, knee, .107, fabric);
         body.rod(mix(hip, knee, .18), mix(hip, knee, .29), .112, trim);
         sphere(body, knee, {.207, .209, .214}, rubber);
@@ -618,6 +632,13 @@ void explorer(Model& root, const Game& g) {
                     sphere(root, {xx, h, z}, V(.061, .041, .121) * (.13 + s), shell);
                 }
             }
+        }
+        if (g.sailing()) {
+            hand = local(root.p + root.axis({.307 * side, .448, -.266}));
+            V chord = hand - neck;
+            V aim = unit(chord), out = V(.78 * side, -.5, .53);
+            elbow = neck + chord * .51 +
+                    unit(out - aim * out.Dot(aim)) * sqrt(std::max(.003, .114 - chord.Dot(chord) * .25));
         }
         body.rod(neck, elbow, .086, fabric);
         sphere(body, neck, {.215, .239, .243}, white);
@@ -1415,6 +1436,16 @@ void Scene::update(const Game& g, bool exterior) {
         Model obj(moving, p.p);
         part(obj, p, d, p.id == g.work.pilot ? g.wheelSpin : 0., p.id == g.work.pilot ? g.wheelAngle : 0.,
              p.id == g.work.pilot ? &g.motion : nullptr);
+        if (p.id == g.work.skipper) {
+            if (exterior)
+                explorer(obj, g);
+            else
+                for (int k : {-1, 1}) {
+                    obj.gem({k * .302, .45, -.262}, {.129, .1, .119}, pewter);
+                    obj.rod({k * .302, .45, -.218}, {k * .415, .67, .183}, .081, white);
+                    obj.rod({k * .318, .481, -.156}, {k * .339, .514, -.101}, .083, amber);
+                }
+        }
     }
     if (!exterior && g.mode == Mode::Foot && g.swim.wet > .25 && system < 2) {
         // Arms remain in world coordinates, crossing the actual waterline.

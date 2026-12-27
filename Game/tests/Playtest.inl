@@ -706,6 +706,39 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(app.ui.title && !fs::exists(app.path) && g.work.pieces.empty() && g.work.library.empty(),
             "trial isolated");
     log << "Rover, solar roof, controls, local CAD worker, x8 volume, disassembly and ledger OK\n";
+    clickAction(GLFW_KEY_F12);
+    clickAction(designChoice + JetPod);
+    clickAction(GLFW_KEY_Y);
+    require(g.body.pos.x < -13. && app.ui.printer.order.product == JetPod, "trial water launch");
+    clickAction(GLFW_KEY_ENTER);
+    require(!app.menu() && g.work.pieces.size() == 1 && g.interact().type == Target::Skiff,
+            "waterjet placement");
+    advance(128);
+    press(GLFW_KEY_E);
+    require(g.sailing() && g.thirdPerson && !g.helmPod()->drive.energy, "board waterjet");
+    press(GLFW_KEY_B);
+    require(g.helmPod()->drive.energy > .5, "install boat cell");
+    Control steerBoat;
+    steerBoat.move = 1.;
+    advance(245, steerBoat);
+    press(GLFW_KEY_TAB);
+    require(!g.thirdPerson && g.velocity > 2.32, "ride first-person");
+    steerBoat.strafe = .45;
+    advance(234, steerBoat);
+    require(g.sailing() && g.helmPod()->drive.port > g.helmPod()->drive.starboard &&
+                g.helmPod()->drive.watts > 1350. && g.ripples.active(),
+            "powered waterjet");
+    press(GLFW_KEY_TAB);
+    Control stopBoat;
+    stopBoat.jump = true;
+    advance(365, stopBoat);
+    require(g.sailing() && std::abs(g.velocity) < .7, "brake afloat");
+    press(GLFW_KEY_E);
+    advance(41);
+    require(g.mode == Mode::Foot && !g.work.skipper && g.swim.wet > .13, "swim away from jet");
+    press(GLFW_KEY_F6);
+    require(app.ui.title && !fs::exists(app.path) && g.work.pieces.empty(), "skiff trial isolated");
+    log << "Printed twin jet, helm, passenger camera, turn, brake, dismount OK\n";
     clickAction(GLFW_KEY_F1);
     require(app.ui.paused, "main settings");
     clickAction(GLFW_KEY_4);

@@ -843,6 +843,7 @@ for economy in (False,True):
 # Keep the harbour source beside this file, in the same editable scene.
 import runpy
 runpy.run_path(str(Path(__file__).with_name('port_models.py')),init_globals=globals())
+runpy.run_path(str(Path(__file__).with_name('watercraft_model.py')),init_globals=globals())
 
 with (out/'studio.mtl').open('w',encoding='ascii') as f:
     for name,code in palette.items():

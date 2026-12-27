@@ -192,6 +192,8 @@ V Game::eye() const {
     }
     if (mode == Mode::Car)
         return car.pos + V(0, 1.32 + motion.heave, 0);
+    if (sailing())
+        return body.pos + V(0., 1.05, 0.);
     if (mode == Mode::Drone)
         return quad.fpv && quad.live ? drone.pos + quad.q.turn({0., -.083, -.235}) : drone.pos;
     if (ski.on)
@@ -200,6 +202,8 @@ V Game::eye() const {
 }
 Pilot Game::observer() const {
     const auto& a = active();
+    if (!following() && sailing())
+        return {eye(), wrap(a.yaw + panSurface), std::clamp(a.pitch * .78 + tiltSurface - .285, -1.23, 1.19)};
     if (!following() && mode == Mode::Car) {
         return {eye(), wrap(a.yaw + panSurface),
                 std::clamp(a.pitch + tiltSurface + roadPitch * .83 + motion.pitch * .89, -1.28, 1.28)};
@@ -209,7 +213,7 @@ Pilot Game::observer() const {
                 std::clamp(.47 * a.pitch + tiltSurface + ski.pitch * .76 * cos(panSurface), -1.32, 1.32)};
     if (!following())
         return {eye(), a.yaw, a.pitch};
-    const bool seat = mode == Mode::Car;
+    const bool seat = mode == Mode::Car || sailing();
     double yaw = wrap(a.yaw + panSurface);
     double pitch = std::clamp(tiltSurface - (seat ? .269 : .212) + (seat ? 0. : a.pitch * .81), -1.32, .76);
     if (ski.on && mode == Mode::Foot)
@@ -364,6 +368,23 @@ Goal Game::interact() const {
     };
     if (phase != Phase::Ground)
         return result;
+    if (sailing())
+        return result;
+    if (mode == Mode::Foot && site() <= 1 && !work.pieces.empty()) {
+        const Piece* seat = nullptr;
+        double d = 5.28;
+        for (const auto& part : work.pieces) {
+            if (part.order.product != JetPod || part.base < 0 || part.site != site())
+                continue;
+            double distance = length(part.p - p);
+            if (distance < d) {
+                d = distance;
+                seat = &part;
+            }
+        }
+        if (seat)
+            return {Target::Skiff, seat->p, "驾驶水上底盘", seat->id};
+    }
     if (mode == Mode::Foot)
         if (auto p = closestPart(false, false, 3.3))
             offer(Target::Part, p->p, "查看与装配", p->id, p->radius());
@@ -461,6 +482,30 @@ void Game::dock() {
                     : "昼岸   /   已返回太阳系");
 }
 void Game::command(Command c) {
+    if (sailing() && c != Command::Recall) {
+        if (c == Command::Use)
+            leaveSkiff();
+        else if (c == Command::Battery) {
+            auto& jet = work.find(work.skipper)->drive;
+            if (jet.energy > .95)
+                say("当前无需充电");
+            else if (!work.store.take(battery()))
+                say("电芯材料不足");
+            else {
+                jet.energy = std::min(1., jet.energy + .55);
+                say("船用电芯已接入");
+            }
+        } else if (c != Command::Collect)
+            say("E 离座后操作");
+        return;
+    }
+    if (c == Command::Use && mode == Mode::Foot && !work.pieces.empty()) {
+        auto hit = interact();
+        if (hit.type == Target::Skiff) {
+            boardSkiff(hit.id);
+            return;
+        }
+    }
     if (c == Command::Satellite && (onMoon() || flight.lunar)) {
         if (lunarSurvey < 0.) {
             lunarSurvey = 0.;
@@ -636,6 +681,7 @@ void Game::command(Command c) {
         if (work.pilot)
             car = roadCar;
         work.pilot = 0;
+        work.skipper = 0;
         swim = {};
         water = {};
         ripples.stop();
@@ -821,7 +867,7 @@ void Game::look(double dx, double dy) {
         }
         return;
     }
-    if (mode == Mode::Car || (ski.on && mode == Mode::Foot)) {
+    if (mode == Mode::Car || sailing() || (ski.on && mode == Mode::Foot)) {
         panSurface = following() ? wrap(panSurface + dx) : std::clamp(panSurface + dx, -1.37, 1.37);
         tiltSurface = std::clamp(tiltSurface + dy, -1.02, .95);
         return;
@@ -1026,7 +1072,7 @@ void Game::step(const Control& in, double dt) {
     // Large clock jumps would skip both the docking and the contact surface.
     // On the deck keep steering, hydrostatics and contact at their normal rate.
     const bool fast = in.wait && mode == Mode::Foot && !ski.on;
-    if (fast && !site() && (ShuttleBoat::atPier(body.pos) || nearFerry(body.pos))) {
+    if ((in.wait && sailing()) || (fast && !site() && (ShuttleBoat::atPier(body.pos) || nearFerry(body.pos)))) {
         Control accelerated = in;
         accelerated.wait = false;
         for (int j = 0; j < 6; ++j)
@@ -1075,7 +1121,8 @@ void Game::step(const Control& in, double dt) {
     flash = std::max(0., flash - dt * .86);
     toastTime = std::max(0., toastTime - dt);
     if (phase != Phase::Space || freeLook)
-        look((mode == Mode::Car || mode == Mode::Drone) ? 0. : in.turn * dt * 1.8, in.tilt * dt * 1.35);
+        look((mode == Mode::Car || sailing() || mode == Mode::Drone) ? 0. : in.turn * dt * 1.8,
+             in.tilt * dt * 1.35);
     if (mode == Mode::Ship) {
         fly(in, phase == Phase::Space ? elapsed : dt);
         return;

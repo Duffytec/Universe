@@ -43,6 +43,8 @@ const char* Game::prepare(const Order& a, Piece& p, std::vector<Piece>* draft) c
           length(r.size) >= .015))
         return "请调整尺寸至 15 mm 至 12 m";
     p.order = a;
+    if (a.product == JetPod)
+        p.drive.park();
     p.site = site();
     p.size = mountSize(r.size, a.face);
     p.kg = r.bill.mass();
@@ -129,10 +131,11 @@ bool Game::print(const Order& a) {
     ++work.next;
     work.pieces.swap(draft);
     attach();
-    say(p.onboard()        ? "货架安装完成   /   已更新飞船质量"
-        : p.rover()        ? "勘探车就绪   /   C 驾驶"
-        : a.socket >= Roof ? "部件已锁入安装点"
-                           : "打印完成   /   I 装配    X 回收");
+    say(p.onboard()           ? "货架安装完成   /   已更新飞船质量"
+        : a.product == JetPod ? "水上底盘就绪   /   E 登船    B 接电"
+        : p.rover()           ? "勘探车就绪   /   C 驾驶"
+        : a.socket >= Roof    ? "部件已锁入安装点"
+                              : "打印完成   /   I 装配    X 回收");
     return true;
 }
 bool Game::relocate(int id, const Order& a) {

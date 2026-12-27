@@ -117,9 +117,9 @@ struct Control {
     bool rcs = false;
     double brake = 0., collective = -1.;
 };
-enum class Mode { Foot, Car, Drone, Ship };
+enum class Mode { Foot, Car, Drone, Ship, Skiff };
 enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise, Ascent, Entry, Lander, Vertical };
-enum class Target { Node, Station, Ship, Beacon, Gate, Land, Survey, Part, Ferry, None };
+enum class Target { Node, Station, Ship, Beacon, Gate, Land, Survey, Part, Ferry, Skiff, None };
 struct Goal {
     Target type;
     V pos;
@@ -185,6 +185,12 @@ struct Game {
     const SeaTraffic& ferries() const;
     const ShuttleBoat* nearFerry(V p) const;
     void boardFerry();
+    void waterTrial();
+    void boardSkiff(int station);
+    void leaveSkiff(bool soaked = false);
+    void rideSkiff();
+    const Piece* helmPod() const { return work.find(work.skipper); }
+    bool sailing() const { return mode == Mode::Skiff; }
     void moveDeck(double dt);
     Pilot roadCar{{14, 0, 11}};
     V streetSpeed{};

@@ -1441,6 +1441,71 @@ Game scene(int n) {
                   asin(std::clamp(look.y, -1., 1.))};
         g.toastTime = 0;
     }
+    if (n >= 628 && n <= 639) {
+        g = Game();
+        g.stage = 5;
+        g.returned = g.sampled = true;
+        g.work.store = components(404., 152.);
+        g.waterTrial();
+        if (n == 628)
+            g.body = {{.4, 0., 21.}, 0., -.16};
+        if (n >= 630) {
+            Order a;
+            a.product = JetPod;
+            if (!g.print(a))
+                throw std::runtime_error("failed to float pod");
+            bool rig = n == 637 || n == 638;
+            if (rig) {
+                for (int side : {-1, 1}) {
+                    Order o;
+                    o.product = Float;
+                    o.parent = 1;
+                    o.socket = side < 0 ? Port : Starboard;
+                    o.along = -.21;
+                    if (!g.print(o))
+                        throw std::runtime_error("failed to attach float");
+                }
+            }
+            for (int i = 0; i < 160; i++)
+                g.step({});
+            if (n >= 631) {
+                g.command(Command::Use);
+                if (n != 631)
+                    g.command(Command::Battery);
+                for (int i = 0; i < 150; i++)
+                    g.step({});
+                int ticks = n == 631   ? 0
+                            : n == 632 ? 80
+                            : n == 634 ? 448
+                            : n == 635 ? 710
+                            : n == 637 ? 0
+                            : n == 639 ? 350
+                                       : 542;
+                for (int i = 0; i < ticks; ++i) {
+                    Control c;
+                    c.move = 1.;
+                    c.strafe = (i >= 520 && n == 635) ? 1. : 0.;
+                    c.sprint = (n == 636);
+                    g.step(c);
+                }
+                if (n == 639)
+                    g.command(Command::Use);
+                else if (n == 634 || n == 632)
+                    g.thirdPerson = false;
+                else {
+                    g.panSurface = n == 631   ? .024
+                                   : n == 633 ? 2.304
+                                   : n == 638 ? 1.54
+                                   : n == 637 ? -.77
+                                   : n == 635 ? -.34
+                                              : .058;
+                    g.distanceFactor = n == 637 ? .72 : n == 638 ? .68 : n == 633 ? .72 : .83;
+                    g.tiltSurface = n == 637 ? -.117 : n == 633 ? .048 : 0.;
+                }
+            }
+            g.toastTime = 0.;
+        }
+    }
     return g;
 }
 } // namespace
@@ -1651,6 +1716,11 @@ struct Controller {
                 cmd = GLFW_KEY_C;
             else if (fire(Stick::South))
                 cmd = GLFW_KEY_K;
+        } else if (game.sailing()) {
+            if (fire(Stick::X))
+                cmd = GLFW_KEY_E;
+            else if (fire(Stick::North))
+                cmd = GLFW_KEY_B;
         } else if (game.mode == Mode::Car) {
             if (fire(Stick::X))
                 cmd = GLFW_KEY_Z;
@@ -1834,7 +1904,13 @@ struct Controller {
             return;
         }
         if (ui.printer.active && k != GLFW_KEY_F6 && k != GLFW_KEY_F12 && k != GLFW_KEY_F10) {
-            if (k == GLFW_KEY_B && game.mode == Mode::Foot)
+            if (k == GLFW_KEY_Y && ui.trial && !ui.printer.subject && ui.printer.order.product == JetPod &&
+                ui.printer.order.socket == Loose && !game.site() && !game.outpost() &&
+                flat(game.body.pos, initial) < 55. && game.body.pos.x > -11.) {
+                game.waterTrial();
+                ui.printer.dirty = true;
+                ui.printer.report = "已到下水坡    /    Enter 打印";
+            } else if (k == GLFW_KEY_B && game.mode == Mode::Foot)
                 loadDesign(assets / "data" / "designs" / "Saddle.obj");
             else
                 ui.printer.action(game, k);
@@ -2482,7 +2558,7 @@ struct Controller {
         case GLFW_KEY_X:
             if (game.mode == Mode::Drone)
                 game.quadMode(true);
-            else if (game.mode == Mode::Car || game.ski.on)
+            else if (game.mode == Mode::Car || game.sailing() || game.ski.on)
                 game.panSurface = game.tiltSurface = 0.;
             else if (game.mode == Mode::Foot)
                 game.command(Command::Reclaim);
@@ -3055,10 +3131,10 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
     if (onlyScene == -4)
         cases.clear();
     if (onlyScene == -4 || onlyScene == -2)
-        cases.insert(cases.end(),
-                     {449, 452, 455, 459, 462, 465, 468, 472, 476, 478, 480, 482, 484, 487, 489, 494,
-                      496, 497, 499, 507, 511, 516, 549, 565, 582, 588, 591, 593, 599, 601, 603, 609});
-    if (onlyScene >= 0 && onlyScene <= 640)
+        cases.insert(cases.end(), {449, 452, 455, 459, 462, 465, 468, 472, 476, 478, 480, 482, 484,
+                                   487, 489, 494, 496, 497, 499, 507, 511, 516, 549, 565, 582, 588,
+                                   591, 593, 599, 601, 603, 609, 611, 614, 628, 633, 636, 638});
+    if (onlyScene >= 0 && onlyScene <= 1050)
         cases = {onlyScene};
     for (int n : cases) {
         if ((onlyScene == -2 && n < 93) || (onlyScene == -1 && n >= 93) || (onlyScene >= 0 && n != onlyScene))
@@ -3097,9 +3173,9 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             ui.hangar.choose(n == 330 ? 1 : 0);
             ui.hangar.update(g);
         }
-        if (n == 108) {
+        if (n == 108 || n == 628) {
             ui.printer.begin(g);
-            ui.printer.select(g, Rover);
+            ui.printer.select(g, n == 628 ? JetPod : Rover);
         }
         std::vector<double> times, cpu, gpu, present, perFrameGpu(frames, -1.);
         // Associate each delayed timer result with its actual measured frame.
@@ -3363,7 +3439,7 @@ int main(int argc, char** argv) {
             while (*cur) {
                 char* end = nullptr;
                 long id = std::strtol(cur, &end, 10);
-                if (cur == end || id < 0 || id > 640 || (*end && *end != ','))
+                if (cur == end || id < 0 || id > 1050 || (*end && *end != ','))
                     return 2;
                 captureList.push_back(int(id));
                 cur = end + int(*end != 0);
@@ -3382,9 +3458,9 @@ int main(int argc, char** argv) {
         if (arg == "--benchmark")
             bench = true;
         if (arg == "--from" && i + 1 < argc)
-            firstShot = std::clamp(atoi(argv[++i]), 0, 640);
+            firstShot = std::clamp(atoi(argv[++i]), 0, 1050);
         if (arg == "--to" && i + 1 < argc)
-            lastShot = std::clamp(atoi(argv[++i]), 0, 640);
+            lastShot = std::clamp(atoi(argv[++i]), 0, 1050);
         if (arg == "--frames" && i + 1 < argc)
             frames = std::clamp(atoi(argv[++i]), 60, 10000);
         if (arg == "--width" && i + 1 < argc)
@@ -3650,6 +3726,12 @@ int main(int argc, char** argv) {
                             p.select(g, 0, scanEV);
                         if (i == 121)
                             p.select(g, 0, 2);
+                    }
+                    if (i == 628 || i == 629) {
+                        ui.trial = true;
+                        ui.printer.begin(g);
+                        ui.printer.select(g, JetPod);
+                        ui.printer.spin = .65;
                     }
                     if (i >= 529 && i <= 537) {
                         ui.printer.begin(g);

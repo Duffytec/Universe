@@ -112,7 +112,17 @@ struct Blueprint {
 };
 // A bracket, beam and block support real material and dimensional changes.
 // The rover and collector have a component bill and an enclosed displacement.
-enum Product { Float, Girder, Plate, Collector, Rover, DroneBay, Custom, Products = Custom + maxBlueprints };
+enum Product {
+    Float,
+    Girder,
+    Plate,
+    Collector,
+    Rover,
+    DroneBay,
+    JetPod,
+    Custom,
+    Products = Custom + maxBlueprints
+};
 enum Socket { Loose, Fixed, Hull, Roof, Port, Starboard, Nose, Tail, Belly, Sockets };
 constexpr int faces = 6, maxDepth = 12;
 extern const char* const orientations[faces];
@@ -134,6 +144,14 @@ struct Order {
     int face = 0;
     double along = 0., across = 0.;
 };
+struct PumpDrive {
+    // Only a JetPod has electrical/mechanical state. Charge is fractional.
+    double energy = 0., port = 0., starboard = 0.;
+    double turn = 0., trim = 0., roll = 0.;
+    double wet = 0., watts = 0., solar = 0.;
+    static constexpr double joules = 1.26e3 * 3600., pilotMass = 91.;
+    void park() { port = starboard = turn = trim = roll = wet = watts = solar = 0.; }
+};
 struct Piece {
     Order order;
     int id = 0, site = 0;
@@ -145,6 +163,9 @@ struct Piece {
     // Derived only at assembly edits / save restoration. A negative base
     // indicates the ship's cargo rack. The root's own frame contains every
     // descendant so the hot path needs no ID lookups or pointer chasing.
+    PumpDrive drive;
+    int helm = -1; // index of the twin-jet controls in this rigid group
+    V inertia{};   // kg m^2, about the unoccupied mass centre
     int base = -2, link = -1, depth = 0, first = -1, next = -1;
     V offset{}, centreMass{};
     double twist = 0., foot = 0., top = 0., reach = 0., volume = 0.;
@@ -164,7 +185,7 @@ struct Workshop {
     std::vector<Blueprint> library;
     std::vector<Piece> pieces;
     std::vector<uint64_t> mined;
-    int next = 1, pilot = 0;
+    int next = 1, pilot = 0, skipper = 0;
     bool stripped = false, turbo = false;
     int count() const { return Custom + int(library.size()); }
     int addDesign(Blueprint design);

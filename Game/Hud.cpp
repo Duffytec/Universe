@@ -310,6 +310,39 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
     auto goal = g.goal();
     auto near = g.interact();
     drawDeck(g, v, ui, intoField);
+    if (g.sailing()) {
+        const auto& p = *g.helmPod();
+        const auto& d = p.drive;
+        const auto& hull = g.work.pieces[p.base];
+        double b = height - 88, rx = width - 33;
+        double speed = std::hypot(p.v.x, p.v.z);
+        double margin = hull.volume * 1.025 - hull.mass() - PumpDrive::pilotMass;
+        dial(81., b, 51., saturate(speed * .1), aqua);
+        text(fmt("%.1f", speed * 3.6), 81., b - 5., 25.5, white, .5);
+        text("km/h", 81., b + 20, 13., aqua, .5);
+        text(fmt("%.0f %%    %.1f kW", d.energy * 100., .001 * d.watts), 154, b - 29, 16,
+             d.energy > .12 ? white : gold);
+        for (int k : {-1, 1}) {
+            double power = k < 0 ? d.port : d.starboard;
+            double y0 = b + 7 + 11 * k;
+            text(k < 0 ? "L" : "R", 154, y0, 13., white);
+            tile(174, y0 - 2, 123, 4, lineColor);
+            tile(235, y0 - 5, 1.5, 10, white);
+            tile(235, y0 - 2, power * 61., 4, power < 0. ? gold : aqua);
+        }
+        text(d.solar > 1. ? fmt("光伏  +%.0f W", d.solar) : fmt("生命维持   %.0f %%", g.charge), 154, b + 39,
+             13.5, white);
+        text(fmt("横滚  %+.1f°     纵倾  %+.1f°", p.bank * 180. / pi, p.pitch * 180. / pi), rx, b - 25, 15,
+             white, 1.);
+        text(fmt("剩余浮力   %+.0f kg", margin), rx, b + 3, 15, margin < 22. ? gold : aqua, 1.);
+        text("B 电芯     Tab 视角     E 离座", rx, b + 39, 14., white, 1.);
+        if (d.energy <= .001)
+            text("B    接入电芯", x, b + 10, 18, gold, .5);
+        else if (d.wet < .41)
+            text("进水口露出水面", x, b + 10, 15, gold, .5);
+        text("W/S 推进    A/D 转向    空格 制动    Shift 增推", x, b + 39, 14., white, .5);
+        return;
+    }
     if (drone && g.quad.live) {
         const auto& d = g.quad;
         double a = std::atan2(v.x.y, v.y.y);
