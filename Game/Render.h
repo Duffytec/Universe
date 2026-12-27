@@ -156,7 +156,7 @@ struct Render {
     bool pending[8]{};
     int current = 0, lastSystem = -1;
     V lightCenter, groundLight, shadowExtent{73., 73., 180.};
-    double lastShadow = -100, waterline = -2.;
+    double lastShadow = -100, waterline = -2., eyeDepth = -100.;
     bool drawQuery = false;
     Stats stats;
     void init(const fs::path& assets, const Catalog& catalog, const std::function<void(int)>& progress);

@@ -18,6 +18,7 @@ uniform float time,rad,throat,alt;
 uniform int world,space,quality,other,site,inCruise;
 uniform sampler2D relief,earthRaster,spectrumTable;
 uniform vec3 boostVelocity,exitAxis,tide,localObserver;
+uniform vec3 dive;
 uniform float inThroat,seaLevel;
 uniform vec2 resolution;
 uniform int wakeCount;
@@ -295,6 +296,26 @@ vec3 mountain(vec3 sky,vec3 d){
 }
 vec3 openSky(vec3 d){
     return mountain(air(d),d);
+}
+// The upward field of view through a water-air interface is compressed
+// into Snell's window. Outside it, the interface is a mirror.
+vec3 fromBelow(vec3 ray){
+    vec3 dark=world==1?vec3(.024,.146,.199):vec3(.026,.198,.213);
+    if(ray.y<-.09) return dark*(.671+.31*ray.y);
+    vec2 pos=eye.xz+ray.xz*min(42.,dive.y/max(.12,ray.y));
+    vec2 wave=texture(noiseMap,pos*.019+time*vec2(.021,-.011)).rg-.5;
+    wave+=.47*(texture(noiseMap,pos*.071+time*vec2(-.028,.016)).ba-.5);
+    vec3 inward=normalize(vec3(-dive.x,-1.,-dive.z)+vec3(wave.x,0.,wave.y)*.243);
+    float cosine=-dot(inward,ray);
+    float eta=1.333;
+    float discriminant=1.-eta*eta*(1.-cosine*cosine);
+    float glint=sin(4.*pos.x+time+wave.y*2.)*sin(2.7*pos.y+wave.x*4.);
+    vec3 bounce=dark*(.79+.26*glint+.52*max(ray.y,0.));
+    if(cosine<=0.||discriminant<=.0)return bounce;
+    vec3 through=eta*ray+inward*(eta*cosine-sqrt(discriminant));
+    float f=.0204+.9796*pow(1.-sqrt(discriminant),5.);
+    vec3 sky=openSky(through);
+    return mix(bounce,sky*vec3(.651,.87,.936),smoothstep(0.,.045,discriminant)*(1.-f));
 }
 // Inverse aberration takes an observed camera ray to the local stationary chart.
 vec3 restDirection(vec3 d,out float factor) {
@@ -589,7 +610,7 @@ void main(){
             weight=0.;
         }
     }else{
-        if(alt<.999)base=site<2&&ray.y<0.?water(ray,uv,vec2(0.),vec2(0.)):openSky(ray);
+        if(alt<.999)base=dive.y>.035?fromBelow(ray):site<2&&ray.y<0.?water(ray,uv,vec2(0.),vec2(0.)):openSky(ray);
         weight=alt;origin=localObserver;
     }
     if(weight>.001)base=mix(base,flight(direction,origin),weight);

@@ -565,12 +565,36 @@ void Scene::build(int id, const Game& game) {
             m.gem({7.12, .24, z}, {1.68, .49, 3.44}, white, Concrete);
         }
         Model r(all, {-6.8, 0, -110});
-        rail(r, 50);
+        rail(r, 31);
+        Model south(all, {-6.8, 0, 18.});
+        rail(south, 18);
+        // A shallow concrete slipway cut into a four-metre rail opening.
+        V along(1., .315, 0.), up = unit(V(-.315, 1., 0.));
+        V edge(-7., 0., 16.);
+        m.put(edge - along * 7.5 - up * .151, along * 15., up * .302, Z * 4., V(.41, .456, .468), Concrete,
+              Box);
+        for (int side : {-1, 1}) {
+            double cross = side * 1.927;
+            for (int j = 0; j < 9; ++j) {
+                auto p = edge - along * (j * .91) + Z * cross;
+                m.rod(p - Y * .087, p + Y * .93, .038, pewter);
+                if (j % 2 == 0)
+                    m.rod(p + Y * .76, p + Y * .87, .041, cyan, Light);
+            }
+            m.rod(edge + Z * cross + Y * .93, edge + Z * cross + Y * .93 - along * 7.4, .047, white);
+            m.put(edge - along * 7.51 + up * .012 + Z * (side * 1.76), along * 15., up * .022, Z * .122, amber,
+                  Paint, Box);
+        }
+        for (int j = 0; j < 42; ++j)
+            m.put(edge - along * (.21 + .35 * j) + up * .008, along * .094, up * .024, Z * 3.01,
+                  V(.19, .224, .248), Metal, Box);
         for (double z = -110; z < 90; z += 5.) {
-            m.box({-5.97, .018, z}, {.087, .026, 4.88}, white, Paint);
+            if (z < 13. || z > 18.)
+                m.box({-5.97, .018, z}, {.087, .026, 4.88}, white, Paint);
             m.box({5.59, .018, z}, {.08, .026, 4.93}, white, Paint);
-            for (int j = 0; j < 8; j++)
-                m.box({-6.23, .023, z + .5 * j - 2}, {.37, .035, .14}, amber, Paint, Box, .54);
+            if (z < 13. || z > 18.)
+                for (int j = 0; j < 8; j++)
+                    m.box({-6.23, .023, z + .5 * j - 2}, {.37, .035, .14}, amber, Paint, Box, .54);
             m.box({3.9, .02, z}, {.15, .02, 3.6}, amber, Paint);
         }
         for (int s : {-1, 1}) {
@@ -904,6 +928,29 @@ void Scene::update(const Game& g, bool exterior) {
             continue;
         Model obj(moving, p.p);
         part(obj, p, d, p.id == g.work.pilot ? g.wheelSpin : 0., p.id == g.work.pilot ? g.wheelAngle : 0.);
+    }
+    if (!exterior && g.mode == Mode::Foot && g.swim.wet > .25 && system < 2) {
+        // Arms remain in world coordinates, crossing the actual waterline.
+        Model swim(moving, g.eye(), g.body.yaw);
+        for (int sign : {-1, 1}) {
+            double a = g.helm + (sign > 0 ? pi : 0.);
+            double stroke = .5 + .5 * sin(a);
+            double near = smooth((g.swim.wet - .25) / .46);
+            V elbow(sign * (.361 + .055 * cos(a)), -.327 + .111 * sin(a) - .34 * (1. - near),
+                    -.19 - .177 * stroke);
+            V hand = elbow + unit(V(sign * (-.166 + .201 * cos(a)), .117 + .151 * cos(a), -.336)) * .342;
+            swim.rod(V(.252 * sign, -.26, .095), elbow, .091, white);
+            swim.box(elbow, V(.175), ink, Metal, Ball);
+            swim.rod(elbow, hand, .071, white);
+            swim.rod(mix(elbow, hand, .57), mix(elbow, hand, .78), .081, amber);
+            swim.rod(mix(elbow, hand, .81), hand, .076, ink);
+            swim.gem(hand - Z * .044, {.146, .095, .177}, pewter);
+            swim.gem(hand + V(-sign * .068, 0., -.101), {.068, .074, .095}, ink);
+            for (int j = 0; j < 4; j++)
+                swim.gem(hand + V(sign * (j * .034 - .045), -.015, -.157 + .012 * abs(1 - j)),
+                         {.031, .064, .128}, black);
+            swim.gem(hand + V(.0, .051, -.036), {.077, .01, .066}, white);
+        }
     }
     if ((exterior && g.mode == Mode::Foot) || g.mode == Mode::Drone ||
         (g.mode == Mode::Car && flat(g.car.pos, g.body.pos) > 1.6)) {

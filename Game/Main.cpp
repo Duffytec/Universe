@@ -721,6 +721,56 @@ Game scene(int n) {
         }
         g.toastTime = 0.;
     }
+    if (n >= 303 && n <= 316) {
+        g = Game();
+        g.stage = 5;
+        g.taken = 31;
+        Control c;
+        c.move = 1.;
+        if (n <= 309) {
+            g.body.yaw = -.5 * pi;
+            g.earth = g.proper = 76241.;
+            g.lastDelivery = 21;
+            for (int i = 0; i < (n == 303 ? 88 : n == 304 ? 414 : 1252); ++i)
+                g.step(c);
+            if (n >= 307 && n != 309) {
+                c.lift = -1.;
+                c.move = .5;
+                for (int j = 0; j < 248; j++)
+                    g.step(c);
+                g.body.pitch = n == 307 ? 1.31 : -.12;
+            } else
+                g.body.pitch = n == 303 ? -.24 : n == 304 ? -.26 : n == 305 ? -.22 : -.38;
+            g.thirdPerson = n == 306 || n == 309;
+            if (n == 309) {
+                g.panSurface = 1.77;
+                g.tiltSurface = .37;
+            }
+            if (n == 305 || n == 306)
+                g.body.yaw = .5 * pi;
+        } else {
+            g.system = 1;
+            g.dock();
+            g.earth = 39. * g.ratio();
+            g.proper = 39.;
+            g.body = {{1., 0., 104.}, pi, .11};
+            g.body.pos.y = g.waterAt(g.body.pos) - 1.42;
+            g.work.store = components(2600., 1220.);
+            g.body.pos.x += 3.;
+            Order a;
+            a.feed = Feed::Foam;
+            g.print(a);
+            g.body.pos.x -= 3.;
+            double at[] = {44.12, 46.45, 47.65, 48.46, 50.74, 53.84, 56.48};
+            for (int k = 0; k < int((at[n - 310] - 39.) * 120.); k++)
+                g.step({});
+            g.thirdPerson = n != 310;
+            g.distanceFactor = 1.94;
+            g.panSurface = n == 311 ? -.316 : 1.318;
+            g.tiltSurface = -.061;
+        }
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace

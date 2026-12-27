@@ -218,7 +218,14 @@ Pilot Game::observer() const {
     if (length(pose - center) < (seat ? 2.42 : mode == Mode::Drone ? .51 : .56))
         return {eye(), a.yaw, a.pitch};
     double surface = waterAt(pose);
-    if (surface > pose.y - .18 && waterAt(a.pos) < eye().y + .17) {
+    double over = waterAt(a.pos) - eye().y;
+    if (mode == Mode::Foot && over > .11) {
+        // Stay with the swimmer when a breaker crosses the boom. A camera
+        // on the opposite side of the surface would lose the subject.
+        double height = std::min(std::min(center.y + .19 + .37 * over, pose.y), surface - .23);
+        pose.y = std::max(floorAt(pose) + .26, height);
+        pitch = atan2(center.y - pose.y, flat(center, pose));
+    } else if (surface > pose.y - .18 && over < .17) {
         pose.y = surface + .2;
         pitch = atan2(center.y - pose.y, flat(center, pose));
     }

@@ -22,6 +22,22 @@ double WindSea::speed(double x, double z) const {
     return .073 * cos(s.x) * (-2.65 + 1.74 * a + .82 * b) + .043 * cos(s.y) * (-3.82 + 2.26 * b - .77 * a) +
            .071 * cos(s.z) * (-1.329 - .089 * .63 * cos(.045 * x - .033 * z + warp.z));
 }
+V WindSea::flow(double x, double z, double depth) const {
+    // Linear wave orbital velocities with depth decay. Use the three phases
+    // from the vertex shader, including the derivative of the slow warp.
+    V s = angles(x, z);
+    V result;
+    auto component = [&](double kx, double kz, double w, double a, double angle) {
+        double k = hypot(kx, kz);
+        double u = a * w * exp(-k * std::max(0., depth));
+        result += V(kx / k * sin(angle), -cos(angle), kz / k * sin(angle)) * u;
+    };
+    double a = .211 * cos(.126 * x - .078 * z + warp.x), b = -.114 * cos(.079 * x + .197 * z + warp.y);
+    component(.64, .32, 2.65 - 1.74 * a - .82 * b, .073, s.x);
+    component(-.43, 1.43, 3.82 - 2.26 * b + .77 * a, .043, s.y);
+    component(.17, .06, 1.329 + .089 * .63 * cos(.045 * x - .033 * z + warp.z), .071, s.z);
+    return result;
+}
 void Ripples::stop() {
     site = -1;
     quiet = time = 0.;

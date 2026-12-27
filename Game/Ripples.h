@@ -7,6 +7,7 @@ struct WindSea {
     V angles(double x, double z) const;
     double height(double x, double z) const;
     double speed(double x, double z) const;
+    V flow(double x, double z, double depth) const;
 };
 // Camera-near surface disturbances only. A linearised wave equation adds
 // small displacements to the incident swell / much larger tidal bore.

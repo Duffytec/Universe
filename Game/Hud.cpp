@@ -657,6 +657,10 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                        g.drone.pos.y - std::max(g.floorAt(g.drone.pos), g.waterAt(g.drone.pos)));
             tip = g.quad.mode == Quad::Height ? "空格上升   Ctrl 下降   Q/E 航向   V 返回"
                                               : "空格 / Ctrl 油门    X 定高   V 返回";
+        } else if (g.swim.wet > .32 && onFoot) {
+            next = g.swim.depth > 1.69 ? fmt("水深 %.1f m    氧气 %.0f s", g.swim.depth - 1.69, g.swim.air)
+                                       : fmt("随浪起伏    %+.1f m/s", g.swim.v.y);
+            tip = "WASD 划水   空格 上浮   Ctrl 下潜   R 回收";
         } else if (g.ski.on) {
             next = fmt("滑行 %.0f m    落差 %.0f m", g.ski.run, g.ski.drop);
             tip = g.alpine ? "Y 上山   S 制动   空格 起跳   G 卸板" : "S 制动   空格 起跳   G 卸板";
@@ -707,12 +711,13 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                 tile(x - 97 + i * 7, yy + 18, 5, 4, i < speed / maxSpeed * 28 ? aqua : lineColor);
         }
         if (onFoot) {
-            auto keys = g.system       ? "V 无人机       M 地图       Esc 暂停"
-                        : g.ski.on     ? "W 撑杖    A / D 压刃    Shift 收身    X 回正"
-                        : g.alpine     ? "WASD 移动      Shift 冲刺      空格 跳跃"
-                        : g.stage >= 2 ? "C 车辆     V 无人机     P 雪岭     M 地图"
-                        : g.stage      ? "C 车辆     P 雪岭     M 地图     E 交互"
-                                       : "WASD 移动    E 交互    M 地图    P 雪岭    F6 试飞    F1 帮助";
+            auto keys = g.system           ? "V 无人机       M 地图       Esc 暂停"
+                        : g.swim.wet > .32 ? "Tab 视角     Shift 加速"
+                        : g.ski.on         ? "W 撑杖    A / D 压刃    Shift 收身    X 回正"
+                        : g.alpine         ? "WASD 移动      Shift 冲刺      空格 跳跃"
+                        : g.stage >= 2     ? "C 车辆     V 无人机     P 雪岭     M 地图"
+                        : g.stage          ? "C 车辆     P 雪岭     M 地图     E 交互"
+                                           : "WASD 移动    E 交互    M 地图    P 雪岭    F6 试飞    F1 帮助";
             double w = measure(keys, 13) + 28;
             tile(x - w * .5, height - 54, w, 30, dark);
             text(keys, x, height - 39, 13, white, .5);

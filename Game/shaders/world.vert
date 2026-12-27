@@ -19,7 +19,7 @@ layout(location=6) in vec4 material;
 uniform mat3 camera,lightFrame;
 uniform vec3 eye,lightCenter,shadowExtent;
 uniform vec2 fov,cabinShift;
-uniform int pass,world;
+uniform int pass,world,subsea;
 uniform float seaLevel;
 out vec3 P,N,shadowPos,modelPos;
 out vec4 paintedSurface;
@@ -54,6 +54,7 @@ void main(){
     vec3 sh=transpose(lightFrame)*(P-lightCenter)/shadowExtent;
     // Keep unused distances inside the clip volume on software drivers too.
     gl_ClipDistance[0]=(world<2 && pass<2)?P.y-seaLevel+(world==0&&pass==0&&length(eye.xz-P.xz)<12.?.39:0.):1.;
+    if(subsea!=0 && pass==0)gl_ClipDistance[0]=seaLevel-P.y+.086;
     if(pass==2){gl_Position=vec4(sh,1);return;}
     shadowPos=sh*.5+.5;
 #ifdef HEIGHTFIELD

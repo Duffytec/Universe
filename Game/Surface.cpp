@@ -191,6 +191,9 @@ const Scenery& siteScenery(int site) {
 }
 double Game::floorAt(V p) const {
     if (!site()) {
+        if (p.x < -7. && p.x >= -22. && fabs(p.z - 16.) <= 2. &&
+            (p.y >= .315 * (p.x + 7.) - 1.86 || p.x < -18.))
+            return std::max(surfaceHeight(0, p.x, p.z), .315 * (p.x + 7.));
         if (p.y >= 6.5 && p.x >= -199.5 && p.x <= 5.5 && std::abs(p.z + 81.) < 3.)
             return 8.68;
         return surfaceHeight(0, p.x, p.z);

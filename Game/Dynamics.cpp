@@ -27,22 +27,46 @@ struct Sea {
     }
     // Depth-averaged velocity from mass continuity in a translating bore.
     // The damped return flow is a local approximation on the shallow shelf.
-    V current(V p, double h) const {
+    V current(V p, double h, double& lift) const {
         double rate = ring.site == site ? ring.sample(p.x, p.z, true) : 0.;
+        double depth = std::max(0., h - p.y);
         if (!site)
-            return {.13 + .1 * cos(t * .91 + p.x * .4), rate + wind.speed(p.x, p.z), .09 * sin(t + p.z * .31)};
-        double eta = std::max(0., h - tide.height);
+            return wind.flow(p.x, p.z, depth) + V(.038, rate * exp(-2. * depth), .014 * sin(t + p.z * .31));
+        double wave = tide.level(p.x, p.z);
+        double eta = wave - tide.height;
         double q = tide.speed * eta / (88. + eta);
         Tide next = tide;
         next.centre -= tide.speed * .025;
-        double dy = (next.level(p.x, p.z) - tide.level(p.x, p.z)) / .025;
-        double returnFlow = std::clamp(-.22 * dy, 0., 4.);
-        return {-.18 * q * cos(.059 * p.x) + .09 * sin(t), std::clamp(rate + .62 * dy, -11., 14.),
-                -q + returnFlow};
+        // The vertical boundary velocity is the material derivative,
+        // not the rate at a fixed location. This term matters at run-up.
+        // On the beach the advancing bore is dissipative. Water stored
+        // on the shelf drains seaward behind the crest; its impulse scales
+        // with incident transport, and vanishes between crests.
+        double age = (p.z - tide.centre + 7. * sin(.029 * p.x) + 2.3 * sin(.081 * p.x)) / tide.speed;
+        double shoal = 1. - smooth((p.z - 9.) / 78.);
+        double front = 1. - smooth((age + .05) / (2.25 - 1.43 * shoal));
+        double envelope = smooth((age + .17) / (3. - 1.98 * shoal)) *
+                          smooth((11.1 - 6.8 * shoal - age) / (5.1 - 3. * shoal)) * smooth((p.z + 4.) / 31.);
+        double drainage =
+            envelope * (.29 - .038 * shoal) * tide.speed * tide.amplitude / (88. + tide.amplitude);
+        double transport = drainage - q * (.09 + .91 * front);
+        double atten = exp(-.014 * depth);
+        double vx = .18 * transport * cos(.059 * p.x) + .09 * sin(t);
+        double dy = (next.level(p.x + vx * .025, p.z + transport * .025) - wave) / .025;
+        // Vertical pressure-gradient force on the displaced water. A
+        // centered material derivative avoids a remembered velocity impulse
+        // after loading a save. Skip outside the wave's footprint.
+        if (eta > .14) {
+            Tide back = tide;
+            back.centre += tide.speed * .025;
+            double a = (wave - back.level(p.x - vx * .025, p.z - transport * .025)) / .025;
+            lift = std::clamp((dy - a) / .025, -9., 10.) * atten;
+        }
+        return V(vx, std::clamp(rate + .986 * dy, -14., 19.), transport) * atten;
     }
 };
 struct Probe {
-    double wet = 0., surface = dry, pitch = 0., bank = 0.;
+    double wet = 0., surface = dry, pitch = 0., bank = 0., lift = 0.;
     V flow{};
 };
 Probe sample(const Sea& sea, V center, V size, double heading) {
@@ -64,7 +88,7 @@ Probe sample(const Sea& sea, V center, V size, double heading) {
         r.bank = std::clamp(atan((a - b) / (2 * x)), -.86, .86);
     }
     if (r.wet > 0.)
-        r.flow = sea.current(center, h);
+        r.flow = sea.current(center, h, r.lift);
     return r;
 }
 // Exact scalar decay over dt for a constant fluid velocity and quadratic
@@ -74,7 +98,8 @@ double area(V size) {
 }
 void integrate(V& v, const Probe& q, double kg, double litres, V size, double dt, double footprint = -1.) {
     double displaced = 1.025 * litres * q.wet;
-    v.y += dt * gravity * std::clamp(displaced / kg - 1., -1., 14.);
+    v.y +=
+        dt * (gravity * std::clamp(displaced / kg - 1., -1., 14.) + .8 * q.lift * std::min(1., displaced / kg));
     if (q.wet > 0.) {
         V u = v - q.flow;
         double wetArea = footprint >= 0. ? footprint : area(size);
@@ -163,12 +188,16 @@ void Game::groundForces(const Control& in, double dt) {
     else if (walking) {
         if (in.jump && start.y <= support + .002 && s.wet < .55)
             s.v.y = 4.9;
-        if (s.wet > .42)
-            s.v.y += in.lift * 14. * dt;
         V delta = forward(body.yaw) * in.move + right(body.yaw) * in.strafe;
         if (length(delta) > 1.)
             delta = unit(delta);
-        moveGround(delta * (dt * (in.sprint ? 7.5 : 4.2) * (1. - .71 * s.wet)));
+        double afloat = smooth((s.wet - .24) / .44);
+        if (afloat > 0.) {
+            double force = (in.sprint ? 10.7 : 4.62) * (.97 - .17 * cos(2. * helm));
+            s.v += (delta * force + V(0., in.lift * 12.5, 0.)) * (afloat * dt);
+        }
+        if (afloat < 1.)
+            moveGround(delta * (dt * (in.sprint ? 7.5 : 4.2) * (1. - afloat) * (1. - .64 * s.wet)));
     }
     // Suit and occupant with an inflated collar displace 111 L at 91 kg.
     integrate(s.v, person, 91., 111., {.51, 1.82, .44}, dt);
@@ -176,6 +205,12 @@ void Game::groundForces(const Control& in, double dt) {
     body.pos.y += s.v.y * dt;
     restOn(body.pos, s.v, floorAt(body.pos), dt);
     vertical = s.v.y;
+    if (s.wet > .001) {
+        V flow = person.flow;
+        double speed = length((body.pos - start) / dt - flow);
+        s.splash =
+            std::max(s.splash, saturate(.21 * speed) * smooth(s.wet / .64) * smooth((2.08 - s.depth) / .5));
+    }
     bob += flat(start, body.pos) * (2.1 - 1.8 * s.wet);
     gait += (saturate(flat(start, body.pos) / (.01 + dt * 3.5)) - gait) * (1. - exp(-15. * dt));
     helm += dt * (3.2 + 4.7 * gait);
@@ -183,6 +218,18 @@ void Game::groundForces(const Control& in, double dt) {
         if (s.depth < 2.26)
             water.add(eye(), body.pos, .36, std::min(1., s.splash + .18 * flat(start, body.pos) / dt + .05),
                       (body.pos - start) / dt - person.flow);
+        if (walking && s.wet > .54 && s.depth < 1.86) {
+            // Each hand impulse is opposite the power stroke. The resulting
+            // short waves travel independently on the moving local mesh.
+            for (int side : {-1, 1}) {
+                double stroke = helm + (side > 0 ? pi : 0.);
+                double hit = std::max(0., -cos(stroke)) * saturate(gait * 1.61 + .057);
+                V p =
+                    body.pos + right(body.yaw) * (.34 * side) + forward(body.yaw) * (.47 + .151 * sin(stroke));
+                if (hit > .12)
+                    water.add(eye(), p, .205, hit * .55, -forward(body.yaw) * 1.7 - V(0., .7, 0.));
+            }
+        }
         ++water.submerged;
     }
     nearby.add(-1, start + V(0, .88, 0), body.pos + V(0, .88, 0), {.33, .88, .33});

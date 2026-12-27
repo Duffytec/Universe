@@ -890,6 +890,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                     glUniform4fv(pos, footprints * 2, contacts);
             }
             pr.set("world", g.site());
+            if (pr.uniforms.count("subsea"))
+                pr.set("subsea", int(pass == 0 && eyeDepth > .035 && !g.site()));
             pr.set("ascending", int(g.powered() || g.entering()));
             pr.set("clearance", float(g.entering() ? g.descent.clearance : v.pos.y));
         }
@@ -936,7 +938,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 b.back().center -= floats(shift);
             }
         }
-    if (pass < 2 && g.site() < 2 && (pass == 1 || v.pos.y > waterline))
+    if (pass < 2 && g.site() < 2 && (pass == 1 || eyeDepth < -.03 || (!g.site() && eyeDepth > .035)))
         glEnable(GL_CLIP_DISTANCE0);
     glFrontFace(pass == 1 ? GL_CW : GL_CCW);
     for (int k = 0; k < Count; k++) {
@@ -1138,8 +1140,11 @@ void Render::draw(const Game& g, int width, int height) {
     groundLight = g.system ? lightSource(g.system) : localSun;
     Tide tide = g.system == 1 ? g.ocean() : Tide{};
     waterline = g.system == 1 ? tide.height : -2.;
-    bool patchVisible = g.site() == 0 && ground && v.pos.y < 25. && v.pos.y > -2.5 && v.z.y < v.sy + .43;
-    bool mirrored = g.site() < 2 && ground && stats.quality && v.pos.y < 200 && v.z.y < v.sy + .12;
+    eyeDepth = ground && g.site() < 2 && (g.site() == 1 || v.pos.y < -.9) ? g.waterAt(v.pos) - v.pos.y : -100.;
+    bool below = eyeDepth > .035;
+    bool patchVisible =
+        !below && g.site() == 0 && ground && v.pos.y < 25. && v.pos.y > -2.5 && v.z.y < v.sy + .43;
+    bool mirrored = !below && g.site() < 2 && ground && stats.quality && v.pos.y < 200 && v.z.y < v.sy + .12;
     // Below the skyline, the inland blocks occlude the waterfront.
     if (!g.system && v.pos.x > 2. && v.pos.x < 96 && v.pos.y < 4 && v.z.x > std::abs(v.x.x) * v.sx + .2 &&
         std::abs(v.pos.z + 10) < 62.)
@@ -1269,7 +1274,7 @@ void Render::draw(const Game& g, int width, int height) {
             glUniform2fv(prog.get("wakeFlow[0]"), n, velocities);
         }
     };
-    const bool waterVisible = ground && g.system == 1 && level < .25 && v.z.y < v.sy + .47;
+    const bool waterVisible = !below && ground && g.system == 1 && level < .25 && v.z.y < v.sy + .47;
     if (waterVisible || patchVisible) {
         sample(9, rippleField);
         const auto& ring = g.ripples;
@@ -1301,6 +1306,15 @@ void Render::draw(const Game& g, int width, int height) {
     }
     glBindVertexArray(blank);
     viewSky(sky);
+    V dive(0., eyeDepth, 0.);
+    if (eyeDepth > -.2) {
+        auto slope = [&](V d) {
+            return std::clamp((g.waterAt(v.pos - d) - g.waterAt(v.pos + d)) / .8, -.84, .84);
+        };
+        dive.x = slope({.4, 0., 0.});
+        dive.z = slope({0., 0., .4});
+    }
+    sky.set("dive", dive);
     if (earthView) {
         sky.set("solarAxis", localSun);
         // Wrap each octave separately. A fast-forward crossing a large time
@@ -1506,9 +1520,10 @@ void Render::draw(const Game& g, int width, int height) {
     post.set("surface", int(ground));
     post.set("flash", float(g.flash));
     post.set("glow", float(g.entering() && !g.tracking() ? smooth((g.descent.heat - 40000.) / 1.37e6) : 0.));
-    post.set("immersion",
-             V(g.following() ? smooth((g.waterAt(v.pos) - v.pos.y + .15) / .42) : g.immersed(),
-               g.mode == Mode::Foot && !g.following() ? g.swim.splash : 0., std::fmod(g.proper, 512.)));
+    post.set("immersion", V(eyeDepth, g.mode == Mode::Foot && !g.following() ? g.swim.splash : 0.,
+                            std::fmod(g.proper, 512.)));
+    post.frame("waterView", v.x * v.sx, v.y * v.sy, v.z);
+    post.set("waterLight", groundLight);
     post.set("quality", stats.quality);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     stats.calls += 2;
