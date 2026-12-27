@@ -66,7 +66,7 @@ inline V lightSource(int id) {
 }
 inline const V gate(0, 106, -363);
 inline const V core(0, -550, 0);
-constexpr double radius = 550., throat = 44., orbitEntry = 6.;
+constexpr double radius = 550., throat = 44., landingRange = 9., orbitEntry = 6.;
 constexpr double orbitM = 12.; // areal radius in GM/c² of the distant planet
 inline const V landing(0, orbitEntry, 0);
 inline const V fabricator(-5.5, 0, -7.);

@@ -89,7 +89,7 @@ int main(int argc, char** argv) {
             run(g, 1, rest);
             CHECK(std::abs((g.earth - g.proper) - before - 3600 * (1. / sqrt(.75) - 1.)) < 1e-6);
             visit(g, beacon);
-            CHECK(g.sampled);
+            CHECK(g.sampled && g.scanned == g.earth - g.proper && g.scanned > 556.9);
             visit(g, pads[1] + V(0, 0, 2));
             CHECK(g.phase == Phase::Climbing);
         }
@@ -123,6 +123,7 @@ int main(int argc, char** argv) {
     Game copy;
     CHECK(copy.load(file));
     CHECK(copy.returned && copy.trips == 4 && copy.survey == 3 && copy.earth == g.earth);
+    CHECK(copy.scanned == g.scanned && copy.scanned < copy.earth - copy.proper);
     std::ofstream(file) << "FARTIDE 1\n3";
     CHECK(!copy.load(file) && copy.returned);
     std::filesystem::remove(file);

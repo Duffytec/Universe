@@ -692,7 +692,7 @@ int main(int argc, char** argv) {
                     checkGL("frame");
                     capture("shot" + std::to_string(i), width, height);
                     log << i << " visible=" << r.stats.visible << "/" << r.stats.total
-                        << " draw calls=" << r.stats.calls << '\n';
+                        << " draw calls=" << r.stats.calls << " land=" << r.stats.terrainPatches << '\n';
                 }
             } else if (bench)
                 benchmark(window, r, hud, cat, width, height, frames, quality, noSwap, log);

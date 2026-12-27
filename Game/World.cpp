@@ -39,6 +39,8 @@ double groundHeight(double x, double z) {
     // Match the terrain's two triangles per cell, including at sloping probe sites.
     double a = spacing * floor(x / spacing), b = spacing * floor(z / spacing);
     double u = (x - a) / spacing, v = (z - b) / spacing;
+    if (u == 0. && v == 0.)
+        return rawHeight(x, z);
     double h0 = rawHeight(a + spacing, b), h1 = rawHeight(a, b + spacing);
     return u + v <= 1 ? (1. - u - v) * rawHeight(a, b) + u * h0 + v * h1
                       : (u + v - 1) * rawHeight(a + spacing, b + spacing) + (1. - v) * h0 + (1. - u) * h1;
@@ -482,7 +484,7 @@ void Game::fly(const Control& in, double dt) {
         cross(mix(ship.pos, q, u), dir);
         return;
     }
-    if (!toGate && hitSphere(ship.pos, q, landing, 9, u)) {
+    if (!toGate && hitSphere(ship.pos, q, landing, landingRange, u)) {
         phase = Phase::Descending;
         duration = 0;
         autoNav = false;

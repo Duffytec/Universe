@@ -195,24 +195,42 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         bool visible = v.project(p, dx, dy);
         double distance = length(goal.pos - g.active().pos);
         double xx = x + x * dx, yy = y - y * dy;
-        if (!visible || yy < 174 || yy > height - 154 || xx < 98 || xx > width - 98) {
+        bool onScreen = visible && yy >= 174 && yy <= height - 154 && xx >= 98 && xx <= width - 98;
+        if (!onScreen) {
             if ((p - v.pos).Dot(v.z) < 0 && std::abs(dx) < .1)
                 dx = 1;
             double q = std::max(std::abs(dx) * x / (x - 103), std::abs(dy) * y / (y - 174));
             xx = x + x * dx / std::max(1.e-8, q);
             yy = y - y * dy / std::max(1.e-8, q);
         }
-        double label = yy - 31;
+        double tx = xx, label = yy - 31;
         if (space) {
-            xx = std::clamp(xx + 164., 96., width - 96.);
-            label = yy - 36;
+            distance = std::max(0., distance - (g.toGate ? throat : landingRange));
+            if (onScreen) {
+                // Offset the label only. The flight director stays on the actual
+                // line of approach and the central reticle remains unobstructed.
+                double dir = xx + 255. < width ? 1. : -1.;
+                tx += dir * 164.;
+                for (int i : {-1, 1})
+                    for (int j : {-1, 1}) {
+                        line(xx + i * 20, yy + j * 14, xx + i * 20, yy + j * 20, 1.5, gold);
+                        line(xx + i * 14, yy + j * 20, xx + i * 20, yy + j * 20, 1.5, gold);
+                    }
+                line(xx + dir * 23, yy - 23, xx + dir * 31, yy - 31, 1.1, fade(gold, .7f));
+                line(xx + dir * 31, yy - 31, tx - dir * 52, yy - 31, 1.1, fade(gold, .7f));
+            } else {
+                double a = atan2(yy - y, xx - x);
+                for (double d : {-.65, .65})
+                    line(xx, yy, xx - 13 * cos(a + d), yy - 13 * sin(a + d), 2.5, gold);
+            }
+        } else {
+            diamond(xx, yy, 10, solid);
+            diamond(xx, yy, 8, gold);
         }
         std::string tag = fmt("%s   %.0f %s", goal.name, distance, space ? "km" : "m");
         double w = measure(tag, 14) + 20;
-        tile(xx - w / 2, label - 13, w, 26, ink);
-        text(tag, xx, label, 14, gold, .5);
-        diamond(xx, yy, 10, solid);
-        diamond(xx, yy, 8, gold);
+        tile(tx - w / 2, label - 13, w, 26, ink);
+        text(tag, tx, label, 14, gold, .5);
     }
     for (int k : {-1, 1}) {
         line(x + 5 * k, y, x + 10 * k, y, 3, dark);
@@ -277,11 +295,11 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         next = g.sampled ? "带着记录返回昼岸" : "同步夜海信标";
         tip = "长按 T 等待    每秒度过一小时";
     } else if (g.returned) {
-        next = "观测记录已归档";
+        next = "信标时差   +" + elapsed(g.scanned);
         tip = g.route == 2 ? "已锁定比邻星 b    E 登船" : "M 星图    选择比邻星 b";
     } else if (g.stage == 5) {
         next = g.sampled ? "在制造台交付记录" : "驾驶飞船前往虫洞";
-        tip = "E 交互    M 星图    F1 操作说明";
+        tip = g.sampled ? "信标时差   +" + elapsed(g.scanned) : "E 交互    M 星图    F1 操作说明";
     } else {
         auto recipe = plans[g.stage];
         next = fmt("%02d / 05    制造%s", g.stage + 1, recipe.name);
@@ -439,15 +457,17 @@ void Hud::drawMap(const Game& g, const Catalog& cat, const Display& ui) {
             last = q;
         }
     }
-    double mouseDist = 18;
+    double mouseDist2 = 11. * 11.;
+    const double rangeLimit2 = (31. * 31.) / (ui.zoom * ui.zoom);
+    const double cursorX = width * ui.pointerX, cursorY = height * ui.pointerY;
     const Star* selected = nullptr;
     size_t index = 0;
     V anchor;
     for (size_t i = 0; i < cat.stars.size(); ++i) {
         const auto& s = cat.stars[i];
         V p(s.x, s.y, s.z);
-        double range = length(p);
-        if (range > 31. / ui.zoom || range < .01)
+        double range2 = p.GetSquaredLength();
+        if (range2 > rangeLimit2 || range2 < .0001)
             continue;
         V q = project(p);
         if (q.x < 0 || q.x > width || q.y < 0 || q.y > height)
@@ -455,10 +475,11 @@ void Hud::drawMap(const Game& g, const Catalog& cat, const Display& ui) {
         double lum = saturate(1.22 - s.absmag * .089), r = .75 + lum * 1.53;
         Color tint = s.ci > .86 ? Color{1, .7f, .46f, 1} : white;
         tile(q.x - r, q.y - r, 2 * r, 2 * r, fade(tint, float(.31 + .68 * lum)));
-        double d = hypot(q.x - width * ui.pointerX, q.y - height * ui.pointerY);
-        if (d < mouseDist) {
+        double dx = q.x - cursorX, dy = q.y - cursorY;
+        double d2 = dx * dx + dy * dy;
+        if (d2 < mouseDist2) {
             selected = &s;
-            mouseDist = d;
+            mouseDist2 = d2;
             anchor = q;
             index = i;
         }
@@ -479,7 +500,7 @@ void Hud::drawMap(const Game& g, const Catalog& cat, const Display& ui) {
         if (g.system == j)
             text("当前位置", p.x + 23, p.y + 8, 13, faint);
     }
-    if (selected && mouseDist < 11) {
+    if (selected) {
         std::string name = fmt("HYG %u", selected->id);
         for (auto& a : cat.names)
             if (a.index == index) {

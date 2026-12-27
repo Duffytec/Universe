@@ -46,13 +46,24 @@ struct View {
 struct Stats {
     double gpu = 0, cpu = 0, fps = 0, scale = 1;
     int visible = 0, total = 0, calls = 0, quality = 2;
+    int terrainPatches = 0;
 };
 struct Render {
     Program world, shadow, sky, post;
     TargetBuffer primary, reflection, shade;
     Scene scenes[3];
     GLuint landMesh = 0, landIndex = 0, landVao = 0;
-    int landCount = 0;
+    // One 16-bit pattern, reused at the base vertex of each visible patch.
+    static constexpr int side = 16, grid = (terrainN - 1) / side, patches = grid * grid;
+    static_assert((terrainN - 1) % side == 0 && side * (terrainN + 1) < 65536);
+    struct Patch {
+        V center;
+        double radius;
+        GLint base;
+    };
+    std::array<Patch, patches> terrainBounds;
+    std::array<GLsizei, patches> counts;
+    std::array<const void*, patches> offsets{};
     std::vector<Instance> batch[Count];
     GLuint mesh[Count]{}, instances[Count]{}, vao[Count]{}, blank = 0;
     int meshCount[Count]{};

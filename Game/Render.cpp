@@ -202,20 +202,47 @@ void Render::init(const fs::path& assets, const Catalog& catalog) {
         }
     }
     // One indexed height field, shared by the depth and colour passes of Proxima b.
-    std::vector<Vertex> terrain;
-    std::vector<unsigned> index;
-    for (int z = 0; z < terrainN; z++)
-        for (int x = 0; x < terrainN; x++) {
-            double a = (x - terrainN / 2) * spacing, b = (z - terrainN / 2) * spacing;
-            V n(groundHeight(a - spacing, b) - groundHeight(a + spacing, b), 2 * spacing,
-                groundHeight(a, b - spacing) - groundHeight(a, b + spacing));
-            terrain.push_back({floats({a, groundHeight(a, b), b}), floats(unit(n))});
-            if (x + 1 < terrainN && z + 1 < terrainN) {
-                unsigned i = unsigned(z * terrainN + x), j = i + terrainN;
-                index.insert(index.end(), {i, j, i + 1, i + 1, j, j + 1});
+    std::vector<Vertex> terrain(terrainN * terrainN);
+    // Sample the extra border once, so normals match at shared edges.
+    {
+        constexpr int stride = terrainN + 2;
+        std::vector<double> height(stride * stride);
+        auto metres = [](int i) { return (i - terrainN / 2) * spacing; };
+        for (int z = -1; z <= terrainN; ++z)
+            for (int x = -1; x <= terrainN; ++x)
+                height[(z + 1) * stride + x + 1] = groundHeight(metres(x), metres(z));
+        for (int z = 0; z < terrainN; ++z)
+            for (int x = 0; x < terrainN; ++x) {
+                int i = (z + 1) * stride + x + 1;
+                V n(height[i - 1] - height[i + 1], 2 * spacing, height[i - stride] - height[i + stride]);
+                terrain[z * terrainN + x] = {floats({metres(x), height[i], metres(z)}), floats(unit(n))};
             }
+    }
+    std::array<GLushort, side * side * 6> index;
+    int at = 0;
+    for (int z = 0; z < side; ++z)
+        for (int x = 0; x < side; ++x) {
+            int i = z * terrainN + x, j = i + terrainN;
+            for (int k : {i, j, i + 1, i + 1, j, j + 1})
+                index[at++] = GLushort(k);
         }
-    landCount = int(index.size());
+    counts.fill(GLsizei(index.size()));
+    for (int v = 0; v < grid; ++v)
+        for (int u = 0; u < grid; ++u) {
+            int base = side * (v * terrainN + u);
+            float lo = terrain[base].p.y, hi = lo;
+            for (int z = 0; z <= side; ++z)
+                for (int x = 0; x <= side; ++x) {
+                    float h = terrain[base + z * terrainN + x].p.y;
+                    lo = std::min(lo, h);
+                    hi = std::max(hi, h);
+                }
+            auto& p = terrain[base].p;
+            constexpr double half = side * spacing * .5;
+            terrainBounds[v * grid + u] = {{p.x + half, (double(lo) + hi) * .5, p.z + half},
+                                           length({half, (double(hi) - lo) * .5, half}) + .001,
+                                           base};
+        }
     glGenVertexArrays(1, &landVao);
     glBindVertexArray(landVao);
     glGenBuffers(1, &landMesh);
@@ -223,7 +250,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog) {
     glBufferData(GL_ARRAY_BUFFER, terrain.size() * sizeof(Vertex), terrain.data(), GL_STATIC_DRAW);
     glGenBuffers(1, &landIndex);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, landIndex);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, index.size() * sizeof(unsigned), index.data(), GL_STATIC_DRAW);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, index.size() * sizeof(GLushort), index.data(), GL_STATIC_DRAW);
     for (int j = 0; j < 2; j++) {
         glVertexAttribPointer(j, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(sizeof(F) * j));
         glEnableVertexAttribArray(j);
@@ -377,8 +404,27 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         glVertexAttrib3f(4, 0, 1, 0);
         glVertexAttrib3f(5, 0, 0, 1);
         glVertexAttrib4f(6, .62f, .34f, .206f, float(Dust));
-        glDrawElements(GL_TRIANGLES, landCount, GL_UNSIGNED_INT, nullptr);
-        stats.calls++;
+        std::array<GLint, patches> base;
+        int count = 0;
+        for (const auto& patch : terrainBounds) {
+            if (pass == 2) {
+                // Off-camera terrain can cast a shadow. Cull against the
+                // light's orthographic volume independently of the viewer.
+                V d = patch.center - lightCenter;
+                if (std::abs(d.Dot(lx)) > 73 + patch.radius || std::abs(d.Dot(ly)) > 73 + patch.radius ||
+                    std::abs(d.Dot(light)) > 180 + patch.radius)
+                    continue;
+            } else if (!v.visible(patch.center, patch.radius))
+                continue;
+            base[count++] = patch.base;
+        }
+        if (!pass)
+            stats.terrainPatches = count;
+        if (count) {
+            glMultiDrawElementsBaseVertex(GL_TRIANGLES, counts.data(), GL_UNSIGNED_SHORT, offsets.data(), count,
+                                          base.data());
+            stats.calls++;
+        }
     }
     glFrontFace(GL_CCW);
     glDisable(GL_CLIP_DISTANCE0);
@@ -393,7 +439,7 @@ void Render::draw(const Game& g, int width, int height) {
         lastSystem = -1;
     }
     double level = (!g.orbit() && g.mode == Mode::Ship) ? smooth((v.pos.y - 160) / 4800.) : 0;
-    stats.calls = stats.visible = stats.total = 0;
+    stats.calls = stats.visible = stats.total = stats.terrainPatches = 0;
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_TRUE);
