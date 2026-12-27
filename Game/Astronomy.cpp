@@ -185,7 +185,8 @@ V Game::positionKm() const {
     if (deep())
         return cruisePos;
     if (!system)
-        return positionOf(3, earth) + earthFrame(earth).global(ship.pos - core) * (bodies[3].radiusKm / radius);
+        return positionOf(3, earth) +
+               earthFrame(parkingEpoch()).global(ship.pos - core) * (bodies[3].radiusKm / radius);
     Frame from(lightSource(system)), to(targetDir(system, earth));
     return positionOf(home(system), earth) +
            to.apply(from.inv(ship.pos - core)) * (bodies[home(system)].radiusKm / radius);
@@ -195,6 +196,8 @@ void Game::startCruise() {
         return;
     observe(false);
     cruisePos = positionKm();
+    cruiseVector = {};
+    flight.reset();
     phase = Phase::Cruise;
     velocity = 0.;
     autoNav = false;
@@ -222,6 +225,8 @@ void Game::leaveCruise() {
     toGate = false;
     autoNav = false;
     phase = Phase::Space;
+    cruiseVector = {};
+    setParking(true);
     say("已接入近轨导航   /   F 着陆   G 切换虫洞");
 }
 void Game::cruise(const Control& in, double dt) {
@@ -264,6 +269,7 @@ void Game::cruise(const Control& in, double dt) {
         velocity = std::min(v, velocity + .15 * lightSpeed * dt);
         if (remaining < std::max(95., stop * .00025)) {
             velocity = 0.;
+            cruiseVector = {};
             autoNav = false;
             if (focus == home(system))
                 leaveCruise();
@@ -273,7 +279,15 @@ void Game::cruise(const Control& in, double dt) {
         }
     } else {
         const double rate = in.jump ? -.74 : in.move * (in.move < 0 ? .27 : in.sprint ? .19 : .09);
-        velocity = std::clamp(velocity + rate * lightSpeed * dt, 0., lightSpeed * .95);
+        if (length(cruiseVector) < .000001 && velocity > 0.)
+            cruiseVector = d * velocity;
+        if (rate < 0.)
+            cruiseVector = unit(cruiseVector) * std::max(0., length(cruiseVector) + rate * lightSpeed * dt);
+        else
+            cruiseVector += d * (rate * lightSpeed * dt);
+        velocity = std::min(length(cruiseVector), lightSpeed * .95);
+        if (velocity > 1.e-8)
+            d = unit(cruiseVector);
     }
     V old = cruisePos;
     V next = old + d * (velocity * dt);
@@ -311,6 +325,7 @@ void Game::cruise(const Control& in, double dt) {
         autoNav = false;
         say("巡航边界   /   R 返航");
     }
+    cruiseVector = d * velocity;
     cruisePos = next;
 }
 } // namespace tide

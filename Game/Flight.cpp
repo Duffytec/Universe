@@ -1,0 +1,251 @@
+#include "World.h"
+namespace tide {
+KeplerState Game::orbitState() const {
+    KeplerState p{(ship.pos - core) * orbitalScale(system), flight.velocity};
+    if (!flight.valid) {
+        V n = unit(p.r), along = unit(V(-1., 0., 0.).Cross(n));
+        if (length(along) < .5)
+            along = V(0, 0, -1);
+        p.v = along * sqrt(gravityKm(system) / std::max(1., length(p.r)));
+    }
+    return p;
+}
+void Game::setParking(bool backwards) {
+    flight.reset();
+    auto p = orbitState();
+    flight.epoch = earth;
+    flight.valid = true;
+    flight.velocity = p.v * (backwards ? -1. : 1.);
+    velocity = length(flight.velocity);
+    flight.attitude = Quaternion::view(ship.yaw, ship.pitch);
+}
+void Game::syncAttitude() {
+    V dir = flight.attitude.turn({0, 0, -1});
+    ship.yaw = azimuth(dir);
+    ship.pitch = asin(std::clamp(dir.y, -1., 1.));
+}
+// Assisted terminal trajectories use the station's external transfer drive.
+// In the degenerate case (occluded, too close or radial) use local guidance
+// with limb avoidance. The pilot's propellant belongs to the free-flight stage.
+void Game::setGuidance(bool enabled) {
+    if (!flight.valid)
+        setParking();
+    autoNav = enabled;
+    flight.warp = 0;
+    flight.plan.reset();
+    flight.throttle = 0;
+    flight.coastRate = 1.;
+    flight.approach = false;
+    flight.omega = flight.mouse = V{};
+    if (!enabled)
+        return;
+    KeplerState p = orbitState();
+    V end = ((toGate ? gate : landing) - core) * orbitalScale(system);
+    double a = length(p.r), b = length(end);
+    double theta = acos(std::clamp(unit(p.r).Dot(unit(end)), -1., 1.));
+    if (theta < .08 || theta > 3.13)
+        return;
+    double r = .5 * (a + b), mu = gravityKm(system);
+    double seconds = theta * sqrt(r * r * r / mu);
+    if (seconds > 8.e4 || !lambert(p.r, end, seconds, mu, p.v))
+        return;
+    // Do not approve a transfer that would clip the globe or enter the
+    // wormhole on the way back to the planet.
+    V prev = ship.pos;
+    for (int i = 1; i <= 64; i++) {
+        auto q = kepler(p, seconds * i / 64., mu);
+        double at;
+        if (length(q.r) < bodies[home(system)].radiusKm + safeHeight(system))
+            return;
+        V pos = core + q.r / orbitalScale(system);
+        if (!toGate && hitSphere(prev, pos, gate, throat + .01, at))
+            return;
+        prev = pos;
+    }
+    flight.approach = true;
+    flight.velocity = p.v;
+    velocity = length(p.v);
+    flight.coastRate = seconds / (boost ? 5.1 : 6.5);
+    flight.hold = 6;
+}
+bool Game::armPlan() {
+    if (phase != Phase::Space || !flight.plan.count)
+        return false;
+    auto& plan = flight.plan;
+    std::array<KeplerState, Route::limit> at{}, out{};
+    if (!plan.evaluate(orbitState(), gravityKm(system), bodies[home(system)].radiusKm + safeHeight(system), at,
+                       out)) {
+        say("点火前会进入大气层或离开近轨");
+        return false;
+    }
+    if (plan.cost() > flight.budget(boost) + 1.e-6) {
+        say("推进剂不足");
+        return false;
+    }
+    autoNav = false;
+    flight.approach = false;
+    flight.throttle = 0;
+    flight.burn = 0;
+    plan.armed = true;
+    flight.warp = 0;
+    flight.hold = 1;
+    flight.omega = flight.mouse = V{};
+    say("自动执行变轨   /   空格中止");
+    return true;
+}
+void Game::manualAttitude(const Control& in, double dt) {
+    flight.steer(in, dt, rtn(orbitState()), (toGate ? gate : landing) - ship.pos, freeLook);
+    syncAttitude();
+}
+double Game::orbitalDelta(const Control& in, double dt) {
+    if (!flight.valid)
+        setParking();
+    flight.burn = std::max(0., flight.burn - dt * 1.5);
+    bool controls =
+        in.move || in.strafe || in.jump || in.lift || in.roll || (!freeLook && (in.turn || in.tilt));
+    if (autoNav && controls) {
+        if (!flight.approach)
+            setParking();
+        setGuidance(false);
+    }
+    if (autoNav)
+        return dt * (flight.approach ? flight.coastRate : 1.);
+    auto& plan = flight.plan;
+    if (plan.armed && controls) {
+        plan.reset();
+        flight.warp = 0;
+        say("变轨已中止   /   保留当前速度");
+    }
+    if (plan.armed) {
+        double after = plan.burns[0].time;
+        if (after <= 4.) {
+            V aim = rtn(orbitState()).vector(plan.burns[0].dv);
+            flight.hold = 6;
+            if (length(aim) > .01)
+                flight.steer({}, dt, rtn(orbitState()), aim, false);
+        } else {
+            auto p = kepler(orbitState(), after, gravityKm(system));
+            V aim = rtn(p).vector(plan.burns[0].dv);
+            flight.hold = 6;
+            flight.steer({}, dt, rtn(p), aim, false);
+        }
+        syncAttitude();
+        double rate = std::clamp((after - 1.) * 1.85, 1., 2400.);
+        return std::min(after, dt * rate);
+    }
+    manualAttitude(in, dt);
+    if (!in.rcs) {
+        if (in.jump)
+            flight.throttle = 0.;
+        else if (in.move)
+            flight.throttle = saturate(flight.throttle + in.move * dt * (in.sprint ? 4. : .52));
+    }
+    if (flight.propellant < .0001)
+        flight.throttle = 0;
+    if (in.jump || in.move || flight.throttle > 0 || in.rcs)
+        flight.warp = 0;
+    const double rate = in.wait && flight.throttle == 0 && !in.rcs ? 120. : Orbit::rates[flight.warp];
+    return dt * rate;
+}
+bool Game::orbitContact(V old, V q, bool managed) {
+    double u;
+    if (hitSphere(old, q, gate, throat, u)) {
+        cross(mix(old, q, u), forward(ship.yaw, ship.pitch));
+        observe(false);
+        flight.reset();
+        return true;
+    }
+    if (!toGate && managed && hitSphere(old, q, landing, landingRange, u)) {
+        entryNormal = unit(mix(old, q, u) - landing);
+        if (length(entryNormal) < .5)
+            entryNormal = {0, 1, 0};
+        entryYaw = ship.yaw;
+        entryPitch = ship.pitch;
+        entrySpeed = velocity;
+        phase = Phase::Descending;
+        duration = 0;
+        autoNav = false;
+        velocity = 0;
+        ship.pos = pads[system] + V(0, 6000, 0);
+        observe(false);
+        flight.reset();
+        return true;
+    }
+    return false;
+}
+void Game::coast(const Control& in, double dt) {
+    const double mu = gravityKm(system), scale = orbitalScale(system);
+    auto p = orbitState();
+    const double stepRate = autoNav ? flight.coastRate : 1.;
+    if (autoNav) {
+        V aim = unit((toGate ? gate : landing) - ship.pos);
+        double s = 1. - exp(-6. * dt / std::max(.01, stepRate));
+        ship.yaw = wrap(ship.yaw + wrap(azimuth(aim) - ship.yaw) * s);
+        ship.pitch += (asin(std::clamp(aim.y, -1., 1.)) - ship.pitch) * s;
+        flight.attitude = Quaternion::view(ship.yaw, ship.pitch);
+    }
+    // Split symmetric kicks around a Kepler drift. Main engine burns fuel at
+    // constant mass flow; the velocity increment is the exact mass-ratio log.
+    V kick{};
+    if (!autoNav && !flight.plan.armed && flight.propellant > 0.) {
+        double ve = flight.exhaust(boost);
+        double thrust = flight.throttle * (boost ? 615000. : 408000.);
+        V force(0., 0., -thrust);
+        if (in.rcs)
+            force += V(in.strafe, in.lift, -in.move) * 12800.;
+        double mag = length(force);
+        double consumed = std::min(flight.propellant, mag * dt / ve);
+        if (consumed > 0.) {
+            double dv = ve * std::log(flight.mass() / (flight.mass() - consumed));
+            flight.propellant -= consumed;
+            kick = flight.attitude.turn(unit(force)) * (dv * .0005);
+            flight.burn = std::max(flight.burn, mag / 615000.);
+        }
+    }
+    p.v += kick;
+    p = kepler(p, dt, mu);
+    p.v += kick;
+    auto& plan = flight.plan;
+    if (!autoNav && plan.count) {
+        for (int i = 0; i < plan.count; i++)
+            plan.burns[i].time -= dt;
+        if (plan.burns[0].time <= 1.e-8) {
+            if (plan.armed) {
+                V dv = plan.burns[0].dv;
+                double used = flight.spend(length(dv), boost);
+                p.v += rtn(p).vector(unit(dv)) * (.001 * used);
+                flight.burn = 1.;
+                flight.burnCost = used;
+                plan.erase(0);
+                flight.hold = 2;
+                flight.warp = 0;
+                say(plan.count ? "点火完成   /   前往下一节点" : "变轨完成   /   O 检查新轨道");
+            } else
+                plan.erase(0);
+        }
+    }
+    velocity = length(p.v);
+    V q = core + p.r / scale;
+    flight.velocity = p.v;
+    if (orbitContact(ship.pos, q, autoNav))
+        return;
+    ship.pos = q;
+    double altitude = length(p.r) - bodies[home(system)].radiusKm;
+    if (altitude <= safeHeight(system)) {
+        ship.pos = core + unit(p.r) * (radius + safeHeight(system) / scale);
+        toGate = false;
+        setGuidance(true);
+        say("进入再入走廊   /   终端飞控接管");
+    } else if (length(p.r) > 2.e6) {
+        V dir = unit(p.v);
+        if (!system)
+            dir = earthFrame(parkingEpoch()).global(dir);
+        startCruise();
+        cruiseVector = dir * length(p.v);
+        velocity = length(p.v);
+        ship.yaw = azimuth(dir);
+        ship.pitch = asin(std::clamp(dir.y, -1., 1.));
+        say("离开近轨计算区   /   深空巡航");
+    }
+}
+} // namespace tide

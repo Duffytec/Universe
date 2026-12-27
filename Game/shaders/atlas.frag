@@ -2,7 +2,8 @@
 in vec2 uv;
 out vec4 pixel;
 uniform vec2 screen,centre,viewOrigin,flatCenter;
-uniform float pane,scale,time,seaLevel;
+uniform float pane,scale,time,seaLevel,survey;
+uniform vec2 localBlend;
 uniform mat3 basis;
 uniform int layer,site,systemId,selected;
 uniform vec4 place[9];
@@ -33,6 +34,18 @@ vec3 twilight(vec3 color,vec3 unitGeo){
     float zone=smoothstep(-.18,.18,l);
     return color*mix(vec3(.404,.529,.67),vec3(1.),zone)+vec3(.229,.139,.046)*exp(-abs(l)*74.);
 }
+// Ten stylized polar revolutions. The ascending and descending legs
+// cover opposing meridian strips. Which terrain is known depends on
+// geographic coordinates, never on the current view or zoom.
+float passTime(vec2 st){
+    float y=st.y;
+    float u=fract(st.x-.5+.025*(y-.5)+.025);
+    float strip=floor(20.*u);
+    float k=mod(strip,10.);
+    float rev=mod(k*7.,10.);
+    float leg=strip<10.?y:2.-y;
+    return (rev+.5*leg)/10.;
+}
 vec3 globeLayer(vec2 p,vec3 field){
     float r=length(p);
     vec3 edge=site==2?vec3(.93,.418,.196):vec3(.125,.62,.974);
@@ -41,6 +54,13 @@ vec3 globeLayer(vec2 p,vec3 field){
     vec3 local=vec3(p.x,-p.y,z);
     vec3 n=basis*local;
     vec2 st=sphereUV(n);
+    float dt=survey-passTime(st);
+    if(layer==5&&dt<0.){
+        float wire=hair(st*vec2(20.,10.));
+        vec3 dark=vec3(.016,.058,.10)+vec3(.013,.056,.097)*z+wire*vec3(.056,.106,.139);
+        if(survey>0.)dark+=vec3(.07,.51,.452)*exp(390.*dt);
+        return dark+edge*.44*pow(1.-z,3.3);
+    }
     vec3 rgb;
     if(site==0 || site==3)rgb=twilight(reliefMap(st),n);
     else {
@@ -55,12 +75,14 @@ vec3 globeLayer(vec2 p,vec3 field){
         float lines=hair(vec2(f*24.,.5));
         rgb+=.045*lines;
     }
-    float grid=hair(st*vec2(24.,12.));
+    if(layer==5)rgb+=vec3(.22,.95,.84)*exp(-dt*350.)+vec3(.08,.27,.23)*exp(-dt*68.);
+    float grid=hair(st*vec2(24.,12.)*exp2(floor(max(0.,log2(scale/450.)))));
     float light=dot(local,normalize(vec3(-.49,.46,.82)));
     return rgb*(.57+.47*max(0.,light))+.117*grid+edge*.38*pow(1.-z,3.3);
 }
 vec3 streets(vec2 p){
-    vec2 delta=(p-centre)/scale+viewOrigin;
+    float localScale=layer==0?localBlend.y:scale;
+    vec2 delta=(p-centre)/localScale+viewOrigin;
     float x=delta.x,z=delta.y;
     vec3 col;
     if(site==0){
@@ -75,16 +97,16 @@ vec3 streets(vec2 p){
         col=mix(col,vec3(.259,.396,.414),lane);
         vec2 blocks=mod(delta-vec2(35.,-77.)+vec2(14.5,21.5),vec2(29.,43.))-vec2(14.5,21.5);
         if(r.x<42. && r.y<85.){
-            float roof=bar(blocks*scale,vec2(10.,15.)*scale);
-            col=mix(col,vec3(.066,.092,.116),bar((blocks-vec2(1.,1.7))*scale,vec2(10.,15.)*scale));
+            float roof=bar(blocks*localScale,vec2(10.,15.)*localScale);
+            col=mix(col,vec3(.066,.092,.116),bar((blocks-vec2(1.,1.7))*localScale,vec2(10.,15.)*localScale));
             col=mix(col,vec3(.277,.377,.382)+.075*fb(floor(delta/29.)*.01),roof);
-            col+=.086*bar((blocks+vec2(0.,14.))*scale,vec2(9.5,.64)*scale);
+            col+=.086*bar((blocks+vec2(0.,14.))*localScale,vec2(9.5,.64)*localScale);
         }
         if(x<6.&&x>-6.&&r.y<96.)col+=vec3(.13,.14,.136);
-        float rails=bar((delta-vec2(-97.,-81.))*scale,vec2(103.,3.)*scale);
+        float rails=bar((delta-vec2(-97.,-81.))*localScale,vec2(103.,3.)*localScale);
         col=mix(col,vec3(.576,.608,.592),rails);
         if(abs(z+81.)<.62&&x<6.)col*=.42;
-        col+=.148*bar((delta-vec2(0.,-32.))*scale,vec2(6.,6.)*scale);
+        col+=.148*bar((delta-vec2(0.,-32.))*localScale,vec2(6.,6.)*localScale);
     }else{
         vec2 ij=(delta*.5+128.5)/257.;
         if(any(lessThan(ij,vec2(0)))||any(greaterThan(ij,vec2(1))))return vec3(.023,.041,.061);
@@ -97,8 +119,8 @@ vec3 streets(vec2 p){
         float contour=hair(vec2(t.x/(site==1?1.5:4.),.5));
         col+=.119*contour*(site==1?.22+.78*land:1.);
     }
-    col+=.091*hair(delta/(scale>4.?10.:50.));
-    col+=.028*hair(delta/(scale>4.?2.:10.));
+    col+=.091*hair(delta/(localScale>4.?10.:50.));
+    col+=.028*hair(delta/(localScale>4.?2.:10.));
     return col;
 }
 vec3 stellarItem(int id,vec2 p,vec3 field,bool detail,float radius){
@@ -142,18 +164,43 @@ void main(){
         }
     }else if(layer==0||layer==5) {
         base+=vec3(.018,.039,.042)*hair(delta/64.);
-        if(layer==0)base=globeLayer(delta/scale,base);
+        base=globeLayer(delta/scale,base);
+        if(layer==0&&localBlend.x>0.){
+            float f=smoothstep(.06,.96,localBlend.x*1.31-length(delta)/screen.y*.29);
+            base=mix(base,streets(p),f);
+        }
     }else{
         vec3 ray=normalize(vec3(delta.x,-delta.y,-screen.y*.9));
         float mist=fb(ray.xy*.41+.05*fb(ray.xy*.47));
         base+=vec3(.032,.053,.086)*mist*mist;
-        if(layer!=3)base+=textureLod(skyA,sphereUV(ray),0.).rgb*.47;
-        if(layer==4){
+        if(layer!=3)base+=textureLod(skyA,sphereUV(ray),0.).rgb*(layer==2?.69:.47);
+        if(layer==2){
+            vec3 dir=normalize(basis*ray);
+            vec2 coord=sphereUV(dir);
+            float dust=fb(coord*.58+.2*fb(coord*.93));
+            float cloud=.54*dust+.28*fb(coord*2.1)+.18*fb(coord*4.3);
+            float haze=exp(-4.*abs(.95*dir.y+.47*dir.x+.24*dust));
+            base+=mix(vec3(.024,.029,.065),vec3(.11,.205,.27),cloud)*haze*cloud;
+            base+=textureLod(skyA,coord,0.).rgb*.59;
+        }
+        if(layer==8){
+            vec2 dis=delta/scale;
+            float limb=length(dis)-1.;
+            vec3 hue=site==2?vec3(.95,.42,.18):vec3(.07,.45,.94);
+            base*=.72;
+            base+=hue*(.34*exp(-101.*abs(limb))+.119*exp(-12.*abs(limb))+.042*exp(-2.*abs(limb)));
+            if(limb<=0.)base=stellarItem(selected,dis,base,true,scale);
+        }else if(layer==4){
             base=stellarItem(selected,delta/scale,base,true,scale);
         }else if(layer==2){
             for(int j=0;j<bodyCount;j++){
                 int id=systemId==0?j:systemId==1?9+j:systemId==3?(j==0?3:13):11+j;
                 vec2 a=(p-place[j].xy)/place[j].z;
+                if(id==0||id==11){
+                    float v=length(a);
+                    base+=vec3(1.,.51,.173)*(.28*exp(-v*.74)+.23*exp(-abs(a.y)*13.-abs(a.x)*.36));
+                    base+=vec3(.81,.817,.97)*.089*exp(-abs(a.y)*36.-abs(a.x)*.093);
+                }
                 if(dot(a,a)>(j==0?28.:id==6?6.:1.03))continue;
                 base=stellarItem(id,a,base,false,place[j].z);
             }

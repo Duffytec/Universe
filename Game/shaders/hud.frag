@@ -6,6 +6,7 @@ out vec4 pixel;
 void main(){
     float coverage=1.;
     if(uv.x>=0.)coverage=texture(atlas,uv).r;
+    else if(uv.x>-.995&&uv.x<=-.965)coverage=clamp((1.-abs(uv.y))*(uv.x+.99)*1000.,0.,1.);
     else if(uv.x>-.964){
         vec2 q=vec2((uv.x+.5)*2.5,uv.y*2.-1.);
         float d=dot(q,q);

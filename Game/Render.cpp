@@ -232,7 +232,12 @@ View::View(const Game& g, int w, int h) {
     x = right(p.yaw);
     z = forward(p.yaw, p.pitch);
     y = x.Cross(z);
-    if (g.deep() && g.freeLook) {
+    if (g.phase == Phase::Space && g.flight.valid) {
+        x = g.flight.attitude.turn({1, 0, 0});
+        y = g.flight.attitude.turn({0, 1, 0});
+        z = g.flight.attitude.turn({0, 0, -1});
+    }
+    if (g.orbit() && g.freeLook) {
         V horizontal = x * sin(g.gazeYaw) + z * cos(g.gazeYaw);
         x = x * cos(g.gazeYaw) - z * sin(g.gazeYaw);
         z = horizontal * cos(g.gazePitch) + y * sin(g.gazePitch);
@@ -676,7 +681,13 @@ void Render::draw(const Game& g, int width, int height) {
     glClearColor(0, 0, 0, 0);
     bool ground = !g.orbit() && level < .999;
     const bool earthView = !g.system || g.mode == Mode::Ship;
-    const EarthFrame earth = earthView ? earthFrame(g.earth, g.alpine) : EarthFrame{};
+    EarthFrame earth = earthView ? earthFrame(g.earth, g.alpine) : EarthFrame{};
+    if (earthView && !g.system && g.phase == Phase::Space && g.flight.valid) {
+        auto inertial = earthFrame(g.parkingEpoch());
+        earth.x = inertial.x;
+        earth.y = inertial.y;
+        earth.z = inertial.z;
+    }
     V localSun = earthView ? earth.local(unit(-positionOf(3, g.earth))) : V{};
     groundLight = g.system ? lightSource(g.system) : localSun;
     Tide tide = g.system == 1 ? g.ocean() : Tide{};
@@ -782,7 +793,7 @@ void Render::draw(const Game& g, int width, int height) {
         localCamera = mix(landing + g.entryNormal * landingRange, localCamera, smooth(g.duration / 2.17));
     sky.set("localObserver", localCamera);
     sky.set("inCruise", int(g.deep()));
-    const V beta = forward(g.ship.yaw, g.ship.pitch) * g.beta();
+    const V beta = g.course() * g.beta();
     sky.set("boostVelocity", beta);
     stats.celestialBodies = 0;
     if (g.deep()) {

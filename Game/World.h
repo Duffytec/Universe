@@ -1,62 +1,9 @@
 #pragma once
-#include "../Math/VectorMath/Vector3.h"
+#include "Basis.h"
+#include "Orbit.h"
 #include "Relay.h"
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstdint>
-#include <filesystem>
-#include <string>
-#include <vector>
 
 namespace tide {
-using V = Vector3<double>;
-using F = Vector3<float>;
-constexpr double pi = 3.141592653589793;
-constexpr double tick = 1.0 / 120;
-inline double length(V v) {
-    return v.GetLength();
-}
-inline V unit(V v) {
-    return v / std::max(1e-10, length(v));
-}
-inline F floats(V v) {
-    return F(float(v.x), float(v.y), float(v.z));
-}
-inline V forward(double yaw, double pitch = 0) {
-    return V(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch));
-}
-inline double azimuth(V v) {
-    return atan2(v.x, -v.z);
-}
-inline V right(double yaw) {
-    return V(cos(yaw), 0, sin(yaw));
-}
-inline double wrap(double a) {
-    return std::remainder(a, 2 * pi);
-}
-inline double flat(V a, V b) {
-    return hypot(a.x - b.x, a.z - b.z);
-}
-inline double saturate(double v) {
-    return std::clamp(v, 0., 1.);
-}
-inline double smooth(double v) {
-    v = saturate(v);
-    return v * v * (3. - 2. * v);
-}
-inline V mix(V a, V b, double t) {
-    return a + (b - a) * t;
-}
-struct Random {
-    uint32_t seed;
-    double next() {
-        seed = seed * 1664525u + 1013904223u;
-        return (seed >> 8) * (1. / 16777216.);
-    }
-    double range(double lo, double hi) { return lo + next() * (hi - lo); }
-};
-
 // Metres on the ground, kilometres in local flight, parsecs on the map.
 // Never add a metre-sized displacement to the galactic position on the GPU.
 inline const V origin[3] = {{0, 0, 0}, {-3.68, 6.35, 2.1}, {-.472264, -.361451, -1.151219}}; // HYG 70666
@@ -64,9 +11,9 @@ inline const V redDwarf = unit(V(.21, .14, 1.));
 inline V lightSource(int id) {
     return id == 2 ? redDwarf : id == 1 ? unit(V(-.19, .39, 1)) : unit(V(-.54, .31, -1));
 }
-inline const V gate(0, 106, -363);
+inline const V gate(0, 675. * std::cos(.67) - 550., -675. * std::sin(.67));
 inline const V core(0, -550, 0);
-constexpr double radius = 550., throat = 44., landingRange = 9., orbitEntry = 6.;
+constexpr double radius = 550., throat = 44., landingRange = 9., orbitEntry = 60.;
 constexpr double lightSpeed = 299792.458, au = 149597870.7, transitTime = 9.6, scanTime = 18.;
 constexpr int central(int system) {
     return !system ? 0 : system == 1 ? 9 : 11;
@@ -158,6 +105,8 @@ inline constexpr Plan plans[] = {
 struct Control {
     double move = 0, strafe = 0, lift = 0, turn = 0, tilt = 0;
     bool sprint = false, jump = false, wait = false;
+    double roll = 0;
+    bool rcs = false;
 };
 enum class Mode { Foot, Car, Drone, Ship };
 enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise };
@@ -201,6 +150,25 @@ struct Traffic {
 struct Game {
     Game();
     Relay relay;
+    Orbit flight;
+    V cruiseVector{};
+    KeplerState orbitState() const;
+    void setParking(bool backwards = false);
+    void syncAttitude();
+    void setGuidance(bool enable);
+    bool armPlan();
+    double orbitalDelta(const Control&, double dt);
+    void coast(const Control&, double dt);
+    void manualAttitude(const Control&, double dt);
+    bool orbitContact(V prev, V q, bool managed);
+    double parkingEpoch() const { return phase == Phase::Space && flight.valid ? flight.epoch : earth; }
+    V course() const {
+        if (deep() && length(cruiseVector) > .000001)
+            return unit(cruiseVector);
+        if (phase == Phase::Space && flight.valid)
+            return unit(flight.velocity);
+        return forward(ship.yaw, ship.pitch);
+    }
     Traffic traffic;
     // Satellite ages are local mission seconds. -1 means still stowed.
     std::array<double, 3> satellites{scanTime, -1., -1.};
@@ -212,7 +180,7 @@ struct Game {
     bool freeLook = false;
     double gazeYaw = 0, gazePitch = 0;
     void observe(bool enable, bool aft = false) {
-        freeLook = enable && deep();
+        freeLook = enable && (phase == Phase::Space || deep());
         gazeYaw = freeLook && aft ? pi : 0.;
         gazePitch = 0.;
     }

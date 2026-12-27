@@ -104,7 +104,8 @@ bool Game::selectRoute(int id, bool trial) {
     route = id;
     if (phase == Phase::Space) {
         toGate = true;
-        autoNav = false;
+        if (autoNav)
+            setGuidance(false);
     }
     say(route == 2 ? "已设定航线   /   比邻星 b" : "已设定航线   /   回声星域");
     return true;
@@ -238,6 +239,9 @@ Goal Game::interact() const {
     return result;
 }
 void Game::board() {
+    flight.reset();
+    flight.propellant = 9600.;
+    cruiseVector = {};
     mode = Mode::Ship;
     phase = Phase::Climbing;
     duration = 0;
@@ -341,20 +345,17 @@ void Game::command(Command c) {
     }
     if (orbit()) {
         if (c == Command::Pilot) {
-            autoNav = !autoNav;
-            if (autoNav)
-                velocity = std::max(0., velocity);
+            setGuidance(!autoNav);
             say(autoNav ? "已开启自动领航" : "已切换手动飞行");
         }
         if (c == Command::Alternate) {
             toGate = !toGate;
-            autoNav = false;
+            setGuidance(false);
             say(toGate ? "目标   /   虫洞" : "目标   /   着陆区");
         }
         if (c == Command::Recall) {
-            autoNav = true;
-            velocity = std::max(0., velocity);
             toGate = false;
+            setGuidance(true);
             say("已请求返航");
         }
         return;
@@ -468,13 +469,22 @@ void Game::command(Command c) {
     }
 }
 void Game::look(double dx, double dy) {
-    if (deep() && freeLook) {
+    if (orbit() && freeLook) {
         gazeYaw = wrap(gazeYaw + dx);
         gazePitch = std::clamp(gazePitch + dy, -1.564, 1.564);
         return;
     }
     if (transit() || factory || (phase != Phase::Ground && !orbit()) || (orbit() && autoNav))
         return;
+    if (phase == Phase::Space) {
+        if (!flight.valid)
+            setParking();
+        if (!flight.plan.armed) {
+            flight.mouse.x = std::clamp(flight.mouse.x + dy * 12., -1.5, 1.5);
+            flight.mouse.y = std::clamp(flight.mouse.y - dx * 12., -1.5, 1.5);
+        }
+        return;
+    }
     auto& p = active();
     p.yaw = wrap(p.yaw + dx);
     p.pitch = std::clamp(p.pitch + dy, -1.54, 1.54);
@@ -571,6 +581,7 @@ void Game::through(double dt) {
     ship.yaw = azimuth(entryNormal);
     ship.pitch = asin(std::clamp(entryNormal.y, -1., 1.));
     velocity = 0.;
+    setParking(true);
     say(system == 2 ? "穿越完成   /   比邻星   F 着陆"
         : system    ? "穿越完成   /   回声星域   F 着陆"
                     : "穿越完成   /   太阳系   F 着陆");
@@ -607,20 +618,25 @@ void Game::fly(const Control& in, double dt) {
                 toGate = true;
                 velocity = 0;
                 ship.pitch = asin(unit(gate - landing).y);
-                say("W 加速   /   F 自动飞向虫洞");
+                setParking();
+                say("O 轨道设计   /   F 前往虫洞");
             } else
                 dock();
         }
         return;
     }
-    if (in.move || in.strafe || in.lift || in.turn || in.tilt)
-        autoNav = false;
+    if (!autoNav || flight.approach) {
+        coast(in, dt);
+        return;
+    }
+    // Emergency terminal capture. Translation is handled by the transfer drive.
     const double vmax = boost ? 110. : 72.;
     V dest = toGate ? gate : landing;
     // For a manual detour around the planet, direct the return path above the limb.
-    if (autoNav && (ship.pos - core).y < radius + 4.) {
-        V n = unit(ship.pos - core);
-        V tangent = unit(V(0, 1, 0) - n * n.y);
+    double blocked = 0;
+    if (autoNav && hitSphere(ship.pos, dest, core, radius + 3.4, blocked)) {
+        V n = unit(ship.pos - core), toward = unit(dest - core);
+        V tangent = unit(toward - n * n.Dot(toward));
         if (length(tangent) < .5)
             tangent = V(1, 0, 0);
         dest = core + n * (radius + 40) + tangent * 130;
@@ -641,34 +657,16 @@ void Game::fly(const Control& in, double dt) {
         ship.yaw = wrap(ship.yaw + wrap(azimuth(d) - ship.yaw) * s);
         ship.pitch += (asin(std::clamp(d.y, -1., 1.)) - ship.pitch) * s;
     }
-    V dir = autoNav ? d : forward(ship.yaw, ship.pitch);
-    double desired =
-        autoNav ? std::min(vmax, 10. + length(dest - ship.pos) * .85) : in.move * vmax * (in.sprint ? 1. : .55);
-    velocity += (desired - velocity) * (1 - exp(-dt * 3.2));
-    V q = ship.pos + (dir * velocity + right(ship.yaw) * (in.strafe * 20) + V(0, in.lift * 20, 0)) * dt;
-    double u;
-    if (hitSphere(ship.pos, q, gate, throat, u)) {
-        cross(mix(ship.pos, q, u), dir);
+    double desired = std::min(vmax, 10. + length(dest - ship.pos) * .85);
+    velocity += (desired - velocity) * (1. - exp(-dt * 3.2));
+    V q = ship.pos + d * velocity * dt;
+    flight.attitude = Quaternion::view(ship.yaw, ship.pitch);
+    if (orbitContact(ship.pos, q, true))
         return;
-    }
-    if (!toGate && hitSphere(ship.pos, q, landing, landingRange, u)) {
-        entryNormal = unit(mix(ship.pos, q, u) - landing);
-        if (length(entryNormal) < .5)
-            entryNormal = {0, 1, 0};
-        entryYaw = ship.yaw;
-        entryPitch = ship.pitch;
-        entrySpeed = velocity;
-        phase = Phase::Descending;
-        duration = 0;
-        autoNav = false;
-        velocity = 0;
-        ship.pos = pads[system] + V(0, 6000, 0);
-        return;
-    }
     if (length(q - core) < radius + 2)
         q = core + unit(q - core) * (radius + 2);
-    if (length(q - core) > 4000)
-        q = core + unit(q - core) * 4000;
+    if (length(q - core) > 4000 && length(q - core) > length(ship.pos - core))
+        q = core + unit(q - core) * std::max(4000., length(ship.pos - core));
     ship.pos = q;
 }
 void Game::step(const Control& in, double dt) {
@@ -676,6 +674,8 @@ void Game::step(const Control& in, double dt) {
         return;
     const bool fast = in.wait && mode == Mode::Foot;
     double elapsed = dt * (fast ? 3600. : deep() && in.wait ? 72. : 1.);
+    if (phase == Phase::Space)
+        elapsed = orbitalDelta(in, dt);
     double prevEarth = earth;
     double dilation = ratio();
     proper += elapsed;
@@ -685,9 +685,10 @@ void Game::step(const Control& in, double dt) {
     stepSatellites(elapsed);
     flash = std::max(0., flash - dt * .86);
     toastTime = std::max(0., toastTime - dt);
-    look(in.turn * dt * 1.8, in.tilt * dt * 1.35);
+    if (phase != Phase::Space || freeLook)
+        look(in.turn * dt * 1.8, in.tilt * dt * 1.35);
     if (mode == Mode::Ship) {
-        fly(in, deep() ? elapsed * gammaOf(beta()) : dt);
+        fly(in, deep() ? elapsed * gammaOf(beta()) : phase == Phase::Space ? elapsed : dt);
         return;
     }
     if (fast) {

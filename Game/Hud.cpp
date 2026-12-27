@@ -108,9 +108,11 @@ void Hud::line(double x, double y, double x2, double y2, double size, Color c) {
     double l = std::sqrt((x - x2) * (x - x2) + (y - y2) * (y - y2));
     if (l < .001)
         return;
-    double u = (y - y2) * size / (2 * l), v = (x2 - x) * size / (2 * l);
-    Point a{float(x + u), float(y + v), -1, 0, c}, b{float(x - u), float(y - v), -1, 0, c};
-    Point d{float(x2 + u), float(y2 + v), -1, 0, c}, e{float(x2 - u), float(y2 - v), -1, 0, c};
+    double half = .5 * (size + 1. / scale);
+    double u = (y - y2) * half / l, v = (x2 - x) * half / l;
+    const float tag = -.99f + float(std::min(20., half * scale)) * .001f;
+    Point a{float(x + u), float(y + v), tag, 1, c}, b{float(x - u), float(y - v), tag, -1, c};
+    Point d{float(x2 + u), float(y2 + v), tag, 1, c}, e{float(x2 - u), float(y2 - v), tag, -1, c};
     points.insert(points.end(), {a, b, e, e, d, a});
 }
 void Hud::circle(double x, double y, double r, Color c, double stroke, int sides) {
@@ -265,7 +267,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
     }
     if (g.deep()) {
         V delta = positionOf(g.focus, g.earth) - g.cruisePos;
-        auto aim = sourceRay(unit(delta), forward(g.ship.yaw, g.ship.pitch) * (-g.beta()));
+        auto aim = sourceRay(unit(delta), g.course() * (-g.beta()));
         double u, h;
         bool visible = v.project(v.pos + aim * 100., u, h);
         if (visible && std::abs(u) < .86 && std::abs(h) < .6) {
@@ -291,7 +293,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         tile(40, b + 46, 265, 3, lineColor);
         tile(40, b + 46, 265. * saturate(g.beta() / .95), 3, aqua);
         text(fmt("洛伦兹因子   %.3f", gammaOf(g.beta())), 40, b + 65, 14, faint);
-        double D = doppler(g.beta(), forward(g.ship.yaw, g.ship.pitch).Dot(v.z));
+        double D = doppler(g.beta(), g.course().Dot(v.z));
         text(fmt(g.freeLook ? "视线频移   %.3f" : "前向频移   %.3f", D), 305, b + 65, 14,
              D < .999 ? gold : aqua, 1.);
         if (g.freeLook) {
@@ -311,13 +313,11 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
     }
     if (g.system && (g.phase == Phase::Ground || g.phase == Phase::Space) && !g.mapped()) {
         double age = g.satellites[g.system];
-        double bar = height - 151. - (g.system == 1 && !space ? 76. : 0.);
+        double bar = height - (space ? 206. : 151.) - (g.system == 1 && !space ? 76. : 0.);
         tile(width - 347, bar, 323, 36, ink);
         text(age < 0. ? "H   发射测绘卫星     /    暂无地形图"
-                      : fmt("轨道测绘    %02d %%     /    %.1f s", int(100 * age / scanTime), scanTime - age),
+                      : fmt("M   测绘地表      余 %.1f s", scanTime - age),
              width - 330, bar + 17, 14, aqua);
-        if (age >= 0.)
-            tile(width - 347, bar + 34, 323. * age / scanTime, 2, aqua);
     }
     if (g.system == 1 && g.phase == Phase::Ground) {
         Tide tide = g.ocean();
@@ -352,7 +352,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         }
         double tx = xx, label = yy - 31;
         if (space) {
-            distance = std::max(0., distance - (g.toGate ? throat : landingRange));
+            distance = std::max(0., distance - (g.toGate ? throat : landingRange)) * orbitalScale(g.system);
             if (onScreen) {
                 // Offset the label only. The flight director stays on the actual
                 // line of approach and the central reticle remains unobstructed.
@@ -401,7 +401,9 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         key("E", x - w * .5 + 11, y + 83);
         text(hint, x - w * .5 + 48, y + 83, 16, white);
     }
-    if (!g.deep()) {
+    if (g.phase == Phase::Space)
+        drawPilot(g, v, ui);
+    else if (!g.deep()) {
         double b = height - 108;
         panel(24, b, 254, 84);
         const char* name = onFoot ? "生命维持" : car ? "无人车  07" : drone ? "勘探无人机" : "巡航飞船";
@@ -589,7 +591,7 @@ void Hud::drawFabricator(const Game& g) {
     const char* help[] = {"解锁 07 号无人车。按 C 接入驾驶，沿港区道路寻找补给。",
                           "按 V 放飞无人机，可在空中回收高处的物资。", "船坞将装配机身和翼面，下一步是密封舱。",
                           "密封舱可维持舱压，安装推进器后即可升空。",
-                          "标准引擎最高 72 km/s。加力引擎另需 1 枚电芯，近轨航速可达 110 km/s。"};
+                          "推力 408 kN。加力型 615 kN，排气速度更高，相同燃料能完成更大变轨。"};
     bool lack = g.metal < part.metal || g.cell < part.cell;
     bool needCell = stage == 4 && g.cell < part.cell + 1;
     text(help[stage], x + 29, y + 415, 15, faint);
@@ -700,7 +702,7 @@ void Hud::drawPause(const Display& ui) {
         {"遥控", "C 无人车    V 无人机    空格上升或刹车    Ctrl 下降"},
         {"地表地图", "M 打开    Tab 切换    G 世界地图    H 发射测绘卫星"},
         {"夜海", "Y 看大浪    测绘后 M 再按 G 看潮汐    R 紧急回收"},
-        {"近轨", "W/S 推进    G 虫洞或着陆    F 自动领航    J 进入深空"},
+        {"近轨", "O 变轨   W/S 油门   空格切断   Z 姿态   , . 倍速   J 巡航"},
         {"深空", "M 星图    G 地月系    F 领航    X 后视    T 快进    R 返航"},
         {"显示与存档", "F2 隐藏界面    F3 性能    F5 保存    F9 读取"},
     };
@@ -713,7 +715,10 @@ void Hud::drawPause(const Display& ui) {
     text("L 训练港区机器人     F7 导出梯度     仅在本机运行，默认关闭", x + 343, y + 552, 14, faint);
 }
 void Hud::drawMap(const Game& g, const Catalog& c, const Display& d) {
-    drawAtlas(g, c, d);
+    if (d.planning)
+        drawTransfer(g, d);
+    else
+        drawAtlas(g, c, d);
 }
 void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Stats& stats, int w, int h) {
     panelState = &ui;

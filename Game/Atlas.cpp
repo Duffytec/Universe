@@ -30,7 +30,7 @@ double mapScale(const Game& g, double zoom, double h) {
 }
 V mapOrigin(const Game& g, const Display& d) {
     V p = g.site() ? V{} : V(40, 0, -10);
-    if (d.zoom > 1.4)
+    if (d.layer(g) == 1 && d.zoom > 1.4)
         p = mix(p, g.active().pos, smooth((d.zoom - 1.4) / 1.35));
     return p + V(d.panX, 0, d.panZ);
 }
@@ -373,10 +373,44 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
     }
 }
 
+void Display::zoomChart(const Game& g, double steps) {
+    int mode = layer(g);
+    auto newZoom = zoom * exp(std::clamp(steps, -70., 70.) * .126);
+    if (mode == 0 && g.mapped() && !g.orbit()) {
+        if (newZoom >= 2.85) {
+            alternate = true;
+            flatMap = false;
+            panX = panZ = 0.;
+            zoom = std::min(9., .85 * newZoom / 2.85);
+            actions.clear();
+        } else {
+            if (newZoom > 1.25 && steps > 0.) {
+                double lon = (g.system ? 0 : g.alpine ? 100.18 : 122.) * pi / 180.;
+                double lat = (g.system ? 0 : g.alpine ? 27.26 : 31.) * pi / 180.;
+                double f = smooth((newZoom - 1.25) / .55);
+                angle = wrap(angle + wrap(lon - angle) * f);
+                incline += (lat - incline) * f;
+            }
+            zoom = std::max(.55, newZoom);
+        }
+    } else if (mode == 1 && newZoom < .85) {
+        alternate = flatMap = false;
+        resetView(g);
+        zoom = std::clamp(newZoom * 2.85 / .85, .55, 2.849);
+        actions.clear();
+    } else {
+        double high = solarChart(g) && orbitScale == 2 ? 44. : mode == 1 ? 9. : mode == 2 ? 9. : 3.8;
+        zoom = std::clamp(newZoom, .55, high);
+    }
+}
 void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     const int layer = u.layer(g);
-    const double pane = width - 318, cx = pane * .5, cy = height * .513;
+    const bool skyChart = layer == 2;
+    const double pane = skyChart ? width : width - 318, cx = pane * .5, cy = height * (skyChart ? .486 : .513);
+    double morph = layer == 0 && !g.orbit() ? u.blend() : 0.;
     double globeRadius = std::min(pane * .423, height * .368) * u.zoom;
+    if (layer == 0 && !g.orbit())
+        globeRadius *= std::exp(5.3 * smooth((u.zoom - 1.39) / 1.04));
     double x0 = pane + 24, r = width - 24;
     V east(-sin(u.angle), 0, cos(u.angle));
     V north(-cos(u.angle) * sin(u.incline), cos(u.incline), -sin(u.angle) * sin(u.incline));
@@ -384,7 +418,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     V e(cos(u.angle), 0, sin(u.angle)),
         n(-sin(u.angle) * sin(u.incline), cos(u.incline), cos(u.angle) * sin(u.incline));
     const int layout = u.solarChart(g) ? u.orbitScale : 0;
-    const double scalePx = std::min(height * .456, pane * .433) * u.zoom;
+    const double scalePx = std::min(height * .571, pane * .399) * u.zoom;
     double modelRadius = g.system ? length(positionOf(home(g.system), g.earth)) : 1.;
     auto compress = [&](V world) {
         if (g.system)
@@ -410,7 +444,9 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         V p = world - centre;
         return V(cx + p.Dot(e) * scalePx, cy + p.Dot(n) * scalePx, 0.);
     };
-    auto inBounds = [&](V a) { return a.x > 12 && a.x < pane - 12 && a.y > 83 && a.y < height - 65; };
+    auto inBounds = [&](V a) {
+        return a.x > 12 && a.x < pane - 12 && a.y > (skyChart ? 13 : 76) && a.y < height - (skyChart ? 87 : 65);
+    };
     int start = central(g.system), last = u.lunar ? 1 : g.system ? home(g.system) : 8;
     auto bodyAt = [&](int slot) { return u.lunar ? (slot == 0 ? 3 : moonId) : slot; };
     int chartId = u.lunar ? 3 : g.system;
@@ -419,7 +455,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     constexpr double lunarScale = .875 / 400000.;
     auto chartPoint = [&](V p) { return u.lunar ? (p - earthKm) * lunarScale : compress(p); };
     std::array<float, 9 * 4> markers{};
-    constexpr double radiusPx[] = {31, 5.7, 9.6, 10., 7., 17., 14.5, 11.3, 10.8, 66., 19., 49., 19.};
+    constexpr double radiusPx[] = {21., 4.4, 6.5, 8.1, 5.3, 13.1, 11.8, 8.5, 8.2, 70., 18., 46., 15.};
     auto markerRadius = [&](int id) {
         double base = u.lunar ? (id == 0 ? 38. : 10.4) : radiusPx[id];
         if (layout == 2 && id <= 4)
@@ -475,6 +511,8 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     chart.set("screen", float(width), float(height));
     chart.set("centre", float(cx), float(cy));
     chart.set("pane", float(pane));
+    chart.set("survey", float(g.system ? std::min(g.satellites[g.system] / scanTime, 1.) : 1.));
+    chart.set("localBlend", float(morph), float(mapScale(g, u.surfaceZoom(), height)));
     chart.set("layer", layer);
     chart.set("site", g.site());
     chart.set("systemId", chartId);
@@ -614,7 +652,13 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     if (layer == 0 || layer == 1 || layer == 5 || layer == 6) {
         if (layer == 1)
             drawTerrainMap(g, u, cx, cy, pane);
-        if (layer == 0 || layer == 6) {
+        if (layer == 0 && morph >= .46) {
+            Display local;
+            local.alternate = true;
+            local.zoom = u.surfaceZoom();
+            drawTerrainMap(g, local, cx, cy, pane);
+        }
+        if ((layer == 0 && morph < .46 && !u.surveying) || layer == 6) {
             double lon = (g.system   ? 0.
                           : g.alpine ? 100.18
                                      : 122.) *
@@ -676,45 +720,68 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         rule(202);
         if (layer == 5) {
             double age = g.satellites[g.system], progress = saturate(age / scanTime);
-            circle(cx, cy - 51, 111, alpha(grid, .82), 1.1, 120);
-            circle(cx, cy - 51, 151, alpha(grid, .49), 1.1, 140);
-            for (int j = 0; j < 90; ++j) {
-                double a = j * 2 * pi / 90 - pi * .5;
-                double tick = 151 + (j % 5 ? 4. : 11.);
-                line(cx + 151 * cos(a), cy - 51 + 151 * sin(a), cx + tick * cos(a), cy - 51 + tick * sin(a),
-                     1.6, j < 90 * progress ? mint : grid);
+            // Project the centre of the moving swath in the same geographic
+            // frame as the GPU coverage test. The globe hides its far side.
+            if (age >= 0.) {
+                auto point = [&](double polar) {
+                    int pass = std::clamp(int(polar * .5), 0, 9);
+                    double phase = polar - 2. * pass;
+                    double lat = phase < 1. ? phase : 2. - phase;
+                    double meridian =
+                        double((pass * 3) % 10) * .05 - .025 * (lat - .5) + (phase >= 1. ? .5 : 0.);
+                    double latR = (lat - .5) * pi, lonR = 2. * pi * meridian;
+                    V n(cos(lonR) * cos(latR), sin(latR), sin(lonR) * cos(latR));
+                    return V(cx + globeRadius * n.Dot(east), cy - globeRadius * n.Dot(north), n.Dot(front));
+                };
+                auto a = point(progress * 20.);
+                if (a.z >= -.005) {
+                    dot(a.x, a.y, 15, alpha(mint, .21));
+                    circle(a.x, a.y, 10, paper, 1.4);
+                    dot(a.x, a.y, 4, mint);
+                }
+                double t0 = std::floor(progress * 10.) * 2.;
+                V prev;
+                for (int j = 0; j <= 128; j++) {
+                    double t = t0 + 2. * j / 128.;
+                    V q = point(std::min(t, t0 + 1.999999));
+                    if (j && prev.z > 0 && q.z > 0 && q.x < pane && prev.x < pane && j % 3)
+                        line(prev.x, prev.y, q.x, q.y, 1.5, t < progress * 20. ? mint : alpha(gold, .7));
+                    prev = q;
+                }
+                // A folded track inset remains readable while the satellite
+                // moves around the limb.
+                tile(x0, 498., 269., 133., dark);
+                for (int k = 0; k < 20; k++) {
+                    int pass = (k % 10 * 7) % 10;
+                    double f = saturate(progress * 20. - pass * 2. - (k >= 10 ? 1. : 0.));
+                    double x = x0 + 10 + (k % 20) * 12.45, y = 512.;
+                    for (int l = 0; l < 16; l++) {
+                        bool swept = k < 10 ? (15 - l) < f * 16. : l < f * 16.;
+                        tile(x + l * .28, y + l * 6.66, 11.45, 5.7, swept ? alpha(mint, .56) : grid);
+                    }
+                }
+            } else {
+                circle(cx, cy, globeRadius + 14., grid, 1., 180);
+                tile(cx - 75, cy - 20., 150, 41, navy);
+                text("尚未测绘", cx, cy, 18, muted, .5);
             }
-            // An orbit and a moving instrument, with no unearned topography underneath.
-            V last;
-            for (int j = 0; j <= 144; ++j) {
-                double a = j * pi / 72;
-                V p(cx + 126 * cos(a) + 33 * sin(a), cy - 51 - 67 * cos(a) + 49 * sin(a), 0);
-                if (j)
-                    line(last.x, last.y, p.x, p.y, 1.4, alpha(mint, age < 0 ? .21 : .83));
-                last = p;
-            }
-            double phase = u.uiTime * .85;
-            double sx = cx + 126 * cos(phase) + 33 * sin(phase),
-                   sy = cy - 51 - 67 * cos(phase) + 49 * sin(phase);
-            if (age >= 0) {
-                circle(sx, sy, 8, mint, 1.4);
-                dot(sx, sy, 4, mint);
-            }
-            tile(cx - 97, cy - 86, 194, 69, dark);
-            text(age < 0 ? "暂无地图" : f("%03d %%", int(progress * 100.)), cx, cy - 53, 28,
-                 age < 0 ? muted : mint, .5);
-            text(age < 0 ? "本地没有测绘卫星" : "正在拼接轨道影像", cx, cy + 156, 19, paper, .5);
-            text(age < 0 ? "发射随船携带的测绘卫星，解锁本星球地形。" : "完成后自动显示地表。", cx, cy + 194,
-                 15, muted, .5);
-            pair(239, "测绘卫星", age < 0 ? "尚未发射" : "已发射", gold);
-            pair(278, "地表覆盖", f("%d %%", int(progress * 100.)));
-            pair(317, "距飞船", f("%.0f m", length(g.active().pos - pads[g.system])));
-            pair(356, "本地海拔", f("%+.1f m", g.active().pos.y));
+            pair(239, "测绘卫星", age < 0 ? "待发射" : "星下点扫掠", gold);
+            if (age >= 0.)
+                pair(278, "扫描轨次", f("%02d  /  10", 1 + int(progress * 10.)), mint);
+            if (!g.orbit()) {
+                pair(317, "距飞船", f("%.0f m", length(g.active().pos - pads[g.system])));
+                pair(356, "本地海拔", f("%+.1f m", g.active().pos.y));
+            } else
+                pair(317, "轨道高度", f("%.0f km", length(g.orbitState().r) - bodies[home(g.system)].radiusKm));
             rule(391);
-            if (age < 0)
+            if (age < 0.)
                 button(x0, 421, 269, 48, "H    发射测绘卫星", GLFW_KEY_H, true);
             else
-                text(f("预计 %.1f 秒后完成", scanTime - age), x0, 447, 17, mint);
+                text(f("余 %.1f s", scanTime - age), x0, 447, 17, mint);
+        } else if (u.surveying) {
+            pair(239, "测绘卫星", "覆盖完成", mint);
+            pair(276, "地形图", "已存入飞船");
+            button(x0, 423, 269, 42, "返回轨道", switchA, true);
         } else {
             pair(239, "地表测绘", g.system ? "卫星就绪" : "地球网络", mint);
             pair(276, "所在区域", surfaceName);
@@ -758,13 +825,20 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
             for (int id = start + 1; id <= last; ++id) {
                 if (layout == 1 && id > 4)
                     continue;
+                double highlight = std::atan2(tracks.points[id - start].z, tracks.points[id - start].x);
                 V prior;
                 // Solve the elliptic orbit at equal intervals of mean anomaly.
                 for (int j = 0; j <= pathSteps; ++j) {
                     V p = project(tracks.path[id - start - 1][j]);
-                    if (j && inBounds(p) && inBounds(prior) && !clipped(p) && !clipped(prior))
-                        line(prior.x, prior.y, p.x, p.y, focus == bodyAt(id) ? 1.46 : 1.,
-                             focus == bodyAt(id) ? alpha(mint, .69) : grid);
+                    if (j && inBounds(p) && inBounds(prior) && !clipped(p) && !clipped(prior)) {
+                        V path = tracks.path[id - start - 1][j];
+                        double v = .5 + .5 * cos(std::atan2(path.z, path.x) - highlight + .6);
+                        if (focus == bodyAt(id))
+                            glowLine(prior, p, 1.49, alpha(mint, .58 + .4 * v));
+                        else
+                            line(prior.x, prior.y, p.x, p.y, 1.05,
+                                 Color{.55, .74, .88, float(.196 + .409 * v)});
+                    }
                     prior = p;
                 }
             }
@@ -801,9 +875,16 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                 bool hover = hotspot(a.x - hitR, a.y - hitR, 2 * hitR, 2 * hitR, pickBody + body);
                 bool selected = focus == body;
                 Color c = selected ? mint : home(g.system) == body ? gold : paper;
-                if (selected || hover)
-                    circle(a.x, a.y, bodyR + 8, c, 1.41, 64);
-                else if (body == home(g.system))
+                if (selected || hover) {
+                    double outer = bodyR + 11.;
+                    circle(a.x, a.y, bodyR + 6, alpha(c, .69), 1.2, 64);
+                    for (int sx : {-1, 1})
+                        for (int sy : {-1, 1}) {
+                            V v = a + V(sx * outer, sy * outer, 0);
+                            line(v.x, v.y, v.x - sx * 6, v.y, 1.5, c);
+                            line(v.x, v.y, v.x, v.y - sy * 6, 1.5, c);
+                        }
+                } else if (body == home(g.system))
                     circle(a.x, a.y, bodyR + 5, alpha(c, .78), 1.4);
                 std::string label = bodies[body].name;
                 if (!g.deep() && body == home(g.system))
@@ -823,7 +904,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                     break;
                 }
                 if (ty > 84 && ty < height - 56) {
-                    tile(tx - w * .5, ty - 11, w, 22, dark);
+                    text(label, tx + 1., ty + 1., 14.5, dark, .5);
                     text(label, tx, ty, 14.5, c, .5);
                     hotspot(tx - w * .5, ty - 11, w, 22, pickBody + body);
                 }
@@ -831,7 +912,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
             if (layout) {
                 double barAu = (layout == 1 ? .5 : 5.) / std::pow(2., floor(log2(std::max(1., u.zoom))));
                 double w = barAu * scalePx / (layout == 1 ? 2. : 31.);
-                double y = height - 94.;
+                double y = height - 117.;
                 tile(24, y - 38, w + 59, 56, navy);
                 text(f("%.3g AU", barAu), 38, y - 21, 14, mint);
                 line(38, y, 38 + w, y, 1.6, paper);
@@ -851,60 +932,78 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                             : g.system == 2 ? "比邻星系"
                             : u.lunar       ? "地月系"
                                             : "太阳系";
-        text(layer == 4 ? "天体观测" : label, x0, 112, 21, paper);
+        if (layer == 2) {
+            // Thin floating target rail keeps the orbital plane unobstructed.
+            tile(18, 18, 177, 37, dark);
+            tile(18, 18, 2., 37, mint);
+            text(label, 32, 36, 17., paper);
+            text(u.lunar ? "DE441" : g.system ? "航区" : "J2000", 180, 36, 12., muted, 1.);
+            if (!g.system)
+                button(204, 18, 110, 37, u.lunar ? "G  太阳系" : "G  地月系", GLFW_KEY_G, u.lunar);
+            button(g.system ? 204 : 322, 18, 115, 37, "Tab  恒星", switchB);
+            if (!g.deep())
+                button(g.system ? 327 : 445, 18, 105, 37, "O  变轨", GLFW_KEY_O);
+            button(width - 107, 18, 89, 37, "M  返回", GLFW_KEY_M);
+            if (!g.system && !g.deep()) {
+                button(width - 373, 18, 117, 37, "1  夜海", GLFW_KEY_1, g.route == 1);
+                if (g.returned || u.trial)
+                    button(width - 249, 18, 135, 37, "2  比邻星 b", GLFW_KEY_2, g.route == 2);
+            }
+            if (g.system && !g.deep())
+                button(width - 313., 18., 193., 37., g.mapped() ? "H   查看测绘" : "H   释放测绘卫星",
+                       GLFW_KEY_H, true);
+            double y = height - 84.;
+            tile(16, y, width - 32, 69, alpha(navy, .847));
+            tile(16, y, width - 32, 1, divider);
+            double d = length(positionOf(focus, g.earth) - g.positionKm());
+            button(27, y + 14, 36, 41, "[", GLFW_KEY_LEFT_BRACKET);
+            text(bodies[focus].name, 80., y + 22, 19, paper);
+            text(range(d), 80., y + 48, 13.4, gold);
+            button(207., y + 14, 36, 41, "]", GLFW_KEY_RIGHT_BRACKET);
+            double available = std::min(474., width - 730.);
+            double span = std::min(54., available / (last - start + 1));
+            double rail = 260.;
+            for (int j = start; j <= last; j++) {
+                double x = rail + (j - start + .5) * span;
+                int i = bodyAt(j);
+                bool over = hotspot(x - span * .48, y + 4, span * .96, 61, pickBody + i);
+                Color c = i == focus ? mint : home(g.system) == i ? gold : over ? paper : muted;
+                double h = i == focus ? 1. : over ? .63 : .17;
+                double ball = std::clamp(markerRadius(j) * .32, 2.6, 6.);
+                dot(x, y + 22, ball, alpha(c, .6 + .4 * h));
+                if (i == 6)
+                    line(x - 8, y + 24, x + 8, y + 20, 1., c);
+                if (i == focus || over)
+                    circle(x, y + 22, 10., alpha(c, h), 1.4);
+                text(bodies[i].name, x, y + 46,
+                     std::min(13., 13. * (span - 3) / std::max(1., measure(bodies[i].name, 13.))), c, .5);
+            }
+            if (u.solarChart(g))
+                button(width - 462, y + 14, 162, 41,
+                       layout == 1   ? "Z   2 AU  线性"
+                       : layout == 2 ? "Z   31 AU  线性"
+                                     : "Z   压缩轨道",
+                       GLFW_KEY_Z, layout != 0);
+            if (u.lunar) {
+                text(f("地月间距   %.0f km", length(moonOffset(g.earth))), width - 320, y + 22, 14, paper, 1.);
+                text(f("亮面   %.1f %%",
+                       50. * (1. + unit(earthKm + moonOffset(g.earth)).Dot(unit(moonOffset(g.earth))))),
+                     width - 320, y + 46, 13., muted, 1.);
+            }
+            if (g.system && !u.lunar)
+                text(g.system == 1 ? "回声    12 GM / c²" : "比邻星    11.186 d", width - 320, y + 35, 14,
+                     muted, 1.);
+            button(width - 290, y + 14., 120, 41, "Enter  近观", GLFW_KEY_ENTER);
+            button(width - 161, y + 14., 132, 41, "F  领航", GLFW_KEY_F, true);
+            return;
+        }
+        text(bodies[focus].name, x0, 112, 24, paper);
         text(g.system  ? "推想轨道"
              : u.lunar ? (g.earth + epochOffset > 4018. * 86400. ? "外推轨道" : "JPL   /   DE441")
                        : "JPL   /   J2000",
              r, 111, 12, muted, 1);
-        if (layer == 2) {
-            for (int id = start; id <= last; ++id) {
-                double y = 142 + (id - start) * 34.6;
-                int body = bodyAt(id);
-                bool sel = focus == body, over = hotspot(pane + 12, y, 294, 33, pickBody + body);
-                if (sel || over) {
-                    tile(pane + 12, y, 294, 33, Color{.059, .163, .20, .94});
-                    tile(pane + 12, y, 2, 33, mint);
-                }
-                text(f("%02d", id - start), x0, y + 16, 12, sel ? mint : muted);
-                text(bodies[body].name, x0 + 38, y + 16, 15.4, sel ? mint : paper);
-                text(id == start ? "中心星体"
-                     : u.lunar   ? "天然卫星"
-                                 : f("%.3f AU", length(positionOf(id, g.earth)) / au),
-                     r, y + 16, 13.3, muted, 1);
-            }
-            if (u.lunar) {
-                rule(239);
-                V offset = moonOffset(g.earth);
-                pair(275, "地月间距", f("%.0f km", length(offset)), mint);
-                pair(311, "月球公转周期", f("%.3f 天", bodies[moonId].periodDays));
-                pair(347, "地球所见亮面", f("%.1f %%", 50. * (1. + unit(earthKm + offset).Dot(unit(offset)))),
-                     gold);
-                text("轨迹显示未来一个恒星月。", x0, 398, 14, muted);
-                text("天体图标放大显示。", x0, 427, 14, muted);
-            }
-            if (g.system) {
-                rule(239);
-                pair(272, "测绘卫星",
-                     g.mapped()                   ? "已就位"
-                     : g.satellites[g.system] < 0 ? "待发射"
-                                                  : f("%.1f s", scanTime - g.satellites[g.system]),
-                     mint);
-                if (!g.mapped() && !g.deep())
-                    button(x0, 297, 269, 40, "H    释放测绘卫星", GLFW_KEY_H);
-                if (g.system == 1) {
-                    pair(364, "参考轨道", "12 GM / c²");
-                    pair(399, "地球时倍率", f("%.4f ×", g.ratio()), gold);
-                }
-            }
-            rule(468);
-            auto p = g.positionKm();
-            double distance = length(positionOf(focus, g.earth) - p);
-            const bool nearby = focus == home(g.system) && !g.deep();
-            pair(496, nearby ? "距所选天体" : f("光时  %.1f s", distance / lightSpeed),
-                 nearby ? "本地近轨" : range(distance), gold);
-            button(x0, 525, 269, 39, "Enter    近看" + std::string(bodies[focus].name), GLFW_KEY_ENTER);
-        } else {
-            text(bodies[focus].name, x0, 171, 30, mint);
+        {
+            text("天体参数", x0, 171, 17, muted);
             rule(207);
             auto p = g.positionKm();
             pair(243, focus == 9 ? "视界半径" : "平均半径", range(bodies[focus].radiusKm));
@@ -927,54 +1026,34 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         }
         button(x0, height - 126, 269, 42, "F    领航至" + std::string(bodies[focus].name), GLFW_KEY_F, true);
     }
-    tile(0, 0, pane, 77, navy);
-    tile(0, 76, pane, 1, divider);
-    tile(pane, 0, 1, height, divider);
-    tile(pane, 0, width - pane, 77, navy);
-    tile(pane, 76, width - pane, 1, divider);
-    tile(28, 21, 3, 35, mint);
-    text(!g.orbit() ? "地表地图" : layer == 3 ? "恒星图" : "星系导航", 45, 38, 24, paper);
-    text(!g.orbit() ? "SURFACE" : layer == 3 ? "CATALOGUE" : "ORRERY", 165, 40, 12, muted);
-    if (layer != 5) {
-        if (!g.system)
-            button(pane - 469, 20, 139, 38, g.orbit() ? "G    地月系" : "G    世界地图", GLFW_KEY_G,
-                   g.orbit() ? u.lunar : u.flatMap);
-        if (!g.orbit() && g.system == 1)
-            button(pane - 469, 20, 139, 38, "G    潮汐预报", GLFW_KEY_G, u.forecast);
-        button(pane - 322, 20, 139, 38, g.orbit() ? "行星系" : "星球全貌", switchA,
+    tile(pane, 16., 1., height - 32., divider);
+    if (u.surveying) {
+        button(20, 20, 130, 37, "轨道导航", switchA);
+    } else if (layer != 5) {
+        double q = 20.;
+        if (!g.system || (!g.orbit() && g.system == 1)) {
+            button(q, 20, 139, 37,
+                   g.orbit()  ? "G   地月系"
+                   : g.system ? "G   潮汐预报"
+                              : "G   世界地图",
+                   GLFW_KEY_G, g.orbit() ? u.lunar : u.flatMap || u.forecast);
+            q += 147.;
+        }
+        button(q, 20, 108, 37, g.orbit() ? "行星系" : "星球全貌", switchA,
                !u.alternate && !u.flatMap && !u.lunar && !u.forecast);
-        button(pane - 176, 20, 147, 38, g.orbit() ? "邻近恒星" : "当地地形", switchB, u.alternate);
+        button(q + 116., 20, 114., 37, g.orbit() ? "邻近恒星" : "当地地形", switchB, u.alternate);
     }
-    text(g.deep() ? "深空航行" : g.orbit() ? "轨道飞行" : "地面终端", x0, 40, 15, mint);
-    button(width - 122, 20, 99, 38, "M   退出", GLFW_KEY_M);
-    tile(0, height - 58, width, 58, navy);
-    tile(0, height - 58, width, 1, divider);
-    text(layer == 7                ? "点击或拖动曲线    滚轮微调    左右键移动    Enter  等待    G  返回星球"
-         : layer == 5              ? "M 返回   ·   卫星就位前仅提供传感器数据"
-         : layer == 6              ? "拖动平移    滚轮缩放    G  星球全貌    Tab  当地地形"
-         : layer == 1              ? "拖动平移    滚轮缩放    Tab  全球    Home  居中"
-         : layer == 3              ? "拖动旋转    滚轮缩放    点击恒星定位    Tab  行星系"
-         : layer == 2 && u.lunar   ? "拖动旋转    滚轮缩放    G  太阳系    距离为地心比例"
-         : layer == 2 && !g.system ? "拖动旋转    滚轮跟随所选    Tab  恒星图    Home  复位"
-         : layer == 2              ? "拖动旋转    滚轮缩放    Tab  恒星图    距离按比例压缩"
-         : layer == 4              ? "拖动旋转    滚轮缩放    Esc  返回"
-                                   : "拖动旋转    滚轮缩放    Tab  当地地形",
-         28, height - 29, 14, muted);
-    if (u.solarChart(g))
-        button(pane - 327, height - 47, 245, 36,
-               layout == 1   ? "Z   内行星    /    2 AU 等距"
-               : layout == 2 ? "Z   太阳系    /    31 AU 等距"
-                             : "Z   太阳系    /    压缩距离",
-               GLFW_KEY_Z, layout != 0);
-    if (g.orbit() && !g.deep() && !g.system) {
-        button(width - 365, height - 47, 152, 36, "1   夜海", GLFW_KEY_1, g.route == 1);
-        if (g.returned || u.trial)
-            button(width - 202, height - 47, 181, 36, "2   比邻星 b", GLFW_KEY_2, g.route == 2);
-        else
-            text("带回记录后解锁赤原", width - 29, height - 28, 14, muted, 1);
-    } else if (g.orbit())
-        text(g.deep() ? "J   返回本地行星" : "虫洞通往太阳系", width - 23, height - 29, 14, mint, 1);
-    else
-        text("FAR TIDE     /     轨道测绘", width - 24, height - 29, 13, muted, 1);
+    button(width - 127, 20, 103, 37, "M  返回", GLFW_KEY_M);
+    std::string note = layer == 7    ? "拖动曲线或滚轮调整时间"
+                       : layer == 5  ? "卫星过境后显露地形"
+                       : layer == 6  ? "拖动平移   滚轮缩放"
+                       : layer == 1  ? "滚轮缩小返回全貌   Home 居中"
+                       : layer == 3  ? "点击恒星定位   / 搜索"
+                       : layer == 4  ? "拖动旋转   滚轮缩放"
+                       : u.surveying ? "拖动旋转   H 返回"
+                                     : "滚轮放大到当地地形   Home 居中";
+    double w = measure(note, 13) + 31;
+    tile(20, height - 49, w, 30, dark);
+    text(note, 34., height - 34., 13., muted);
 }
 } // namespace tide

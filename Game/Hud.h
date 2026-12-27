@@ -11,7 +11,28 @@ constexpr int pickBody = 1100, pickStar = 2000, switchA = 1060, switchB = 1061;
 inline double localSpan(const Game& g) {
     return g.site() == 1 ? 112. : g.site() ? 440. : 263.;
 }
+constexpr int plotTime = 1300, plotSlider = 1301, plotMinus = 1320, plotPlus = 1330, plotPick = 1340,
+              plotAxis = 1350, plotAim = 1360;
 struct Display {
+    bool surveying = false;
+    double blend() const { return smooth((zoom - 1.65) / 1.20); }
+    double surfaceZoom() const { return .37 + .48 * saturate((zoom - 1.65) / 1.2); }
+    void zoomChart(const Game&, double);
+    bool planning = false;
+    int node = 0, handle = -1, handleSign = 1;
+    mutable double timeSpan = 7200., hoverTime = -1.;
+    double transferHeight = 4000., editStep = 10.;
+    mutable V handles[3]{};
+    int row = 1;
+    void beginPlan(Game&, bool preset = false);
+    void planAction(Game&, int key);
+    void planDrag(Game&, double dx, double dy);
+    void planAdjust(Game&, int component, double amount);
+    void scroll(Game&, double y);
+    double timelineTime() const {
+        return saturate((pointerX * canvasX - 47.) / (canvasX - 318. - 94.)) * timeSpan;
+    }
+
     bool title = false, hasSave = false, guided = false;
     bool trial = false, muted = false, hidden = false, paused = false, map = false, perf = false,
          automatic = true, reset = false;
@@ -37,6 +58,10 @@ struct Display {
     mutable double canvasX = 1280., canvasY = 720.;
     mutable int starMatch = -1;
     int layer(const Game& g) const {
+        if (planning)
+            return 8;
+        if (surveying)
+            return g.mapped() ? 0 : 5;
         if (!g.orbit())
             return !g.mapped()                 ? 5
                    : forecast && g.system == 1 ? 7
@@ -125,6 +150,9 @@ struct Hud {
                 bool chosen = false);
     bool hotspot(double x, double y, double w, double h, int code);
     void dot(double x, double y, double r, Color color, int steps = 20);
+    void drawTransfer(const Game&, const Display&);
+    void drawPilot(const Game&, const View&, const Display&);
+    void glowLine(V a, V b, double size, Color c);
     void drawAtlas(const Game&, const Catalog&, const Display&);
     void drawStars(const Game&, const Catalog&, const Display&, double, double, double);
     void drawTerrainMap(const Game&, const Display&, double, double, double);

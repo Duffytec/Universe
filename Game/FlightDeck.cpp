@@ -1,0 +1,568 @@
+#include "Hud.h"
+#include <cstdio>
+
+namespace tide {
+namespace {
+using Color = Hud::Color;
+constexpr Color link{.28, .92, .92, 1}, amber{1., .705, .295, 1.}, ivory{.94, .98, 1., 1.},
+    quiet{.6, .718, .793, 1.}, grid{.34, .56, .67, .32}, slate{.018, .048, .072, .91}, danger{1., .36, .27, 1.},
+    violet{.76, .61, 1, 1};
+Color tint(Color c, double gain) {
+    c.a *= float(gain);
+    return c;
+}
+template <class... Args> std::string number(const char* s, Args... args) {
+    char buf[120];
+    std::snprintf(buf, sizeof(buf), s, args...);
+    return buf;
+}
+std::string deltaTime(double value) {
+    int seconds = int(std::clamp(value, 0., 604800.));
+    return number("%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+}
+} // namespace
+void Display::beginPlan(Game& g, bool preset) {
+    if (!g.flight.valid)
+        g.setParking();
+    if (g.autoNav)
+        g.setGuidance(false);
+    auto& plan = g.flight.plan;
+    plan.armed = false;
+    map = planning = true;
+    detail = lunar = alternate = search = forecast = drag = false;
+    handle = -1;
+    actions.clear();
+    angle = .36;
+    incline = .48;
+    zoom = 1.;
+    node = 0;
+    row = 1;
+    editStep = 10.;
+    if (!plan.count) {
+        if (preset)
+            plan.transfer(g.orbitState(), gravityKm(g.system),
+                          bodies[home(g.system)].radiusKm + transferHeight);
+        else
+            plan.insert(240., {0., 0., 0.});
+    }
+}
+void Display::planAdjust(Game& g, int component, double amount) {
+    auto& plan = g.flight.plan;
+    if (component == 4) {
+        transferHeight = std::clamp(transferHeight + amount, 165., 512000.);
+        plan.transfer(g.orbitState(), gravityKm(g.system), bodies[home(g.system)].radiusKm + transferHeight);
+        node = 0;
+        return;
+    }
+    row = component;
+    if (!plan.count)
+        return;
+    auto& burn = plan.burns[node];
+    if (!component)
+        plan.move(node, burn.time + amount);
+    else
+        burn.dv[component - 1] = std::clamp(burn.dv[component - 1] + amount, -10000., 10000.);
+}
+void Display::planAction(Game& g, int k) {
+    auto& plan = g.flight.plan;
+    double mu = gravityKm(g.system);
+    auto add = [&](double t) {
+        if (plan.count == Route::limit)
+            return;
+        int i = plan.insert(t, {});
+        if (i >= 0)
+            node = i;
+    };
+    if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_O || k == GLFW_KEY_M) {
+        planning = map = drag = false;
+        handle = -1;
+        return;
+    }
+    if (k == GLFW_KEY_ENTER) {
+        if (plan.cost() > .001 && g.armPlan())
+            planning = map = drag = false;
+        return;
+    }
+    if (k == GLFW_KEY_HOME) {
+        angle = .36;
+        incline = .48;
+        zoom = 1.;
+        return;
+    }
+    if (k == GLFW_KEY_1) {
+        planAdjust(g, 4, 0.);
+        return;
+    }
+    if (k == GLFW_KEY_2) {
+        if (plan.circular(g.orbitState(), mu))
+            node = 0;
+        return;
+    }
+    if (k == GLFW_KEY_3) {
+        plan.reset();
+        plan.insert(45., {0., 0., 500.});
+        node = 0;
+        return;
+    }
+    if (k == GLFW_KEY_4) {
+        plan.reset();
+        plan.insert(15., {-430., 0., 0.});
+        node = 0;
+        return;
+    }
+    if (k == GLFW_KEY_N) {
+        add(plan.count ? plan.burns[plan.count - 1].time + 300. : 60.);
+        return;
+    }
+    if (k == GLFW_KEY_BACKSPACE || k == GLFW_KEY_DELETE) {
+        plan.erase(node);
+        node = std::max(0, std::min(node, plan.count - 1));
+        return;
+    }
+    if (k == GLFW_KEY_TAB && plan.count) {
+        node = (node + 1) % plan.count;
+        return;
+    }
+    if (k == GLFW_KEY_UP || k == GLFW_KEY_DOWN) {
+        row = (row + (k == GLFW_KEY_UP ? 3 : 1)) % 4;
+        return;
+    }
+    if (k == GLFW_KEY_LEFT || k == GLFW_KEY_RIGHT) {
+        planAdjust(g, row, (k == GLFW_KEY_RIGHT ? 1 : -1) * editStep);
+        return;
+    }
+    if (k == GLFW_KEY_LEFT_SHIFT || k == GLFW_KEY_RIGHT_SHIFT) {
+        editStep = editStep == 1 ? 10. : editStep == 10 ? 100. : 1.;
+        return;
+    }
+    if (k >= plotMinus && k < plotMinus + 5) {
+        planAdjust(g, k - plotMinus, -editStep * (k == plotMinus + 4 ? 50 : 1));
+        return;
+    }
+    if (k >= plotPlus && k < plotPlus + 5) {
+        planAdjust(g, k - plotPlus, editStep * (k == plotPlus + 4 ? 50 : 1));
+        return;
+    }
+    if (k >= plotPick && k < plotPick + plan.count) {
+        node = k - plotPick;
+        return;
+    }
+    if (k == plotTime || k == plotAim || (k >= plotSlider && k <= plotSlider + 4) ||
+        (k >= plotAxis && k < plotAxis + 6)) {
+        drag = true;
+        if (k == plotTime || k == plotAim) {
+            if (k == plotAim && (hoverTime < 0 || pointerX * canvasX >= canvasX - 318.)) {
+                handle = -1;
+                return;
+            }
+            double t = k == plotTime ? timelineTime() : hoverTime;
+            if (!plan.count)
+                add(t);
+            plan.move(node, t);
+            handle = k == plotTime ? 0 : -2;
+        } else if (k >= plotAxis) {
+            int a = k - plotAxis;
+            handle = a / 2 + 1;
+            row = handle;
+            handleSign = a % 2 ? -1 : 1;
+        } else {
+            handle = k - plotSlider;
+            handleSign = 0;
+            if (handle < 4)
+                row = handle;
+        }
+    }
+}
+void Display::planDrag(Game& g, double dx, double dy) {
+    if (handle == -1) {
+        angle = wrap(angle - dx * .0045);
+        incline = std::clamp(incline + dy * .005, -1.54, 1.54);
+    } else if (handle == -2) {
+        if (hoverTime >= 0.)
+            g.flight.plan.move(node, hoverTime);
+    } else if (!handle && pointerY * canvasY > canvasY - 111)
+        g.flight.plan.move(node, timelineTime());
+    else {
+        double m = dx;
+        if (handle > 0 && handle <= 3 && handleSign)
+            m = V(dx, dy, 0).Dot(handles[handle - 1]);
+        planAdjust(g, handle, m * editStep * (handle == 4 ? 5. : handle == 0 ? .9 : .3));
+    }
+}
+void Display::scroll(Game& g, double y) {
+    if (!planning)
+        return;
+    int h = hit();
+    if (h >= plotSlider && h < plotSlider + 5)
+        planAdjust(g, h - plotSlider, editStep * y * (h == plotSlider + 4 ? 50. : 1.));
+    else if (pointerX * canvasX < canvasX - 318.)
+        zoom = std::clamp(zoom * exp(y * .107), .035, 5.);
+}
+void Hud::glowLine(V a, V b, double size, Color c) {
+    line(a.x, a.y, b.x, b.y, size + 4.6, tint(c, .075));
+    line(a.x, a.y, b.x, b.y, size + 1.7, tint(c, .27));
+    line(a.x, a.y, b.x, b.y, size, c);
+}
+void Hud::drawTransfer(const Game& g, const Display& u) {
+    auto& ship = g.flight;
+    auto& route = ship.plan;
+    auto p = g.orbitState();
+    double mu = gravityKm(g.system), rad = bodies[home(g.system)].radiusKm, cutoff = rad + safeHeight(g.system);
+    double budget = ship.budget(g.boost);
+    std::array<KeplerState, Route::limit> at{}, out{};
+    bool valid = route.evaluate(p, mu, cutoff, at, out);
+    auto now = elements(p, mu), then = valid && route.count ? elements(out[route.count - 1], mu) : now;
+    double size = std::max(length(p.r), rad * 1.3);
+    if (now.closed)
+        size = std::max(size, std::min(now.high, rad * 7.));
+    if (then.closed)
+        size = std::max(size, std::min(then.high, rad * 7.));
+    if (valid)
+        for (int i = 0; i < route.count; i++)
+            size = std::max(size, length(at[i].r));
+    double pane = width - 318, x0 = pane + 21, r = width - 23, cx = pane * .5, cy = height * .459;
+    double px = std::min(pane * .43, height * .377) / size * u.zoom;
+    V ex(0., sin(u.angle), -cos(u.angle));
+    V ey(sin(u.incline), cos(u.incline) * cos(u.angle), cos(u.incline) * sin(u.angle));
+    V front = ex.Cross(ey);
+    auto project = [&](V q) { return V(cx + q.Dot(ex) * px, cy - q.Dot(ey) * px, q.Dot(front) * px); };
+    glDisable(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glBindVertexArray(engine->blank);
+    chart.use();
+    chart.set("layer", 8);
+    chart.set("pane", float(width));
+    chart.set("screen", float(width), float(height));
+    chart.set("centre", float(cx), float(cy));
+    chart.set("scale", float(rad * px));
+    chart.set("time", float(std::fmod(g.proper + u.uiTime, 8192.)));
+    chart.set("selected", home(g.system));
+    chart.set("site", g.system);
+    if (!g.system) {
+        EarthFrame e = earthFrame(g.earth), q = earthFrame(g.parkingEpoch());
+        chart.frame("basis", e.geographic(q.global(ex)), e.geographic(q.global(ey)),
+                    e.geographic(q.global(front)));
+    } else
+        chart.frame("basis", ex, ey, front);
+    for (int j = 0; j < 4; j++)
+        sample(j, engine->tex[j]);
+    sample(5, engine->tex[4]);
+    sample(6, engine->tex[5]);
+    sample(7, engine->elevation[0]);
+    sample(8, engine->atlas);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    // Draw projected physical conics, with hidden segments subdued instead of
+    // erasing the far side. Hover and drag positions carry orbital time.
+    double x = u.pointerX * width, y = u.pointerY * height;
+    auto insidePane = [&](V a) { return a.x > 8 && a.x < pane - 8 && a.y > 15 && a.y < height - 82; };
+    auto occluded = [&](V a) { return a.z < 0 && hypot(a.x - cx, a.y - cy) < rad * px; };
+    auto placeLabel = [&](V a, const std::string& name, Color c, bool above = true) {
+        if (valid && route.count) {
+            auto here = project(at[u.node].r);
+            if (hypot(here.x - a.x, here.y - a.y) < 104.)
+                return;
+        }
+        double w = measure(name, 13.) + 14.;
+        double ax = std::clamp(a.x + 13., 8., pane - w - 6.),
+               ay = std::clamp(a.y + (above ? -22. : 17.), 66., height - 112.);
+        tile(ax, ay - 11, w, 23, tint(slate, .93));
+        text(name, ax + 7., ay, 13., c);
+    };
+    const double horizon = now.closed ? std::min(604800., now.period) : 9000.;
+    u.timeSpan = std::max(horizon, route.count ? route.burns[route.count - 1].time * 1.18 : 0.);
+    u.hoverTime = -1.;
+    double best = 16.;
+    V hot;
+    auto arc = [&](KeplerState begin, double end, Color c, bool dashed, bool editable) {
+        auto start = project(begin.r);
+        auto q = begin;
+        for (int j = 1; j <= 340; j++) {
+            double t = end * j / 340.;
+            q = kepler(begin, t, mu);
+            auto a = project(q.r);
+            if (length(q.r) < cutoff) {
+                if (insidePane(a)) {
+                    diamond(a.x, a.y, 6, danger);
+                    placeLabel(a, "再入", danger, false);
+                }
+                break;
+            }
+            bool dim = occluded(a);
+            if ((insidePane(start) || insidePane(a)) && (!dashed || j % 5 != 0) && (!dim || j % 3)) {
+                Color col = dim ? tint(c, .31) : c;
+                if (!dashed && col.a > .5)
+                    glowLine(start, a, 1.4, col);
+                else
+                    line(start.x, start.y, a.x, a.y, 1.54, col);
+            }
+            if (editable && insidePane(a)) {
+                double d = hypot(x - a.x, y - a.y);
+                if (d < best) {
+                    best = d;
+                    hot = a;
+                    u.hoverTime = t;
+                }
+            }
+            start = a;
+        }
+    };
+    arc(p, horizon, link, false, true);
+    if (valid && route.cost() > .01) {
+        for (int i = 0; i < route.count; i++) {
+            double end = route.count > i + 1 ? route.burns[i + 1].time - route.burns[i].time
+                         : then.closed       ? std::min(604800., then.period)
+                                             : 12000.;
+            arc(out[i], end, i == route.count - 1 ? amber : tint(amber, .96), i < route.count - 1, false);
+        }
+        if (then.closed && then.eccentricity > .001) {
+            for (int k : {-1, 1}) {
+                double dist = k < 0 ? then.high : then.low;
+                V a = project(unit(then.eccentric) * (k * dist));
+                if (!insidePane(a) || dist < cutoff)
+                    continue;
+                dot(a.x, a.y, 3.3, amber);
+                placeLabel(a, number(k < 0 ? "Ap   %.0f km" : "Pe   %.0f km", dist - rad), amber, k < 0);
+            }
+        }
+    }
+    V portal = project((gate - core) * orbitalScale(g.system));
+    if (insidePane(portal)) {
+        circle(portal.x, portal.y, 8., violet);
+        circle(portal.x, portal.y, 5., tint(violet, .56));
+        placeLabel(portal, "虫洞", violet);
+    }
+    auto pos = project(p.r), dir = unit((project(p.r + p.v) - pos) * V(1., 1., 0.)),
+         side = V(-dir.y, dir.x, 0.);
+    if (insidePane(pos) && (!valid || !route.count || length(project(at[u.node].r) - pos) > 30.)) {
+        V tip = pos + dir * 10.;
+        for (double s : {-1., 1.}) {
+            V a = pos - dir * 7. + side * (s * 7.);
+            glowLine(a, tip, 2., ivory);
+            glowLine(a, pos - dir * 3., 1.5, ivory);
+        }
+        placeLabel(pos, "飞船", ivory, false);
+    }
+    if (u.hoverTime >= 0 && !u.drag) {
+        dot(hot.x, hot.y, 4., ivory);
+        placeLabel(hot, "+ " + deltaTime(u.hoverTime), ivory);
+    }
+
+    Color axisCol[] = {link, amber, violet};
+    if (valid)
+        for (int i = 0; i < route.count; i++) {
+            V a = project(at[i].r);
+            if (!insidePane(a))
+                continue;
+            if (i == u.node) {
+                auto axes = rtn(at[i]);
+                V directions[3] = {axes.along, axes.out, axes.normal};
+                for (int k = 0; k < 3; k++) {
+                    V d = V(directions[k].Dot(ex), -directions[k].Dot(ey), 0.);
+                    if (length(d) < .1)
+                        d = V(.707, .707, 0.);
+                    d = unit(d);
+                    u.handles[k] = d;
+                    for (int sign : {1, -1}) {
+                        V v = d * double(sign), perp(-v.y, v.x, 0.);
+                        V t = a + v * (k == 2 ? 79. : 62.);
+                        if (!insidePane(t))
+                            continue;
+                        bool hover = hotspot(t.x - 12, t.y - 12, 24, 24, plotAxis + 2 * k + int(sign < 0));
+                        auto c = axisCol[k];
+                        glowLine(a + v * 14., t - v * 8., 1.3, tint(c, .85));
+                        dot(t.x, t.y, 9., slate);
+                        circle(t.x, t.y, 8.9, c, hover ? 2.75 : 1.2, 28);
+                        line(t.x - 4., t.y, t.x + 4., t.y, 1.4, c);
+                        if (sign > 0)
+                            line(t.x, t.y - 4., t.x, t.y + 4., 1.4, c);
+                    }
+                }
+            }
+            bool chosen = i == u.node;
+            dot(a.x, a.y, 10., slate);
+            circle(a.x, a.y, 10, chosen ? amber : ivory, 1.8);
+            text(number("%d", i + 1), a.x, a.y - .7, 13.2, chosen ? amber : ivory, .5);
+            hotspot(a.x - 11, a.y - 11, 22, 22, plotPick + i);
+        }
+    tile(25, 22, 120., 33, slate);
+    text(bodies[home(g.system)].name, 42, 38, 16, ivory);
+    text("近轨", 128, 38, 14, quiet, 1.);
+    button(pane - 119, 22, 98, 33, "O   返回", GLFW_KEY_O);
+    tile(27, 71, 20, 1.7, link);
+    text("当前轨道", 55, 71, 13., quiet);
+    tile(27, 96, 20, 1.7, amber);
+    text("变轨预报", 55, 96, 13., quiet);
+    tile(0., height - 95., pane, 95, slate);
+    double w = pane - 94., y0 = height - 54.;
+    tile(47., y0, w, 1.4, grid);
+    for (int j = 0; j <= 40; j++) {
+        double a = 47. + w * j / 40.;
+        tile(a, y0 - 4, 1., j % 10 == 0 ? 14. : 7., tint(quiet, .7));
+        if (j % 10 == 0)
+            text(deltaTime(u.timeSpan * j / 40.), a, y0 + 24., 12.2, quiet, .5);
+    }
+    hotspot(33, y0 - 13, pane - 66, 27, plotTime);
+    for (int i = 0; i < route.count; i++) {
+        double a = 47. + w * route.burns[i].time / u.timeSpan;
+        diamond(a, y0, 6., i == u.node ? amber : ivory);
+        tile(a - 1., y0 - 9., 2., 17., i == u.node ? amber : ivory);
+    }
+    text("拖动时间轴或青色轨道调整点火时刻", 34, y0 - 22., 13., quiet);
+    text("滚轮缩放    拖动旋转    Home 复位", pane - 24., y0 - 22., 13., quiet, 1.);
+    tile(pane, 0, 318, height, slate);
+    tile(pane, 22, 1., height - 44, grid);
+    double w2 = r - x0;
+    auto stepper = [&](int k, double cy, const std::string& label, const std::string& value, Color col) {
+        bool over = hotspot(x0 + 64., cy - 16., w2 - 130., 32., plotSlider + k);
+        text(label, x0, cy, 14., col);
+        tile(x0 + 66., cy - 15, w2 - 132., 30., over || u.row == k ? tint(col, .11) : tint(quiet, .05));
+        text(value, x0 + 66. + (w2 - 132.) * .5, cy, 15., over ? col : ivory, .5);
+        button(r - 62, cy - 15, 28, 30, "−", plotMinus + k);
+        button(r - 29, cy - 15, 29, 30, "+", plotPlus + k);
+    };
+    text("近地点", x0, 34, 13, quiet);
+    text("远地点", x0 + 139., 34, 13, quiet);
+    text(number("%.0f km", then.low - rad), x0, 61., 21, then.low < cutoff ? danger : ivory);
+    text(then.closed ? number("%.0f km", then.high - rad) : "逃逸", x0 + 139., 61., 21, ivory);
+    text(number("倾角  %.2f°", then.inclination * 180 / pi), x0, 94., 14., quiet);
+    text(then.closed ? "周期  " + deltaTime(then.period) : "开放轨道", r, 94., 14., quiet, 1.);
+    tile(x0, 116, w2, 1., grid);
+    double pitch = (w2 - 12.) / 2.;
+    button(x0, 133, pitch, 32, "1   双脉冲", GLFW_KEY_1);
+    button(x0 + pitch + 12, 133, pitch, 32, "2   远点圆化", GLFW_KEY_2);
+    button(x0, 172, pitch, 32, "3   变轨道面", GLFW_KEY_3);
+    button(x0 + pitch + 12, 172, pitch, 32, "4   再入", GLFW_KEY_4);
+    stepper(4, 233., "目标高", number("%.0f km", u.transferHeight), amber);
+    tile(x0, 260, w2, 1., grid);
+    for (int j = 0; j < route.count; j++)
+        button(x0 + j * 54., 277, 49, 33, number("%02d", j + 1), plotPick + j, j == u.node);
+    if (route.count < 3)
+        button(x0 + route.count * 54., 277, 48, 33, "+ N", GLFW_KEY_N);
+    if (route.count)
+        button(r - 80, 277, 80, 33, "移除", GLFW_KEY_DELETE);
+    if (route.count) {
+        auto& b = route.burns[u.node];
+        stepper(0, 340., "点火", "+" + deltaTime(b.time), quiet);
+        const char* name[] = {"顺行", "径向", "法向"};
+        for (int j = 0; j < 3; j++)
+            stepper(j + 1, 382. + 42. * j, name[j], number("%+.1f m/s", b.dv[j]), axisCol[j]);
+        text("拖动数值    ↑ ↓ 选择    ← → 微调", x0, 502, 13.5, quiet);
+        button(x0, 522, w2, 33, number("Shift    步长    %.0f", u.editStep), GLFW_KEY_LEFT_SHIFT);
+    } else
+        text("按 N 添加点火节点", x0, 370, 16, quiet);
+    double b = height - 141;
+    tile(x0, b, w2, 1., grid);
+    text("Δv", x0, b + 26, 15., amber);
+    text(number("%.0f  /  %.0f m/s", route.cost(), budget), r, b + 25, 17.,
+         route.cost() > budget ? danger : ivory, 1.);
+    double f = saturate(route.cost() / std::max(.01, budget));
+    tile(x0, b + 45, w2, 3, tint(link, .25));
+    tile(x0, b + 45, w2 * f, 3, route.cost() > budget ? danger : amber);
+    bool good = valid && route.cost() <= budget && route.cost() > .001;
+    const char* msg = !valid                  ? "轨迹中断，检查再入点"
+                      : route.cost() > budget ? "推进剂不足"
+                      : route.cost() < .001   ? "拖动手柄或选择上方预设"
+                      : then.low < cutoff     ? "将进入大气层"
+                                              : nullptr;
+    text(msg ? msg
+             : number("点火后余量  %.0f kg", ship.mass() * exp(-route.cost() / ship.exhaust(g.boost)) -
+                                                 (ship.mass() - ship.propellant)),
+         x0, b + 67., 13.7, msg ? amber : quiet);
+    button(x0, b + 86, w2, 39, "Enter    执行变轨", GLFW_KEY_ENTER, good);
+}
+
+void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
+    auto& drive = g.flight;
+    auto p = g.orbitState();
+    double mu = gravityKm(g.system), rad = bodies[home(g.system)].radiusKm;
+    auto el = elements(p, mu);
+    double y = height - 153, x = width * .5, mid = height * .5;
+    panel(24, y, 284, 129);
+    text(number("%.3f  km/s", length(p.v)), 40, y + 22., 20., ivory);
+    text(number("高度  %.1f km", length(p.r) - rad), 292, y + 22., 14, link, 1.);
+    tile(40, y + 44, 252, 1, grid);
+    text(number("Pe   %.0f", el.low - rad), 40, y + 61., 14.,
+         el.low - rad < safeHeight(g.system) ? danger : quiet);
+    text(el.closed ? number("Ap   %.0f", el.high - rad) : "逃逸", 165, y + 61., 14., quiet, .5);
+    text(number("i  %.1f°", el.inclination * 180 / pi), 291, y + 61., 14., quiet, 1.);
+    text(number("Δv  %.0f m/s", drive.budget(g.boost)), 40, y + 89, 15., link);
+    text(number("%.0f kg", drive.propellant), 291, y + 89, 14., ivory, 1);
+    tile(40, y + 108, 252, 3, grid);
+    tile(40, y + 108, 252. * drive.propellant / 9600., 3, link);
+    const double rightX = width - 347;
+    panel(rightX, y, 323, 129);
+    text(g.autoNav          ? "接驳飞控"
+         : drive.plan.armed ? "程序变轨"
+                            : Orbit::modes[drive.hold],
+         rightX + 16, y + 23., 18, link);
+    double warp = g.autoNav ? drive.coastRate : Orbit::rates[drive.warp];
+    text(g.autoNav ? (g.toGate ? "虫洞入口" : "返航着陆") : number("油门  %02.0f%%", drive.throttle * 100),
+         width - 39, y + 23, 15, ivory, 1.);
+    tile(rightX + 16, y + 43, 291, 2., grid);
+    tile(rightX + 16, y + 43, 291. * drive.throttle, 2., amber);
+    if (drive.plan.armed && drive.plan.count) {
+        auto b = drive.plan.burns[0];
+        text("T − " + deltaTime(b.time), rightX + 16, y + 66, 18., amber);
+        text(number("%.1f m/s", length(b.dv)), width - 39, y + 66., 15, ivory, 1);
+        text("空格   取消后续点火", rightX + 16, y + 100, 14., quiet);
+    } else {
+        text(g.autoNav ? "F 取消接驳" : "W/S 油门    空格切断    Z 姿态", rightX + 16, y + 66, 14., quiet);
+        text(g.autoNav ? "O 轨道    M 星图" : "O 轨道    F 接驳    G 目标    J 巡航    M 星图", rightX + 16,
+             y + 101, 14., quiet);
+    }
+    double yc = height - 85.;
+    auto marker = [&](V ray, double size, Color col, bool hollow) {
+        double ux, uy;
+        if (view.project(view.pos + ray * 120., ux, uy) && std::abs(ux) < .78 && std::abs(uy) < .62) {
+            V a(x + x * ux, mid - mid * uy, 0);
+            circle(a.x, a.y, size, col, 1.5, 28);
+            for (int s : {-1, 1})
+                line(a.x + s * size, a.y, a.x + s * (size + 7.), a.y, 1.5, col);
+            if (hollow)
+                line(a.x, a.y + size, a.x, a.y + size + 7., 1.5, col);
+            else
+                dot(a.x, a.y, 1.5, col);
+        }
+    };
+    marker(unit(p.v), 8., link, true);
+    marker(-unit(p.v), 8., amber, false);
+    double gdir = atan2(el.radial.Dot(view.x), el.radial.Dot(view.y));
+    V hor(cos(gdir), sin(gdir), 0.), up(hor.y, -hor.x, 0.);
+    double alt = asin(std::clamp(el.radial.Dot(view.z), -1., 1.));
+    V pivot(x, yc, 0.);
+    dot(x, yc, 55, tint(slate, .76), 76);
+    for (int r = -50; r < 50; r += 2) {
+        double h = std::clamp((r + .5 * 65. * alt), -43., 43.);
+        if (std::abs(h) >= 42.)
+            continue;
+        double w = sqrt(std::max(0., 43. * 43. - h * h));
+        V a = pivot + up * h, b = hor * w;
+        line(a.x - b.x, a.y - b.y, a.x + b.x, a.y + b.y, 2.2,
+             r >= 0 ? Color{.087, .33, .49, .83} : Color{.395, .193, .087, .8});
+        if (!r)
+            glowLine(a - b, a + b, 1.3, ivory);
+    }
+    circle(x, yc, 45, quiet, 1., 70);
+    for (int i = 0; i < 36; i++) {
+        V d(cos(i * pi / 18), sin(i * pi / 18), 0);
+        V a = pivot + d * 47., b = pivot + d * (i % 3 ? 49. : 52.);
+        line(a.x, a.y, b.x, b.y, 1., quiet);
+    }
+    line(x - 20, yc, x - 5, yc, 2., ivory);
+    line(x + 20, yc, x + 5, yc, 2., ivory);
+    dot(x, yc, 2.6, amber);
+    V v = unit(p.v);
+    double dx = v.Dot(view.x), dy = -v.Dot(view.y);
+    if (v.Dot(view.z) < 0. && hypot(dx, dy) > .01) {
+        double n = hypot(dx, dy);
+        dx /= n;
+        dy /= n;
+    }
+    circle(x + 37. * dx, yc + 37. * dy, 4.2, link, 1.6, 18);
+    text(number("%.0f×", warp), x - 68, yc - 13., 17., ivory, 1.);
+    text(",  .  倍速", x - 68, yc + 12., 13., quiet, 1.);
+    text(number("%+.1f°", alt * 180 / pi), x + 68, yc - 13., 15., ivory);
+    text(u.trial ? "试飞" : "俯仰", x + 68, yc + 12., 13., quiet);
+}
+} // namespace tide

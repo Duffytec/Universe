@@ -1,0 +1,83 @@
+#pragma once
+#include "Basis.h"
+#include <iosfwd>
+
+namespace tide {
+// Near-planet state is inertial, in km and seconds. Programmed impulses are
+// entered in metres per second in the frame of the orbit AT the node.
+struct KeplerState {
+    V r{}, v{};
+};
+struct Apsides {
+    double energy = 0, eccentricity = 0, inclination = 0, semiMajor = 0;
+    double low = 0, high = 0, period = 0, toLow = 0, toHigh = 0;
+    V eccentric{}, normal{}, along{}, radial{};
+    bool closed = false;
+};
+struct Axes {
+    V along, out, normal;
+    V vector(V x) const { return along * x.x + out * x.y + normal * x.z; }
+};
+Axes rtn(const KeplerState& p);
+Apsides elements(const KeplerState& p, double mu);
+KeplerState kepler(KeplerState p, double dt, double mu);
+bool lambert(V start, V end, double seconds, double mu, V& velocity);
+double gravityKm(int system);
+double orbitalScale(int system);
+double safeHeight(int system);
+
+struct Quaternion {
+    double w = 1.;
+    V v{};
+    Quaternion operator*(Quaternion b) const {
+        return {w * b.w - v.Dot(b.v), b.v * w + v * b.w + v.Cross(b.v)};
+    }
+    V turn(V p) const { return p + v.Cross(v.Cross(p) + p * w) * 2.; }
+    V local(V p) const { return p - v.Cross(p * w - v.Cross(p)) * 2.; }
+    static Quaternion axis(V rot);
+    static Quaternion view(double yaw, double pitch);
+    void normalize();
+};
+struct NodeBurn {
+    double time = 0;
+    V dv{};
+};
+struct Route {
+    static constexpr int limit = 3;
+    int count = 0;
+    bool armed = false;
+    std::array<NodeBurn, limit> burns{};
+    void reset() {
+        count = 0;
+        armed = false;
+    }
+    double cost() const;
+    int insert(double time, V dv);
+    void erase(int index);
+    void move(int index, double time);
+    bool transfer(KeplerState initial, double mu, double targetRadius);
+    bool circular(KeplerState initial, double mu);
+    bool evaluate(KeplerState initial, double mu, double bodyRadius, std::array<KeplerState, limit>& at,
+                  std::array<KeplerState, limit>& after) const;
+};
+struct Control;
+struct Orbit {
+    bool valid = false, approach = false;
+    double epoch = 0, propellant = 9600., cargo = 0, throttle = 0, burn = 0, coastRate = 1, burnCost = 0;
+    int warp = 0, hold = 1;
+    Quaternion attitude;
+    V velocity{}, omega{}, mouse{};
+    Route plan;
+    static constexpr double rates[6] = {1., 5., 25., 120., 600., 2400.};
+    static constexpr const char* modes[7] = {"自由姿态", "姿态保持", "顺行锁定", "逆行锁定",
+                                             "径向朝外", "轨道法向", "对准目标"};
+    double mass() const { return 12600. + cargo + propellant; }
+    double exhaust(bool fast) const { return fast ? 9150. : 8120.; }
+    double budget(bool fast) const { return exhaust(fast) * std::log(mass() / (mass() - propellant)); }
+    double spend(double request, bool fast);
+    void reset();
+    void steer(const Control& in, double dt, const Axes& axes, V aim, bool paused);
+    bool save(std::ostream&) const;
+    bool load(std::istream&);
+};
+} // namespace tide

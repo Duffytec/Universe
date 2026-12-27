@@ -172,6 +172,29 @@ Game scene(int n) {
         if (n == 57)
             g.cruisePos = g.cruisePos * 4.;
     }
+    if (n >= 98 && n <= 107) {
+        g = scene(n <= 101 ? 7 : n == 102 ? 14 : n <= 105 ? 0 : n == 106 ? 7 : 22);
+        if (g.system)
+            g.satellites[g.system] = n == 98    ? .01
+                                     : n == 99  ? 4.3
+                                     : n == 100 ? 8.8
+                                     : n == 101 ? 14.
+                                     : n == 102 ? 10.3
+                                                : scanTime;
+        g.toastTime = 0;
+    }
+    if (n >= 93 && n <= 97) {
+        g = scene(4);
+        g.ship.pitch = asin(unit(gate - g.ship.pos).y);
+        g.setParking();
+        if (n == 97) {
+            g.flight.plan.transfer(g.orbitState(), gravityKm(0), 10371.);
+            g.armPlan();
+            for (int i = 0; i < 155; i++)
+                g.step({});
+            g.toastTime = 0.;
+        }
+    }
     if (n >= 89 && n <= 92) {
         g = scene(4);
         g.focus = n == 89 ? 4 : n == 90 ? 6 : n == 91 ? 5 : 0;
@@ -315,7 +338,7 @@ struct FlightDemo {
             case Ground:
                 game.command(Command::TideWait);
                 stage = Tide;
-                delay = 21.;
+                delay = 19.8;
                 break;
             case Tide:
                 game.say("演示结束   /   已交还控制   F6 返回");
@@ -412,6 +435,7 @@ struct Controller {
         first = true;
     }
     void refreshMap(bool secondary = false) {
+        ui.surveying = false;
         ui.alternate = secondary;
         ui.detail = ui.flatMap = ui.lunar = ui.forecast = false;
         ui.orbitScale = 0;
@@ -419,6 +443,9 @@ struct Controller {
         ui.actions.clear();
     }
     void closeMap() {
+        ui.surveying = false;
+        ui.planning = false;
+        ui.handle = -1;
         ui.map = ui.search = ui.drag = false;
         ui.actions.clear();
         cursor();
@@ -472,7 +499,8 @@ struct Controller {
                 game.board();
                 game.phase = Phase::Space;
                 game.ship = {landing, 0, asin(unit(gate - landing).y)};
-                game.say("试飞   /   F 飞向虫洞    M 选航线    F6 返回");
+                game.setParking();
+                game.say("试飞   /   O 变轨    F 飞向虫洞    F6 返回");
                 if (k == GLFW_KEY_F10) {
                     // Choose a trial departure near high tide, so waiting for the
                     // crest changes the local ocean clock by less than a second.
@@ -486,6 +514,8 @@ struct Controller {
                 ui.title = fromTitle;
                 game.say("已恢复原进度");
             }
+            ui.surveying = false;
+            ui.planning = false;
             ui.trial = bool(suspended);
             ui.reset = ui.paused = ui.hidden = ui.map = false;
             cursor();
@@ -530,6 +560,20 @@ struct Controller {
                 k == GLFW_KEY_Y)
                 ui.guided = false;
         }
+        if (ui.planning) {
+            ui.planAction(game, k);
+            if (!ui.planning) {
+                ui.actions.clear();
+                cursor();
+            }
+            return;
+        }
+        if (game.phase == Phase::Space && k == GLFW_KEY_O && !ui.paused) {
+            ui.guided = false;
+            ui.beginPlan(game);
+            cursor();
+            return;
+        }
         if (ui.map) {
             int layer = ui.layer(game);
             if (k == GLFW_KEY_M || (k == GLFW_KEY_ESCAPE && !ui.detail)) {
@@ -541,6 +585,14 @@ struct Controller {
                 ui.resetView(game);
                 ui.actions.clear();
                 return;
+            }
+            if (ui.surveying) {
+                if (k == switchA || k == GLFW_KEY_TAB || k == GLFW_KEY_H) {
+                    refreshMap();
+                    return;
+                }
+                if (k != GLFW_KEY_HOME)
+                    return;
             }
             if (k == GLFW_KEY_HOME) {
                 ui.orbitScale = 0;
@@ -586,6 +638,13 @@ struct Controller {
             }
             if (k == GLFW_KEY_H && game.system && !game.deep()) {
                 game.command(Command::Satellite);
+                if (game.orbit()) {
+                    ui.surveying = true;
+                    ui.detail = ui.alternate = ui.lunar = ui.forecast = false;
+                    ui.angle = ui.incline = .0;
+                    ui.zoom = 1.;
+                    ui.actions.clear();
+                }
                 return;
             }
             if (k == GLFW_KEY_P && !game.system && !game.orbit() && game.mode == Mode::Foot) {
@@ -740,8 +799,17 @@ struct Controller {
             game.command(Command::Peaks);
             break;
         case GLFW_KEY_X:
-            if (game.deep())
+            if (game.deep() || game.phase == Phase::Space)
                 game.observe(!game.freeLook, true);
+            break;
+        case GLFW_KEY_Z:
+            if (game.phase == Phase::Space && !game.autoNav)
+                game.flight.hold = (game.flight.hold + 1) % 7;
+            break;
+        case GLFW_KEY_COMMA:
+        case GLFW_KEY_PERIOD:
+            if (game.phase == Phase::Space && !game.autoNav && !game.flight.plan.armed)
+                game.flight.warp = std::clamp(game.flight.warp + (k == GLFW_KEY_COMMA ? -1 : 1), 0, 5);
             break;
         case GLFW_KEY_J:
             game.command(Command::Drive);
@@ -809,9 +877,17 @@ struct Controller {
         if (action == GLFW_PRESS) {
             int hit = ui.hit();
             if (hit) {
+                ui.dragX = lastX;
+                ui.dragY = lastY;
                 if (ui.search && (hit == GLFW_KEY_M || hit == switchA || hit == switchB || hit == GLFW_KEY_G))
                     ui.search = false;
                 key(hit);
+                return;
+            }
+            if (ui.planning) {
+                ui.dragX = lastX;
+                ui.dragY = lastY;
+                ui.planAction(game, plotAim);
                 return;
             }
             if (ui.map) {
@@ -826,8 +902,10 @@ struct Controller {
                 ui.dragX = lastX;
                 ui.dragY = lastY;
             }
-        } else
+        } else {
             ui.drag = false;
+            ui.handle = -1;
+        }
     }
     void mouse(double x, double y) {
         if (menu()) {
@@ -838,7 +916,9 @@ struct Controller {
                 ui.pointerY = y / h;
                 if (ui.map && ui.drag) {
                     double dx = (x - ui.dragX) / w, dy = (y - ui.dragY) / h;
-                    if (ui.layer(game) == 7)
+                    if (ui.planning)
+                        ui.planDrag(game, dx * ui.canvasX, dy * ui.canvasY);
+                    else if (ui.layer(game) == 7)
                         ui.pickTime();
                     else if (ui.layer(game) == 1) {
                         double span = localSpan(game);
@@ -884,6 +964,8 @@ struct Controller {
         input.strafe = down(GLFW_KEY_D) - down(GLFW_KEY_A);
         input.turn = down(GLFW_KEY_RIGHT) - down(GLFW_KEY_LEFT);
         input.tilt = down(GLFW_KEY_UP) - down(GLFW_KEY_DOWN);
+        input.roll = down(GLFW_KEY_E) - down(GLFW_KEY_Q);
+        input.rcs = down(GLFW_KEY_LEFT_ALT);
         input.sprint = down(GLFW_KEY_LEFT_SHIFT);
         input.wait = down(GLFW_KEY_T);
         input.jump = down(GLFW_KEY_SPACE);
@@ -902,7 +984,7 @@ struct Controller {
         glfwSetMouseButtonCallback(win, [](GLFWwindow* w, int key, int action, int) {
             if (key == GLFW_MOUSE_BUTTON_RIGHT) {
                 auto& app = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
-                if (!app.menu() && app.game.deep())
+                if (!app.menu() && (app.game.deep() || app.game.phase == Phase::Space))
                     app.game.observe(action == GLFW_PRESS);
             }
             if (key == GLFW_MOUSE_BUTTON_LEFT) {
@@ -920,12 +1002,13 @@ struct Controller {
         });
         glfwSetScrollCallback(win, [](GLFWwindow* w, double, double y) {
             auto& ui = static_cast<Controller*>(glfwGetWindowUserPointer(w))->ui;
-            if (ui.map && ui.forecast)
+            if (ui.planning)
+                ui.scroll(static_cast<Controller*>(glfwGetWindowUserPointer(w))->game, y);
+            else if (ui.map && ui.forecast)
                 ui.fraction = saturate(ui.fraction + y / 192.);
             else if (ui.map) {
                 auto& g = static_cast<Controller*>(glfwGetWindowUserPointer(w))->game;
-                double maxZoom = ui.solarChart(g) && ui.orbitScale == 2 ? 33. : ui.layer(g) == 1 ? 7. : 3.8;
-                ui.zoom = std::clamp(ui.zoom * exp(y * .126), .55, maxZoom);
+                ui.zoomChart(g, y);
             }
         });
         glfwSetWindowFocusCallback(win, [](GLFWwindow* w, int focused) {
@@ -968,9 +1051,11 @@ struct Adaptive {
     }
 };
 void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Catalog& cat, bool directDemo) {
-    Controller app(w, folder / "voyage-v2.sav", cat);
+    Controller app(w, folder / "voyage-v3.sav", cat);
     if (fs::exists(app.path))
         app.resume();
+    else if (fs::exists(folder / "voyage-v2.sav") && app.game.load(folder / "voyage-v2.sav"))
+        app.game.say("已导入第二版进度   /   旧档单独保留");
     else if (fs::exists(folder / "voyage.sav") && app.game.load(folder / "voyage.sav"))
         app.game.say("已导入初版进度   /   旧档单独保留");
     app.ui.hasSave = !app.readOnly && (fs::exists(app.path) || app.game.proper > 0.);
@@ -1016,7 +1101,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
                 saveTime = t;
             }
         } else if (app.ui.map) {
-            if (!app.ui.search) {
+            if (!app.ui.search && !app.ui.planning) {
                 if (app.ui.layer(app.game) == 7)
                     app.ui.fraction = saturate(app.ui.fraction + dt * in.turn * .23);
                 else if (app.ui.layer(app.game) == 1) {
@@ -1249,9 +1334,9 @@ int main(int argc, char** argv) {
         if (arg == "--benchmark")
             bench = true;
         if (arg == "--from" && i + 1 < argc)
-            firstShot = std::clamp(atoi(argv[++i]), 0, 99);
+            firstShot = std::clamp(atoi(argv[++i]), 0, 220);
         if (arg == "--to" && i + 1 < argc)
-            lastShot = std::clamp(atoi(argv[++i]), 0, 99);
+            lastShot = std::clamp(atoi(argv[++i]), 0, 220);
         if (arg == "--frames" && i + 1 < argc)
             frames = std::clamp(atoi(argv[++i]), 60, 10000);
         if (arg == "--width" && i + 1 < argc)
@@ -1400,6 +1485,19 @@ int main(int argc, char** argv) {
                         ui.query = "Vega";
                         ui.star = 32131;
                         ui.zoom = 1.5;
+                    }
+                    if (i >= 98 && i <= 107) {
+                        ui.map = true;
+                        ui.resetView(g);
+                        if (i >= 103)
+                            ui.zoom = i == 103 ? 1.8 : i == 104 ? 2.17 : i == 105 ? 2.7 : 2.42;
+                    }
+                    if (i >= 93 && i <= 95) {
+                        ui.beginPlan(g, i == 93);
+                        if (i == 94)
+                            ui.planAction(g, GLFW_KEY_3);
+                        if (i == 95)
+                            ui.planAction(g, GLFW_KEY_4);
                     }
                     ui.perf = false;
                     ui.quality = quality;

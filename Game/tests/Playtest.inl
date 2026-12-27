@@ -181,6 +181,16 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(std::abs(g.body.yaw - .16) < .01, "mouse look");
     press(GLFW_KEY_M);
     require(app.ui.map && app.ui.layer(g) == 0, "Earth globe");
+    app.ui.zoomChart(g, 6.);
+    paint();
+    require(app.ui.blend() > .08 && app.ui.layer(g) == 0, "regional zoom");
+    app.ui.zoomChart(g, 4.);
+    paint();
+    require(app.ui.layer(g) == 1, "wheel to street view");
+    app.ui.zoomChart(g, -5.);
+    paint();
+    require(app.ui.layer(g) == 0, "wheel back to globe");
+    press(GLFW_KEY_HOME);
     clickAction(GLFW_KEY_G);
     require(app.ui.layer(g) == 6, "Earth rectangular map");
     clickAction(switchB);
@@ -227,6 +237,49 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     }
     press(GLFW_KEY_F6);
     require(g.orbit() && app.ui.trial, "trial");
+    {
+        press(GLFW_KEY_O);
+        require(app.ui.planning && app.ui.map && app.ui.layer(g) == 8, "open orbit design");
+        clickAction(GLFW_KEY_1);
+        require(g.flight.plan.count == 2 && g.flight.plan.cost() > 1000., "transfer preview");
+        double original = g.flight.plan.burns[0].dv.x;
+        clickAction(plotPlus + 1);
+        require(g.flight.plan.burns[0].dv.x > original, "prograde step");
+        clickAction(plotPick + 1);
+        require(app.ui.node == 1, "pick second burn");
+        clickAction(GLFW_KEY_DELETE);
+        require(g.flight.plan.count == 1, "remove burn");
+        clickAction(GLFW_KEY_N);
+        require(g.flight.plan.count == 2, "insert burn");
+        int ww, hh;
+        glfwGetWindowSize(w, &ww, &hh);
+        auto shift = [&](double ratio) {
+            app.mouse((47. + (app.ui.canvasX - 412.) * ratio) * ww / app.ui.canvasX,
+                      (app.ui.canvasY - 54.) * hh / app.ui.canvasY);
+        };
+        shift(.68);
+        app.click(GLFW_PRESS);
+        shift(.73);
+        app.click(GLFW_RELEASE);
+        require(std::abs(g.flight.plan.burns[1].time - app.ui.timeSpan * .73) < .01, "burn timeline");
+        clickAction(GLFW_KEY_1);
+        clickAction(GLFW_KEY_ENTER);
+        require(!app.ui.map && g.flight.plan.armed, "arm injection and circularization");
+        advance(4200);
+        auto el = elements(g.orbitState(), gravityKm(0));
+        require(!g.flight.plan.armed && std::abs(el.high - 10371.) < .01 && el.eccentricity < 1.e-5,
+                "transfer result");
+        press(GLFW_KEY_Z);
+        press(GLFW_KEY_PERIOD);
+        require(g.flight.warp == 1, "warp key");
+        press(GLFW_KEY_COMMA);
+        press(GLFW_KEY_X);
+        require(g.freeLook && g.flight.warp == 0, "inertial orbit view");
+        press(GLFW_KEY_X);
+        press(GLFW_KEY_F6);
+        press(GLFW_KEY_F6);
+        log << "Two impulse transfer, timeline drag, budget and circular orbit OK\n";
+    }
     press(GLFW_KEY_M);
     require(app.ui.layer(g) == 2, "Sun & planets");
     clickAction(GLFW_KEY_2);
@@ -409,8 +462,18 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     clickAction(GLFW_KEY_H);
     advance(1008);
     require(!g.mapped() && g.satellites[1] > 8., "mapping delay");
+    app.ui.zoomChart(g, 16.);
+    paint();
+    require(app.ui.layer(g) == 5 && !app.ui.alternate, "no zoom leak before satellite completes");
+    press(GLFW_KEY_HOME);
     advance(1160);
     require(g.mapped() && app.ui.layer(g) == 0, "reveal terrain after survey");
+    app.ui.zoomChart(g, 10.);
+    paint();
+    require(app.ui.layer(g) == 1, "satellite globe to coast");
+    app.ui.zoomChart(g, -16.);
+    paint();
+    require(app.ui.layer(g) == 0, "coast to surveyed globe");
     clickAction(switchB);
     require(app.ui.layer(g) == 1, "island relief");
     clickAction(GLFW_KEY_G);
