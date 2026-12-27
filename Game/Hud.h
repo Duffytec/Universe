@@ -271,9 +271,17 @@ struct Hud {
     void drawCurve(const Game&, const Display&);
     void drawHangar(const Game&, const Display&);
     void drawScope(const Game&, const View&, const Display&, const Stats&);
+    void edgeLights(double hi, double lo);
+    void drawClock(const Game&);
+    void drawCompass(const Game&, const View&, bool);
+    void drawDrive(const Game&, const View&, const std::string&);
+    void dial(double x, double y, double r, double level, Color c);
+    void drawDeck(const Game&, const View&, const Display&, bool);
+    void groundGauge(const Game&, const View&);
     void drawPilot(const Game&, const View&, const Display&);
     void drawConsole(const Game&, const Display&);
-    void drawAttitude(double x, double y, Quaternion q, V up, V velocity, V north, V aim, bool mark);
+    void drawAttitude(double x, double y, Quaternion q, V up, V velocity, V north, V aim, bool mark,
+                      double radius = 104.);
     void glowLine(V a, V b, double size, Color c);
     void drawAtlas(const Game&, const Catalog&, const Display&);
     void drawStars(const Game&, const Catalog&, const Display&, double, double, double);

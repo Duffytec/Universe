@@ -103,8 +103,10 @@ void Console::input(Control& c) const {
     }
 }
 
-void Hud::drawAttitude(double x, double y, Quaternion q, V up, V velocity, V pole, V aim, bool mark) {
-    constexpr double r = 104.;
+void Hud::drawAttitude(double x, double y, Quaternion q, V up, V velocity, V pole, V aim, bool mark, double r) {
+    bool small = r < 70.;
+    double kScale = r / 104.;
+    int count = small ? 56 : 96;
     V c(x, y, 0.), vertical = q.local(up);
     double pitch = std::clamp(-vertical.z, -1., 1.);
     V n = unit(V(vertical.x, -vertical.y, 0.));
@@ -112,7 +114,7 @@ void Hud::drawAttitude(double x, double y, Quaternion q, V up, V velocity, V pol
         n = {0., -1., 0.};
     V horiz(-n.y, n.x, 0.);
     auto segment = [&](V a, V b, double size, DialTint tint) { line(a.x, a.y, b.x, b.y, size, tint); };
-    dot(x, y, r + 16., {.013, .031, .048, 1.}, 112);
+    dot(x, y, r + 16. * kScale, {.013, .031, .048, 1.}, count);
     // Orthographic sphere. At each chord the visible horizon is a
     // projected great circle, not a flat pitch ladder.
     // Span each side with a strip so tilted instruments have no scan-line gaps.
@@ -124,8 +126,8 @@ void Hud::drawAttitude(double x, double y, Quaternion q, V up, V velocity, V pol
         }
     };
     V low, mid, high;
-    for (int k = 0; k <= 96; ++k) {
-        double t = k * pi / 96.;
+    for (int k = 0; k <= count; ++k) {
+        double t = k * pi / count;
         V p = c + horiz * (r * cos(t)), v = n * (r * sin(t)), a = p - v, b = p - v * pitch, d = p + v;
         if (k) {
             fill(low, mid, b, a, {.431, .208, .093, 1.});
@@ -153,27 +155,29 @@ void Hud::drawAttitude(double x, double y, Quaternion q, V up, V velocity, V pol
         }
     };
     for (int i = -5; i <= 5; i++) {
+        if (small && i % 2)
+            continue;
         double a = i * pi / 12.;
-        arc(no * cos(a), ea * cos(a), vertical * sin(a), 0., 2. * pi, 52,
+        arc(no * cos(a), ea * cos(a), vertical * sin(a), 0., 2. * pi, small ? 32 : 52,
             i ? DialTint{.712, .887, .96, .37} : bright, i ? .84 : 1.7);
     }
     for (int i = 0; i < 12; i++) {
         double a = i * pi / 6.;
         V along = no * cos(a) + ea * sin(a);
-        arc(along, vertical, {}, -pi * .5, pi * .5, 32, !i ? amber : DialTint{.807, .93, 1., .265},
+        arc(along, vertical, {}, -pi * .5, pi * .5, small ? 18 : 32, !i ? amber : DialTint{.807, .93, 1., .265},
             !i ? 1.57 : .86);
         if (along.z < -.38 && i % 3 == 0) {
             V p = project(along * cos(.133) + vertical * sin(.133));
-            text(std::array{"N", "E", "S", "W"}[i / 3], p.x, p.y, 14., i ? bright : amber, .5);
+            text(std::array{"N", "E", "S", "W"}[i / 3], p.x, p.y, small ? 10. : 14., i ? bright : amber, .5);
         }
     }
-    circle(x, y, r + 1., grid, 2., 112);
-    for (int i = 0; i < 72; i++) {
+    circle(x, y, r + 1., grid, small ? 1.25 : 2., count);
+    for (int i = 0; i < 72; i += small ? 2 : 1) {
         V dir(cos(i * pi / 36.), sin(i * pi / 36.), 0.);
-        segment(c + dir * (r + 4.),
-                c + dir * (r + (i % 6 == 0 ? 14.
-                                : i % 3    ? 7.
-                                           : 10.)),
+        segment(c + dir * (r + 4. * kScale),
+                c + dir * (r + kScale * (i % 6 == 0 ? 14.
+                                         : i % 3    ? 7.
+                                                    : 10.)),
                 i % 6 ? 1. : 1.77, i % 6 ? muted : bright);
     }
     auto target = [&](V ray, int type, DialTint color) {
@@ -184,17 +188,18 @@ void Hud::drawAttitude(double x, double y, Quaternion q, V up, V velocity, V pol
             return;
         auto at = project(p);
         if (type == 2) {
-            diamond(at.x, at.y, 8., color);
+            diamond(at.x, at.y, small ? 5. : 8., color);
             dot(at.x, at.y, 2., color);
         } else {
-            circle(at.x, at.y, 7., color, 2., 30);
+            circle(at.x, at.y, small ? 4.4 : 7., color, small ? 1.58 : 2., small ? 16 : 30);
             for (int i = 0; i < 3; ++i) {
                 V dir(sin(i * 2. * pi / 3.), -cos(i * 2. * pi / 3.), 0.);
-                segment(at + dir * 7., at + dir * 14., 2., color);
+                segment(at + dir * (small ? 4.4 : 7.), at + dir * (small ? 8. : 14.), small ? 1.4 : 2., color);
             }
             if (type == 1) {
                 for (double d : {-1., 1.})
-                    segment(at - V(5., 5. * d, 0.), at + V(5., 5. * d, 0.), 1.8, color);
+                    segment(at - V(5., 5. * d, 0.) * kScale, at + V(5., 5. * d, 0.) * kScale, small ? 1.3 : 1.8,
+                            color);
             } else
                 dot(at.x, at.y, 1.67, color);
         }
@@ -204,10 +209,10 @@ void Hud::drawAttitude(double x, double y, Quaternion q, V up, V velocity, V pol
     if (mark)
         target(aim, 2, lilac);
     for (double k : {-1., 1.}) {
-        segment(c + V(k * 33., 0., 0.), c + V(k * 12., 0., 0.), 3., amber);
-        segment(c + V(k * 12., 0., 0.), c + V(k * 7., 5., 0.), 2.6, amber);
+        segment(c + V(k * 33., 0., 0.) * kScale, c + V(k * 12., 0., 0.) * kScale, small ? 1.74 : 3., amber);
+        segment(c + V(k * 12., 0., 0.) * kScale, c + V(k * 7., 5., 0.) * kScale, small ? 1.62 : 2.6, amber);
     }
-    circle(x, y, 3.4, bright, 1.42);
+    circle(x, y, small ? 2.3 : 3.4, bright, 1.42);
 }
 
 void Hud::drawConsole(const Game& g, const Display& ui) {
@@ -242,11 +247,11 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     bool locked = sequence || (orbit && g.autoNav);
     bool manual = orbit ? !locked : pad && !l.guided;
     double power = g.engineSetting();
-    V pole = g.system ? V(-1., 0., 0.) : unit(groundSpin());
+    V pole = g.orbitPole();
     V up = deep ? V(0., 1., 0.) : unit(state.r);
     V velocity = deep ? g.course() : pad || fall ? state.v - groundSpin().Cross(state.r) : state.v;
     V aim = deep ? g.cruiseGoal() - g.cruisePos : g.aimingPoint() - g.ship.pos;
-    Quaternion facing = deep ? Quaternion::view(g.ship.yaw, g.ship.pitch) : f.attitude;
+    Quaternion facing = f.attitude;
     if (sequence) {
         aim = route.continuous
                   ? route.program[0].aim

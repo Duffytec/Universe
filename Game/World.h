@@ -268,6 +268,16 @@ struct Game {
                    : landing;
     }
     int attractor() const { return flight.lunar ? moonGravity : system; }
+    // The lunar instrument reference is the instantaneous plane of
+    // the Moon's orbit, transformed into the ship's parking coordinates.
+    V orbitPole() const {
+        if (flight.lunar) {
+            auto s = lunarState(earth, parkingEpoch());
+            return unit(s.r.Cross(s.v));
+        }
+        return system ? V(-1., 0., 0.) : unit(groundSpin());
+    }
+    double tiltToPrimary(V normal) const { return acos(std::clamp(normal.Dot(orbitPole()), -1., 1.)); }
     KeplerState orbitState(double time = -1.) const;
     double limitPatch(double elapsed) const;
     void changePrimary(KeplerState p, KeplerState moon, bool inMoon);

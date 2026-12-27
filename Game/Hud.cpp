@@ -7,7 +7,7 @@ namespace tide {
 namespace {
 using Color = Hud::Color;
 constexpr Color white = palette::white, faint = palette::muted, gold = palette::amber, aqua = palette::ice,
-                red = palette::alarm, ink = palette::glass, solid = palette::night, lineColor = palette::rule,
+                ink = palette::glass, solid = palette::night, lineColor = palette::rule,
                 dark = palette::glass;
 Color fade(Color c, float a) {
     c.a *= a;
@@ -426,7 +426,9 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         double k = p.phase();
         const char* hub[] = {"土星", "夜海", "比邻星 b"};
         double y0 = height - 105;
-        tile(x - 264, y0, 528, 82, ink);
+        edgeLights(96., 215.);
+        if (!ui.guided && !ui.perf)
+            drawClock(g);
         text(hub[g.system], x - 245, y0 + 21, 16, faint);
         text(hub[g.destination()], x + 245, y0 + 21, 16, aqua, 1.);
         text(fmt("%+.1f km/s", p.speed), x - 8, y0 + 21, 18, white, 1.);
@@ -441,7 +443,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         text(p.trim ? "F 手动接管" : "W/S 推进    A/D 横移    空格 / Ctrl 升降    Q/E 滚转    F 稳定", x,
              y0 + 66, 13, faint, .5);
         double px = 104, py = height - 104;
-        tile(px - 80, py - 80, 160, 160, ink);
+        shadeEdge(0, py - 116, 280, 230, fade(solid, .5), fade(solid, .0));
         text(fmt("横偏   %.1f km", length(p.offset)), px, py - 59, 14, faint, .5);
         circle(px, py, 41, lineColor, 1., 64);
         circle(px, py, 18, lineColor);
@@ -471,49 +473,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
     const bool intoField = !g.site() && g.phase == Phase::Ground && flat(g.active().pos, initial) > 420.;
     auto goal = g.goal();
     auto near = g.interact();
-    auto left = [&](double yy, double ww) { tile(24, yy, ww, 34, dark); };
-    left(22, 219);
-    tile(24, 22, 3, 34, g.system ? gold : aqua);
-    text(g.deep()         ? (g.system == 2 ? "比邻星 / 巡航"
-                             : g.system    ? "回声 / 巡航"
-                                           : "太阳系 / 巡航")
-         : g.alpine       ? "地球  /  雪岭"
-         : g.flight.lunar ? "月球  /  环月"
-         : g.toEarth()    ? "地月  /  返航"
-         : g.toMoon()     ? "地月  /  转移"
-         : space          ? (g.system == 2 ? "比邻星 / 轨道"
-                             : g.system    ? "回声 / 轨道"
-                                           : "太阳系 / 轨道")
-                          : (g.system == 2 ? "比邻星 b  /  赤原"
-                             : g.system    ? "回声  /  夜海"
-                             : intoField   ? "地球  /  地表勘探"
-                                           : "太阳系  /  昼岸"),
-         39, 38, 16, white);
-    text(g.system == 2 ? "PROX  b" : g.system ? "ECHO  09" : "SOL  03", 229, 38, 12, g.system ? gold : aqua, 1);
-    if (ui.trial) {
-        left(60, 171);
-        text("试飞    /    F6 返回原进度", 39, 77, 14, gold);
-    }
-    if (!space && !g.system && !ui.trial) {
-        // Outside the authored region display local mean solar time.
-        // Civil time zones and daylight saving are not inferred from longitude.
-        bool solar = intoField && flat(g.active().pos, initial) > 25000.;
-        double offset = solar ? g.location().lon * (12. / pi) : 8.;
-        int minutes = int(std::fmod(g.earth + (31.5 + offset) * 3600., 86400.) / 60.);
-        left(60, 208);
-        text(fmt(solar ? "平太阳时  %02d:%02d" : "当地   %02d:%02d", minutes / 60, minutes % 60), 39, 77, 14,
-             white);
-        text(g.mode == Mode::Foot ? "T   快进" : solar ? "LMT" : "UTC+8", 212, 77, 13, aqua, 1);
-    }
-    panel(width - 250, 22, 226, 76);
-    text("地球时", width - 234, 42, 14, faint);
-    text(elapsed(g.earth), width - 38, 41, 19, white, 1);
-    text("自身时", width - 234, 73, 14, faint);
-    text(elapsed(g.proper), width - 38, 72, 19, aqua, 1);
-    if (g.system || g.trips || g.deep() || g.earth - g.proper >= .1) {
-        tile(width - 250, 98, 226, 29, ink);
-        text(fmt("%.3f ×    +%.1f s", g.ratio(), g.earth - g.proper), width - 38, 112, 14, gold, 1);
-    }
+    drawDeck(g, v, ui, intoField);
     if (drone && g.quad.live) {
         const auto& d = g.quad;
         double a = std::atan2(v.x.y, v.y.y);
@@ -538,7 +498,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         }
         double z = height - 71;
         double w = std::min(228., width - 700.);
-        tile(x - w * .5, z - 27, w, 62, fade(ink, .8));
+
         double step = (w - 27.) / 4.;
         for (int i = 0; i < 4; i++) {
             double col = x - w * .5 + 13. + step * i;
@@ -546,29 +506,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             tile(col, z - 11., (step - 5.) * d.speed[i] / Quad::maxSpeed, 3., aqua);
             text(fmt("%.0f", d.speed[i] * 30. / pi), col + step * .5 - 2., z + 5, 12.5, white, .5);
         }
-        text(fmt("RPM       %.0f%%     %+.1f m/s", 100 * d.collective, d.velocity.y), x, z + 23, 12.6, aqua,
-             .5);
-    }
-    if (space || drone || car) {
-        panel(x - 161, 22, 322, 34);
-        double deg =
-            (azimuth(v.z) - (!space && !g.system ? (intoField ? gridNorth(v.pos) : gridAngle) : 0.)) * 180 / pi;
-        for (int k = -6; k <= 6; k++) {
-            double dx = k * 5. - fmod(deg, 5.);
-            if (std::abs(dx) < 21) {
-                double xx = x + dx * 7.;
-                tile(xx, 43, 1, 7, white);
-                int a = (int(std::round(deg + dx)) + 720) % 360;
-                if (a % 15 == 0)
-                    text(fmt("%03d", a), xx, 33, 12, faint, .5);
-            }
-        }
-        tile(x - 1, 46, 2, 13, gold);
-    }
-    if (g.toastTime > 0) {
-        double tw = measure(g.message, 15) + 38;
-        tile(x - tw * .5, 77, tw, 35, dark);
-        text(g.message, x, 94, 15, white, .5);
+        text(fmt("RPM     油门   %.0f%%", 100 * d.collective), x, z + 23, 12.6, aqua, .5);
     }
     if (g.deep()) {
         V delta = g.cruiseGoal() - g.cruisePos;
@@ -591,65 +529,45 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                 line(x + dx * t, y + dy * t, x + dx * t - 16 * cos(angle + a), y + dy * t - 16 * sin(angle + a),
                      2.1, gold);
         }
-        double b = height - 112.;
-        panel(24, b, 298, 88);
-        text(fmt("%.3f c", g.beta()), 40, b + 24, 23, aqua);
-        text(fmt("%.0f km/s", g.velocity), 305, b + 25, 15, white, 1.);
-        tile(40, b + 46, 265, 3, lineColor);
-        tile(40, b + 46, 265. * saturate(g.beta() / .95), 3, aqua);
-        text(fmt("洛伦兹因子   %.3f", gammaOf(g.beta())), 40, b + 65, 14, faint);
-        double D = doppler(g.beta(), g.course().Dot(v.z));
-        text(fmt(g.freeLook ? "视线频移   %.3f" : "前向频移   %.3f", D), 305, b + 65, 14,
-             D < .999 ? gold : aqua, 1.);
-        if (g.freeLook) {
-            tile(x - 122, 70, 244, 31, ink);
-            text(fmt(D < 1. ? "红移   %.3f    /    X  回到驾驶" : "蓝移   %.3f    /    X  回到驾驶", D), x, 85,
-                 14, D < 1. ? gold : aqua, .5);
-        }
-        double rx = width - 346;
-        panel(rx, b, 322, 88);
-        tile(rx, b, 3, 88, gold);
-        text(g.cruiseName(), rx + 19, b + 24, 20, white);
-        text(navRange(length(delta)), width - 41, b + 25, 16, gold, 1.);
-        text(g.autoNav ? "F 取消领航     T 加速航程     M 星图" : "W/S 调速   空格制动    F 领航    M 星图",
-             rx + 19, b + 62, 14, faint);
-        double sx = x - 169.;
-        tile(sx, b, 338, 88, ink);
-        for (int k = 0; k < 4; k++) {
-            bool on = g.drive.gear == k;
-            double slot = sx + 8. + 81. * k;
-            tile(slot, b + 9, 79, 27, on ? aqua : lineColor);
-            text(fmt("%d  %s", k + 1, Drive::names[k]), slot + 39.5, b + 22, 14, on ? solid : white, .5);
-        }
-        text(Drive::marks[g.drive.gear], sx + 16, b + 56, 15, g.velocity > g.drive.top() + .01 ? gold : white);
-        text(fmt("%s   %.0fx",
-                 g.autoNav              ? "领航"
-                 : g.drive.command < 0. ? "制动"
-                 : g.drive.command > 0. ? "加速"
-                                        : "惯性",
-                 g.drive.active),
-             sx + 322, b + 56, 15, aqua, 1.);
-        text(g.system ? " , . 倍速    R 返航    X 后视" : "G 土星虫洞    , . 倍速    R 返航    X 观测", x,
-             b + 75, 12, faint, .5);
+        drawDrive(g, v, navRange(length(delta)));
     }
     if (g.system && (g.phase == Phase::Ground || g.phase == Phase::Space) && !g.mapped()) {
         double age = g.satellites[g.system];
-        double bar = height - (space ? 206. : 151.) - (g.system == 1 && !space ? 76. : 0.);
-        tile(width - 347, bar, 323, 36, ink);
-        text(age < 0. ? "H   发射测绘卫星     /    暂无地形图"
-                      : fmt("M   测绘地表      余 %.1f s", scanTime - age),
-             width - 330, bar + 17, 14, aqua);
+        double bar = height - (space ? 195. : 150.) - (g.system == 1 && !space ? 99. : 0.);
+        shadeEdge(width - 415, bar, 415, 34, fade(solid, 0.), fade(solid, .86));
+        text(age < 0. ? "H    发射测绘卫星   /   暂无地形图"
+                      : fmt("M    查看测绘轨迹     剩余 %.1f s", scanTime - age),
+             width - 35, bar + 17, 14, aqua, 1.);
     }
     if (g.system == 1 && g.phase == Phase::Ground) {
         Tide tide = g.ocean();
-        double ry = height - 184.;
+        double ry = height - 211., right = width - 35., left = right - 273.;
         bool warn = tide.until < 15. && tide.amplitude > 24.;
-        tile(width - 347, ry, 323, 69, ink);
-        text(fmt("潮位  %+.1f m", tide.height + 16.), width - 330, ry + 18, 14, aqua);
-        text(fmt("外海峰高  %.1f m", tide.amplitude), width - 44, ry + 18, 14, white, 1.);
-        text(warn ? "大浪接近   留在高处" : "外海浪峰通过观测线", width - 330, ry + 46, 14,
-             warn ? gold : faint);
-        text(fmt("%.1f s", tide.until), width - 44, ry + 46, 18, warn ? gold : white, 1.);
+        shadeEdge(width - 444, ry - 3, 444, 99, fade(solid, 0.), fade(solid, .88));
+        text(fmt("潮位  %+.1f m", tide.height + 16.), left, ry + 13, 14, aqua);
+        text(fmt("外海峰高  %.1f m", tide.amplitude), right, ry + 13, 14, white, 1.);
+        // Read the same physical station as the tide gauge. Keep twelve
+        // seconds of history and a forecast instead of animating a sine wave.
+        double now = g.nightTime(), prev = 0;
+        const double y0 = ry + 57;
+        tile(left, y0, 273, 1., lineColor);
+        for (int i = 0; i <= 120; ++i) {
+            double t = .5 * i - 12.;
+            Tide sample = tideAt(now + t);
+            double h = y0 - std::clamp((sample.level(0., 99.) - sample.height) * .61, 0., 30.);
+            double px = left + 2.275 * i;
+            if (i)
+                line(px - 2.275, prev, px, h, 1.4, i <= 24 ? aqua : warn ? gold : faint);
+            if (i == 24) {
+                tile(px, ry + 29, 1., 33., aqua);
+                dot(px, h, 2.65, aqua);
+            }
+            if (i % 20 == 4)
+                tile(px, y0 + 2, 1, 3, lineColor);
+            prev = h;
+        }
+        text(warn ? "大浪接近   留在高处" : "外海浪峰通过观测线", left, ry + 78, 14, warn ? gold : faint);
+        text(fmt("%.1f s", tide.until), right, ry + 78, 18, warn ? gold : white, 1.);
     }
     // Anchor objectives in world space. At long range leave the object itself unobscured.
     if (goal.type != Target::None && (near.type != goal.type || near.id != goal.id)) {
@@ -670,6 +588,19 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             double q = std::max(std::abs(dx) * x / (x - 103), std::abs(dy) * y / (y - 174));
             xx = x + x * dx / std::max(1.e-8, q);
             yy = y - y * dy / std::max(1.e-8, q);
+        }
+        // Never draw a destination over the tide trace or the mapper. For
+        // off-screen goals intersect the same bearing with the clear area.
+        double shelf = !space && g.system == 1
+                           ? height - (g.mapped() ? 245. : 284.)
+                           : height - (g.system && !g.mapped() ? (space ? 225. : 184.) : 151.);
+        if (xx > width - 423 && yy > shelf) {
+            double fraction = std::clamp((shelf - y) / (yy - y), 0., 1.);
+            if (!onScreen)
+                xx = x + (xx - x) * fraction;
+            else
+                line(xx, shelf, xx, shelf + 13., 1.3, gold);
+            yy = shelf;
         }
         double tx = xx, label = yy - 31;
         if (space) {
@@ -702,8 +633,11 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         }
         std::string tag = space ? std::string(goal.name) + "    " + navRange(distance)
                                 : fmt("%s   %.0f m", goal.name, distance);
-        double w = measure(tag, 14) + 20;
-        tile(tx - w / 2, label - 13, w, 26, ink);
+        double w = measure(tag, 14) + 17;
+        tx = std::clamp(tx, 24. + w * .5, width - 24. - w * .5);
+        tile(tx - w / 2, label - 13, w, 26, fade(solid, .73));
+        for (int s : {1, -1})
+            shadeEdge(tx + s * w / 2, label - 13, s * 18., 26, fade(solid, .73), fade(solid, 0.));
         text(tag, tx, label, 14, gold, .5);
     }
     for (int k : {-1, 1}) {
@@ -734,51 +668,8 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         drawPilot(g, v, ui);
     else if (!g.deep()) {
         double b = height - 108;
-        panel(24, b, 254, 84);
-        const char* name = onFoot  ? "生命维持"
-                           : car   ? (g.work.pilot ? "勘探车" : "无人车  07")
-                           : drone ? "勘探无人机"
-                                   : "巡航飞船";
-        text(name, 40, b + 19, 15, white);
-        if (onFoot || drone) {
-            double q = drone ? g.droneCharge : g.charge;
-            text(fmt("%.0f%%", q), 262, b + 19, 15, q < 18 ? red : aqua, 1);
-            tile(40, b + 36, 222, 4, lineColor);
-            tile(40, b + 36, 2.22 * q, 4, q < 18 ? red : aqua);
-        } else {
-            text(fmt("%.1f %s", std::abs(g.velocity) * (car ? 3.6 : 1), car ? "km/h" : "km/s"), 262, b + 19, 16,
-                 aqua, 1);
-            tile(40, b + 36, 222, 4, lineColor);
-            tile(40, b + 36,
-                 222 * saturate(std::abs(g.velocity) / (car       ? (g.work.pilot ? 18 : 34)
-                                                        : g.boost ? 110
-                                                                  : 72)),
-                 4, aqua);
-        }
-        if (g.mode != Mode::Ship) {
-            if (car) {
-                text(fmt("a  %+.1f m/s²", g.motion.accel), 40, b + 61, 14, white);
-                text(fmt("j  %+.1f m/s³", g.motion.jerk), 262, b + 61, 14, aqua, 1);
-            } else if (drone) {
-                text(fmt("Z  %s", Quad::label(g.quad.mode)), 40, b + 61, 15, aqua);
-                text(fmt("%.1f m/s", length(g.quad.velocity)), 262, b + 61, 16, white, 1.);
-            } else if (g.ski.on) {
-                text(fmt("%.1f km/h", length(g.ski.v) * 3.6), 40, b + 61, 16, aqua);
-                text(fmt("坡度 %.1f°", -g.ski.pitch * 180. / pi), 262, b + 61, 14, white, 1);
-            } else if (g.swim.wet > .2 && onFoot) {
-                text(g.swim.depth > 1.69 ? "水下氧气" : "涉水", 40, b + 61, 14, faint);
-                text(fmt("%.1f s   %.1f m/s", g.swim.air, length(g.swim.v)), 262, b + 61, 14,
-                     g.swim.air < 10 ? red : aqua, 1);
-            } else {
-                text(fmt("%.1f kg", g.work.store.mass()), 40, b + 61, 14, faint);
-                text("I   打印装配", 262, b + 61, 14, aqua, 1);
-            }
-        } else
-            text(space ? (g.autoNav ? "自动领航   /   F 取消" : "手动飞行   /   F 领航") : "姿态稳定", 40,
-                 b + 61, 14, faint);
-        double rx = width - 347;
-        panel(rx, b, 323, 84);
-        tile(rx, b, 3, 84, gold);
+        groundGauge(g, v);
+        double rx = width - 35;
         std::string next, tip;
         if (g.mode == Mode::Ship) {
             next = space ? (g.toGate ? "穿越虫洞" : "降落到行星") : goal.name;
@@ -793,7 +684,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                                               : "空格 / Ctrl 油门    X 定高   V 返回";
         } else if (g.swim.wet > .32 && onFoot) {
             next = g.swim.depth > 1.69 ? fmt("水深 %.1f m    氧气 %.0f s", g.swim.depth - 1.69, g.swim.air)
-                                       : fmt("随浪起伏    %+.1f m/s", g.swim.v.y);
+                                       : fmt("水深   %.1f m", g.swim.depth);
             tip = "WASD 划水   空格 上浮   Ctrl 下潜   R 回收";
         } else if (g.ski.on) {
             next = fmt("滑行 %.0f m    落差 %.0f m", g.ski.run, g.ski.drop);
@@ -827,37 +718,21 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             tip = fmt("%.1f L   %.1f kg    %s", recipe.litres(), recipe.bill().mass(),
                       g.canBuild() ? "前往制造台" : "E 拆解   K 采集");
         }
-        text(next, rx + 18, b + 25, 18, white);
-        text(tip, rx + 18, b + 59, 14, faint);
-        if (g.mode == Mode::Ship || car) {
-            double yy = height * (car && !v.exterior ? .799 : .909);
-            double speed = std::abs(g.velocity);
-            double maxSpeed = car ? (g.work.pilot ? 18. : 34.) : g.boost ? 110. : 72.;
-            if (car) {
-                tile(x - 104., yy - 19., 208., 45., ink);
-                text(g.velocity < -.1 ? "R" : g.velocity > .1 ? "D" : "P", x - 86., yy, 17., gold, .5);
-                text(fmt("%03.0f  km/h", speed * 3.6), x, yy, 19, aqua, .5);
-                text(fmt("%.1f g", fabs(g.lateralG)), x + 96., yy, 13., white, 1.);
-            } else if (space)
-                text(fmt("%06.1f  km    /    %s", length(g.ship.pos - core) - radius,
-                         g.boost ? "BOOST" : "CRUISE"),
-                     x, yy, 15, aqua, .5);
-            else
-                text(fmt("ALT    %05.0f  m", g.ship.pos.y), x, yy, 16, aqua, .5);
-            for (int i = 0; i < 28; ++i)
-                tile(x - 97 + i * 7, yy + 18, 5, 4, i < speed / maxSpeed * 28 ? aqua : lineColor);
-        }
+        marker(rx - 9, b + 32, 8.5, gold);
+        text(next, rx - 35, b + 30, 18.5, white, 1.);
+        text(tip, rx, b + 67, 14, white, 1.);
+        if (!g.returned && !g.system && !g.alpine && g.stage < 5 && onFoot && !intoField)
+            for (int i = 0; i < 5; ++i)
+                tile(rx - 131 + i * 27, b + 4, 23, 2, i < g.stage ? aqua : i == g.stage ? gold : lineColor);
         if (onFoot) {
-            auto keys = g.system           ? "V 无人机       M 地图       Esc 暂停"
-                        : g.swim.wet > .32 ? "Tab 视角     Shift 加速"
-                        : g.ski.on         ? "W 撑杖    A / D 压刃    Shift 收身    X 回正"
-                        : g.alpine         ? "WASD 移动      Shift 冲刺      空格 跳跃"
-                        : g.stage >= 2     ? "C 车辆     V 无人机     P 雪岭     M 地图"
-                        : g.stage          ? "C 车辆     P 雪岭     M 地图     E 交互"
-                                           : "WASD 移动    E 交互    M 地图    P 雪岭    F6 试飞    F1 帮助";
-            double w = measure(keys, 13) + 28;
-            tile(x - w * .5, height - 54, w, 30, dark);
-            text(keys, x, height - 39, 13, white, .5);
+            auto keys = g.swim.wet > .32 ? "Tab 视角     Shift 加速"
+                        : g.system       ? "V 无人机       M 地图       Esc 暂停"
+                        : g.ski.on       ? "W 撑杖    A / D 压刃    Shift 收身    X 回正"
+                        : g.alpine       ? "WASD 移动      Shift 冲刺      空格 跳跃"
+                        : g.stage >= 2   ? "C 车辆     V 无人机     P 雪岭     M 地图"
+                        : g.stage        ? "C 车辆     P 雪岭     M 地图     E 交互"
+                                         : "WASD 移动    E 交互    M 地图    P 雪岭    F6 试飞    F1 帮助";
+            text(keys, x, height - 40, 13.5, white, .5);
         }
         if (g.pendingCells() && g.mode == Mode::Foot) {
             tile(24, b - 36, 254, 30, dark);
@@ -865,7 +740,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         }
     }
     if (g.relay.enabled) {
-        int offset = ui.trial ? 36 : 0;
+        int offset = ui.perf ? 34 : -67;
         panel(24, 166 + offset, 276, 59);
         text(g.site() || g.phase != Phase::Ground || flat(g.active().pos, {3, 0, -12}) >= 55.
                  ? "本地训练   /   暂离港区"
@@ -875,12 +750,12 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
              faint);
     }
     if (ui.perf) {
-        panel(24, ui.trial ? 103 : 68, 276, 87);
-        text(fmt("%3.0f FPS     GPU %.2f ms", stats.fps, stats.gpu), 38, ui.trial ? 120 : 85, 15, aqua);
+        panel(24, 95, 276, 87);
+        text(fmt("%3.0f FPS     GPU %.2f ms", stats.fps, stats.gpu), 38, 113, 15, aqua);
         text(fmt("CPU %.2f ms     %d%%    %d calls", stats.cpu, int(stats.scale * 100. + .5), stats.calls), 38,
-             ui.trial ? 146 : 111, 14, white);
-        text(fmt("可见 %d / %d     %s", stats.visible, stats.total, ui.automatic ? "自动" : "固定"), 38,
-             ui.trial ? 172 : 137, 14, faint);
+             138, 14, white);
+        text(fmt("可见 %d / %d     %s", stats.visible, stats.total, ui.automatic ? "自动" : "固定"), 38, 163,
+             14, faint);
     }
 }
 void Hud::drawFabricator(const Game& g) {

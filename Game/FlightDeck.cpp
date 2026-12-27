@@ -929,7 +929,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
         text(nearMoon ? "远月点" : "远地点", x0 + 139., 34, 13, quiet);
         text(number("%.0f km", then.low - rad), x0, 61., 21, then.low < cutoff ? danger : ivory);
         text(then.closed ? number("%.0f km", then.high - rad) : "逃逸", x0 + 139., 61., 21, ivory);
-        text(number("倾角  %.2f°", tiltToPole(then.normal, g.attractor()) * 180 / pi), x0, 94., 14., quiet);
+        text(number("倾角  %.2f°", g.tiltToPrimary(then.normal) * 180 / pi), x0, 94., 14., quiet);
         text(then.closed ? "周期  " + deltaTime(then.period) : "开放轨道", r, 94., 14., quiet, 1.);
     }
     tile(x0, 116, w2, 1., grid);
@@ -1012,20 +1012,20 @@ void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
     double mu = gravityKm(g.attractor()), rad = bodies[home(g.attractor())].radiusKm;
     auto el = elements(p, mu);
     double y = height - 144, x = width * .5, mid = height * .5;
-    panel(24, y, 284, 129);
-    text(number("%.3f  km/s", length(p.v)), 40, y + 22., 20., ivory);
+    shadeEdge(0, y - 16, 430, 160, tint(palette::night, .58), tint(palette::night, 0));
+    text(number("%.3f  km/s", length(p.v)), 40, y + 22., 22., ivory);
     text(number("高度  %.1f km", length(p.r) - rad), 292, y + 22., 14, link, 1.);
     tile(40, y + 44, 252, 1, grid);
     text(number("Pe   %.0f", el.low - rad), 40, y + 61., 14.,
          el.low - rad < safeHeight(g.attractor()) ? danger : quiet);
     text(el.closed ? number("Ap   %.0f", el.high - rad) : "逃逸", 165, y + 61., 14., quiet, .5);
-    text(number("i  %.1f°", tiltToPole(el.normal, g.attractor()) * 180 / pi), 291, y + 61., 14., quiet, 1.);
+    text(number("i  %.1f°", g.tiltToPrimary(el.normal) * 180 / pi), 291, y + 61., 14., quiet, 1.);
     text(number("Δv  %.0f m/s", drive.budget(g.boost)), 40, y + 89, 15., link);
     text(number("%.0f kg", drive.propellant), 291, y + 89, 14., ivory, 1);
     tile(40, y + 108, 252, 3, grid);
     tile(40, y + 108, 252. * drive.propellant / drive.kit.capacity(), 3, link);
     const double rightX = width - 347;
-    panel(rightX, y, 323, 129);
+    shadeEdge(width - 430, y - 16, 430, 160, tint(palette::night, 0), tint(palette::night, .53));
     text(g.autoNav                 ? "接驳飞控"
          : drive.plan.armed        ? "程序变轨"
          : drive.transferWarp > 0. ? "转移滑行"
@@ -1085,44 +1085,17 @@ void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
     marker(-unit(p.v), 8., amber, false);
     // Steering instruments live in the cabin frame, even with the
     // chase camera engaged or a side window selected.
-    V bx = drive.attitude.turn({1., 0., 0.}), by = drive.attitude.turn({0., 1., 0.}),
-      bz = drive.attitude.turn({0., 0., -1.});
-    double gdir = atan2(el.radial.Dot(bx), el.radial.Dot(by));
-    V hor(cos(gdir), sin(gdir), 0.), up(hor.y, -hor.x, 0.);
+    V bz = drive.attitude.turn({0., 0., -1.});
     double alt = asin(std::clamp(el.radial.Dot(bz), -1., 1.));
-    V pivot(x, yc, 0.);
-    dot(x, yc, 55, tint(slate, .76), 76);
-    for (int r = -50; r < 50; r += 2) {
-        double h = std::clamp((r + .5 * 65. * alt), -43., 43.);
-        if (std::abs(h) >= 42.)
-            continue;
-        double w = sqrt(std::max(0., 43. * 43. - h * h));
-        V a = pivot + up * h, b = hor * w;
-        line(a.x - b.x, a.y - b.y, a.x + b.x, a.y + b.y, 2.2,
-             r >= 0 ? Color{.087, .33, .49, .83} : Color{.395, .193, .087, .8});
-        if (!r)
-            glowLine(a - b, a + b, 1.3, ivory);
+    V aim = g.aimingPoint() - g.ship.pos;
+    if (drive.plan.armed && drive.plan.count) {
+        auto& r = drive.plan;
+        aim = r.continuous ? r.program[0].aim : rtn(kepler(p, r.burns[0].time, mu)).vector(r.burns[0].dv);
     }
-    circle(x, yc, 45, quiet, 1., 70);
-    for (int i = 0; i < 36; i++) {
-        V d(cos(i * pi / 18), sin(i * pi / 18), 0);
-        V a = pivot + d * 47., b = pivot + d * (i % 3 ? 49. : 52.);
-        line(a.x, a.y, b.x, b.y, 1., quiet);
-    }
-    line(x - 20, yc, x - 5, yc, 2., ivory);
-    line(x + 20, yc, x + 5, yc, 2., ivory);
-    dot(x, yc, 2.6, amber);
-    V v = unit(p.v);
-    double dx = v.Dot(bx), dy = -v.Dot(by);
-    if (v.Dot(bz) < 0. && hypot(dx, dy) > .01) {
-        double n = hypot(dx, dy);
-        dx /= n;
-        dy /= n;
-    }
-    circle(x + 37. * dx, yc + 37. * dy, 4.2, link, 1.6, 18);
+    drawAttitude(x, yc, drive.attitude, el.radial, p.v, g.orbitPole(), aim, true, 51.);
     text(number("%.0f×", warp), x - 68, yc - 13., 17., ivory, 1.);
     text(",  .  倍速", x - 68, yc + 12., 13., quiet, 1.);
     text(number("%+.1f°", alt * 180 / pi), x + 68, yc - 13., 15., ivory);
-    text(u.trial ? "试飞" : "俯仰", x + 68, yc + 12., 13., quiet);
+    text(u.trial ? "俯仰  /  试飞" : "俯仰", x + 68, yc + 12., 13., quiet);
 }
 } // namespace tide
