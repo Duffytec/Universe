@@ -594,102 +594,6 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
              14, faint);
     }
 }
-void Hud::drawFabricator(const Game& g) {
-    double x = width * .5 - 473., y = height * .5 - 262.;
-    int stage = std::clamp(g.stage, 0, 4);
-    const Plan& part = plans[stage];
-    tile(0, 0, width, height, fade(solid, .71));
-    tile(x, y, 946, 524, solid);
-    tile(x + 26, y + 26, 3, 37, gold);
-    text("泊位制造台", x + 45, y + 42, 26, white);
-    text("DAYSHORE   /   07", x + 202, y + 46, 13, faint);
-    text(fmt("元素储备    %.1f kg", g.work.store.mass()), x + 914, y + 44, 17, aqua, 1);
-    tile(x + 26, y + 85, 893, 1, lineColor);
-    text("装配顺序", x + 43, y + 118, 15, faint);
-    text("体积 L", x + 293, y + 118, 15, faint, .5);
-    text("质量 kg", x + 368, y + 118, 15, faint, .5);
-    text("状态", x + 485, y + 118, 15, faint, 1);
-    for (int i = 0; i < 5; ++i) {
-        double yy = y + 164 + i * 48.;
-        bool active = stage == i, done = stage > i;
-        auto c = done ? aqua : active ? white : faint;
-        if (active) {
-            tile(x + 26, yy - 22, 480, 44, fade(aqua, .12));
-            tile(x + 26, yy - 22, 2, 44, aqua);
-        }
-        text(fmt("%02d", i + 1), x + 43, yy, 14, active ? gold : faint);
-        text(plans[i].name, x + 98, yy, 17, c);
-        text(fmt("%.1f", plans[i].litres()), x + 293, yy, 16, active && !g.canBuild() ? gold : c, .5);
-        text(fmt("%.1f", plans[i].bill().mass()), x + 368, yy, 16, active && !g.canBuild() ? gold : c, .5);
-        text(done ? "完成" : active ? "待装配" : "未解锁", x + 485, yy, 14, active ? gold : c, 1.);
-    }
-    double cx = x + 723., cy = y + 243.;
-    tile(x + 528, y + 103, 391, 276, Color{.035, .094, .126, 1});
-    for (int i = -8; i <= 8; ++i)
-        tile(cx + i * 22., cy - 128, 1, 252, fade(lineColor, i ? .21 : .72));
-    for (int i = -5; i <= 5; ++i)
-        tile(cx - 185, cy + i * 22., 370, 1, fade(lineColor, i ? .21 : .72));
-    text("FT   /   01", x + 546, y + 123, 13, aqua);
-    text(fmt("装配   %d %%", 20 * stage), x + 900, y + 123, 13, faint, 1);
-    // Orthographic assembly view, nose up. Highlight the current slot.
-    auto rail = [&](int sign, double a, double b, double c, double d, int component, double weight = 1.4) {
-        Color ink = stage == component ? gold : stage > component ? aqua : fade(faint, .57);
-        line(cx + sign * a * 32., cy + b * 32., cx + sign * c * 32., cy + d * 32.,
-             stage == component ? weight + .55 : weight, ink);
-    };
-    for (int s : {-1, 1}) {
-        auto stroke = [&](double a, double b, double c, double d, int slot) { rail(s, a, b, c, d, slot); };
-        stroke(0, -3.34, 1.26, -1.02, 2);
-        stroke(1.26, -1.02, 1.15, 2.18, 2);
-        stroke(1.15, 2.18, .6, 3.13, 2);
-        stroke(.6, 3.13, 0, 3.18, 2);
-        stroke(.98, -1.21, 3.17, 1.69, 2);
-        stroke(3.17, 1.69, 3.17, 2.37, 2);
-        stroke(3.17, 2.37, 1.21, 1.92, 2);
-        stroke(.99, -.92, 2.92, 1.66, 2);
-        stroke(2.92, 1.66, 2.92, 2.13, 2);
-        stroke(0, -2.38, .88, -1.17, 3);
-        stroke(.88, -1.17, .81, .82, 3);
-        stroke(.81, .82, .25, 1.23, 3);
-        stroke(.25, 1.23, 0, 1.23, 3);
-        stroke(.8, .17, 0, .46, 3);
-        stroke(.79, -1.04, 0, -1.27, 3);
-        for (int i = 0; i < 5; ++i)
-            stroke(0, 1.67 + i * .19, .54, 1.67 + i * .19, 3);
-        for (double p : {1.16, 2.22}) {
-            double o = p < 1.2 ? 1. : -1.;
-            stroke(p, -.65, p + o * .16, -1.11, 4);
-            stroke(p, -.65, p, 2.32, 4);
-            stroke(p, 2.32, p + .13 * o, 2.54, 4);
-            stroke(p + .13 * o, 2.54, p + .04 * o, 2.87, 4);
-            stroke(p + .04 * o, 2.87, 1.69, 2.87, 4);
-        }
-        stroke(1.32, -1.11, 2.06, -1.11, 4);
-        for (double z : {-.64, -.47, .42, 1.49, 2.29, 2.54})
-            stroke(1.16, z, 2.22, z, 4);
-        if (stage == 4)
-            rail(s, 1.28, 3., 2.1, 3., 4, 3.);
-    }
-    for (int i = 0; i < 5; ++i)
-        tile(x + 530 + 78 * i, y + 378, 75, 2, i < stage ? aqua : i == stage ? gold : lineColor);
-    const char* help[] = {"解锁 07 号无人车。按 C 接入驾驶，寻找可拆解的设备。",
-                          "按 V 放飞无人机，可以拆解轨道桥上的天线。", "船坞将装配机身和翼面，下一步是密封舱。",
-                          "密封舱可维持舱压，安装推进器后即可升空。",
-                          "推力 408 kN。加力型 615 kN，排气速度更高，相同燃料能完成更大变轨。"};
-    bool lack = !g.canBuild();
-    bool needCell = stage == 4 && !g.canBuild(true);
-    text(help[stage], x + 29, y + 415, 15, faint);
-    if (lack || needCell)
-        text(lack ? "元素不足" : "加力型缺料", x + 916, y + 415, 15, gold, 1.);
-    tile(x + 26, y + 441, 893, 1, lineColor);
-    button(x + 26, y + 459, 232, 42, stage == 4 ? "1    标准推进器" : "1    制造" + std::string(part.name),
-           GLFW_KEY_1, !lack);
-    if (stage == 4)
-        button(x + 265, y + 459, 224, 42, "2    加力型    +15 L 机电", GLFW_KEY_2, !needCell);
-    else
-        text("每地球时补充 1 枚电芯，最多储存 4 枚。", x + 287, y + 480, 14, faint);
-    button(x + 761, y + 459, 158, 42, "E    离开", GLFW_KEY_E);
-}
 void Hud::drawMap(const Game& g, const Catalog& c, const Display& d) {
     if (g.onMoon()) {
         lunarMap(g, d);
@@ -725,7 +629,7 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
     else if (ui.title)
         drawTitle(g, ui);
     else if (g.factory)
-        drawFabricator(g);
+        drawFabricator(g, ui);
     else if (g.atPanel())
         drawConsole(g, ui);
     else

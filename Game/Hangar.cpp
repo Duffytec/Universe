@@ -75,21 +75,8 @@ void Hangar::action(Game& g, int k) {
         update(g);
 }
 
-void Hud::drawHangar(const Game& g, const Display& u) {
-    auto& bay = u.hangar;
-    auto& k = bay.kit;
-    auto& orb = bay.draft;
-    auto& stage = bay.tower;
-    int slot = bay.slot, n = k.pick[slot];
-    double left = 219., right = width - 298., span = right - left, cx = left + span * .5;
-    double shelf = height - 169., cy = shelf * .5 + 14.;
-    auto& base = g.flight.kit;
-    auto stock = g.work.store;
-    auto cost = g.shipBill(k);
-    auto rebate = g.shipBill(base);
-    int missing = stock.add(rebate).shortOf(cost);
-    double diff = cost.mass() - rebate.mass();
-    double y0 = height * .5 - 349.;
+void Hud::plinth(double left, double right, double shelf) {
+    double span = right - left, cx = left + span * .5, cy = shelf * .5 + 14.;
     tile(0, 0, width, height, field);
     // Depth grid and a few etched azimuth ticks sit below the opaque geometry.
     for (int i = 0; i < 48; i++) {
@@ -127,6 +114,23 @@ void Hud::drawHangar(const Game& g, const Display& u) {
     }
     flush();
     points.clear();
+}
+void Hud::drawHangar(const Game& g, const Display& u) {
+    auto& bay = u.hangar;
+    auto& k = bay.kit;
+    auto& orb = bay.draft;
+    auto& stage = bay.tower;
+    int slot = bay.slot, n = k.pick[slot];
+    double left = 219., right = width - 298., span = right - left, cx = left + span * .5;
+    double shelf = height - 169.;
+    auto& base = g.flight.kit;
+    auto stock = g.work.store;
+    auto cost = g.shipBill(k);
+    auto rebate = g.shipBill(base);
+    int missing = stock.add(rebate).shortOf(cost);
+    double diff = cost.mass() - rebate.mass();
+    double y0 = height * .5 - 349.;
+    plinth(left, right, shelf);
     int wpx = int(lround(width * scale)), hpx = int(lround(height * scale));
     engine->displayPart(g, scanHull, {}, {}, bay.spin, bay.tilt, bay.magnify, int((left + 6) * scale),
                         int((height - shelf + 36) * scale), int((span - 12) * scale), int((shelf - 82) * scale),

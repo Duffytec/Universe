@@ -451,21 +451,13 @@ void explorer(Model& root, const Game& g) {
     }
 }
 void droneView(Model& d, double t, const Quad& q) {
-    d.gem({}, {.408, .174, .327}, pewter);
-    d.gem({0., .052, 0.}, {.354, .094, .314}, white);
-    d.gem({0., -.078, -.131}, {.163, .136, .148}, ink);
-    d.rod({0., -.064, -.187}, {0., -.064, -.233}, .048, cyan, Glass);
-    for (int s : {-1, 1})
-        for (int k : {-1, 1}) {
-            V tip(.326 * s, .028, .246 * k);
-            d.rod({}, tip, .029, ink, Metal, Box);
-            d.rod(tip - Y * .042, tip + Y * .041, .049, pewter);
-            d.rod(tip + Y * .031, tip + Y * .046, .048, k == 1 ? red : mint, Light);
-            d.rod(tip + Y * .04, tip + Y * .068, .023, black);
-            d.box(tip + Y * .065, {.378, .011, .034}, ink, Metal, Box,
-                  q.live ? q.theta[(s > 0 ? 2 : 0) + (k > 0 ? 1 : 0)] : t * s * k * 86.);
-            d.gem(tip + Y * .074, {.049, .029, .049}, white);
-        }
+    d.box({0., .00166055, 0.}, {.726, .307321, .566}, V(1.), RoadCoat, SurveyQuad);
+    // Motor hubs and the four force application points share the same axes.
+    for (int i = 0; i < 4; ++i) {
+        double sx = i >= 2 ? 1. : -1., sz = (i & 1) ? 1. : -1.;
+        double rotation = q.live ? q.theta[i] : t * sx * sz * 86.;
+        d.box({sx * Quad::gx, .087, sz * Quad::gz}, {.378, .02, .042}, V(1.), RoadCoat, SurveyRotor, rotation);
+    }
 }
 void walker(Model& m, double t) {
     m.gem({0, .96, 0}, {.49, .56, .32}, white);
@@ -631,39 +623,12 @@ void launchStack(Model m, const Loadout& kit, int level, double since, int focus
     engines(lower, 0);
 }
 
-void craft(Model& m, int stage, bool boost) {
-    m.gem({0, .93, 0}, {2.54, .61, 6.68}, ink);
-    for (int s : {-1, 1}) {
-        m.gem({s * .92, .48, .1}, {.18, .87, 4.1}, pewter);
-        m.gem({s * .92, .16, .1}, {.4, .22, 4.35}, black);
-        m.box({s * 1.85, 1., .56}, {1.7, .28, 3.64}, white, Metal, Bevel, -s * .46);
-        m.box({s * 1.76, 1.18, .4}, {1.31, .12, 3.45}, amber, Metal, Bevel, -s * .46);
-    }
-    if (stage < 4)
-        return;
-    m.gem({0, 1.48, -.14}, {2.56, 1.21, 5.59}, white);
-    m.gem({0, 2.12, -.67}, {2.1, 1.35, 3.42}, glass, Glass);
-    m.gem({0, 2.81, -.49}, {1.85, .18, 2.9}, pewter);
-    m.gem({0, 1.61, 2.73}, {1.28, 1.36, .37}, ink);
-    for (int i = 0; i < 6; i++)
-        m.box({0, 1.08 + .16 * i, 2.935}, {1., .045, .03}, pewter);
-    m.box({0, 2.15, 2.95}, {.91, .056, .04}, cyan, Light);
-    if (stage < 5)
-        return;
-    for (int s : {-1, 1}) {
-        V pos(s * 1.69, 1.37, .5);
-        for (int j = 0; j < 12; j++) {
-            double z = j * .323 - 1.65;
-            m.rod(pos + Z * z, pos + Z * (z + .31), .637 - .035 * std::abs(5 - j),
-                  j % 4 == 0 ? ink
-                  : j == 2   ? amber
-                             : white);
-        }
-        m.rod(pos + Z * 2.21, pos + Z * 2.4, .52, ink);
-        m.rod(pos + Z * 2.4, pos + Z * 2.41, .39, boost ? amber : cyan, Light);
-        m.rod(pos + Z * 2.41, pos + Z * 2.43, .27, black);
-        m.rod(pos + Y * .5 + Z * .25, pos + Y * 1.84 + Z * 1.66, .22, pewter, Metal, Box);
-    }
+void craft(Model& m, int stage) {
+    m.box({0., .458061, -.08913}, {2.669, .83512, 3.95826}, V(1.), HullCoat, LandingGear);
+    if (stage == 3)
+        m.box({0., 1.52009, -.131}, {6.51067, 1.90818, 6.194}, V(1.), HullCoat, Keel);
+    else
+        m.box({0., 1.722, -.093}, {6.42, 2.418, 6.354}, V(1.), HullCoat, Pressure);
 }
 } // namespace
 void Scene::build(int id, const Game& game) {
@@ -1170,7 +1135,7 @@ void Scene::update(const Game& g, bool exterior) {
                 part(obj, p, length(p.p - eye), 0.);
             }
         if (g.stage < 5)
-            craft(hull, g.stage, g.boost);
+            craft(hull, g.stage);
         else {
             hull.p += hull.axis({0, g.flight.kit.body().span.y * .5 + .04, -.094});
             shipShell(hull, g.flight.kit, flat(eye, g.pad()) > 64., 0., -1, 1.);
@@ -1232,7 +1197,16 @@ double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& 
     for (auto& v : moving)
         v.clear();
     Model m(moving);
-    if (choice && focus >= 3)
+    if (g.factory && id == scanHull && !choice && focus >= 0) {
+        if (focus == 0)
+            courierEV(m);
+        else if (focus == 1)
+            droneView(m, .0115, g.quad);
+        else if (focus < 4)
+            craft(m, focus + 1);
+        else
+            shipShell(m, g.flight.kit, false, 0., focus == 5 ? 1 : -1, 1.);
+    } else if (choice && focus >= 3)
         launchStack(m, *choice, 0, 0., focus);
     else if (id == scanHull)
         shipShell(m, choice ? *choice : g.flight.kit, false, 0., focus);

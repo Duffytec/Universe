@@ -1085,6 +1085,16 @@ Game scene(int n) {
             g.tiltShip = -.31;
         g.toastTime = 0.;
     }
+    if (n >= 453 && n <= 460) {
+        g = scene(9);
+        g.stage = std::min(4, n - 453);
+        g.work.store = n == 453   ? Matter{}
+                       : n == 454 ? components(.5, .25)
+                       : n == 460 ? components(34., 10.)
+                                  : components(1600., 430.);
+        if (n == 460)
+            g.stage = 1;
+    }
     return g;
 }
 } // namespace
@@ -1835,12 +1845,9 @@ struct Controller {
             return;
         }
         if (game.factory) {
-            if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_E)
-                game.command(Command::Use);
-            if (k == GLFW_KEY_1)
-                game.command(Command::Build);
-            if (k == GLFW_KEY_2 && game.stage == 4)
-                game.command(Command::BoostBuild);
+            ui.table.action(game, k);
+            ui.actions.clear();
+            ui.drag = false;
             if (!game.factory)
                 cursor();
             return;
@@ -2044,8 +2051,12 @@ struct Controller {
                 break;
             }
             game.command(Command::Use);
-            if (game.factory)
+            if (game.factory) {
+                ui.table.select(game.stage);
+                ui.actions.clear();
+                ui.drag = false;
                 cursor();
+            }
             break;
         case GLFW_KEY_C:
             game.command(Command::Car);
@@ -2134,7 +2145,7 @@ struct Controller {
                 key(hit);
                 return;
             }
-            if (ui.hangar.active || ui.printer.active) {
+            if (ui.hangar.active || ui.printer.active || game.factory) {
                 ui.drag = true;
                 ui.dragX = lastX;
                 ui.dragY = lastY;
@@ -2182,19 +2193,19 @@ struct Controller {
                     ui.deck.action(game, lever, ui.pointerY * ui.canvasY, ui.canvasY);
                 if (ui.curve.active && ui.curve.held)
                     ui.curve.drag(ui.pointerX * ui.canvasX, ui.pointerY * ui.canvasY, ui.canvasX, ui.canvasY);
-                if (ui.hangar.active && ui.drag) {
-                    auto& p = ui.hangar;
+                auto turnModel = [&](auto& p) {
                     p.spin = wrap(p.spin - (x - ui.dragX) / w * 7.1);
                     p.tilt = std::clamp(p.tilt + (y - ui.dragY) / h * 4., -1.54, 1.54);
                     ui.dragX = x;
                     ui.dragY = y;
-                }
-                if (ui.printer.active && ui.drag) {
-                    auto& p = ui.printer;
-                    p.spin = wrap(p.spin - (x - ui.dragX) / w * 7.1);
-                    p.tilt = std::clamp(p.tilt + (y - ui.dragY) / h * 4., -1.54, 1.54);
-                    ui.dragX = x;
-                    ui.dragY = y;
+                };
+                if (ui.drag) {
+                    if (ui.hangar.active)
+                        turnModel(ui.hangar);
+                    else if (ui.printer.active)
+                        turnModel(ui.printer);
+                    else if (game.factory)
+                        turnModel(ui.table);
                 }
                 if (ui.map && ui.drag) {
                     double dx = (x - ui.dragX) / w, dy = (y - ui.dragY) / h;
@@ -2314,6 +2325,8 @@ struct Controller {
             auto& ui = ctl.ui;
             if (ui.hangar.active)
                 ui.hangar.magnify = std::clamp(ui.hangar.magnify * exp(y * .13), .42, 3.6);
+            else if (ctl.game.factory)
+                ui.table.magnify = std::clamp(ui.table.magnify * exp(y * .13), .5, 3.6);
             else if (ui.curve.active)
                 ui.curve.action(ctl.game, y > 0. ? GLFW_KEY_W : GLFW_KEY_S);
             else if (!ctl.menu() && ctl.game.orbit() && ctl.game.freeLook)
@@ -2418,9 +2431,10 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             continue;
         }
         if (app.menu())
-            glfwWaitEventsTimeout((app.ui.printer.active || app.ui.hangar.active) ? .016
-                                  : app.ui.map || app.ui.title                    ? .029
-                                                                                  : .085);
+            glfwWaitEventsTimeout(
+                (app.ui.printer.active || app.ui.hangar.active || (app.game.factory && app.ui.drag)) ? .016
+                : app.ui.map || app.ui.title                                                         ? .029
+                                                                                                     : .085);
         else
             glfwPollEvents();
         app.pollDesign();
@@ -2473,7 +2487,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         if (app.ui.title) {
             auto opening = shoreView(backdrop, app.ui.menuStill ? 0. : app.ui.uiTime, double(width) / height);
             r.draw(backdrop, width, height, &opening);
-        } else if (!app.ui.map && !app.ui.printer.active && !app.ui.hangar.active)
+        } else if (!app.ui.map && !app.ui.printer.active && !app.ui.hangar.active && !app.game.factory)
             r.draw(app.game, width, height);
         else {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -2950,6 +2964,11 @@ int main(int argc, char** argv) {
                         }
                     }
                     ui.hidden = clean;
+                    if (g.factory) {
+                        ui.table.select(i == 460 ? 4 : g.stage);
+                        if (i == 459)
+                            ui.table.boost = true;
+                    }
                     if (i == 255)
                         ui.deck.bank = 1;
                     if (i == 265)

@@ -61,7 +61,7 @@ Original repository graphics modules © Christian Alfons and contributors. The n
 - [Space Kit 2.0](https://kenney.nl/assets/space-kit) supplies two retired spacecraft, an antenna, a generator and two train modules.
 - [Space Station Kit 1.0](https://kenney.nl/assets/space-station-kit) supplies the workstation and seat.
 
-`Game/tools/fleet.py` lists every mesh and verifies the input ZIP hashes. `Game/tools/build_models.py` builds the new Pathfinder rover and wheels, pilot controls and orbital tender in Blender. The four Saddle files are a single original printable part from `Game/tools/print_sample.py`. Neither Blender nor FreeCAD is redistributed in the game.
+`Game/tools/fleet.py` lists every mesh and verifies the input ZIP hashes. `Game/tools/build_models.py` builds the Pathfinder rover, cockpit instruments, three spacecraft, exposed frame and pressure vessel, two engine assemblies, landing struts, crossover, wheels, survey quadcopter and indexed rotor in Blender. The rotor mesh is instanced four times using the simulated motor angles. The 36 meshes in the shipping pack occupy 2,388,266 bytes. The four Saddle files are a single original printable part from `Game/tools/print_sample.py`. Neither Blender nor FreeCAD is redistributed in the game.
 
 ## Earth elevations
 

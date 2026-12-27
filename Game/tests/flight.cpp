@@ -50,6 +50,25 @@ static void emerge(Game& g) {
 }
 int main(int argc, char** argv) {
     loadLunarStates(argv[1]);
+    // The prior public pilot build pre-dates the lunar landing fields.
+    // Keep an actual unedited game state from that build in source control.
+    {
+        auto sample = std::filesystem::path(argv[1]).parent_path() / "tests" / "starting-v19.txt";
+        if (!std::filesystem::exists(sample))
+            sample = std::filesystem::path(__FILE__).parent_path() / "starting-v19.txt";
+        Game old;
+        CHECK(old.load(sample) && old.stage == 0 && !old.onMoon() && old.earth == 840. && old.lunarSurvey < 0.);
+        visit(old, nodes[1].pos);
+        visit(old, fabricator);
+        CHECK(old.factory && old.canBuild());
+        old.command(Command::Build);
+        CHECK(old.stage == 1);
+        auto copy = std::filesystem::path("flight-v19-migrated.sav");
+        CHECK(old.save(copy));
+        Game newer;
+        CHECK(newer.load(copy) && newer.stage == 1 && newer.work.store.kg == old.work.store.kg);
+        std::filesystem::remove(copy);
+    }
     double u = 0;
     CHECK(hitSphere({-200, 0, 0}, {200, 0, 0}, {}, 44, u) && std::abs(u - .39) < 1e-9);
     CHECK(!hitSphere({-200, 44.1, 0}, {200, 44.1, 0}, {}, 44, u));

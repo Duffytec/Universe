@@ -325,6 +325,7 @@ lifting=outline([(0.,-1.),(.6,-.98),(.85,-.84),(.962,-.59),(1.,-.22),(.992,.18),
 windshield=outline([(0.,-1.),(.81,-.95),(.972,-.6),(1.,-.104),(.892,.47),(.684,.876),(.31,.993),(0.,1.)])
 
 start('Tender',(-6.,0.,-8.))
+motor_objects=set()
 mainbody=[(-3.23,1.271,.212,.206),(-3.14,1.293,.452,.327),(-2.95,1.32,.745,.42),
           (-2.54,1.36,1.029,.547),(-1.87,1.402,1.265,.666),(-1.02,1.413,1.352,.784),
           (-.32,1.427,1.393,.863),(.44,1.418,1.392,.87),(1.693,1.38,1.383,.876),
@@ -391,6 +392,7 @@ for s in (-1,1):
            (s*2.857,2.313,2.47)],(s*.128,0.,0.),'Amber')
     pipe([(s*2.51,1.063,.87),(s*2.89,2.417,2.101)],.043,'Graphite')
     plate((s*3.144,1.102,1.687),(.103,.129,.954),'Burn' if s<0 else 'Sea',.032)
+    static=set(collection.objects)
     # Cryogenic nacelles with exposed manifold, insulated wraps and open bell.
     x=s*1.71
     def band(z,end,r,mat,r2=None,n=28):
@@ -426,16 +428,128 @@ for s in (-1,1):
               (c-u*.1,h-v*.1,2.073)],.025 if j else .043,'Copper' if j==2 else 'Alloy')
         for z in (-1.093,-.487,.301,.962,1.52):
             cylinder((c,h,z),(c,h,z+.062),.053,'Titanium',n=8)
+    motor_objects.update(set(collection.objects)-static)
     # Service panels and clearance lights.
     plate((s*.781,1.531,-2.625),(.356,.127,.138),'Graphite',.039)
     plate((s*.763,1.531,-2.69),(.248,.068,.038),'Frost',.009)
+    static=set(collection.objects)
     for u in range(3):
         band(-1.686+u*.057,-1.652+u*.057,.524+.013*u,'Titanium')
+    motor_objects.update(set(collection.objects)-static)
     for y in (1.,1.318,1.63,1.95):
         plate((s*.82,y,2.941),(.135,.125,.105),'Titanium',.014)
     plate((s*.916,1.421,2.875),(.074,.582,.139),'Burn',.017)
 dump(True)
 
+
+
+# Manufacturing previews and the in-world dry dock share real airframe
+# geometry. Omit the two turbopump and engine assemblies before step five.
+shell_base=collection
+start('Pressure',(-6.,0.,-18.))
+for source in shell_base.objects:
+    if source in motor_objects:
+        continue
+    item=source.copy()
+    item.location+=Vector(collection['offset'])-Vector(shell_base['offset'])
+    collection.objects.link(item)
+for s in (-1,1):
+    for z in (-1.21,1.11):
+        # Exposed saddles where the main pods bolt to the wing.
+        annulus((s*1.71,1.453,z),2,[(-.067,.672),(.067,.672),(.067,.618),(-.067,.618)],'Titanium',24)
+        plate((s*1.69,1.084,z),(.23,.18,.27),'Amber',.024)
+    pipe([(s*1.09,1.624,.61),(s*1.58,1.431,.781),(s*1.59,1.421,.91)],.063,'Copper')
+dump(True)
+
+# The unfinished fuselage has nine frames, two longerons per side, diagonal
+# bracing and cable trays. It occupies the same hard points as Tender.
+start('Keel',(-14.,0.,-18.))
+stations=[(-3.18,.331,.281),(-2.55,.969,.591),(-1.82,1.164,.697),(-1.09,1.324,.711),
+          (-.39,1.37,.788),(.396,1.335,.812),(1.314,1.299,.773),(2.071,1.225,.75),(2.918,.869,.657)]
+rows=[]
+for i,(z,w,h) in enumerate(stations):
+    row=[(w*x,1.386+h*y,z) for x,y in ((.75,1.),(1.,.44),(1.,-.44),(.75,-1.),(-.75,-1.),(-1.,-.44),(-1.,.44),(-.75,1.))]
+    for j,point in enumerate(row):
+        tube(point,row[j-1],.048,'Titanium' if i%3 else 'Amber',box=True)
+    if rows:
+        for j in (0,2,5,7):
+            tube(row[j],rows[-1][j],.052,'Alloy',box=True)
+        for j in (1,5):
+            a,b=(j,j+1) if i%2 else (j+1,j)
+            tube(row[a],rows[-1][b],.034,'Ceramic',box=True)
+    rows.append(row)
+plate((0.,.873,.066),(1.71,.116,4.514),'Graphite',.044)
+for j in range(9):
+    plate((0.,.964,j*.49-1.89),(1.521,.07,.432),'Titanium' if j%2 else 'Alloy',.028)
+for s in (-1,1):
+    for i in range(2):
+        x=s*(.82+.131*i)
+        pipe([(x,1.102,-1.714),(x,1.16,-.54),(x,1.16,1.92),(x*.71,1.102,2.42)],.035,'Copper' if i else 'Amber')
+    for j in range(5):
+        t=j*.25
+        a=(s*1.084,.898,-1.722+3.969*t)
+        b=(s*3.21,1.039,1.117+1.215*t)
+        tube(a,b,.055,'Titanium' if j in (0,4) else 'Alloy',box=True)
+        if j:
+            tube(b,prev,.043,'Amber' if j==4 else 'Ceramic',box=True)
+            tube(a,prev,.026,'Graphite',box=True)
+        prev=b
+    tube((s*2.737,1.026,2.22),(s*2.828,2.396,2.224),.06,'Titanium',box=True)
+    tube((s*2.55,1.021,.973),(s*2.828,2.396,2.224),.056,'Ceramic',box=True)
+    for z in (-1.64,1.35):
+        plate((s*.946,.755,z),(.494,.223,.393),'Ceramic',.039)
+        plate((s*.977,.796,z),(.514,.088,.355),'Amber')
+        tube((s*1.032,.831,z),(s*1.879,.959,z+.441),.064,'Graphite',box=True)
+dump(True)
+
+
+# Reconnaissance quad. Rotor axes mirror Game/Quad.h exactly.
+start('SurveyQuad',(7.,0.,-13.))
+hull([(-.214,.013,.057,.036),(-.161,.014,.087,.059),(-.052,.019,.111,.074),
+      (.095,.016,.102,.063),(.17,.026,.083,.043),(.192,.021,.066,.032)],'Ceramic')
+hull([(-.198,-.013,.067,.027),(-.096,-.026,.109,.038),(.124,-.024,.098,.043),(.193,-.003,.079,.026)],'Graphite')
+plate((0.,.077,.045),(.141,.058,.228),'Alloy',.014)
+plate((0.,.11,.051),(.133,.021,.212),'Porcelain',.007)
+plate((0.,.12,.063),(.117,.003,.023),'Amber')
+for i in range(6):
+    plate((0.,.12,.012-i*.011),(.071,.004,.004),'Graphite')
+for s in (-1,1):
+    x=s*.326
+    plate((s*.057,.023,-.187),(.05,.029,.054),'Hatch',.006)
+    cylinder((s*.057,.023,-.211),(s*.057,.023,-.218),.011,'Sea',n=16)
+    plate((s*.091,.046,.035),(.013,.025,.147),'Amber',.004)
+    for k in (-1,1):
+        z=k*.246
+        cylinder((s*.062,.012,k*.061),(x,.036,z),.021,'Graphite',.018,12)
+        cylinder((s*.091,.014,k*.084),(s*.142,.018,k*.113),.026,'Titanium',.023,12)
+        cylinder((s*.246,.027,k*.189),(s*.269,.029,k*.207),.020,'Amber' if k<0 else 'Ceramic',n=12)
+        strut((s*.121,.034,k*.072),(x,.053,z),.004,'Copper')
+        cylinder((x,-.009,z),(x,.027,z),.023,'Alloy',.036,16)
+        cylinder((x,.027,z),(x,.061,z),.036,'Graphite',n=16)
+        cylinder((x,.034,z),(x,.044,z),.037,'Copper',n=16)
+        cylinder((x,.061,z),(x,.068,z),.035,'Titanium',.024,16)
+        cylinder((x,.066,z),(x,.083,z),.014,'Graphite',n=12)
+        cylinder((x,-.018,z),(x,-.008,z),.018,'Burn' if k>0 else 'Lumen',n=12)
+        tube((s*.077,-.034,k*.108),(s*.132,-.145,k*.086),.008,'Alloy',n=9)
+    cylinder((s*.132,-.143,-.169),(s*.132,-.143,.154),.009,'Graphite',n=10)
+    plate((s*.091,-.073,-.156),(.016,.079,.037),'Alloy',.004)
+    cylinder((s*.062,-.088,-.156),(s*.106,-.088,-.156),.022,'Titanium',n=12)
+    tube((s*.043,.051,.158),(s*.066,.153,.213),.0046,'Graphite',n=6)
+plate((0.,-.081,-.153),(.137,.097,.104),'Titanium',.016)
+cylinder((0.,-.083,-.201),(0.,-.083,-.228),.044,'Graphite',n=20)
+cylinder((0.,-.083,-.227),(0.,-.083,-.233),.036,'Lumen',n=20)
+cylinder((0.,-.083,-.232),(0.,-.083,-.234),.032,'Glass',n=20)
+cylinder((0.,-.083,-.234),(0.,-.083,-.235),.021,'Solar',n=16)
+dump(True)
+start('SurveyRotor',(7.,0.,-14.))
+cylinder((0.,-.01,0.),(0.,.01,0.),.019,'Titanium',.011,16)
+for s in (-1,1):
+    def blade(r,w,c,k=0.):
+        return [(s*r,k+.002,s*(c-w)),(s*r,k+.006,s*(c+w)),(s*r,k+.002,s*(c+w)),(s*r,k-.001,s*(c-w))]
+    shell([blade(.009,.008,0.),blade(.051,.019,.002),blade(.113,.017,.003),
+           blade(.16,.013,.005),blade(.172,.012,.005)],'Graphite')
+    shell([blade(.172,.012,.005),blade(.183,.011,.005),blade(.189,.007,.004)],'Amber')
+dump(True)
 
 # Autonomous utility crossover. The front and rear arches are cut into the
 # station profiles, keeping tyre clearance with turned wheels.

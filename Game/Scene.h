@@ -61,10 +61,14 @@ enum Shape {
     LandingGear,
     Flare,
     LongArc,
+    Pressure,
+    Keel,
+    SurveyQuad,
+    SurveyRotor,
     FirstDesign,
     Count = FirstDesign + maxBlueprints
 };
-static_assert(FirstDesign - Sedan == 32);
+static_assert(FirstDesign - Sedan == 36);
 inline Shape designShape(int k) {
     return Shape(FirstDesign + k);
 }

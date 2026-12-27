@@ -1237,8 +1237,16 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     for (int i = 0; i < 3; i++)
         walk(nodes[i].pos);
     walk(fabricator);
-    require(g.factory, "station UI");
+    require(g.factory && app.ui.table.selection == 0, "station UI");
+    auto material = g.work.store.mass();
+    clickAction(workStep + 4);
+    clickAction(workDrive + 1);
+    require(app.ui.table.boost && g.stage == 0, "Inspect future engine");
+    press(GLFW_KEY_ENTER);
+    require(g.stage == 0 && app.ui.table.selection == 0 && material == g.work.store.mass(),
+            "Preview cannot skip assembly");
     clickAction(GLFW_KEY_1);
+    require(g.factory && g.stage == 1 && app.ui.table.selection == 1, "Advance to quad");
     clickAction(GLFW_KEY_1);
     press(GLFW_KEY_C);
     require(g.mode == Mode::Car, "car");
@@ -1258,7 +1266,11 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     walk(fabricator);
     press(GLFW_KEY_1);
     press(GLFW_KEY_1);
+    clickAction(workDrive + 1);
+    require(g.stage == 4 && app.ui.table.boost, "Review uprated feed");
+    double reserve = g.work.store.mass() - plans[4].bill(true).mass();
     clickAction(GLFW_KEY_2);
+    require(std::abs(g.work.store.mass() - reserve) < 1.e-6, "Fabricator mass balance");
     require(g.stage == 5 && g.boost, "assembly");
     log << "manufacturing and both remotes OK\n";
     auto voyage = [&](int target) {

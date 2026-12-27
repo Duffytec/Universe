@@ -85,7 +85,16 @@ struct Hangar {
     void update(const Game&);
     void choose(int i);
 };
+constexpr int workStep = 7280, workDrive = 7290;
+struct Worktable {
+    int selection = -1;
+    bool boost = false;
+    double spin = 2.38, tilt = .34, magnify = 1.32;
+    void select(int i);
+    void action(Game&, int key);
+};
 struct Display {
+    Worktable table;
     Hangar hangar;
     CurveEditor curve;
     Console deck;
@@ -324,7 +333,8 @@ struct Hud {
     void render(const Game& g, const Catalog& stars, const Display& ui, const Stats& stats, int w, int h);
     void drawMap(const Game& g, const Catalog& stars, const Display& ui);
     void drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats);
-    void drawFabricator(const Game& g);
+    void plinth(double left, double right, double shelf);
+    void drawFabricator(const Game&, const Display&);
     void drawPrinter(const Game&, const Display&);
     void drawPause(const Display& ui);
     void drawTitle(const Game&, const Display&);
