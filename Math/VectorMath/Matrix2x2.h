@@ -97,7 +97,7 @@ Matrix2x2<Real> Matrix2x2<Real>::CreateScalingMatrix(const Real scale)
 {
   Matrix2x2 scalingMatrix;
 
-  scalingMatrix.m00 = scalingMatrix.m11 = scalingMatrix.m22 = scale;
+  scalingMatrix.m00 = scalingMatrix.m11 = scale;
 
   return scalingMatrix;
 }
