@@ -27,12 +27,13 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
         std::ostringstream buf;
         buf << in.rdbuf();
         auto s = buf.str();
-        if (field && type == GL_VERTEX_SHADER)
+        if (field)
             s.insert(s.find('\n') + 1, "#define HEIGHTFIELD\n");
         if (type == GL_FRAGMENT_SHADER && std::string(vs) == "water.vert")
             s.insert(s.find('\n') + 1, "#define TIDAL_GRID\n");
-        for (const std::string include : {"stellar.glsl", "optics.glsl", "waves.glsl", "ocean.glsl", "air.glsl",
-                                          "throat.glsl", "lola.glsl", "survey.glsl", "lamps.glsl"}) {
+        for (const std::string include :
+             {"stellar.glsl", "optics.glsl", "waves.glsl", "ocean.glsl", "air.glsl", "throat.glsl", "lola.glsl",
+              "survey.glsl", "facade.glsl", "lamps.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -408,8 +409,9 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     auto data = meshes();
     Game seed;
     for (int i = 0; i < 4; i++)
-        scenes[i].build(i, seed);
+        scenes[i].build(i);
     scenes[4].system = 4;
+    skyline = texture(GL_R8, GL_UNSIGNED_BYTE, GL_RED, 512, 512, scenes[0].skyline().data(), false, true);
     glGenVertexArrays(1, &blank);
     glGenBuffers(Count, mesh);
     glGenBuffers(Count, faces);
@@ -669,6 +671,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     world.set("noiseMap", 0);
     world.use();
     world.set("snowMap", 3);
+    world.set("skyline", 6);
     terrainProgram.use();
     terrainProgram.set("snowMap", 3);
     terrainProgram.set("trackField", 15);
@@ -857,6 +860,47 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                       .62 * part.size.z + .09, .65);
         }
     }
+    // One six-float lamp pair per nearby vehicle, packed into two vec4s.
+    // No full-scene light pass for traffic, and no draw lists for far cars.
+    std::array<float, 40> motors{};
+    int lamps = 0;
+    if (pass == 0 && g.phase == Phase::Ground && g.streaming() && (g.site() == 0 || g.mode == Mode::Car)) {
+        auto headlights = [&](const Pilot& car, double pitch, double intensity, double rear) {
+            V p = car.pos - shift;
+            V d = forward(car.yaw, pitch);
+            auto* out = motors.data() + lamps * 8;
+            out[0] = float(p.x);
+            out[1] = float(p.y + .738);
+            out[2] = float(p.z);
+            out[3] = float(intensity);
+            out[4] = float(d.x);
+            out[5] = float(d.y);
+            out[6] = float(d.z);
+            out[7] = float(rear);
+            ++lamps;
+        };
+        if (g.mode == Mode::Car)
+            headlights(g.car, g.roadPitch + g.motion.pitch, 1.24, g.longG < -.1 ? 1. : .16);
+        if (!g.site() && flat(v.pos, initial) < 252.) {
+            std::array<std::pair<double, int>, Traffic::count> list;
+            int n = 0;
+            double radius = light.y < .13 ? 62. : 38.;
+            for (int i = 0; i < Traffic::count; i++) {
+                auto p = g.traffic.pose(i);
+                double dist = (p.pos - v.pos).GetSquaredLength();
+                if (dist < radius * radius)
+                    list[n++] = {dist, i};
+            }
+            int visible = std::min(n, (stats.quality == 2 ? 5 : stats.quality == 1 ? 3 : 2) - lamps);
+            std::partial_sort(list.begin(), list.begin() + visible, list.begin() + n);
+            for (int j = 0; j < visible; j++) {
+                int id = list[j].second;
+                auto car = g.traffic.pose(id);
+                double fade = 1. - smooth((sqrt(list[j].first) / radius - .69) / .31);
+                headlights(car, 0., fade * .92, fade * (g.traffic.braking(id) ? 1.2 : .14));
+            }
+        }
+    }
     auto bindPass = [&](const Program& pr) {
         pr.use();
         if (pass == 0 && &pr == &terrainProgram)
@@ -920,7 +964,14 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             }
         }
         if (pass != 2) {
+            if (&pr == &world)
+                pr.set("streetDetail", stats.quality);
             pr.set("sun", light);
+            if (&pr == &world || &pr == &terrainProgram) {
+                pr.set("streetLamps", lamps);
+                if (lamps)
+                    glUniform4fv(pr.get("streetCars[0]"), lamps * 2, motors.data());
+            }
             GLint pos = pr.get("contacts[0]");
             if (pos >= 0) {
                 pr.set("footprints", footprints);
@@ -941,6 +992,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         sample(0, tex[0]);
         sample(1, shade.tex);
         sample(3, snow);
+        sample(6, skyline);
     }
     for (auto& b : batch)
         b.clear();
@@ -1017,6 +1069,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         if (!s.plants.empty()) {
             bindPass(leaves);
             leaves.set("sun", light);
+            leaves.set("site", g.site());
             leaves.set("wind", float(std::fmod(g.proper, 2048.)));
             if (pass == 2)
                 sample(1, 0);
@@ -1725,6 +1778,7 @@ void Render::displayPart(const Game& g, int id, Order order, const std::vector<P
 Render::~Render() {
     glDeleteTextures(1, &landAtlas);
     glDeleteTextures(1, elevation);
+    glDeleteTextures(1, &skyline);
     glDeleteTextures(1, &snow);
     glDeleteTextures(2, soil);
     glDeleteTextures(1, &landscape);

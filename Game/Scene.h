@@ -19,7 +19,9 @@ enum Material {
     Cabinet,
     Instrument,
     HullCoat = 16,
-    RoadCoat
+    RoadCoat,
+    Lobby,
+    Boulevard
 };
 enum Shape {
     Box,
@@ -100,12 +102,13 @@ struct Scene {
     std::vector<Chunk> chunks;
     std::vector<Bounds> bounds;
     Lists moving;
-    std::vector<Plant> plants;
+    std::vector<Plant> plants, avenue;
+    std::vector<uint8_t> skyline() const;
     std::vector<Instance> moonRocks;
     V rockAnchor{}, rockCell{}, rockBase{};
     void landingShadow(const Game&);
     int system = 0;
-    void build(int systemId, const Game& g);
+    void build(int systemId);
     void update(const Game& g, bool exterior = false);
     void scatter(const Landscape::Tile& tile, V eye, int quality);
     void console(const Game& g, int width, int height);

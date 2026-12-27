@@ -15,7 +15,8 @@ uniform vec3 eye,sun;
 uniform int pass,world,ascending;
 uniform float clearance;
 uniform vec4 contacts[8];
-uniform int footprints;
+uniform int footprints,streetLamps;
+uniform vec4 streetCars[10];
 out vec4 pixel;
 float hash(vec2 s){
     vec3 p=fract(vec3(s.xyx)*vec3(.1031,.1030,.0973));
@@ -36,6 +37,9 @@ float edge(vec2 coord,float thickness){
     vec2 f=abs(fract(coord+.5)-.5)/max(fwidth(coord),vec2(.0001));
     return 1.-smoothstep(.0,thickness,min(f.x,f.y));
 }
+#ifndef HEIGHTFIELD
+#include "facade.glsl"
+#endif
 uniform vec3 cabinLight,dial,ram;
 uniform float eclipse;
 vec3 panelColor(){
@@ -157,27 +161,15 @@ void main(){
     float day=terra?smoothstep(-.151,.207,sun.y):1.;
     float warm=terra?smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y)):0.;
     vec3 light=vec3(0);
-    if(kind==3 && abs(n.y)<.8){
-        vec2 q=vec2(abs(n.x)>.5?P.z:P.x,P.y);
-        vec2 a=q/vec2(2.25,3.61);
-        vec2 f=fract(a);
-        float win=smoothstep(.07,.13,f.x)*(1.-smoothstep(.94,.99,f.x))*smoothstep(.18,.22,f.y)*(1.-smoothstep(.88,.94,f.y));
-        win=mix(win,.64,smoothstep(170.,510.,dist));
-        // Offset the cell boundary from integer building facades so that
-        // perspective interpolation noise cannot toggle a window's lights.
-        float key=hash(floor(a)+floor((abs(n.x)>.5?P.x:P.z)+.012)*.001);
-        base*=.68+.42*key;
-        base=mix(base*.72,base*vec3(.8,1.,1.14)+vec3(.238,.32,.384)*max(.0,ref.y+.25),win);
-        light+=vec3(1.,.72,.34)*step(.906,key)*win*.66;
-        light+=vec3(.16,.28,.324)*win*fres;
-        if(day<1.){
-            float on=smoothstep(.701,.707,key);
-            float lamp=hash(floor(a)+vec2(35.,19.));
-            vec3 tint=mix(vec3(.397,.709,.896),vec3(1.,.732,.396),smoothstep(.61,.67,lamp));
-            light+=tint*win*on*(1.-day)*(.29+.59*lamp);
-        }
-        spec=.6*win;shine=139.;
-    }else if(kind==2){
+#ifndef HEIGHTFIELD
+    if((kind==3||kind==18)&&abs(n.y)<.8){
+        curtainWall(base,light,spec,shine,n,ray,ref,dist,fres,day,warm,kind==18);
+    }else if(kind==19 && n.y>.75){
+        street(base,light,n,spec,shine,dist,day,ref);
+        ndl=max(0.,dot(n,sun));ref=reflect(ray,n);
+    }else
+#endif
+    if(kind==2){
         base*=.48;
         light+=vec3(.19,.32,.39)*(.24+fres+max(0.,ref.y)*.7);
         spec=.66;shine=95.;
@@ -249,7 +241,15 @@ void main(){
         asphalt+=.021*(1.-smoothstep(.0,.79,abs(d-4.94)));
         if(dist>40.)asphalt=mix(asphalt,vec3(.165,.187,.201),smoothstep(40.,360.,dist)*.51);
         base=mix(base,asphalt,road);
-        if(geo.y< -120.&&geo.y> -300.&&abs(geo.x)<401.&&road<.1&&P.y<0.)base=vec3(.26,.296,.289)+grain*.18;
+        if(geo.y< -120.&&geo.y> -300.&&abs(geo.x)<401.&&road<.1&&P.y<0.){
+            vec2 bp=abs(mod(geo-vec2(0.,-152.),vec2(32.,41.))-vec2(16.,20.5));
+            float st=1.-smoothstep(3.24,3.37,bp.y);
+            st*=smoothstep(-295.,-278.,geo.y);
+            float curb=1.-smoothstep(.0,.155,abs(bp.y-3.12));
+            float sep=(1.-smoothstep(.035,.097,bp.y))*(1.-smoothstep(.22,.28,abs(fract(geo.x*.14)-.5)));
+            vec3 paved=vec3(.391,.423,.44)+grain*.173-.058*edge(geo/vec2(2.7,2.2),1.37);
+            base=mix(paved,asphalt+vec3(.31,.195,.08)*sep+vec3(.31)*curb,st);
+        }
         n=normalize(n+vec3(fine.r,0.,fine.g)*(.41-.21*road)*close);
         ndl=max(0.,dot(n,sun));ref=reflect(ray,n);
         spec=.043+.08*road;
@@ -363,7 +363,7 @@ void main(){
     }
     vec3 key=(world==0||world==3)?vec3(1.,.874,.68):vec3(1.,.61,.32);
     vec3 ambient=world==2?vec3(.547,.351,.324):(world==0||world==3)?vec3(.47,.578,.69):vec3(.21,.291,.38);
-    if(kind>=16){
+    if(kind==16 || kind==17){
         base=panels(base,n,ref,fres,day);
         spec=.43;shine=61.;
     }
@@ -384,12 +384,31 @@ void main(){
             // Lights are repeated on the same spacings as their physical poles.
             vec3 local=vec3(.34,.732,1.)*(.96*exp(-dot(d,d)*.038)+.54*exp(-dot(pier,pier)*.55));
             local+=vec3(1.,.589,.249)*(.64*exp(-dot(desk,desk)*.067));
+            vec2 foot=abs(mod(P.xz-vec2(35.,-77.)+vec2(14.5,21.5),vec2(29.,43.))-vec2(14.5,21.5))-vec2(10.,15.);
+            if(P.x>18.&&P.x<108.&&P.z> -97.&&P.z<72.){
+                float wall=max(foot.x,foot.y);
+                vec3 hue=mix(vec3(.35,.639,.918),vec3(.938,.611,.284),smoothstep(.32,.73,hash(floor((P.xz+vec2(7.,12.))/vec2(7.,7.)))));
+                float leak=exp(-max(.0,wall)*.483);
+                local+=hue*leak*(.12+1.04*max(0.,n.y));
+            }
             light+=base*local*(1.-day)*smoothstep(-.23,.45,P.y+1.2)*(.72+.28*n.y);
         }
     }
+#ifndef HEIGHTFIELD
+    if(world==0 && P.y<8. && (kind==4||kind==19||kind==5||kind==6)){
+        float walls=roofAt(P.xz,2.2);
+        float deep=roofAt(P.xz,4.1);
+        result*=1.-.235*smoothstep(.12,12.,walls)-.171*smoothstep(1.,21.,deep);
+        if(kind==4&&n.y>.87&&dist<61.&&streetDetail>0){
+            vec2 uv=P.xz*.28;
+            vec3 grain=texture(soilColor,vec3(uv,2.)).rgb;
+            result*=.92+.335*grain;
+        }
+    }
+#endif
     if(world==0&&kind==15)result*=.935-.103*smoothstep(.73,1.,max(result.r,result.g));
     result+=light+vis*key*spec*pow(max(0.,dot(sun,ref)),shine)*(terra?smoothstep(.0,.18,sun.y):1.);
-    if(footprints>0 && dist<44. && n.y>.48 && (kind==15 || kind==4 || kind==5 || kind==12 || kind==7)){
+    if(footprints>0 && dist<44. && n.y>.48 && (kind==15 || kind==4 || kind==5 || kind==19 || kind==12 || kind==7)){
         float ao=0.;
         for (int k=0;k<footprints;k++) {
             vec4 c=contacts[2*k],axes=contacts[2*k+1];
@@ -399,6 +418,34 @@ void main(){
             ao=max(ao,c.w*lift*(1.-smoothstep(.06,1.30,dot(q,q))));
         }
         result*=1.-ao*(1.-smoothstep(29.,42.,dist));
+    }
+    if(streetLamps>0 && dist<69. && (kind==19||kind==4||kind==5||kind==6||kind==12||kind==15)){
+        vec3 pool=vec3(0.);
+        float blocked=0.;
+        float dim=1.-smoothstep(-.09,.17,sun.y);
+        for(int i=0;i<streetLamps;i++){
+            vec4 origin=streetCars[2*i],axis=streetCars[2*i+1];
+            vec3 delta=P-origin.xyz;
+            float u=dot(delta,axis.xyz);
+            float v=dot(delta.xz,vec2(-axis.z,axis.x));
+            float h=delta.y-axis.y*u;
+            float clip=1.-smoothstep(.71,1.17,u*u*.167+v*v*.661);
+            blocked=max(blocked,.727*origin.w*clip*(1.-smoothstep(.26,.97,abs(.72+h))));
+            if(dim>.01){
+                float d=max(.0,u-2.);
+                float lateral=abs(abs(v)-.723)/(.51+.266*d);
+                float spread=1.-smoothstep(.49,1.05,lateral);
+                float dy=(h+.061*d)/(.39+.139*d);
+                float cone=(1.-smoothstep(.16,.87,dy))*(1.-smoothstep(.83,1.76,-dy));
+                float attenuation=smoothstep(.0,2.41,d)*(1.-smoothstep(21.,48.,d))/(1.+.00435*d*d);
+                pool+=vec3(.91,.977,1.)*(spread*cone*attenuation*origin.w);
+                float trail=exp(-.88*abs(u+2.56)-.81*abs(abs(v)-.727)-1.21*abs(h+.38));
+                pool+=vec3(1.,.081,.014)*trail*axis.w;
+            }
+        }
+        float fade=1.-smoothstep(48.,68.,dist);
+        result*=1.-min(.91,blocked)*fade;
+        result+=(.04+base)*pool*fade*dim*1.69;
     }
     if(world==1 && dist<91.){
         float ring=exp(-6.1*abs(dot(ref,normalize(vec3(.095,1.,-.53)))));

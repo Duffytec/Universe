@@ -131,28 +131,14 @@ CityLot backLot(int i, int j) {
         width = 0.;
     return {{x, -3., z}, {width, height, depth}};
 }
-bool cityObstacle(V p, double radius) {
-    if (p.z < -125. && p.z > -302. && std::abs(p.x) < 415.) {
-        int i = int(std::round(p.x / 32.)), j = int(std::round((-152. - p.z) / 41.));
-        for (int k = std::max(-12, i - 1); k <= std::min(10, i + 1); ++k) {
-            if (j < 0 || j > 3)
-                continue;
-            CityLot lot = backLot(k, j);
-            if (lot.size.x > 0. && p.y < lot.size.y + lot.centre.y &&
-                box(p.x - lot.centre.x, p.z - lot.centre.z, lot.size.x * .5, lot.size.z * .5) < radius)
-                return true;
-        }
-    }
-    double x = std::abs(p.x);
-    if (x > 176. && x < 345. && p.z > -118. && p.z < 248.) {
-        int i = int(lround((x - 193.) / 44.)), j = int(lround((p.z + 100.) / 33.));
-        if (i >= 0 && i <= 3 && j >= 0 && j <= 10 && p.y < 91. &&
-            box(x - 193. - i * 44., p.z + 100. - j * 33., 13., 14.) < radius)
-            return true;
-    }
-    if (box(p.x + 58., p.z + 133., 109., 3.8) < radius && p.y < 4. && std::abs(p.x - 14.) > 5.6 - radius)
-        return true;
-    return false;
+CityLot bankLot(int i, int side) {
+    Random rng{hash2(i + 1150, side)};
+    return {{side * (193. + (i % 4) * 44.), -3., 33. * (i / 4) - 100.}, {26., rng.range(20., 123.), 28.}};
+}
+CityLot harbourLot(int slot) {
+    constexpr double height[] = {17.7472, 14.5058, 43.8052, 15.8158, 18.4445, 75,
+                                 25.3093, 59.1966, 20.6,    26.5703, 44.4992, 53.013};
+    return {{35. + (slot % 3) * 29., 0., -77. + (slot / 3) * 43.}, {slot == 5 ? 22. : 20., height[slot], 30.}};
 }
 Prop vegetation(int i, int j) {
     Random rng{hash2(i, j)};

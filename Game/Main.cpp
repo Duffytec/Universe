@@ -1202,6 +1202,47 @@ Game scene(int n) {
         }
         g.toastTime = 0.;
     }
+    if (n >= 496 && n <= 510) {
+        g = Game();
+        g.stage = 5;
+        g.earth = g.proper = n == 497 || n == 499 || n == 501 || n == 503 || n == 505 ? 21840.
+                             : n == 506                                               ? 10800.
+                                                                                      : 220.;
+        g.lastDelivery = int(g.proper / 3600.);
+        if (n == 496 || n == 497 || n == 506)
+            g.body = {{12.3, 0., 38.}, .432, .035};
+        if (n == 498 || n == 499)
+            g.body = {{22.7, 0., -31.}, .96, .067};
+        if (n == 500 || n == 501)
+            g.body = {{21.2, 0., -58.6}, .44, .414};
+        if (n == 502 || n == 503)
+            g.body = {{57., 0., -14.}, -1.868, .032};
+        if (n == 504 || n == 505 || n >= 507) {
+            g.command(Command::Drone);
+            g.drone = n >= 507 ? Pilot{{n == 507 ? 10. : 120., n == 509 ? 93. : 52., -118.},
+                                       n == 507 ? 2.835 : -2.56,
+                                       -.901}
+                               : Pilot{{-14., 11.6, 10.}, 1.27, -.087};
+        }
+        g.toastTime = 0.;
+    }
+    if (n >= 511 && n <= 516) {
+        g = Game();
+        g.stage = 5;
+        g.earth = g.proper = (n & 1) ? 9140. : 21840.;
+        g.lastDelivery = int(g.proper / 3600.);
+        g.command(Command::Drone);
+        const auto lot = harbourLot(0);
+        g.drone = {lot.centre + V(0., lot.size.y + 1.952, 0.), -1.12, 0.};
+        if (n == 513 || n == 514)
+            g.drone = {{31., 21.4, -84.}, -1.43, -.035};
+        if (n == 515 || n == 516)
+            g.drone = {{31.3, 31.4, -97.}, 2.91, -.065};
+        g.thirdPerson = n < 513 || n >= 515;
+        g.tiltSurface = n < 513 ? -.06 : -.25;
+        g.quad.start(g.drone);
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -2782,8 +2823,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
     if (onlyScene == -4)
         cases.clear();
     if (onlyScene == -4 || onlyScene == -2)
-        cases.insert(cases.end(),
-                     {449, 452, 455, 459, 462, 465, 468, 472, 476, 478, 480, 482, 484, 487, 489, 494});
+        cases.insert(cases.end(), {449, 452, 455, 459, 462, 465, 468, 472, 476, 478, 480,
+                                   482, 484, 487, 489, 494, 496, 497, 499, 507, 511, 516});
     if (onlyScene >= 0 && onlyScene <= 640)
         cases = {onlyScene};
     for (int n : cases) {

@@ -148,14 +148,29 @@ struct Pilot {
 };
 struct Traffic {
     struct Vehicle {
-        double arcLength, speed;
+        double arcLength = 0., speed = 0., accel = 0.;
     };
     static constexpr int count = 24;
+    static constexpr double period = .1;
     std::array<Vehicle, count> cars;
-    double accumulator = 0;
+    double accumulator = 0.;
     Traffic();
-    void update(double dt, V walker, V remote);
+    void update(double dt, V walker, V remote, V remoteVel = {}, double yaw = 0., V walkerVel = {});
+    double speed(int i) const;
+    double travel(int i) const;
+    double steer(int i) const;
+    bool braking(int i) const;
     Pilot pose(int i) const;
+    // Actor-centred broad phase, only the 12-metre cell of the caller is read.
+    double contact(V& p, double yaw, double width, double depth, double height, double mass, V& velocity,
+                   double* spin = nullptr);
+    void save(std::ostream& f) const;
+    bool load(std::istream& f);
+
+  private:
+    static constexpr int columns = 13, rows = 21;
+    std::array<uint32_t, columns * rows> field{};
+    void refresh();
 };
 struct Game {
     Game();

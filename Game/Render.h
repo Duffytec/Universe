@@ -141,7 +141,7 @@ struct Render {
         std::vector<uint8_t> bytes;
         bool update(bool visible, bool wait = false);
     } lunarTiles;
-    GLuint snow = 0, landscape = 0, atlas = 0, spectrum = 0;
+    GLuint skyline = 0, snow = 0, landscape = 0, atlas = 0, spectrum = 0;
     // One 16-bit pattern, reused at the base vertex of each visible patch.
     static constexpr int side = 16, grid = (terrainN - 1) / side, patches = grid * grid;
     static_assert((terrainN - 1) % side == 0 && (side + 1) * (side + 1) < 65536 && terrainN <= 65536);

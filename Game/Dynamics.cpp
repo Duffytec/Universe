@@ -207,6 +207,11 @@ void Game::groundForces(const Control& in, double dt) {
     // Suit and occupant with an inflated collar displace 111 L at 91 kg.
     integrate(s.v, person, 91., 111., {.51, 1.82, .44}, dt);
     moveSurface(body.pos, {s.v.x * dt, 0., s.v.z * dt}, Mode::Foot);
+    if (!site()) {
+        V pace = (body.pos - start) / dt;
+        if (traffic.contact(body.pos, body.yaw, .302, .302, 1.8, 91., pace) > 0.)
+            ++water.contacts;
+    }
     body.pos.y += s.v.y * dt;
     restOn(body.pos, s.v, floorAt(body.pos), dt);
     vertical = s.v.y;
@@ -255,6 +260,9 @@ void Game::groundForces(const Control& in, double dt) {
             }
             integrate(streetSpeed, q, 1550, 1280, {1.92, 1.52, 4.52}, dt);
             moveSurface(ev.pos, {streetSpeed.x * dt, 0, streetSpeed.z * dt}, Mode::Car);
+            if (!site() && (!driving || work.pilot) &&
+                traffic.contact(ev.pos, ev.yaw, 1.038, 2.314, 1.77, 1550., streetSpeed) > 0.)
+                ++water.contacts;
             ev.pos.y += streetSpeed.y * dt;
             if (!driving || work.pilot)
                 park(ev.pos, streetSpeed, floorAt(ev.pos), dt, alpine ? 3.25 : 6.75);

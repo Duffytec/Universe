@@ -232,6 +232,18 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     double heading = seat.yaw + turnRate * dt * .5;
     V travel = forward(heading) * (w * dt * cos(grade)) + right(heading) * ((v + d.lateral) * .5 * dt);
     moveGround(travel);
+    if (!site()) {
+        V velocityNow = dir * velocity + side * d.lateral;
+        double impact = traffic.contact(seat.pos, seat.yaw, rover ? 1.147 : 1.038, rover ? 1.998 : 2.314,
+                                        rover ? 1.54 : 1.77, mass, velocityNow, &turnRate);
+        if (impact > .0) {
+            velocity = std::clamp(velocityNow.Dot(dir), -32., 52.);
+            d.lateral = std::clamp(velocityNow.Dot(side), -29., 29.);
+            d.heaveRate = std::clamp(d.heaveRate + .027 * impact, -1.4, 1.4);
+            d.skid = std::max(d.skid, saturate(impact * .137));
+            ++water.contacts;
+        }
+    }
     double moved = flat(p, seat.pos);
     double progress = length(travel) > 1.e-6 ? saturate(moved / length(travel)) : 0.;
     seat.yaw = wrap(seat.yaw + turnRate * dt * progress);

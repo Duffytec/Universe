@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Landscape.h"
 #include <cstdio>
 
 namespace tide {
@@ -80,6 +81,8 @@ const char* Game::prepare(const Order& a, Piece& p, std::vector<Piece>* draft) c
     if (item.root()) {
         double floor = floorAt(item.p);
         item.p.y = item.foot + (item.fixed() ? floor : std::max(floor, waterAt(item.p)) + .045);
+        if (!site() && cityObstacle(item.p - V(0., item.foot, 0.), item.radius()))
+            return "前方有建筑或泊位";
         if (!site())
             for (auto& b : blocks)
                 if (inside(b, item.p, item.radius()))

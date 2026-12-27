@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Landscape.h"
 #include <iostream>
 #include <chrono>
 
@@ -178,4 +179,47 @@ int main(int argc, char** argv) {
     }
     std::cout << "Banked contact, minimum clearance " << minGap << " m, impulse " << impact << "\n";
     CHECK(impact > .15 && minGap > .007 && length(g.quad.omega) < 14.01);
+    // The same building coordinates drive rendering, obstruction, rotor
+    // downwash and landing. Clear the short roofs, not a fixed 90 m ceiling.
+    for (int i = 0; i < 12; i++) {
+        auto lot = harbourLot(i);
+        double h = lot.size.y + ((i == 5 || i == 8) ? 0. : 1.8);
+        V probe = lot.centre + V(0., h + .22, 0.);
+        CHECK(std::abs(g.floorAt(probe) - h) < .0001);
+        CHECK(!cityObstacle(probe, .32));
+        CHECK(cityObstacle(probe - V(0., .43, 0.), .32));
+    }
+    auto t = harbourLot(0);
+    double h = t.size.y + 1.8;
+    g.drone.pos = t.centre + V(0., h + 1.46, 0.);
+    g.quad.start(g.drone);
+    g.quad.select(Quad::Rates, g.drone);
+    c = {};
+    c.collective = .11;
+    run(g, c, 2.2);
+    double rested = g.drone.pos.y - h;
+    CHECK(rested > .15 && rested < .16 && length(g.quad.velocity) < .2);
+    c.collective = .87;
+    run(g, c, 1.);
+    std::cout << "Touchdown on " << h << " m roof, skid clearance " << rested - .152 << " m, liftoff "
+              << g.drone.pos.y - h << " m\n";
+    CHECK(g.drone.pos.y > h + 2.);
+    auto sp = backLot(-2, 1);
+    CHECK(cityObstacle(sp.centre + V(13., 3., 0.), .15));
+    CHECK(cityObstacle(sp.centre + V(0., sp.size.y + 24., 0.), .15));
+    CHECK(!cityObstacle(sp.centre + V(1., sp.size.y + 24., 0.), .15));
+    int tall = 0;
+    for (int slot = 0; slot < 44; slot++)
+        for (int side : {-1, 1}) {
+            auto q = bankLot(slot, side);
+            if (q.size.y < 98.)
+                continue;
+            ++tall;
+            CHECK(cityObstacle(q.centre + V(0., 96., 0.), .32));
+            CHECK(!cityObstacle(q.centre + V(1., q.size.y + 2., 0.), .32));
+        }
+    CHECK(tall > 4);
+    CHECK(cityObstacle({7.1, 0., -101.}, 1.15));
+    CHECK(!cityObstacle({21.7, 0., -101.}, 1.15));
+    CHECK(cityObstacle({8., 4., -97.1}, .1));
 }

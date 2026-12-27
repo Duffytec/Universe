@@ -66,6 +66,7 @@ void main(){
     modelPos=vec3(0.);
 #ifndef HEIGHTFIELD
     if(material.w==14.)modelPos=local*2.;
+    if(material.w==3.||material.w==18.)modelPos=vec3(center.x,center.z,ay.y);
     if(paintedSurface.w<0.){paintedSurface=vec4(paintedSurface.rgb*painted,-1.-paintedSurface.w);modelPos=local;}
 #endif
     vec3 p=P;

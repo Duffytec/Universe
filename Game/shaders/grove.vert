@@ -10,7 +10,7 @@ uniform mat3 camera,lightFrame;
 uniform vec3 eye,lightCenter,sun,shadowExtent;
 uniform vec2 fov;
 uniform float seaLevel,wind;
-uniform int pass,sliced;
+uniform int pass,sliced,site;
 out vec3 P,leafUV,N,shadowPos;
 out float ao;
 flat out vec2 variety;
@@ -49,7 +49,7 @@ void main(){
         P.xz+=h*turn*motion*local.y*local.y*vec2(.91,.42);
     }
     vec3 sh=transpose(lightFrame)*(P-lightCenter)/shadowExtent;
-    gl_ClipDistance[0]=pass==2?1.:P.y-seaLevel;
+    gl_ClipDistance[0]=(pass==2||site>1)?1.:P.y-seaLevel;
     shadowPos=sh*.5+.5;
     if(pass==2){gl_Position=vec4(sh,1);return;}
     vec3 p=P;

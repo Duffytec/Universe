@@ -15,6 +15,19 @@ struct CityLot {
     V centre, size;
 };
 CityLot backLot(int i, int j);
+CityLot harbourLot(int slot);
+CityLot bankLot(int i, int side);
+inline bool isSpire(int i, int j) {
+    return (j == 1 && i == -2) || (j == 0 && i == -4);
+}
+inline int floorTiers(double h) {
+    return h > 70 ? 3 : h > 25 ? 2 : 1;
+}
+inline V tierSize(V s, int i) {
+    return {s.x * (1. - .13 * i), s.y / floorTiers(s.y), s.z * (1. - .08 * i)};
+}
+// Highest physical landing surface at a probe, excluding decks overhead.
+double citySupport(V);
 bool cityObstacle(V p, double radius);
 struct Prop {
     V p{};

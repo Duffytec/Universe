@@ -30,16 +30,46 @@ struct Model {
     }
 };
 
+// Shared structural details per city block. Rooms are shaded per pixel.
+void podium(Model& m, double width, double height, double depth, V frame) {
+    const double x = width * .5 + .26, z = depth * .5 + .26;
+    for (int side : {-1, 1}) {
+        // Set back automatic doors, ribbed threshold and a passenger canopy.
+        double a = x * side;
+        m.box({a, 1.34, 0.}, {.065, 2.68, 3.36}, V(.11, .224, .266), Lobby);
+        m.box({a, 2.789, 0.}, {.271, .154, 3.87}, ink);
+        m.box({a + side * .135, 2.78, 0.}, {.03, .042, 3.77}, mint, Light);
+        m.box({a + side * .618, 3.11, 0.}, {1.51, .097, 5.47}, ink);
+        m.box({a + side * 1.36, 3.112, 0.}, {.045, .073, 5.43}, pewter);
+        m.box({a + side * .321, .034, 0.}, {.87, .062, 4.08}, ink, Panel);
+        for (int k : {-1, 1}) {
+            m.box({a, 1.399, k * 1.77}, {.225, 2.798, .19}, frame);
+            m.box({a + side * .055, 1.24, k * .109}, {.071, .595, .033}, pewter);
+            m.box({a + side * .789, 3.035, k * 1.72}, {.904, .016, .056}, V(.97, .823, .61), Light);
+        }
+        for (int k = -4; k <= 4; k++) {
+            if (!k)
+                continue;
+            m.box({a, 1.656, z * k * .21}, {.154, 3.32, .166}, ink);
+        }
+        // Crown and roof service plant, visible to survey drones.
+        m.box({0., height + .23, side * depth * .31}, {width * .52, .46, .69}, ink);
+        m.box({side * width * .268, height + .439, 0.}, {1.13, .878, depth * .45}, frame);
+        for (int j = -1; j <= 1; j++)
+            m.box({side * width * .268, height + .917, j * depth * .118}, {.98, .08, 2.1}, ink, Panel);
+    }
+}
 void tower(Model& m, double w, double h, double d, Random& rng, bool far) {
     V frame = mix(white, pewter, rng.next() * .87);
     V pane = mix(V(.08, .18, .24), V(.29, .425, .47), rng.next());
     if (rng.next() < .24)
         pane = mix(pane, V(.48, .31, .22), .5);
-    int tiers = h > 70 ? 3 : h > 25 ? 2 : 1;
+    int tiers = floorTiers(h);
     double y0 = 0;
     for (int i = 0; i < tiers; i++) {
         double y1 = h * (i + 1) / tiers;
-        double a = (1 - .13 * i) * w, b = (1 - .08 * i) * d;
+        auto size = tierSize({w, h, d}, i);
+        double a = size.x, b = size.z;
         m.box({0, (y0 + y1) * .5, 0}, {a, y1 - y0, b}, pane, Windows);
         m.box({0, y1 - .42, 0}, {a + .6, .95, b + .6}, frame);
         if (!far) {
@@ -59,7 +89,9 @@ void tower(Model& m, double w, double h, double d, Random& rng, bool far) {
         m.box({0, h + 13, 0}, {.64, .65, .64}, red, Light);
     }
     if (!far) {
-        m.box({0, 1.7, 0}, {w + .45, 3.3, d + .45}, glass, Glass);
+        m.box({0, 1.7, 0}, {w + .45, 3.3, d + .45}, glass, Lobby);
+        if (std::abs(m.p.x - 64.) < 67. && fabs(m.p.z + 10.) < 90.)
+            podium(m, w, h, d, frame);
         m.box({0, 3.55, 0}, {w + 2, .31, d + 2}, frame);
         for (int s : {-1, 1})
             m.box({s * (w * .5 + .24), 3.24, 0}, {.1, .095, d}, cyan, Light);
@@ -87,25 +119,34 @@ void spire(Model& t, double h, double r) {
     t.rod(Y * h, Y * (h + 26.), .29, ink);
     t.rod(Y * (h + 25), Y * (h + 26.), .56, red, Light);
 }
-void road(Model& m, double len) {
-    m.box({0, .018, 0}, {11, .035, len}, V(.19, .215, .23), Asphalt);
-    for (int s : {-1, 1}) {
-        m.box({s * 5.18, .044, 0}, {.13, .014, len}, white, Paint);
-        m.box({s * 5.55, .085, 0}, {.24, .17, len}, pewter, Concrete);
-        m.box({s * .14, .045, 0}, {.07, .012, len}, amber, Paint);
-    }
-    for (double z = -len * .5 + 3; z < len * .5 - 2; z += 6)
-        for (int s : {-1, 1})
-            m.box({s * 2.65, .047, z}, {.09, .018, 2.6}, white, Paint);
-}
-void tree(Model& m, Random& r) {
-    double h = r.range(3.8, 6.2);
-    m.rod({}, Y * h * .68, .14, V(.27, .21, .16), Bark);
-    for (int i = 0; i < 9; i++) {
-        V q = right(i * 2.39) * (r.range(.3, 1.45)) + Y * h * (.7 + i * .032);
-        m.rod(Y * h * .49, q, .057, V(.26, .22, .16), Bark, Box);
-        m.box(q, V(r.range(1.35, 2.95), r.range(1.3, 2.2), 2.4),
-              mix(V(.09, .22, .18), V(.46, .54, .21), r.next()), Leaves, Stone, i);
+// Same 8 m centre radius and tangency points as the autonomous outer lane.
+// Paint and slab lines are evaluated in metres on the road material.
+void boulevard(Model& m) {
+    const V asphalt(.218, .237, .257);
+    for (int i : {-1, 1}) {
+        m.box({64. + 50 * i, .018, -10.}, {11., .035, 191.}, asphalt, Boulevard);
+        m.box({64., .018, -10. + 90. * i}, {89., .035, 11.}, asphalt, Boulevard);
+        for (int s : {-1, 1}) {
+            double r = 50. + s * 5.54;
+            m.box({64. + r * i, .082, -10.}, {.18, .164, 164.}, pewter, Concrete);
+            m.box({64., .082, -10. + i * (r + 40.)}, {84., .164, .18}, pewter, Concrete);
+        }
+        m.box({14., .018, -10. + i * 97.75}, {11., .035, 4.5}, asphalt, Boulevard);
+        for (int j : {-1, 1}) {
+            V o(64. + i * 42., .082, -10. + j * 82.);
+            m.box({o.x + i * 1.25, .018, o.z + j * 1.25}, {2.51, .035, 2.51}, asphalt, Boulevard);
+            for (double radius : {2.43, 13.56}) {
+                if (i < 0 && radius > 10.)
+                    continue;
+                for (int k = 0; k < 10; k++) {
+                    auto arc = [&](int q) {
+                        double a = q * pi * .05;
+                        return o + V(i * cos(a), 0., j * sin(a)) * radius;
+                    };
+                    m.rod(arc(k), arc(k + 1), .083, pewter, Concrete, Box);
+                }
+            }
+        }
     }
 }
 void lamp(Model& m) {
@@ -177,7 +218,8 @@ void wreck(Model& m, int i) {
         }
 }
 // The reusable front/rear wheel instances remain separate from the body.
-void courierEV(Model frame, const Game* g = nullptr, double advance = 0., double angle = 0., V shade = V(1.)) {
+void courierEV(Model frame, const Game* g = nullptr, double advance = 0., double angle = 0., V shade = V(1.),
+               bool stopping = false) {
     Model body = frame;
     double pitch = g ? g->roadPitch : 0., bank = g ? g->roadBank : 0.;
     auto align = [&](Model& a, double tilt, double roll) {
@@ -187,18 +229,18 @@ void courierEV(Model frame, const Game* g = nullptr, double advance = 0., double
         a.v = frame.axis(x.Cross(f));
         a.w = frame.axis(-f);
     };
-    double brake = g ? g->longG : 0.;
+    double brake = g ? g->longG : stopping ? -.6 : 0.;
     align(body, pitch + (g ? g->motion.pitch : 0.), bank + (g ? g->motion.roll : 0.));
     if (g)
         body.p += frame.axis(Y * g->motion.heave);
     body.box({0., .9655, -.00225}, {2.165, 1.753, 4.6365}, shade, RoadCoat, CourierEV);
     body.box({0., .706, -2.304}, {.85, .016, .014}, cyan, Light);
-    body.box({0., .897, 2.307}, {1.198, .013, .013}, red * (brake < -.1 ? 1. : .6), Light);
+    body.box({0., .897, 2.319}, {1.198, .034, .021}, red * (brake < -.1 ? 1.37 : .51), Light);
     body.rod({0., 1.749, .305}, {0., 1.761, .305}, .157, cyan, Light);
     Model running = frame;
     align(running, pitch, bank);
     for (int s : {-1, 1}) {
-        body.box({s * .67, .881, 2.284}, {.304, .031, .018}, red * (brake < -.1 ? 1. : .67), Light);
+        body.box({s * .67, .881, 2.308}, {.304, .056, .023}, red * (brake < -.1 ? 1.34 : .53), Light);
         body.box({s * .645, .704, -2.291}, {.282, .023, .018}, V(.61, .923, 1.), Light);
         for (int k : {-1, 1}) {
             double turn = k < 0 ? atan2(tan(angle), 1. - s * .839 * tan(angle) / 2.79) : 0.;
@@ -216,17 +258,27 @@ void courierEV(Model frame, const Game* g = nullptr, double advance = 0., double
         }
     }
 }
-void vehicle(Model& m, int id, bool near) {
+void vehicle(Model& m, int id, bool near, bool stopping = false) {
     Shape type = Shape(Sedan + id % 4);
     V dim = type == Van ? V(1.97, 2.32, 4.76) : type == Sedan ? V(1.85, 1.46, 4.32) : V(1.98, 1.68, 4.48);
     if (near) {
-        m.box(Y * (dim.y * .5), dim, V(.93, .97, 1.), Metal, type);
+        m.box(Y * (dim.y * .5), dim, V(.93, .97, 1.), RoadCoat, type);
+        // Surface-mounted LED bars are kept on both LODs.
+        for (int side : {-1, 1}) {
+            m.box({side * dim.x * .351, .721, .501 * dim.z}, {dim.x * .216, .088, .054},
+                  red * (stopping ? 1.31 : .34), Light);
+            m.box({side * dim.x * .314, .691, -.501 * dim.z}, {dim.x * .232, .074, .05}, V(.761, .921, 1.),
+                  Light);
+        }
+        if (stopping)
+            m.box({0., dim.y * .77, .494 * dim.z}, {.718, .051, .084}, red, Light);
         m.box({0, dim.y + .052, .08}, {.34, .093, .33}, ink);
         m.box({0, dim.y + .1, .08}, {.35, .03, .34}, cyan, Light);
     } else {
         m.box(Y * .63, {1.95, .78, 4.48}, pewter);
         m.box({0, 1.19, .16}, {1.73, .64, 3.03}, glass, Glass);
-        m.box({0, .725, 2.25}, {1.44, .089, .05}, red, Light);
+        m.box({0, .725, 2.25}, {1.44, .089, .05}, red * (stopping ? 1.23 : .481), Light);
+        m.box({0., .679, -2.25}, {1.39, .063, .05}, V(.721, .92, 1.), Light);
     }
 }
 void part(Model& m, const Piece& p, double distance, double spin, double steering = 0.,
@@ -645,7 +697,7 @@ void craft(Model& m, int stage) {
         m.box({0., 1.722, -.093}, {6.42, 2.418, 6.354}, V(1.), HullCoat, Pressure);
 }
 } // namespace
-void Scene::build(int id, const Game& game) {
+void Scene::build(int id) {
     system = id;
     staticObjects.clear();
     chunks.clear();
@@ -655,21 +707,19 @@ void Scene::build(int id, const Game& game) {
     Random rng{0x2134859u};
     if (!system) {
         m.box({59.5, -2.1, -10}, {133, 4.2, 201}, V(.58, .605, .60), Concrete);
-        for (int i = 0; i < 4; i++) {
-            bool side = i >= 2;
-            Model lane(all, side ? V(64, 0, i == 2 ? -100 : 80) : V(i ? 114 : 14, 0, -10), side ? pi * .5 : 0);
-            road(lane, side ? 89 : 191);
-        }
+        avenue.clear();
+        boulevard(m);
         for (int j = 0; j < 12; j++) {
-            auto& b = game.blocks[j];
-            Model t(all, b.center);
-            double height = rng.range(13, 66);
+            auto lot = harbourLot(j);
+            Model t(all, lot.centre);
+            rng.next(); // Keep the original paint and balcony sequence.
+            double height = lot.size.y;
             if (j == 8)
-                t.box({0, 10.3, 0}, {20, 20.6, 30}, V(.89, .93, .96), Metal, Mill);
+                t.box({0, height * .5, 0}, lot.size, V(.89, .93, .96), Metal, Mill);
             else if (j == 5)
-                t.box({0, 37.5, 0}, {22, 75, 30}, V(.87, .91, .98), Metal, HighRise);
+                t.box({0, height * .5, 0}, lot.size, V(.87, .91, .98), Metal, HighRise);
             else
-                tower(t, 20, height, 30, rng, false);
+                tower(t, lot.size.x, height, lot.size.z, rng, false);
         }
         for (int j = 0; j < 4; j++) {
             for (int i = -12; i < 11; i++) {
@@ -677,7 +727,7 @@ void Scene::build(int id, const Game& game) {
                 if (!lot.size.x)
                     continue;
                 Model t(all, lot.centre);
-                if ((j == 1 && i == -2) || (j == 0 && i == -4))
+                if (isSpire(i, j))
                     spire(t, lot.size.y, lot.size.x);
                 else
                     tower(t, lot.size.x, lot.size.y, lot.size.z, rng, j > 1);
@@ -685,35 +735,48 @@ void Scene::build(int id, const Game& game) {
         }
         for (int i = 0; i < 44; ++i) {
             for (int side : {-1, 1}) {
-                Model t(all, {side * (193. + (i % 4) * 44), -3, 33. * (i / 4) - 100});
-                tower(t, 26, rng.range(20, 123), 28, rng, true);
+                auto lot = bankLot(i, side);
+                Model t(all, lot.centre);
+                tower(t, lot.size.x, lot.size.y, lot.size.z, rng, true);
             }
         }
         for (int side : {-1, 1})
             m.box({side * 295., -8, 50}, {240, 13, 375}, pewter, Concrete);
         m.box({0, -8, -211}, {820, 13, 157}, pewter, Concrete);
         // Dry quay walls and a low ferry terminal in front of the opposite skyline.
-        m.box({-88, -1.94, -147}, {338, 3.4, 36}, ink, Concrete);
-        m.box({-188, -1.94, 13}, {39, 3.4, 283}, pewter, Concrete);
+        m.box({-88, -2.057, -147}, {338, 3.4, 36}, ink, Concrete);
+        m.box({-188, -2.057, 13}, {39, 3.4, 283}, pewter, Concrete);
         for (int j = 0; j < 20; j++) {
             double x = -162. + j * 11;
             if (std::abs(x - 14.) < 10.)
                 continue;
-            m.box({x, 1.62, -133}, {10.8, 4., 7.5}, glass, Glass);
+            m.box({x, 1.62, -133}, {10.8, 4., 7.5}, glass, Lobby);
             m.box({x, 3.71, -133}, {11.4, .34, 9.5}, white);
             m.box({x, 3.54, -129.23}, {10., .19, .22}, j % 4 ? cyan : amber, Light);
         }
         for (int i = 0; i < 22; i++) {
             double z = i * 8.6 - 101;
-            Model t(all, {7.1, 0, z});
-            tree(t, rng);
-            Model t2(all, {21.7, 0, z});
-            tree(t2, rng);
+            // Real leaf clusters close to the player, directional cutouts in
+            // the distance, shared with the wilderness canopy atlas.
+            for (double x : {7.1, 21.7}) {
+                if (x > 15. && (z < -91. || z > 71.))
+                    continue;
+                double angle = rng.next() * 2. * pi;
+                double base = x < 15. ? .441 : .045;
+                avenue.push_back({floats({x, base, z}), float(rng.range(5.38, 7.45)), float(cos(angle)),
+                                  float(sin(angle)), float(rng.range(.12, .918)), 1.f});
+                m.box({x, base + .016, z}, {1.364, .041, 3.08}, ink, Panel);
+                for (int k : {-1, 1}) {
+                    double v = angle + 2.31 * k;
+                    avenue.push_back({floats({x, base + .013, z + k * .99}), float(rng.range(.606, .947)),
+                                      float(cos(v)), float(sin(v)), float(rng.next()), 2.f});
+                }
+            }
             if (i % 2 == 0) {
                 Model l(all, {8., 0, z + 3.9});
                 lamp(l);
             }
-            m.gem({7.12, .24, z}, {1.68, .49, 3.44}, white, Concrete);
+            m.gem({7.12, .221, z}, {1.68, .45, 3.44}, white, Concrete);
         }
         Model r(all, {-6.8, 0, -110});
         rail(r, 31);
@@ -855,6 +918,29 @@ void Scene::build(int id, const Game& game) {
         moving[i].reserve(i < Sedan ? 512 : 12);
 }
 
+// A metre-valued height per 2 m square. Generated once from the same
+// tower tiers as the draw list. Mip levels act as low-pass filters for
+// distant reflections. The CPU copy is discarded on upload.
+std::vector<uint8_t> Scene::skyline() const {
+    constexpr int edge = 512;
+    std::vector<uint8_t> heights(edge * edge, 0);
+    for (auto& a : staticObjects) {
+        if (a.mat != float(Windows) && a.mat != float(Lobby))
+            continue;
+        double x = a.center.x, z = a.center.z;
+        int h = int(std::round(a.center.y + .5 * a.y.y));
+        double r = a.x.GetLength() * .5, b = a.z.GetLength() * .5;
+        auto grid = [](double p) { return std::clamp(int(round(p * .5 + 256.)), 0, 512); };
+        int low = grid(x - r), high = grid(x + r);
+        int first = grid(z - b), last = grid(z + b);
+        for (int j = first; j < last; ++j)
+            for (int i = low; i < high; ++i) {
+                auto& value = heights[j * edge + i];
+                value = uint8_t(std::clamp(h, int(value), 255));
+            }
+    }
+    return heights;
+}
 void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
     Model m(moving);
     for (auto& item : tile.props) {
@@ -1062,6 +1148,8 @@ void Scene::update(const Game& g, bool exterior) {
         }
     }
     if (!system && flat(eye, initial) < 600.) {
+        if (flat(eye, initial) < 276.)
+            plants.insert(plants.end(), avenue.begin(), avenue.end());
         for (int i = 0; i < int(nodes.size()); i++)
             if (!(g.taken >> i & 1)) {
                 Model donor(moving, nodes[i].pos, nodes[i].yaw);
@@ -1085,11 +1173,11 @@ void Scene::update(const Game& g, bool exterior) {
             double d = length(car.pos - g.eye());
             if (d < 184) {
                 Model runner(moving, car.pos, car.yaw);
-                if (i % 4 == 0 && d < 31.)
-                    courierEV(runner, nullptr, g.traffic.cars[i].arcLength / .344, 0.,
-                              i % 3 ? V(.74, .854, .96) : V(1., .753, .43));
+                if (i % 4 == 0 && d < 47.)
+                    courierEV(runner, nullptr, g.traffic.travel(i) / .344, g.traffic.steer(i),
+                              i % 3 ? V(.74, .854, .96) : V(1., .753, .43), g.traffic.braking(i));
                 else
-                    vehicle(runner, i, d < 41);
+                    vehicle(runner, i, d < 58., g.traffic.braking(i));
             }
         }
         for (int i = 0; i < 9; i++) {

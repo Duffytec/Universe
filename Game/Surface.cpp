@@ -268,9 +268,12 @@ double Game::floorAt(V p) const {
         if (p.x < -7. && p.x >= -22. && fabs(p.z - 16.) <= 2. &&
             (p.y >= .315 * (p.x + 7.) - 1.86 || p.x < -18.))
             return std::max(surfaceHeight(0, p.x, p.z), .315 * (p.x + 7.));
+        double h = surfaceHeight(0, p.x, p.z);
         if (p.y >= 6.5 && p.x >= -199.5 && p.x <= 5.5 && std::abs(p.z + 81.) < 3.)
-            return 8.68;
-        return surfaceHeight(0, p.x, p.z);
+            h = std::max(h, 8.68);
+        if (p.y > .024)
+            h = std::max(h, citySupport(p));
+        return h;
     }
     double y = surfaceHeight(site(), p.x, p.z);
     return std::max(std::abs(p.x), std::abs(p.z)) > 272. ? y : siteScenery(site()).support(p.x, p.z, y);

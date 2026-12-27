@@ -142,9 +142,6 @@ bool Game::selectRoute(int id, bool trial) {
     return true;
 }
 Game::Game() {
-    for (int j = 0; j < 4; ++j)
-        for (int i = 0; i < 3; ++i)
-            blocks.push_back({{35. + i * 29, 0, -77. + j * 43}, {10, 0, 15}});
     blocks.push_back({fabricator, {1.25, 0, .75}});
     blocks.push_back({{5.27, 0, -32}, {1.25, 0, 3.15}});
     blocks.push_back({pads[0], {2, 0, 3.2}});
@@ -233,7 +230,7 @@ Pilot Game::observer() const {
             if (cityObstacle(probe, .16) || fieldObstacle(probe, .14))
                 blocked = true;
             for (const auto& b : blocks) {
-                if (inside(b, probe, .15) && probe.y < (b.half.x > 8. ? 90. : 4.)) {
+                if (inside(b, probe, .15) && probe.y < 4.) {
                     blocked = true;
                     break;
                 }
@@ -841,13 +838,9 @@ void Game::moveSurface(V& p, V diff, Mode mode) {
                 for (int i = 0; i < int(nodes.size()); ++i)
                     if (!(taken >> i & 1) && nodes[i].pos.y == 0 && flat(v, nodes[i].pos) < nodes[i].clearance)
                         return false;
-            if (v.z > -103. && v.z < 82. && (std::abs(v.x - 7.1) < 1.12 || std::abs(v.x - 21.7) < .56) &&
-                std::abs(std::remainder(v.z + 101., 8.6)) < 1.94)
-                return false;
         }
         for (const auto& b : blocks)
-            if (inside(b, v, mode == Mode::Car ? 1.7 : .42) &&
-                (mode != Mode::Drone || v.y < (b.half.x > 8 ? 90. : 4.)))
+            if (inside(b, v, mode == Mode::Car ? 1.7 : .42) && (mode != Mode::Drone || v.y < 4.))
                 return false;
         return true;
     };
@@ -1048,8 +1041,14 @@ void Game::step(const Control& in, double dt) {
         }
         return;
     }
-    if (!site() && (flat(active().pos, initial) < 650. || flat(body.pos, initial) < 650.))
-        traffic.update(dt, body.pos, work.stripped ? V(1.e6) : work.pilot ? roadCar.pos : car.pos);
+    if (!site() && (flat(active().pos, initial) < 650. || flat(body.pos, initial) < 650.)) {
+        const auto& ev = work.pilot && mode != Mode::Car ? roadCar : car;
+        V speed = mode == Mode::Car ? forward(ev.yaw) * velocity + right(ev.yaw) * motion.lateral : streetSpeed;
+        V pace = mode == Mode::Foot
+                     ? (forward(body.yaw) * in.move + right(body.yaw) * in.strafe) * (in.sprint ? 7.5 : 4.2)
+                     : V{};
+        traffic.update(dt, body.pos, work.stripped && !work.pilot ? V(1.e6) : ev.pos, speed, ev.yaw, pace);
+    }
     if (!site() && flat(active().pos, {3, 0, -12}) < 55.)
         relay.step(dt);
     charge -= dt * (system ? .28 : .12) * (mode == Mode::Foot && in.sprint ? 2. : 1.);

@@ -6,7 +6,7 @@ uniform sampler2DArray leaf,crown;
 uniform sampler2DShadow shadow;
 uniform vec3 eye,sun;
 uniform float seaLevel;
-uniform int pass,sliced;
+uniform int pass,sliced,site;
 out vec4 pixel;
 void main(){
     bool bark=sliced==0&&leafUV.z>3.5;
@@ -37,6 +37,10 @@ void main(){
     vec3 color=sampleColor.rgb*ao*mix(vec3(.692,.807,.81),vec3(1.08,.916,.676),tone);
     if(!bark){
         color*=variety.y<.5?vec3(.822,.978,1.08):variety.y>2.5?vec3(1.09,1.186,.891):vec3(.93,1.067,.88);
+    }
+    if(site==3&&!bark){
+        float dust=smoothstep(.29,.75,n.y+.28*(tone-.5));
+        color=mix(color,vec3(.68,.785,.905)*(.37+.626*ao),dust);
     }
     if(variety.y>2.5)color=mix(color,vec3(.295,.392,.131),.67);
     float wrap=.51+.42*l;

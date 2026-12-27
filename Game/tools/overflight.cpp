@@ -15,8 +15,7 @@ int main(int argc, char** argv) {
     loadRelief(data);
     std::ofstream f(data / "overflight.bin", std::ios::binary);
     Scene town;
-    Game g;
-    town.build(0, g);
+    town.build(0);
     for (double step : {2., 8., 32., 128.}) {
         struct Sample {
             V albedo{};
