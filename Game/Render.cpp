@@ -133,6 +133,51 @@ void sample(int slot, GLuint tex) {
     glActiveTexture(GL_TEXTURE0 + slot);
     glBindTexture(GL_TEXTURE_2D, tex);
 }
+void Render::Background::release() {
+    if (target)
+        glDeleteFramebuffers(1, &target);
+    if (hemisphere)
+        glDeleteTextures(1, &hemisphere);
+    samples = 0;
+    hemisphere = target = 0;
+    stamped = -1.e12;
+}
+bool Render::Background::update(const Game& g, int quality, GLuint triangle, const TargetBuffer& dest) {
+    // Keep the high-water mark until we leave the shoreline. Adaptive quality can oscillate.
+    int n = std::max(samples, quality == 2 ? 2048 : quality ? 1536 : 1024);
+    seen = glfwGetTime();
+    bool refresh = false;
+    if (!hemisphere || samples != n) {
+        release();
+        samples = n;
+        glActiveTexture(GL_TEXTURE5);
+        hemisphere = texture(GL_R11F_G11F_B10F, GL_UNSIGNED_INT_10F_11F_11F_REV, GL_RGB, n, n / 4, nullptr,
+                             false, false);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glGenFramebuffers(1, &target);
+        glBindFramebuffer(GL_FRAMEBUFFER, target);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hemisphere, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            throw std::runtime_error("Incomplete sea reflection atlas");
+    }
+    // The fastest bright orbit at 6 GM/c² sweeps less than one fifth
+    // of a texel in four seconds at 2048 samples per revolution.
+    if (std::abs(stamped - g.earth) >= 4.) {
+        glBindFramebuffer(GL_FRAMEBUFFER, target);
+        glViewport(0, 0, n, n / 4);
+        sample(5, 0);
+        auto& map = programs[Gloss];
+        map.use();
+        map.set("diskPhase", float(fmod(g.earth / 65536., 1.)));
+        glBindVertexArray(triangle);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        dest.bind();
+        stamped = g.earth;
+        refresh = true;
+    }
+    sample(5, hemisphere);
+    return refresh;
+}
 void PlanetMaps::assign(const Program& program) {
     program.set("planetLuma", 10);
     program.set("planetChroma", 11);
@@ -414,8 +459,9 @@ void Render::design(int k, const Game& g) {
 }
 void Render::init(const fs::path& assets, const Catalog& catalog, const std::function<void(int)>& progress) {
     fs::path path = assets / "shaders";
-    static constexpr const char* skyMode[] = {"SKY_EARTH",  "SKY_NIGHT",  "SKY_RED",        "SKY_ORBIT",
-                                              "SKY_CRUISE", "SKY_TUNNEL", "SKY_PORT_PATCH", "SKY_TIDE"};
+    static constexpr const char* skyMode[] = {"SKY_EARTH", "SKY_NIGHT",      "SKY_RED",
+                                              "SKY_ORBIT", "SKY_CRUISE",     "SKY_TUNNEL",
+                                              "SKY_GLOSS", "SKY_PORT_PATCH", "SKY_TIDE"};
     static_assert(std::size(skyMode) == Background::Count);
     for (int i = 0; i < Background::Count; ++i)
         background.programs[i].submit(path, i >= Background::PortPatch ? "water.vert" : "screen.vert",
@@ -1606,6 +1652,11 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         }
     };
     const bool waterVisible = !below && ground && g.system == 1 && level < .25 && v.z.y < v.sy + .47;
+    if (waterVisible) {
+        if (background.update(g, stats.quality, blank, primary))
+            ++stats.calls;
+    } else if (background.hemisphere && glfwGetTime() - background.seen > 6.)
+        background.release();
     if (waterVisible || patchVisible) {
         sample(9, rippleField);
         const auto& ring = g.ripples;
@@ -1634,6 +1685,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         glDrawElements(GL_TRIANGLES, patchVisible ? localIndices : oceanIndices, GL_UNSIGNED_SHORT,
                        patchVisible ? reinterpret_cast<void*>(sizeof(GLushort) * oceanIndices) : nullptr);
         sample(9, spectrum);
+        if (waterVisible)
+            sample(5, tex[4]);
         stats.calls++;
         mark(GpuMarkers::Water);
     }

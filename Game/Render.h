@@ -85,7 +85,7 @@ struct Render {
     // Mutually exclusive skies share textures and uniform binding, but each
     // executable needs only the radiance paths visible in this view.
     struct Background {
-        enum Kind { Earth, Night, Red, Orbit, Cruise, Tunnel, PortPatch, Tide, Count };
+        enum Kind { Earth, Night, Red, Orbit, Cruise, Tunnel, Gloss, PortPatch, Tide, Count };
         Program programs[Count];
         Program& screen(const Game& g) {
             return programs[g.transit()                 ? Tunnel
@@ -97,6 +97,14 @@ struct Render {
         }
         Program& ocean(bool port) { return programs[port ? PortPatch : Tide]; }
         double waits = 0.;
+        // A directional lookup only for water reflections in the basin.
+        // Camera, mountain parallax and wave normals remain live.
+        GLuint hemisphere = 0, target = 0;
+        int samples = 0;
+        double stamped = -1.e12, seen = -1.;
+        void release();
+        bool update(const Game&, int quality, GLuint triangle, const TargetBuffer&);
+        ~Background() { release(); }
     } background;
     Grove grove;
     GLuint oceanVAO = 0, oceanIndex = 0;

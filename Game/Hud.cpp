@@ -514,7 +514,8 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         line(x + 5 * k, y, x + 10 * k, y, 1.5, white);
         line(x, y + k * 5, x, y + 10 * k, 1.5, white);
     }
-    if (near.type != Target::None) {
+    if (near.type != Target::None &&
+        !(near.type == Target::Ship && g.system && (near.pos - g.active().pos).Dot(v.z) < -1.5)) {
         std::string hint = near.name;
         if (near.type == Target::Node) {
             auto& n = nodes[near.id];

@@ -39,7 +39,7 @@ const float PI=3.14159265;
 // declarations that are provably unused disappear from that executable.
 #if defined(SKY_EARTH) || defined(SKY_PORT_PATCH)
 #define world 0
-#elif defined(SKY_NIGHT) || defined(SKY_TIDE)
+#elif defined(SKY_NIGHT) || defined(SKY_TIDE) || defined(SKY_GLOSS)
 #define world 1
 #elif defined(SKY_RED)
 #define world 2
@@ -356,7 +356,12 @@ vec3 air(vec3 d){
         float dust=.4*exp(-max(0.,d.y)*8.);
         return c+vec3(1.,.52,.292)*dust*(1.+fb(d.xz/(.08+abs(d.y))*.081+time*.0005));
     }
+#ifdef SKY_TIDE
+    vec2 angle=sphereUV(d);
+    vec3 dusk=textureLod(skyC,vec2(angle.x,angle.y*2.-1.),0.).rgb;
+#else
     vec3 dusk=lens(d);
+#endif
     vec3 sky=mix(dusk,vec3(.435,.31,.249),.29*exp(-max(d.y,0.)*13.));
     float edge=.006+.03*smoothstep(40.,670.,eye.y);
     return mix(vec3(.246,.238,.27),sky,smoothstep(-.002,edge,d.y));
@@ -748,7 +753,11 @@ void main() {
 #else
 void main(){
     vec3 ray=normalize(camera*vec3((uv*2.-1.)*fov,1.));
-#if defined(SKY_TUNNEL)
+#if defined(SKY_GLOSS)
+    float az=(uv.x-.5)*(2.*PI),lat=uv.y*(.5*PI);
+    vec3 incoming=vec3(cos(az)*cos(lat),sin(lat),sin(az)*cos(lat));
+    pixel=vec4(lens(incoming),1.);
+#elif defined(SKY_TUNNEL)
     vec3 base=throatPass(ray,inThroat);
     if(world!=0 && inThroat<.18){
         float weight=1.-smoothstep(0.,.18,inThroat);

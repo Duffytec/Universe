@@ -1431,6 +1431,8 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     for (int j = 0; j < 108 && g.lowFlight() && !g.luna.crash; ++j)
         advance(36, finalTime);
     require(g.phase == Phase::Ground && flat(g.pad(), pads[1]) < .3, "landing at first island");
+    advance(1);
+    require(r.background.hemisphere && r.background.samples >= 1024, "coastal HDR reflection cache");
     press(GLFW_KEY_R);
     Control toward;
     toward.move = -1.;
@@ -1444,6 +1446,10 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     for (int j = 0; j < 108 && g.lowFlight(); ++j)
         advance(22, finalTime);
     require(g.phase == Phase::Space && g.flight.valid, "away departure");
+    r.background.seen = glfwGetTime() - 7.;
+    advance(1);
+    require(!r.background.hemisphere && !r.background.target && !r.background.samples,
+            "out of water reflection cache release");
     log << "Night Sea direct hand-off and cockpit brake, landing and pilot lift confirmed. Propellant "
         << g.flight.propellant << " kg\n";
     press(GLFW_KEY_F5);
