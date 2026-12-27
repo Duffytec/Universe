@@ -291,7 +291,7 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     double fuel = pad ? l.fuel : f.propellant, mass = pad ? l.mass(f.mass()) : f.mass();
     double pressure = pad ? atmosphere(std::max(0., l.altitude() * 1000.)).pressure : 0.;
     double thrust =
-        power * (pad ? (l.level ? 1460. : 8400. - 600. * pressure / 101325.) : Orbit::thrust(g.boost) * .001);
+        power * (pad ? l.stage().thrust(pressure / 101325.) * .001 : g.flight.thrust(g.boost) * .001);
     if (deep) {
         pair(77, "航速", val("%.0f km/s", g.velocity));
         pair(113, "洛伦兹因子", val("%.4f", gammaOf(g.beta())), cyan);
@@ -306,7 +306,7 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         pair(77, pad && !l.running ? "预置推力" : "推力", val("%.1f kN", thrust), power > .01 ? amber : bright);
         pair(112, "总质量", val("%.2f t", mass * .001));
         pair(147, "推进剂", val("%.0f kg", fuel));
-        double fraction = saturate(fuel / (pad ? Ascent::tank[l.level] : 9600.));
+        double fraction = saturate(fuel / (pad ? l.stage().loadedFuel : g.flight.kit.capacity()));
         rect(102, 167, 198., 4., grid);
         rect(102, 167, 198. * fraction, 4., fraction > .125 ? cyan : red);
         pair(194, "Δv", val("%.0f m/s", pad ? l.reserve(f.mass()) : f.budget(g.boost)), cyan);

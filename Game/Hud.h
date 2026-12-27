@@ -66,7 +66,21 @@ struct CurveEditor {
     void drag(double, double, double, double);
     void project(const Game&);
 };
+constexpr int shipSlot = 7200, shipVariant = 7210;
+struct Hangar {
+    bool active = false;
+    int slot = 0;
+    double spin = .79, tilt = .34, magnify = 1.04;
+    Loadout kit;
+    Orbit draft;
+    Ascent tower;
+    void begin(const Game&);
+    void action(Game&, int key);
+    void update(const Game&);
+    void choose(int i);
+};
 struct Display {
+    Hangar hangar;
     CurveEditor curve;
     Console deck;
     Printer printer;
@@ -236,6 +250,7 @@ struct Hud {
     void drawEntry(const Game&, const Display&);
     void drawLaunch(const Game&, const Display&);
     void drawCurve(const Game&, const Display&);
+    void drawHangar(const Game&, const Display&);
     void drawPilot(const Game&, const View&, const Display&);
     void drawConsole(const Game&, const Display&);
     void drawAttitude(double x, double y, Quaternion q, V up, V velocity, V north, V aim, bool mark);

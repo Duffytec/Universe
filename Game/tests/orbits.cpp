@@ -110,7 +110,7 @@ int main(int argc, char** argv) {
     }
     {
         Game test = g;
-        test.flight.throttle = Orbit::jetThrust / Orbit::thrust(test.boost);
+        test.flight.throttle = Orbit::jetThrust / test.flight.thrust(test.boost);
         test.flight.hold = 1;
         test.flight.omega = {};
         test.flight.mouse = {};

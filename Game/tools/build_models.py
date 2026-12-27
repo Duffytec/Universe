@@ -117,7 +117,7 @@ def dump(detail=False):
             n=(b-a).cross(c-a).normalized()
             center=(a+b+c)/3.+n*.0017
             q=n.to_track_quat('Z','Y')
-            radius=.53 if collection.name.startswith('Tender') else .271
+            radius=.53 if collection.name in ('Tender','Kestrel','Foundry') else .271
             blocked=0.
             for ray in dirs:
                 hit=tree.ray_cast(center,q@ray,radius)[-1]
@@ -265,10 +265,6 @@ for s in (-1,1):
     tube((x,1.42,2.98),(x,1.42,2.99),.421,'Hatch',n=16)
     tube((s*2.05,1.93,-.89),(s*2.05,1.93,1.4),.04,'Alloy')
     tube((s*1.85,2.01,-.89),(s*1.85,2.01,1.4),.034,'Copper')
-    for z in (-1.647,1.381):
-        tube((s*.73,.94,z),(s*1.01,.14,z+.25),.085,'Graphite')
-        tube((s*.93,.33,z+.19),(s*1.04,.09,z+.27),.107,'Titanium')
-        plate((s*1.07,.071,z+.27),(.46,.142,.77),'Graphite',.061)
     plate((s*.784,1.46,-2.651),(.293,.099,.066),'Frost',.02)
     tube((s*2.07,1.05,1.75),(s*2.68,2.4,2.318),.108,'Alloy',box=True)
     tube((s*2.675,2.385,2.309),(s*2.84,2.75,2.48),.112,'Amber',box=True)
@@ -430,16 +426,6 @@ for s in (-1,1):
               (c-u*.1,h-v*.1,2.073)],.025 if j else .043,'Copper' if j==2 else 'Alloy')
         for z in (-1.093,-.487,.301,.962,1.52):
             cylinder((c,h,z),(c,h,z+.062),.053,'Titanium',n=8)
-    # Main gear pylons and hydraulic cylinders.
-    for z in (-1.641,1.346):
-        cylinder((s*.79,.719,z),(s*1.093,.154,z+.19),.104,'Alloy',.072,12)
-        cylinder((s*.91,.574,z+.041),(s*1.104,.179,z+.166),.087,'Titanium',n=12)
-        pipe([(s*1.257,.83,z+.021),(s*1.25,.412,z+.072),(s*1.116,.189,z+.192)],.046,'Graphite')
-        cylinder((s*.951,.55,z-.407),(s*1.098,.107,z+.202),.036,'Titanium',n=8)
-        plate((s*1.09,.08,z+.17),(.489,.159,.748),'Graphite',.062)
-        plate((s*1.09,.162,z+.187),(.379,.071,.51),'Alloy',.029)
-        for j in (-1,1):
-            plate((s*1.089,.045,z+.17+j*.266),(.468,.085,.087),'Rubber',.027)
     # Service panels and clearance lights.
     plate((s*.781,1.531,-2.625),(.356,.127,.138),'Graphite',.039)
     plate((s*.763,1.531,-2.69),(.248,.068,.038),'Frost',.009)
@@ -554,6 +540,190 @@ for s in (-1,1):
         a=j*pi/5.
         sheet([(s*.115,r*sin(a+u),r*cos(a+u)) for u,r in ((-.14,.041),(.018,.211),(.19,.218),(.155,.054))],(s*.009,0.,0.),'Ceramic')
 dump(True)
+
+# The two interchangeable airframes share fixed engine centres and cargo
+# anchors. Far variants keep the planform but omit lamps, joints and ducts.
+def twin(s, y, detailed, freighter=False):
+    x = 1.71*s
+    def band(z,end,r,mat,r2=None):
+        cylinder((x,y,z),(x,y,end),r,mat,r2,24 if detailed else 9)
+    a = -2.34 if freighter else -.818
+    band(a-.17,a+.38,.343,'Graphite',.566)
+    band(a+.37,2.09,.564,'Titanium' if freighter else 'Porcelain')
+    band(2.074,2.625,.572,'Graphite',.332)
+    if detailed:
+        for i in range(4):
+            z=a+.42+i*(1.62-a)/4
+            band(z,z+.064,.578,'Amber' if i in (0,3) else 'Graphite')
+            band(z+.084,z+.106,.575,'Porcelain')
+        for j in range(6):
+            z=2.135+j*.061
+            band(z,z+.029,.561-.021*j,'Titanium')
+        annulus((x,y,0.),2,[(2.54,.332),(2.72,.427),(2.961,.561),(2.966,.506),(2.71,.373),(2.54,.302)],'Alloy')
+        annulus((x,y,0.),2,[(2.87,.535),(2.963,.578),(2.973,.509),(2.906,.512)],'Copper')
+        for j in range(13):
+            cs=cos(2*pi*j/13);sn=sin(2*pi*j/13)
+            strut((x+.531*cs,y+.531*sn,2.16),(x+.379*cs,y+.379*sn,2.51),.024,'Alloy' if j%2 else 'Copper')
+            strut((x+.345*cs,y+.345*sn,2.576),(x+.551*cs,y+.551*sn,2.926),.017,'Titanium')
+        for j in (.52,1.11,2.18):
+            side=cos(j)*s;up=sin(j)
+            pipe([(x+.5*side,y+.5*up,a+.42),(x+.617*side,y+.617*up,a+.63),
+                  (x+.617*side,y+.617*up,1.882),(x+.5*side,y+.51*up,2.126)],.029,'Copper' if j<1.1 else 'Alloy')
+    else:
+        band(2.59,2.97,.341,'Graphite',.561)
+
+def kestrel(detailed):
+    start('Kestrel' if detailed else 'KestrelFar', (6. if detailed else 6., 0, -8. if detailed else 1.))
+    # Soot-dark re-entry surface under a continuous swept lifting body.
+    sect = lifting if detailed else outline([(0,-1.),(.96,-.61),(1,.36),(.47,.96),(0,1)])
+    profile([(-4.17,1.055,.091,.07),(-3.871,1.073,.352,.236),(-3.047,1.124,.692,.377),
+            (-1.84,1.163,1.045,.536),(-.766,1.216,1.218,.746),(.361,1.243,1.229,.786),
+            (2.183,1.304,.989,.622),(2.798,1.287,.86,.481)],'Porcelain',sect)
+    profile([(-4.17,1.032,.102,.063),(-3.67,.978,.461,.193),(-1.95,.905,1.011,.327),
+            (-.746,.824,1.212,.4),(.719,.824,1.231,.425),(2.781,1.092,.889,.391)],'Graphite',sect)
+    canopy=[(-3.031,1.474,.398,.122),(-2.324,1.657,.652,.361),(-1.409,1.832,.791,.706),
+            (-.992,1.854,.812,.745),(-.371,1.9,.723,.61),(.456,1.82,.671,.309)]
+    profile(canopy,'Glass',windshield if detailed else sect)
+    profile([(-1.218,2.554,.342,.048),(-.891,2.574,.515,.071),(-.454,2.506,.622,.107),
+             (.478,2.076,.664,.17),(1.82,1.81,.56,.19)],'Ceramic',sect)
+    if detailed:
+        pipe([(0,1.593,-3.044),(0,2.081,-2.32),(0,2.562,-1.409),(0,2.628,-1.)],.034,'Alloy')
+        plate((0,1.894,1.45),(1.186,.201,1.887),'Graphite',.061)
+        for j in range(13):
+            plate((0,1.996,.654+.125*j),(1.048,.061,.088),'Titanium',tilt=.34)
+        annulus((0,1.274,2.82),2,[(-.048,.398),(.043,.422),(.091,.341),(-.006,.331)],'Titanium')
+        cylinder((0,1.274,2.77),(0,1.274,2.84),.329,'Graphite')
+    for s in (-1,1):
+        twin(s,1.435,detailed)
+        # Delta planform, two separately insulated elevons and canted tails.
+        def wing(samples,depth,c):sheet([(s*x,y,z) for x,y,z in samples],(0.,-depth,0.),c)
+        wing([(.688,1.071,-3.01),(1.687,1.138,-1.353),(3.814,1.28,1.586),
+              (3.822,1.28,2.273),(2.18,1.236,1.786),(.741,1.233,2.077)],.21,'Graphite')
+        wing([(.686,1.133,-2.832),(1.619,1.192,-1.388),(3.767,1.323,1.649),
+              (3.765,1.323,1.99),(2.18,1.302,1.499),(.741,1.276,1.981)],.081,'Ceramic')
+        sheet([(s*2.103,1.258,.399),(s*2.817,2.701,2.205),(s*2.811,2.751,2.69),
+               (s*2.122,1.273,2.364)],(s*.093,0.,0.),'Alloy')
+        if detailed:
+            for offset,c in ((0.,'Amber'),(.071,'Titanium')):
+                pipe([(s*(.732+offset),1.174,-2.75),(s*(1.677+offset),1.222,-1.323),
+                      (s*(3.735+offset),1.318,1.584)],.037,c)
+            wing([(2.246,1.306,1.569),(3.644,1.338,1.992),(3.651,1.337,2.193),(2.252,1.307,1.761)],.047,'Porcelain')
+            wing([(2.301,1.337,-.356),(2.454,1.343,-.141),(2.455,1.343,1.542),(2.298,1.337,1.486)],.107,'Amber')
+            sheet([(s*2.755,2.514,2.062),(s*2.848,2.716,2.203),(s*2.852,2.763,2.689),
+                   (s*2.748,2.512,2.636)],(s*.062,0,0),'Amber')
+            plate((s*3.803,1.212,1.96),(.073,.118,.591),'Sea' if s>0 else 'Burn',.021)
+            pipe([(s*.36,1.539,-3.006),(s*.601,1.841,-2.317),(s*.624,2.254,-1.409),
+                  (s*.451,2.533,-.992)],.036,'Alloy')
+            pipe([(s*.762,1.671,-1.619),(s*.806,1.985,-1.41),(s*.68,2.356,-1.318),
+                  (s*.548,2.52,-1.213)],.047,'Ceramic')
+            strut((s*.389,1.518,-3.008),(s*.892,1.645,-1.014),.047,'Titanium')
+            for j in range(3):
+                plate((s*.38,1.042,-3.699+j*.059),(.103,.049,.039),'Lumen')
+    dump(detailed)
+
+def freighter(detailed):
+    start('Foundry' if detailed else 'FoundryFar', (15.,0.,-8. if detailed else 1.))
+    def slab(p,size,c,edge=.058):
+        plate(p,size,c,edge if detailed else 0)
+    # A blunt tug with two pressure decks and a lower armoured keel.
+    sect=outline([(0,-1.),(.707,-.96),(.937,-.768),(1.,-.468),(1.,.529),(.866,.869),(.649,.988),(0,1)])
+    profile([(-4.83,1.086,.398,.223),(-4.572,1.194,.892,.557),(-4.31,1.293,1.143,.792),
+             (-3.638,1.322,1.312,.971),(-2.452,1.334,1.372,.996),(-2.078,1.421,1.222,.852)],'Ceramic',sect,smooth=False)
+    profile([(-4.744,1.538,.397,.182),(-4.389,1.856,.895,.484),(-3.646,2.157,1.149,.825),
+             (-2.841,2.211,1.177,.834),(-2.467,2.125,1.144,.774)],'Glass',sect,smooth=False)
+    profile([(-3.924,2.792,.707,.043),(-3.648,2.931,1.037,.125),(-2.853,3.026,1.141,.143),
+            (-2.414,2.958,1.121,.169),(-2.241,2.674,1.026,.288)],'Porcelain',sect,smooth=False)
+    slab((0.,1.061,.307),(2.477,1.467,5.039),'Graphite',.168)
+    slab((0.,1.718,-2.309),(2.87,2.316,.407),'Amber',.116)
+    slab((0.,1.493,2.528),(2.632,2.114,.615),'Alloy',.086)
+    slab((0.,1.533,2.841),(1.876,1.861,.131),'Ceramic',.041)
+    if detailed:
+        pipe([(0,1.754,-4.735),(0,2.366,-4.414),(0,3.021,-3.654)],.054,'Titanium')
+        cylinder((0,1.419,2.871),(0,1.419,2.939),.772,'Graphite')
+        annulus((0,1.419,2.941),2,[(-.076,.791),(.014,.792),(.037,.717),(-.051,.692)],'Titanium')
+        cylinder((0,1.419,2.917),(0,1.419,2.944),.642,'Alloy')
+        slab((0,1.419,2.952),(.762,.214,.029),'Amber',.012)
+        slab((0.,1.688,-4.747),(1.471,.167,.152),'Graphite')
+        for z in (-2.967,-2.68):
+            slab((0.,3.177,z),(1.33,.082,.102),'Titanium',.02)
+    for j in range(3):
+        z=-1.408+1.435*j
+        slab((0.,2.113,z),(2.354,1.529,1.309),'Amber' if j==1 else 'Ceramic',.092)
+        slab((0.,2.882,z),(2.004,.061,1.135),'Alloy',.025)
+        if detailed:
+            for i in range(7):slab((0.,2.925,z-.45+.151*i),(1.878,.039,.102),'Titanium' if i%2 else 'Solar',.011)
+    for s in (-1,1):
+        twin(s,1.429,detailed,True)
+        # Side trusses carry separate outrigger tool packs.
+        slab((s*1.244,2.788,.289),(.152,.208,4.836),'Graphite')
+        slab((s*2.324,1.243,-.158),(1.198,.311,3.781),'Alloy')
+        slab((s*2.676,1.561,-.16),(.574,1.338,3.881),'Porcelain' if s>0 else 'Ceramic',.126)
+        if detailed:
+            pipe([(s*.658,1.687,-4.657),(s*.875,2.254,-4.424),(s*.852,2.914,-3.76)],.053,'Alloy')
+            pipe([(s*1.132,1.834,-3.846),(s*1.202,2.393,-3.656),(s*.98,2.943,-3.518)],.043,'Porcelain')
+            slab((s*.563,1.702,-4.823),(.191,.091,.052),'Lumen',.011)
+            for j in range(4):
+                z=-2.077+j*1.436
+                slab((s*1.216,2.177,z),(.178,1.451,.093),'Porcelain',.022)
+                if j<3:
+                    strut((s*1.31,1.796,z+.076),(s*1.31,2.752,z+1.326),.058,'Titanium')
+                    strut((s*1.309,2.743,z+.067),(s*1.309,1.797,z+1.346),.048,'Alloy')
+                    slab((s*2.956,1.681,z+.491),(.067,.636,1.034),'Graphite',.03)
+                    for i in range(6):
+                        slab((s*3.002,1.691,z+.101+i*.154),(.035,.539,.068),'Titanium',.014)
+            for z in (-1.891,1.526):
+                slab((s*2.711,2.209,z),(.469,.104,.157),'Amber')
+                slab((s*2.654,1.374,z),(.723,.616,.131),'Alloy')
+            pipe([(s*1.211,2.828,-1.693),(s*1.423,2.915,-1.52),(s*1.422,2.914,1.852),
+                  (s*1.172,2.842,2.026)],.051,'Copper')
+    dump(detailed)
+
+for func in (kestrel,freighter):
+    func(True)
+    func(False)
+
+
+# Undercarriage and the two optional thrust chambers remain independent
+# objects at run time. All mounts share the same twin delivery manifold.
+start('LandingGear',(-6.,0.,-8.))
+for s in (-1,1):
+    # Main gear pylons and hydraulic cylinders.
+    for z in (-1.641,1.346):
+        cylinder((s*.79,.719,z),(s*1.093,.154,z+.19),.104,'Alloy',.072,12)
+        cylinder((s*.91,.574,z+.041),(s*1.104,.179,z+.166),.087,'Titanium',n=12)
+        pipe([(s*1.257,.83,z+.021),(s*1.25,.412,z+.072),(s*1.116,.189,z+.192)],.046,'Graphite')
+        cylinder((s*.951,.55,z-.407),(s*1.098,.107,z+.202),.036,'Titanium',n=8)
+        plate((s*1.09,.08,z+.17),(.489,.159,.748),'Graphite',.062)
+        plate((s*1.09,.162,z+.187),(.379,.071,.51),'Alloy',.029)
+        for j in (-1,1):
+            plate((s*1.089,.045,z+.17+j*.266),(.468,.085,.087),'Rubber',.027)
+dump(True)
+
+for economy in (False,True):
+    start('LongArc' if economy else 'Flare', (-8. if economy else -10., 0., -14.))
+    end=.928 if economy else .676
+    radius=.699 if economy else .435
+    cylinder((0.,0.,0.),(0.,0.,.292),.43,'Graphite',.386)
+    cylinder((0.,0.,.202),(0.,0.,.248),.567,'Copper')
+    cylinder((0.,0.,.254),(0.,0.,.298),.529,'Titanium')
+    cylinder((0.,0.,.297),(0.,0.,.307),.318,'Hatch')
+    wall=[(.274,.362),(.337,.38),(.41,.423),(.451 if economy else .476,.435 if economy else .422),
+          (end-.059,radius-.017),(end,radius),(end,radius-.047),(end-.058,radius-.082),
+          (.468,.323),(.329,.304),(.274,.294)]
+    annulus((0.,0.,0.),2,wall,'Graphite',36)
+    for z,r,mat in ((end-.052,radius-.009,'Titanium'),(end-.133,radius-.057,'Copper'),(.366,.406,'Alloy')):
+        annulus((0.,0.,0.),2,[(z-.023,r-.016),(z-.023,r+.019),(z+.021,r+.031),(z+.022,r-.016)],mat,36)
+    for j in range(24):
+        d=2*pi*j/24
+        x,y=cos(d),sin(d)
+        strut((.396*x,.396*y,.331),((radius-.02)*x,(radius-.02)*y,end-.057),.013,'Titanium' if j%3 else 'Copper')
+        if not economy and j%4==0:
+            a=.524*x;b=.524*y
+            cylinder((a,b,.251),(a,b,.48),.114,'Titanium',.096,n=16)
+            annulus((a,b,0.),2,[(.475,.093),(.573,.134),(.589,.112),(.461,.074)],'Copper',16)
+            cylinder((a,b,.48),(a,b,.487),.082,'Hatch',n=16)
+            cylinder((a,b,.247),(a,b,.284),.116,'Burn',n=16)
+    dump(True)
 
 with (out/'studio.mtl').open('w',encoding='ascii') as f:
     for name,code in palette.items():

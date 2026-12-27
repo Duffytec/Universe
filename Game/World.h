@@ -175,6 +175,9 @@ struct Game {
     std::vector<int> inspectable() const;
     Part inspect(int id) const;
     bool reclaim(int id);
+    bool canRefit() const;
+    Matter shipBill(const Loadout& choice) const;
+    bool refit(const Loadout& choice);
     void groundForces(const Control&, double dt);
     double waterAt(V p) const;
     V localLight() const;

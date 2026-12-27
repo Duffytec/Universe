@@ -22,6 +22,7 @@ struct EntryCourse {
     KeplerState atAir{};
     double epoch = 0., now = 0., fuel = 0., cargo = 0.;
     bool boost = false;
+    Loadout kit{};
     bool matches(const EntryCourse&) const;
 };
 struct Footprint {

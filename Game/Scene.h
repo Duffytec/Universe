@@ -54,10 +54,17 @@ enum Shape {
     TenderFar,
     CourierEV,
     RoadWheel,
+    Kestrel,
+    KestrelFar,
+    Foundry,
+    FoundryFar,
+    LandingGear,
+    Flare,
+    LongArc,
     FirstDesign,
     Count = FirstDesign + maxBlueprints
 };
-static_assert(FirstDesign - Sedan == 25);
+static_assert(FirstDesign - Sedan == 32);
 inline Shape designShape(int k) {
     return Shape(FirstDesign + k);
 }
@@ -96,7 +103,8 @@ struct Scene {
     void scatter(const Landscape::Tile& tile, V eye, int quality);
     void console(const Game& g, int width, int height);
     void vehicleView(const Game&);
-    double exhibit(const Game&, int subject, Order, const std::vector<Piece>& assembly);
+    double exhibit(const Game&, int subject, Order, const std::vector<Piece>& assembly,
+                   const Loadout* choice = nullptr, int focus = -1);
 };
 struct Vertex {
     F p, n;

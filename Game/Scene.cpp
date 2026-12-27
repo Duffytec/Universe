@@ -459,6 +459,137 @@ void walker(Model& m, double t) {
         m.gem({s * .31, 1.16, 0}, {.19, .19, .21}, white);
     }
 }
+void shipShell(Model m, const Loadout& kit, bool far, double power, int focus = -1, double gear = 0.) {
+    int type = kit.pick[0], motor = kit.pick[1], fuel = kit.pick[2];
+    const Shape nearHull[] = {Tender, Kestrel, Foundry}, farHull[] = {TenderFar, KestrelFar, FoundryFar};
+    const double clearance[] = {.473, .399, .3275};
+    double gap = clearance[type];
+    auto dimensions = kit.body().span;
+    m.box(Y * (gap * .5), dimensions - Y * gap, V(1.), HullCoat, far ? farHull[type] : nearHull[type]);
+    if (gear > .001 && !far) {
+        V pivot(0., .836 - .5 * dimensions.y - .4175 * gear, type == 0 ? .004 : type == 1 ? .51 : .846);
+        m.box(pivot, {2.669, .8351 * gear, 3.9583}, V(1.), HullCoat, LandingGear);
+    }
+    if (far)
+        return;
+    for (int s : {-1, 1}) {
+        V port = kit.mainPort(s);
+        if (motor == 1)
+            m.box(port + Z * .464, {1.442, 1.442, .928}, V(1.), HullCoat, LongArc);
+        if (motor == 2)
+            m.box(port + Z * .338, {1.316, 1.1756, .676}, V(1.), HullCoat, Flare);
+        if (power > .013 || focus == 1) {
+            V fire = port + Z * (motor ? .315 : .01);
+            m.rod(fire, fire + Z * .009, .241, power > .013 ? cyan : brass, Light);
+        }
+        // Seal, feed manifold and optional extra drop tanks.
+        V pod = port - Z * (type == 2 ? 3.44 : type ? 2.86 : 2.41) + V(s * .233, .486, 0);
+        if (fuel == 2) {
+            V a = pod + V(.048 * s, .204, -1.351), b = a + Z * 2.673;
+            m.rod(a, b, .361, white);
+            for (auto end : {a, b}) {
+                m.box(end, V(.717, .717, .642), pewter, Metal, Ball);
+                m.rod(end - Z * .079, end + Z * .081, .38, ink);
+            }
+            for (double t : {.19, .35, .91}) {
+                auto p = mix(a, b, t);
+                m.rod(p, p + Z * .12, .372, t == .35 ? pewter : amber);
+            }
+            for (double t : {.161, .83}) {
+                V p = mix(a, b, t);
+                m.rod(p, p + V(-.226 * s, -.489, 0.), .091, ink);
+            }
+            m.rod(a + Y * .361, b + Y * .361, .027, brass);
+        } else {
+            V at = pod + Y * .068;
+            m.gem(at, {.358, .102, fuel ? 1.12 : 1.89}, fuel ? amber : ink);
+            for (int j = 0; j < (fuel ? 4 : 8); ++j) {
+                auto l = at + V(0., .054, .19 * j - (fuel ? .282 : .654));
+                m.box(l, {.258, .034, .128}, fuel ? ink : pewter);
+            }
+        }
+        if (!type) {
+            m.box({s * .762, .086, -2.618}, {.249, .062, .102}, cyan, Light);
+            m.box({s * 3.173, -.342, 1.33}, {.065, .073, .245}, s < 0 ? red : mint, Light);
+        } else if (type == 1)
+            m.box({s * 3.795, -.141, 2.561}, {.061, .086, .323}, s < 0 ? red : mint, Light);
+        else
+            m.box({s * 2.801, .244, 2.518}, {.262, .082, .115}, s < 0 ? red : mint, Light);
+    }
+}
+void launchStack(Model m, const Loadout& kit, int level, double since, int focus = -1) {
+    const V coat(.917, .915, .855), blackBand(.064, .082, .102), tile(.81, .821, .783);
+    auto band = [](Model& m, double z, double w, double r, V col) { m.rod(Z * z, Z * (z + w), r, col); };
+    auto tank = [&](Model& a, double low, double high, double r, int count) {
+        for (int i = 0; i < count; i++) {
+            double pitch = (high - low) / count, z = low + pitch * i;
+            band(a, z, pitch, r, i % 3 == 0 ? tile : coat);
+            band(a, z, .042, r + .014, pewter);
+            if (i == 2 || i == count - 2)
+                band(a, z + .10, .10, r + .014, amber);
+        }
+        for (int i = 0; i < 4; ++i) {
+            V side = right(i * pi / 2. + .2);
+            V offset = V(side.x, side.z, 0) * (r - .04);
+            a.rod(offset + Z * low, offset + Z * high, .085, i % 2 == 0 ? pewter : ink);
+            for (int n = 0; n < 4; ++n) {
+                auto pos = offset + Z * (low + (high - low) * (n + .5) / 4);
+                a.rod(pos, pos + Z * .13, .116, coat);
+            }
+        }
+        band(a, low, .52, r + .022, blackBand);
+        band(a, high - .24, .23, r + .022, ink);
+    };
+    auto bell = [](Model& a, V root, double scale) {
+        V v = Z * scale;
+        a.rod(root, root + v * .77, .26 * scale, black);
+        a.rod(root + v * .66, root + v * .98, .37 * scale, pewter);
+        a.rod(root + v * .94, root + v * 1.33, .46 * scale, ink);
+        a.rod(root + v * 1.32, root + v * 1.38, .49 * scale, brass);
+        a.rod(root + v * 1.376, root + v * 1.395, .412 * scale, amber, Light);
+    };
+    double u = kit.upperEnd(), b = kit.firstEnd();
+    double ur = 1.95 * kit.stack(1).width, br = 2.04 * kit.stack(0).width;
+    auto engines = [&](Model& h, int level) {
+        for (int i = 0; i < kit.stack(level).bells; ++i)
+            bell(h, kit.stagePort(level, i), kit.bellSize(level));
+    };
+    if (focus != 3) {
+        band(m, 1.67, 1.69, 1.42, blackBand);
+        band(m, 3.3, .2, ur * .96, amber);
+        tank(m, 3.5, u, ur, 6);
+        band(m, 4.31, .89, ur + .018, ink);
+        band(m, u, .35, ur - .09, blackBand);
+        if (kit.pick[4])
+            band(m, 6.16, .42, ur + .016, kit.pick[4] == 1 ? blue : brass);
+        engines(m, 1);
+    }
+    if (focus == 4 || (level && since > 7.5))
+        return;
+    Model lower = m;
+    if (level) {
+        double t = since;
+        lower.p += m.axis(V(-.75 * t, -.4 * t * t, 3.1 * t + 4.8 * t * t));
+        lower.u = m.axis(right(.036 * t));
+        lower.w = m.axis(-forward(.036 * t));
+    }
+    band(lower, u + .03, 3.37, br, blackBand);
+    band(lower, u + 1.27, .14, br + .02, pewter);
+    band(lower, u + 3.04, .22, br + .02, brass);
+    tank(lower, u + 3.4, b, br, 11);
+    band(lower, u + 4.61, 1.67, br + .022, blackBand);
+    band(lower, b - 2.73, .83, br + .018, kit.pick[3] == 1 ? blue : kit.pick[3] == 2 ? red : amber);
+    band(lower, b, 1.58, br - .063, ink);
+    for (int i = 0; i < 4; ++i) {
+        double a = pi * .5 * i;
+        V dir(cos(a), sin(a), 0), along(-dir.y, dir.x, 0);
+        lower.put(dir * (br + .12) + Z * (u + 5.45), dir * .58, along * .37, Z * 1.97, pewter, Metal, Bevel);
+        lower.put(dir * (br + .27) + Z * (b - 2.85), dir * .678, along * .16, Z * 3.7, ink, Metal, Bevel);
+        lower.put(dir * (br + .27) + Z * (b - 1.55), dir * .704, along * .172, Z * .14, amber, Metal, Bevel);
+    }
+    engines(lower, 0);
+}
+
 void craft(Model& m, int stage, bool boost) {
     m.gem({0, .93, 0}, {2.54, .61, 6.68}, ink);
     for (int s : {-1, 1}) {
@@ -911,12 +1042,8 @@ void Scene::update(const Game& g, bool exterior) {
         if (g.stage < 5)
             craft(hull, g.stage, g.boost);
         else {
-            hull.box({0, 1.475, -.094}, {6.42, 2.87, 6.354}, V(1.), HullCoat,
-                     flat(eye, g.pad()) < 64. ? Tender : TenderFar);
-            for (int s : {-1, 1}) {
-                hull.rod({s * 1.71, 1.48, 2.606}, {s * 1.71, 1.48, 2.624}, .256, g.boost ? amber : cyan, Light);
-                hull.box({s * .762, 1.56, -2.719}, {.249, .062, .102}, cyan, Light);
-            }
+            hull.p += hull.axis({0, g.flight.kit.body().span.y * .5 + .04, -.094});
+            shipShell(hull, g.flight.kit, flat(eye, g.pad()) > 64., 0., -1, 1.);
         }
     }
     for (auto& p : g.work.pieces) {
@@ -969,20 +1096,26 @@ void Scene::update(const Game& g, bool exterior) {
         droneView(flyer, g.proper, q);
     }
 }
-double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& assembly) {
+double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& assembly, const Loadout* choice,
+                      int focus) {
     moving.origin = {};
     for (auto& v : moving)
         v.clear();
     Model m(moving);
-    if (id == scanHull)
-        m.box({}, {6.42, 2.87, 6.354}, V(1.), HullCoat, Tender);
+    if (choice && focus >= 3)
+        launchStack(m, *choice, 0, 0., focus);
+    else if (id == scanHull)
+        shipShell(m, choice ? *choice : g.flight.kit, false, 0., focus);
     else if (id == scanEV)
         courierEV(m);
     else if (id <= scanDonor && id > scanDonor - int(nodes.size()))
         wreck(m, scanDonor - id);
     else if (!assembly.empty()) {
-        if (assembly.front().onboard())
-            m.box({0., -1.475, -.094}, {6.42, 2.87, 6.354}, V(1.), HullCoat, Tender);
+        if (assembly.front().onboard()) {
+            Model hull = m;
+            hull.p = {0., -1.475, -.094};
+            shipShell(hull, g.flight.kit, false, 0.);
+        }
         for (auto& p : assembly) {
             Model item(moving, p.p);
             part(item, p, 0., .15);
@@ -1029,13 +1162,8 @@ void Scene::vehicleView(const Game& g) {
     m.v = cam(Y);
     m.w = cam(Z);
     auto hull = [&](Model& h) {
-        h.box({}, {6.42, 2.87, 6.354}, V(1.), HullCoat, view.distance > 89. ? TenderFar : Tender);
-        for (int s : {-1, 1}) {
-            h.rod({s * 1.71, .012, 2.699}, {s * 1.71, .012, 2.718}, .277, g.flight.burn > .02 ? cyan : brass,
-                  Light);
-            h.box({s * .762, .086, -2.618}, {.249, .062, .102}, cyan, Light);
-            h.box({s * 3.173, -.342, 1.33}, {.065, .073, .245}, s < 0 ? red : mint, Light);
-        }
+        shipShell(h, g.flight.kit, view.distance > 89., g.flight.burn, -1,
+                  g.entering() ? smooth((480. - g.descent.clearance) / 357.) : 0.);
         for (auto& p : g.work.pieces)
             if (p.onboard()) {
                 Model a = h;
@@ -1075,70 +1203,7 @@ void Scene::vehicleView(const Game& g) {
     }
     if (!g.powered())
         return;
-    const V coat(.917, .915, .855), blackBand(.064, .082, .102), tile(.81, .821, .783);
-    auto band = [](Model& m, double z, double w, double r, V col) { m.rod(Z * z, Z * (z + w), r, col); };
-    auto tank = [&](Model& a, double low, double high, double r, int count) {
-        for (int i = 0; i < count; i++) {
-            double pitch = (high - low) / count, z = low + pitch * i;
-            band(a, z, pitch, r, i % 3 == 0 ? tile : coat);
-            band(a, z, .042, r + .014, pewter);
-            if (i == 2 || i == count - 2)
-                band(a, z + .10, .10, r + .014, amber);
-        }
-        for (int i = 0; i < 4; ++i) {
-            V side = right(i * pi / 2. + .2);
-            V offset = V(side.x, side.z, 0) * (r - .04);
-            a.rod(offset + Z * low, offset + Z * high, .085, i % 2 == 0 ? pewter : ink);
-            for (int n = 0; n < 4; ++n) {
-                auto pos = offset + Z * (low + (high - low) * (n + .5) / 4);
-                a.rod(pos, pos + Z * .13, .116, coat);
-            }
-        }
-        band(a, low, .52, r + .022, blackBand);
-        band(a, high - .24, .23, r + .022, ink);
-    };
-    auto bell = [](Model& a, V root, double scale) {
-        V v = Z * scale;
-        a.rod(root, root + v * .77, .26 * scale, black);
-        a.rod(root + v * .66, root + v * .98, .37 * scale, pewter);
-        a.rod(root + v * .94, root + v * 1.33, .46 * scale, ink);
-        a.rod(root + v * 1.32, root + v * 1.38, .49 * scale, brass);
-        a.rod(root + v * 1.376, root + v * 1.395, .412 * scale, amber, Light);
-    };
-    band(m, 1.67, 1.69, 1.42, blackBand);
-    band(m, 3.3, .2, 1.87, amber);
-    tank(m, 3.5, 17.8, 1.95, 6);
-    band(m, 4.31, .89, 1.968, ink);
-    band(m, 17.8, .35, 1.86, blackBand);
-    bell(m, Z * 18.11, 1.89);
-    if (g.launch.level && g.launch.since > 7.5)
-        return;
-    Model lower = m;
-    if (g.launch.level) {
-        double t = g.launch.since;
-        lower.p += m.axis(V(-.75 * t, -.4 * t * t, 3.1 * t + 4.8 * t * t));
-        lower.u = m.axis(right(.036 * t));
-        lower.w = m.axis(-forward(.036 * t));
-    }
-    band(lower, 17.83, 3.37, 2.04, blackBand);
-    band(lower, 19.07, .14, 2.06, pewter);
-    band(lower, 20.84, .22, 2.06, brass);
-    tank(lower, 21.2, 51.85, 2.04, 11);
-    band(lower, 22.41, 1.67, 2.062, blackBand);
-    band(lower, 49.12, .83, 2.058, amber);
-    band(lower, 51.85, 1.58, 1.977, ink);
-    for (int i = 0; i < 4; ++i) {
-        double a = pi * .5 * i;
-        V dir(cos(a), sin(a), 0), along(-dir.y, dir.x, 0);
-        lower.put(dir * 2.16 + Z * 23.25, dir * .58, along * .37, Z * 1.97, pewter, Metal, Bevel);
-        lower.put(dir * 2.31 + Z * 49., dir * .678, along * .16, Z * 3.7, ink, Metal, Bevel);
-        lower.put(dir * 2.31 + Z * 50.3, dir * .704, along * .172, Z * .14, amber, Metal, Bevel);
-    }
-    for (int i = 0; i < 9; ++i) {
-        double angle = i * pi * .25;
-        V tip = Z * 53.35 + (i ? V(cos(angle), sin(angle), 0) * 1.38 : V{});
-        bell(lower, tip, 1.1);
-    }
+    launchStack(m, g.flight.kit, g.launch.level, g.launch.since);
 }
 // Cockpit coordinates are camera-relative, with x/y scaled by the view frustum.
 void Scene::console(const Game& g, int width, int height) {

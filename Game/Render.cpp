@@ -1493,16 +1493,23 @@ void Render::draw(const Game& g, int width, int height) {
                             flame({s * 1.24, -.93, k * 1.64}, 5.1, .35, .65);
                 }
             } else if (!g.powered()) {
+                const auto& kit = g.flight.kit;
                 for (int s : {-1, 1})
-                    flame({s * 1.71, .012, 2.709}, 5.8, .456, 1.25);
-            } else if (g.launch.level)
-                flame({0, 0, 20.72}, 14., 1.9, 5.2);
-            else {
+                    flame(kit.plume(s), 5.8 * sqrt(kit.thrust(g.boost) / 408000.),
+                          kit.pick[1] == 1 ? .593 : .456, 1.25);
+            } else {
+                auto& kit = g.launch.kit;
+                int level = g.launch.level;
                 double expansion = smooth(g.launch.altitude() / 30.);
-                flame({0, 0, 54.84}, 26., 3.8, 4.3 + 9. * expansion);
-                for (int i = 0; i < 8; i++) {
-                    double angle = pi * .25 * i;
-                    flame({1.38 * cos(angle), 1.38 * sin(angle), 54.82}, 7., .89, 1.5);
+                double size = kit.bellSize(level);
+                if (!level)
+                    flame({0, 0, kit.firstEnd() + 3.14}, 26., 3.8 * kit.stack(0).width, 4.3 + 9. * expansion);
+                for (int i = 0; i < kit.stack(level).bells; i++) {
+                    auto point = kit.stagePort(level, i) + V(0., 0., 1.388 * size);
+                    if (level)
+                        flame(point, 14., size, kit.stack(1).bells == 2 ? 3.1 : 5.2);
+                    else
+                        flame(point, 7., size * .82, 1.5);
                 }
             }
             glDepthMask(GL_TRUE);
@@ -1529,9 +1536,10 @@ void Render::draw(const Game& g, int width, int height) {
     stats.calls += 2;
 }
 void Render::displayPart(const Game& g, int id, Order order, const std::vector<Piece>& assembly, double angle,
-                         double tilt, double magnify, int x, int y, int w, int h) {
+                         double tilt, double magnify, int x, int y, int w, int h, const Loadout* choice,
+                         int focus) {
     Scene& stage = scenes[g.site()];
-    stage.exhibit(g, id, order, assembly);
+    stage.exhibit(g, id, order, assembly, choice, focus);
     glViewport(x, y, w, h);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);

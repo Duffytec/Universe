@@ -33,7 +33,8 @@ struct TurnProgram {
 };
 struct Ascent {
     KeplerState p{};
-    static constexpr double tank[] = {334000., 108000.}, dry[] = {28000., 7300.};
+    Loadout kit;
+    const Loadout::Stage& stage() const { return kit.stack(level); }
     static constexpr double rate[] = {1., 5., 15., 40.};
     int level = 0, warp = 0;
     bool guided = true, running = false;
@@ -60,8 +61,8 @@ struct Ascent {
     void configure(double orbiter, double km, double az);
     void savePilot(std::ostream&) const;
     bool loadPilot(std::istream&);
-    double fuel = tank[0], age = 0, pitch = 90, heading = 90, throttle = 1, target = 300, maxQ = 0, q = 0,
-           acceleration = 0, since = 0, airSpeed = 0;
+    double fuel = kit.stack(0).loadedFuel, age = 0, pitch = 90, heading = 90, throttle = 1, target = 300,
+           maxQ = 0, q = 0, acceleration = 0, since = 0, airSpeed = 0;
     // A one-shot preview, integrated only when the pad settings change.
     double predicted = 0, estimate = 0;
     bool reachable = false;

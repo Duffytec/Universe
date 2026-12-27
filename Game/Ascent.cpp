@@ -73,7 +73,7 @@ bool TurnProgram::valid() const {
 }
 double Ascent::twr(double orbiter) const {
     double r = length(p.r);
-    double F = level ? 1460000. : 8400000. - 600000. * atmosphere(altitude() * 1000.).pressure / 101325.;
+    double F = stage().thrust(atmosphere(altitude() * 1000.).pressure / 101325.);
     return F * throttle / (mass(orbiter) * gravityKm(0) * 1000. / (r * r));
 }
 void Ascent::setPower(double v) {
@@ -125,7 +125,7 @@ Ascent::Trial Ascent::predictTurn(double m, const TurnProgram& law) const {
         double dt = gap < 120. ? .044 : .17;
         if (!s.level && s.fuel < 640.) {
             double P = atmosphere(s.altitude() * 1000.).pressure / 101325.;
-            dt = std::min(dt, s.fuel * g0 * (321. - 26. * P) / (8400000. - 600000. * P));
+            dt = std::min(dt, s.fuel * g0 * s.stage().isp(P) / s.stage().thrust(P));
             dt = std::max(.0001, dt);
         }
         KeplerState old = s.p;
@@ -217,12 +217,14 @@ double Ascent::altitude() const {
     return length(p.r) - bodies[3].radiusKm;
 }
 double Ascent::mass(double orbiter) const {
-    return orbiter + fuel + dry[level] + (!level ? tank[1] + dry[1] : 0.);
+    return orbiter + fuel + stage().empty + (!level ? kit.stack(1).loadedFuel + kit.stack(1).empty : 0.);
 }
 double Ascent::reserve(double orbiter) const {
     double m = mass(orbiter);
-    return g0 * ((level ? 446. : 321.) * log(m / (m - fuel)) +
-                 (!level ? 446. * log1p(tank[1] / (orbiter + dry[1])) : 0.));
+    return g0 *
+           (stage().impulse * log(m / (m - fuel)) +
+            (!level ? kit.stack(1).impulse * log1p(kit.stack(1).loadedFuel / (orbiter + kit.stack(1).empty))
+                    : 0.));
 }
 V Ascent::along() const {
     V up = unit(p.r);
@@ -234,7 +236,10 @@ V Ascent::direction() const {
     return unit(p.r) * sin(pitch * rad) + along() * cos(pitch * rad);
 }
 void Ascent::setup(double orbiter, double km, double az) {
+    auto stock = kit;
     *this = Ascent{};
+    kit = stock;
+    fuel = kit.stack(0).loadedFuel;
     target = std::clamp(km, 180., 500.);
     heading = bearing(az);
     p.r = {0., bodies[3].radiusKm, 0.};
@@ -254,7 +259,7 @@ bool Ascent::separate() {
     if (level != 0)
         return false;
     level = 1;
-    fuel = tank[1];
+    fuel = kit.stack(1).loadedFuel;
     since = 0.;
     if (guided)
         throttle = 1.;
@@ -272,11 +277,11 @@ Ascent::Result Ascent::integrate(const Control& in, double dt, double orbiter) {
     airSpeed = length(rel);
     q = .5 * air.density * airSpeed * airSpeed;
     maxQ = std::max(q, maxQ);
-    const double thrust = level ? 1460000. : 8400000. - 600000. * air.pressure / 101325.;
-    const double exhaust = g0 * (level ? 446. : 321. - 26. * air.pressure / 101325.);
+    const double thrust = stage().thrust(air.pressure / 101325.);
+    const double exhaust = g0 * stage().isp(air.pressure / 101325.);
     const double mach = airSpeed / air.sound;
     const double transonic = 1. / (1. + 16. * (mach - 1.) * (mach - 1.));
-    const double area = (level ? 4.3 : 6.5) + 3. * transonic;
+    const double area = stage().drag + 3. * transonic;
     const double g = 1000. * mu / (r * r);
     double a = thrust / m;
     double cmd = pitch;
@@ -378,11 +383,11 @@ bool Ascent::load(std::istream& f) {
         tag != "ASCENT")
         return false;
     auto valid = [](double x, double max) { return x >= 0. && x <= max; };
-    return valid(level, 1) && valid(warp, 3) && valid(fuel, tank[level]) && valid(age, 1800.) &&
+    return valid(level, 1) && valid(warp, 3) && valid(fuel, stage().loadedFuel) && valid(age, 1800.) &&
            valid(fabs(pitch), 90.) && valid(heading, 360.) && valid(throttle, 1.) &&
            valid(target - 180., 320.) && valid(maxQ, 125000.) && valid(q, maxQ) && valid(acceleration, 10.) &&
-           valid(since, age) && valid(airSpeed, 30000.) && valid(predicted, tank[0]) && valid(estimate, 721.) &&
-           valid(altitude() + .00011, 60000.) && valid(length(p.v), 30.) &&
+           valid(since, age) && valid(airSpeed, 30000.) && valid(predicted, kit.stack(0).loadedFuel) &&
+           valid(estimate, 721.) && valid(altitude() + .00011, 60000.) && valid(length(p.v), 30.) &&
            (running || (!level && age == 0. && length(p.r - V(0., bodies[3].radiusKm, 0.)) < 1e-5));
 }
 
@@ -397,6 +402,7 @@ void Game::startLaunch(bool guided) {
     board();
     external = true;
     launch.running = false;
+    launch.kit = flight.kit;
     launch.configure(flight.mass(), 300., 90.);
     launch.enableGuide(guided);
     phase = Phase::Ascent;

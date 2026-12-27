@@ -163,6 +163,21 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     paint();
     clickAction(GLFW_KEY_F7);
     require(g.powered() && g.tracking() && !g.launch.running && app.ui.trial, "open staged launch");
+    press(GLFW_KEY_U);
+    require(app.ui.hangar.active && app.menu(), "shipyard");
+    clickAction(shipVariant + 1);
+    clickAction(shipSlot + 2);
+    clickAction(shipVariant + 2);
+    clickAction(shipSlot + 3);
+    clickAction(shipVariant + 1);
+    clickAction(GLFW_KEY_ENTER);
+    require(!app.menu() && g.flight.kit.pick[0] == 1 && g.flight.propellant == 13700. &&
+                g.launch.fuel == 280000.,
+            "replace airframe, tank and booster");
+    press(GLFW_KEY_U);
+    clickAction(GLFW_KEY_HOME);
+    clickAction(GLFW_KEY_ENTER);
+    require(!app.menu() && g.flight.kit.pick == Loadout{}.pick, "restore stock");
     press(GLFW_KEY_TAB);
     require(g.atPanel() && !app.menu() && app.pointer(), "live pad controls");
     clickAction(GLFW_KEY_UP);

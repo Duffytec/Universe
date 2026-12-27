@@ -220,13 +220,40 @@ std::vector<int> Game::inspectable() const {
     }
     return choices;
 }
+Matter Game::shipBill(const Loadout& choice) const {
+    auto part = choice.material(boost);
+    return components(part.frame, part.wiring);
+}
+bool Game::canRefit() const {
+    if (stage != 5 || site() || outpost())
+        return false;
+    return powered() ? (!launch.running && !launch.armed)
+                     : (phase == Phase::Ground && mode == Mode::Foot && flat(body.pos, pad()) < 10.);
+}
+bool Game::refit(const Loadout& choice) {
+    if (!canRefit() || !choice.valid())
+        return false;
+    auto store = work.store;
+    store.add(shipBill(flight.kit));
+    if (!store.take(shipBill(choice)))
+        return false;
+    work.store = store;
+    flight.kit = launch.kit = choice;
+    flight.propellant = choice.capacity();
+    work.turbo = boost;
+    attach();
+    if (powered()) {
+        launch.configure(flight.mass(), launch.target, launch.heading);
+        syncLaunch();
+    }
+    return true;
+}
 Part Game::inspect(int id) const {
     if (auto p = work.find(id))
         return work.recipe(p->order);
     if (id == scanHull) {
-        auto bill = plans[2].bill();
-        bill.add(plans[3].bill()).add(plans[4].bill(work.turbo));
-        return {"远潮号船体", {6.42, 2.87, 6.354}, work.turbo ? 2885. : 2880., 0., bill};
+        auto c = flight.kit.material(boost);
+        return {c.name, flight.kit.body().span, c.frame + c.wiring, 0., shipBill(flight.kit)};
     }
     if (id == scanEV)
         return {"07 号无人车", {1.86, 1.46, 4.32}, 370., 1280., components(294., 76.)};
@@ -249,6 +276,8 @@ bool Game::reclaim(int id) {
     auto item = inspect(id);
     if (id == scanHull) {
         stage = 2;
+        flight.kit = launch.kit = Loadout{};
+        flight.propellant = flight.kit.capacity();
         boost = work.turbo = false;
     } else if (id == scanEV) {
         work.stripped = true;

@@ -192,7 +192,8 @@ void Hud::drawEntry(const Game& g, const Display& u) {
          v + 17, b + 24, 16, c);
     text(fmt("%.2f g", a.load), width - 41, b + 24, 15, a.load > 6. ? gold : white, 1.);
     tile(v + 17, b + 42, 244, 3, lineColor);
-    tile(v + 17, b + 42, 244 * saturate(shield ? a.heat / 5.75e6 : g.flight.propellant / 9600.), 3, c);
+    tile(v + 17, b + 42,
+         244 * saturate(shield ? a.heat / 5.75e6 : g.flight.propellant / g.flight.kit.capacity()), 3, c);
     if (shield)
         tile(v + 17 + 244 * saturate(a.peakHeat / 5.75e6), b + 39, 1, 9, gold);
     text(shield ? fmt("攻角   %.1f°", a.attack) : fmt("伞面   %.0f%%", 100. * a.canopy), v + 17, b + 66, 14,
@@ -278,7 +279,7 @@ void Hud::drawLaunch(const Game& g, const Display& u) {
     text(fmt("推进剂   %.1f t", l.fuel * .001), v + 17, b + 22, 16, white);
     text(fmt("%.2f g", l.acceleration), width - 41, b + 22, 15, faint, 1.);
     tile(v + 17, b + 42, 249, 3, lineColor);
-    tile(v + 17, b + 42, 249 * l.fuel / Ascent::tank[l.level], 3, c);
+    tile(v + 17, b + 42, 249 * l.fuel / l.stage().loadedFuel, 3, c);
     text(fmt("Δv  %.0f m/s", l.reserve(g.flight.mass())), v + 17, b + 66, 14, faint);
     text(fmt("总重  %.1f t", l.mass(g.flight.mass()) * .001), width - 41, b + 66, 14, white, 1.);
     text(fmt("油门  %02.0f%%", 100 * l.throttle), v + 17, b + 101, 14, aqua);
@@ -301,10 +302,9 @@ void Hud::drawLaunch(const Game& g, const Display& u) {
                      1.);
             else
                 text(l.throttle > .001
-                         ? fmt("%.1f s", l.fuel * 9.80665 *
-                                             (321. - 26. * atmosphere(h * 1000.).pressure / 101325.) /
-                                             ((8400000. - 600000. * atmosphere(h * 1000.).pressure / 101325.) *
-                                              l.throttle))
+                         ? fmt("%.1f s",
+                               l.fuel * 9.80665 * l.stage().isp(atmosphere(h * 1000.).pressure / 101325.) /
+                                   (l.stage().thrust(atmosphere(h * 1000.).pressure / 101325.) * l.throttle))
                          : "待机",
                      rx + 240., ry + 24., 18, aqua, 1.);
             text(l.level ? "X 关机    Z 满推" : "G 高度俯仰    X 关机", rx + 16, ry + 60, 14, faint);
@@ -319,7 +319,8 @@ void Hud::drawLaunch(const Game& g, const Display& u) {
                        : "W/S 油门    方向键 姿态    空格 分级",
              x, b + 65, w < 315 ? 13 : 15, white, .5);
     }
-    text(!l.running ? "O 俯仰曲线    F 制导    Tab 座舱"
+    text(!l.running
+             ? (l.armed ? "O 俯仰曲线    F 制导    Tab 座舱" : "U 装配    O 俯仰曲线    F 制导    Tab 座舱")
          : l.guided ? "F 手动    V 视角    R 逃逸"
                     : "T 快进    F 制导    Tab 座舱    R 逃逸",
          x, b + 104, 14, faint, .5);
@@ -996,8 +997,8 @@ void Hud::drawMap(const Game& g, const Catalog& c, const Display& d) {
 void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Stats& stats, int w, int h) {
     panelState = &ui;
     ui.actions.clear();
-    if (ui.hidden && !ui.curve.active && !g.atPanel() && !ui.printer.active && !ui.title && !ui.paused &&
-        !ui.map && !g.factory)
+    if (ui.hidden && !ui.hangar.active && !ui.curve.active && !g.atPanel() && !ui.printer.active && !ui.title &&
+        !ui.paused && !ui.map && !g.factory)
         return;
     scale = std::min(h / 720., w / 1160.);
     width = w / scale;
@@ -1005,7 +1006,9 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
     ui.canvasX = width;
     ui.canvasY = height;
     points.clear();
-    if (ui.curve.active)
+    if (ui.hangar.active)
+        drawHangar(g, ui);
+    else if (ui.curve.active)
         drawCurve(g, ui);
     else if (ui.printer.active)
         drawPrinter(g, ui);

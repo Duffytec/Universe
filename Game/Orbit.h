@@ -1,5 +1,5 @@
 #pragma once
-#include "Basis.h"
+#include "Spacecraft.h"
 #include <iosfwd>
 
 namespace tide {
@@ -77,9 +77,11 @@ struct Projection {
     V portal{};
 };
 bool encounter(KeplerState start, int system, double seconds, double& time, V& point);
-KeplerState burnPath(KeplerState p, V aim, double mass, double time, bool boost, double mu);
+KeplerState burnPath(KeplerState p, V aim, double mass, double time, bool boost, double mu,
+                     const Loadout& kit = {});
 struct Control;
 struct Orbit {
+    Loadout kit;
     bool valid = false, approach = false, lunar = false;
     bool returning = false;
     double transferWarp = 0.;
@@ -98,13 +100,13 @@ struct Orbit {
     // can fire one opposed pair on each axis at the same time.
     static constexpr double jetSpeed = 3000., jetThrust = 3200.;
     double jets = 0.;
-    static double thrust(bool fast) { return fast ? 615000. : 408000.; }
+    double thrust(bool fast) const { return kit.thrust(fast); }
     double flow(bool fast) const { return thrust(fast) / exhaust(fast); }
     Projection project(KeplerState p, int system, bool boost) const;
     bool loadSequence(std::istream&, bool boost);
     void saveSequence(std::ostream&) const;
-    double mass() const { return 12600. + cargo + propellant; }
-    double exhaust(bool fast) const { return fast ? 9150. : 8120.; }
+    double mass() const { return kit.dryMass() + cargo + propellant; }
+    double exhaust(bool fast) const { return kit.exhaust(fast); }
     double budget(bool fast) const { return exhaust(fast) * std::log(mass() / (mass() - propellant)); }
     double spend(double request, bool fast);
     void reset();

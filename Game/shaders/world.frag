@@ -95,8 +95,17 @@ void main(){
         float wrap=max(0.,dot(n,key)*.8+.22);
         float spec=pow(max(0.,dot(reflect(-view,n),key)),39.);
         float edge=pow(1.-abs(dot(view,n)),3.);
-        vec3 paint=mat.rgb*(.39+.54*wrap+.17*n.y);
-        paint+=vec3(.29,.59,.81)*pow(max(0.,dot(n,rim)),2.)*.73;
+        vec3 refl=reflect(-view,n);
+        vec3 base=mat.rgb;
+        if(mat.w>=16.){
+            vec3 vault=mix(vec3(.04,.077,.119),vec3(.274,.491,.613),smoothstep(-.1,.27,refl.y));
+            float lamp=exp(-86.*abs(abs(refl.y)-.283))*smoothstep(-.8,.31,refl.z);
+            if(base.b>base.r*1.95&&base.g>base.r*1.42)
+                base=base*.38+vault*(.61+.51*edge)+vec3(.479,.77,.81)*lamp;
+            else base+=.24*lamp+.15*vault*edge;
+        }
+        vec3 paint=base*(.413+.57*wrap+.164*n.y);
+        paint+=vec3(.27,.47,.68)*pow(max(0.,dot(n,rim)),3.)*.67;
         paint+=vec3(.19,.42,.55)*edge*.81+vec3(.97,.88,.67)*spec*.44;
         pixel=vec4(mat.w==1.?mat.rgb*1.2:paint,1.);
         return;

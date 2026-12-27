@@ -808,6 +808,43 @@ Game scene(int n) {
         }
         g.toastTime = 0.;
     }
+    if (n >= 326 && n <= 337) {
+        g = Game();
+        g.stage = 5;
+        g.boost = g.work.turbo = true;
+        g.work.store = components(5400., 1200.);
+        g.body.pos = g.pad();
+        bool tug = n == 327 || n == 329 || n == 331 || n == 333 || n == 335 || n == 337;
+        if (n == 330)
+            g.work.store = {};
+        if (n >= 331) {
+            g.refit(tug ? Loadout{{2, 2, 2, 2, 2}} : Loadout{{1, 1, 1, 1, 1}});
+            if (n == 332 || n == 333) {
+                g.body.pos = g.pad() + V(4.2, 0., -8.6);
+                g.body.yaw = azimuth(g.pad() - g.body.pos);
+                g.body.pitch = -.026;
+            } else if (n == 334 || n == 335) {
+                g.board();
+                g.phase = Phase::Space;
+                g.ship.pos = landing;
+                g.setParking();
+                g.external = true;
+                g.flight.burn = .842;
+                g.panShip = tug ? -.831 : .467;
+                g.zoomShip = .812;
+            } else {
+                g.startLaunch(true);
+                g.fireStage();
+                g.launch.warp = 3;
+                while (g.powered() && g.launch.age < (n == 331 ? 209. : 31.))
+                    g.step({});
+                g.zoomShip = .854;
+                g.tiltShip = .26;
+            }
+        } else
+            g.startLaunch();
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -916,7 +953,8 @@ struct Controller {
         }
     }
     bool menu() const {
-        return ui.curve.active || ui.printer.active || ui.title || ui.map || ui.paused || game.factory;
+        return ui.hangar.active || ui.curve.active || ui.printer.active || ui.title || ui.map || ui.paused ||
+               game.factory;
     }
     void loadDesign(const fs::path& file) {
         if (ui.title)
@@ -1037,6 +1075,14 @@ struct Controller {
         cursor();
     }
     void key(int k) {
+        if (ui.hangar.active) {
+            ui.hangar.action(game, k);
+            ui.actions.clear();
+            ui.drag = false;
+            if (!ui.hangar.active)
+                cursor();
+            return;
+        }
         if (ui.curve.active) {
             ui.curve.action(game, k);
             if (!ui.curve.active) {
@@ -1056,7 +1102,7 @@ struct Controller {
             }
             if (k == GLFW_KEY_M || k == GLFW_KEY_O || k == GLFW_KEY_V || k == GLFW_KEY_F1 || k == GLFW_KEY_F6 ||
                 k == GLFW_KEY_F9 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 || k == GLFW_KEY_R ||
-                k == GLFW_KEY_J)
+                k == GLFW_KEY_U || k == GLFW_KEY_J)
                 seat(false);
         }
         if (ui.map && ui.search) {
@@ -1121,7 +1167,7 @@ struct Controller {
                 suspended = std::make_unique<Game>(std::move(game));
                 game = Game();
                 game.stage = 5;
-                game.boost = true;
+                game.boost = game.work.turbo = true;
                 game.taken = 31;
                 game.work.store = components(5400., 1200.);
                 if (k == GLFW_KEY_F7) {
@@ -1425,6 +1471,15 @@ struct Controller {
                 cursor();
             return;
         }
+        if (k == GLFW_KEY_U) {
+            if (game.canRefit()) {
+                ui.hangar.begin(game);
+                ui.actions.clear();
+                cursor();
+            } else
+                game.say(game.powered() ? "点火前可更换模块" : "需靠近地球泊位的飞船");
+            return;
+        }
         if (game.entering()) {
             if (k == GLFW_KEY_SPACE) {
                 game.descent.deploy = true;
@@ -1641,7 +1696,7 @@ struct Controller {
                 key(hit);
                 return;
             }
-            if (ui.printer.active) {
+            if (ui.hangar.active || ui.printer.active) {
                 ui.drag = true;
                 ui.dragX = lastX;
                 ui.dragY = lastY;
@@ -1681,6 +1736,13 @@ struct Controller {
                     ui.deck.action(game, lever, ui.pointerY * ui.canvasY, ui.canvasY);
                 if (ui.curve.active && ui.curve.held)
                     ui.curve.drag(ui.pointerX * ui.canvasX, ui.pointerY * ui.canvasY, ui.canvasX, ui.canvasY);
+                if (ui.hangar.active && ui.drag) {
+                    auto& p = ui.hangar;
+                    p.spin = wrap(p.spin - (x - ui.dragX) / w * 7.1);
+                    p.tilt = std::clamp(p.tilt + (y - ui.dragY) / h * 4., -1.54, 1.54);
+                    ui.dragX = x;
+                    ui.dragY = y;
+                }
                 if (ui.printer.active && ui.drag) {
                     auto& p = ui.printer;
                     p.spin = wrap(p.spin - (x - ui.dragX) / w * 7.1);
@@ -1801,7 +1863,9 @@ struct Controller {
         glfwSetScrollCallback(win, [](GLFWwindow* w, double, double y) {
             auto& ctl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
             auto& ui = ctl.ui;
-            if (ui.curve.active)
+            if (ui.hangar.active)
+                ui.hangar.magnify = std::clamp(ui.hangar.magnify * exp(y * .13), .42, 3.6);
+            else if (ui.curve.active)
                 ui.curve.action(ctl.game, y > 0. ? GLFW_KEY_W : GLFW_KEY_S);
             else if (!ctl.menu() && ctl.game.following()) {
                 auto& g = ctl.game;
@@ -1901,7 +1965,9 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             continue;
         }
         if (app.menu())
-            glfwWaitEventsTimeout(app.ui.printer.active ? .016 : app.ui.map || app.ui.title ? .029 : .085);
+            glfwWaitEventsTimeout((app.ui.printer.active || app.ui.hangar.active) ? .016
+                                  : app.ui.map || app.ui.title                    ? .029
+                                                                                  : .085);
         else
             glfwPollEvents();
         app.pollDesign();
@@ -1952,7 +2018,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             backdrop.body.yaw = pi - .206 + .024 * sin(app.ui.uiTime * .085);
             backdrop.body.pitch = .227 + .029 * sin(app.ui.uiTime * .069);
             r.draw(backdrop, width, height);
-        } else if (!app.ui.map && !app.ui.printer.active)
+        } else if (!app.ui.map && !app.ui.printer.active && !app.ui.hangar.active)
             r.draw(app.game, width, height);
         else {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -2438,6 +2504,13 @@ int main(int argc, char** argv) {
                             ui.planAction(g, GLFW_KEY_4);
                         if (i == 195)
                             ui.planAction(g, GLFW_KEY_3);
+                    }
+                    if (i >= 326 && i <= 330) {
+                        auto& b = ui.hangar;
+                        b.begin(g);
+                        b.kit = i == 326 || i == 328 ? Loadout{{1, 1, 1, 1, 1}} : Loadout{{2, 2, 2, 2, 2}};
+                        b.choose(i == 326 ? 0 : i == 327 ? 2 : i == 328 ? 4 : i == 329 ? 3 : 1);
+                        b.update(g);
                     }
                     if (i == 320)
                         ui.curve.begin(g);

@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 16\n"
+    f << std::setprecision(17) << "FARTIDE 17\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -25,6 +25,9 @@ bool Game::save(const fs::path& path) const {
       << entryNormal.x << ' ' << entryNormal.y << ' ' << entryNormal.z << ' ' << entryYaw << ' ' << entryPitch
       << ' ' << entrySpeed << '\n'
       << cruisePos.x << ' ' << cruisePos.y << ' ' << cruisePos.z << '\n';
+    for (auto i : flight.kit.pick)
+        f << i << " ";
+    f << "\n";
     flight.save(f);
     f << cruiseVector.x << " " << cruiseVector.y << " " << cruiseVector.z << "\n";
     work.save(f);
@@ -86,7 +89,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 16))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 17))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -142,6 +145,14 @@ bool Game::load(const fs::path& path) {
             g.body.pos = pads[1] + V(0, 0, 6);
             g.body.pos.y = g.floorAt(g.body.pos);
         }
+    }
+    if (v >= 17) {
+        for (int& i : g.flight.kit.pick)
+            if (!(f >> i))
+                return false;
+        if (!g.flight.kit.valid() || (g.stage < 5 && g.flight.kit.pick != Loadout{}.pick))
+            return false;
+        g.launch.kit = g.flight.kit;
     }
     if (v >= 5 && (!g.flight.load(f) || !(f >> g.cruiseVector.x >> g.cruiseVector.y >> g.cruiseVector.z) ||
                    !bounded(length(g.cruiseVector), lightSpeed)))

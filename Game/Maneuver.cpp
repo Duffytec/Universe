@@ -4,11 +4,12 @@
 namespace tide {
 // Fourth-order integration during a fixed-inertial-direction main-engine
 // firing. The propellant flow is constant. All coasts still use Kepler.
-KeplerState burnPath(KeplerState p, V aim, double mass, double time, bool boost, double mu) {
+KeplerState burnPath(KeplerState p, V aim, double mass, double time, bool boost, double mu,
+                     const Loadout& kit) {
     if (time <= 0.)
         return p;
-    double thrust = Orbit::thrust(boost);
-    double flow = thrust / Orbit{}.exhaust(boost);
+    double thrust = kit.thrust(boost);
+    double flow = thrust / kit.exhaust(boost);
     auto accel = [&](V r, double m) {
         double length2 = r.Dot(r);
         return aim * (.001 * thrust / m) - r * (mu / (length2 * sqrt(length2)));
@@ -68,8 +69,8 @@ Projection Orbit::project(KeplerState p, int system, bool boost) const {
         result.before[i] = initial;
         auto ideal = kepler(initial, centre, mu);
         arc.aim = u > 1.e-14 ? unit(rtn(ideal).vector(node.dv)) : rtn(ideal).along;
-        result.at[i] = burnPath(initial, arc.aim, m, centre, boost, mu);
-        result.after[i] = p = burnPath(initial, arc.aim, m, arc.duration, boost, mu);
+        result.at[i] = burnPath(initial, arc.aim, m, centre, boost, mu, kit);
+        result.after[i] = p = burnPath(initial, arc.aim, m, arc.duration, boost, mu, kit);
         if (std::min({length(initial.r), length(result.at[i].r), length(p.r)}) < edge ||
             std::max({length(initial.r), length(result.at[i].r), length(p.r)}) > 2.e6) {
             result.status = Projection::Intercept;
@@ -146,7 +147,7 @@ void Game::executeBurn(KeplerState& p, double dt) {
     const double mu = gravityKm(attractor());
     auto& a = plan.program[0];
     if (a.wait <= 1.e-9) {
-        p = burnPath(p, a.aim, flight.mass(), dt, boost, mu);
+        p = burnPath(p, a.aim, flight.mass(), dt, boost, mu, flight.kit);
         double prior = flight.mass();
         flight.propellant = std::max(0., flight.propellant - flight.flow(boost) * dt);
         double delta = flight.exhaust(boost) * log(prior / flight.mass());

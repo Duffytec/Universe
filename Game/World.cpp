@@ -347,7 +347,7 @@ void Game::board() {
     water = {};
     ripples.stop();
     if (!outpost())
-        flight.propellant = 9600.;
+        flight.propellant = flight.kit.capacity();
     cruiseVector = {};
     mode = Mode::Ship;
     phase = Phase::Climbing;

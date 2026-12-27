@@ -100,7 +100,7 @@ Entry::Result Game::advanceEntry(const Control& in, double dt) {
         double descend = -(83. + 127. * saturate(speed / 7400.));
         double v = length(p.v) * 1000., normal = g - (v * v - vr * vr) / (r * 1000.);
         double requested = normal + (descend - vr) * .047;
-        double lift = .66 * q * 34. / m;
+        double lift = .66 * q * flight.kit.body().liftArea / m;
         double bank = acos(std::clamp(requested / std::max(lift, .01), -.28, 1.)) / rad;
         if (speed < 430. || q < 480.)
             bank = 0.;
@@ -117,14 +117,14 @@ Entry::Result Game::advanceEntry(const Control& in, double dt) {
     double haze = smooth(a.canopy);
     haze *= haze;
     // Load-limited reefing: inflation pauses while the lines are loaded.
-    double bodyCdA = (.39 + 1.12 * sin(a.attack * rad) + .26 * supersonic) * 34.;
+    double bodyCdA = (.39 + 1.12 * sin(a.attack * rad) + .26 * supersonic) * flight.kit.body().liftArea;
     if (a.canopy > 0. && a.canopy < 1. && q * (bodyCdA + haze * 1900.) > m * 9.80665 * 3.05) {
         a.canopy = std::max(0., a.canopy - dt / 15.);
         haze = smooth(a.canopy);
         haze *= haze;
     }
     double cdA = bodyCdA + haze * 1900.;
-    double clA = 34. * .71 * sin(2. * a.attack * rad) * (1. - haze);
+    double clA = flight.kit.body().liftArea * .71 * sin(2. * a.attack * rad) * (1. - haze);
     V f = unit(air), right = f.Cross(up);
     if (length(right) < 1.e-5)
         right = rtn(p).along;
@@ -136,7 +136,7 @@ Entry::Result Game::advanceEntry(const Control& in, double dt) {
     if (agl < 161. && flight.propellant > 0. && vr < .5) {
         double descend = -std::clamp((agl - 1.5) * .119 + .83, .83, 18.);
         V request = up * ((descend - vr) * 1.45 + g - aero.Dot(up)) - (air - up * vr) * .69;
-        double maxA = Orbit::thrust(boost) / m;
+        double maxA = flight.thrust(boost) / m;
         double accel = std::min({maxA, length(request), flight.propellant * flight.exhaust(boost) / (dt * m)});
         if (request.Dot(up) > 0.) {
             a.throttle = accel / maxA;
@@ -342,7 +342,8 @@ void Game::planReturn() {
 }
 bool EntryCourse::matches(const EntryCourse& a) const {
     return now == a.now && epoch == a.epoch && fuel == a.fuel && cargo == a.cargo && boost == a.boost &&
-           length(atAir.r - a.atAir.r) < 1.e-10 && length(atAir.v - a.atAir.v) < 1.e-12;
+           kit.pick == a.kit.pick && length(atAir.r - a.atAir.r) < 1.e-10 &&
+           length(atAir.v - a.atAir.v) < 1.e-12;
 }
 Footprint forecast(EntryCourse course) {
     Footprint track;
@@ -350,6 +351,7 @@ Footprint forecast(EntryCourse course) {
     Game sim;
     sim.flight.valid = true;
     sim.flight.epoch = course.epoch;
+    sim.flight.kit = course.kit;
     sim.earth = course.now;
     sim.flight.cargo = course.cargo;
     sim.flight.propellant = course.fuel;

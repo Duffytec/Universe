@@ -507,7 +507,8 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
                         double used = (valid && !editable) ? route.cost() : 0.;
                         double fuel = ship.propellant - ship.mass() * (1. - exp(-used / ship.exhaust(g.boost)));
                         if (fuel >= 0. && (!u.continuous || realistic)) {
-                            EntryCourse job{state, ship.epoch, g.earth + onset, fuel, ship.cargo, g.boost};
+                            EntryCourse job{state,      ship.epoch, g.earth + onset, fuel,
+                                            ship.cargo, g.boost,    ship.kit};
                             if (coastJob.valid() &&
                                 coastJob.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready)
                                 footprint = coastJob.get();
@@ -559,7 +560,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
                     auto last = drawPos(pred.before[i].r, t);
                     for (int a = 1; a <= 8; ++a) {
                         double h = j.duration * a / 8.;
-                        auto mid = burnPath(pred.before[i], j.aim, mass, h, g.boost, mu);
+                        auto mid = burnPath(pred.before[i], j.aim, mass, h, g.boost, mu, ship.kit);
                         auto site = drawPos(mid.r, t + h);
                         connect(last, site, ivory, 3.4);
                         last = site;
@@ -1022,7 +1023,7 @@ void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
     text(number("Δv  %.0f m/s", drive.budget(g.boost)), 40, y + 89, 15., link);
     text(number("%.0f kg", drive.propellant), 291, y + 89, 14., ivory, 1);
     tile(40, y + 108, 252, 3, grid);
-    tile(40, y + 108, 252. * drive.propellant / 9600., 3, link);
+    tile(40, y + 108, 252. * drive.propellant / drive.kit.capacity(), 3, link);
     const double rightX = width - 347;
     panel(rightX, y, 323, 129);
     text(g.autoNav                 ? "接驳飞控"

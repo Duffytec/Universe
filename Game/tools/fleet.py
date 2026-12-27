@@ -26,7 +26,7 @@ kits = [
     ('space-station-kit','215e79bd5415cff93665183390f0343ed9acf87780306331013b78520170c6d8',
      'computer-system chair-armrest-headrest')
 ]
-original = 'Pathfinder Rim FlightPanel ThrustHandle Tender TenderFar CourierEV RoadWheel'
+original = 'Pathfinder Rim FlightPanel ThrustHandle Tender TenderFar CourierEV RoadWheel Kestrel KestrelFar Foundry FoundryFar LandingGear Flare LongArc'
 
 def unit(v):
     return v/np.maximum(1.e-12, np.linalg.norm(v,axis=-1,keepdims=True))
@@ -64,7 +64,7 @@ def pack(name,obj,mtl,image=None,reverse=False):
     if reverse: pos[:,[0,2]]*=-1
     points=pos[tri[:,:,0]]
     smooth=None
-    if image is None and uv and name in ("Tender","CourierEV","RoadWheel"):
+    if image is None and uv and name in ("Tender","CourierEV","RoadWheel","Kestrel","Foundry","LandingGear","Flare","LongArc"):
         # Interpolate visibility instead of baking a constant brightness on
         # each triangle. Fixed material seams and duplicated normals stay hard.
         shade=np.array(uv)[tri[:,0,1],0]

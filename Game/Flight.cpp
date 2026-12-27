@@ -235,7 +235,7 @@ void Game::coast(const Control& in, double dt) {
     flight.jets = 0.;
     if (!autoNav && !flight.plan.armed && flight.propellant > 0.) {
         double ve = flight.exhaust(boost);
-        double thrust = flight.throttle * Orbit::thrust(boost);
+        double thrust = flight.throttle * flight.thrust(boost);
         V force(0., 0., -thrust);
         if (in.rcs) {
             V jets = V(in.strafe, in.lift, -in.move) * Orbit::jetThrust * (in.sprint ? 4. : 1.);
@@ -250,7 +250,7 @@ void Game::coast(const Control& in, double dt) {
             double integral = -std::log1p(-consumed / flight.mass()) / flow;
             flight.propellant -= consumed;
             kick = flight.attitude.turn(force) * (integral * .0005);
-            flight.burn = std::max(flight.burn, thrust / 615000.);
+            flight.burn = std::max(flight.burn, thrust / flight.thrust(true));
         }
     }
     auto& plan = flight.plan;

@@ -263,7 +263,9 @@ double Orbit::spend(double request, bool fast) {
 }
 void Orbit::reset() {
     double fuel = propellant, payload = cargo;
+    auto keep = kit;
     *this = Orbit{};
+    kit = keep;
     propellant = fuel;
     cargo = payload;
 }
@@ -293,9 +295,9 @@ void Orbit::steer(const Control& in, double dt, const Axes& axes, V aim, bool lo
     }
     // Principal axes in body coordinates. Feedback is a bounded angular
     // acceleration, not a camera rotation. With SAS off free spin persists.
-    V inertia(1., 1.3, .68);
+    V inertia = kit.inertia();
     V torque = manual || hold ? (rate - omega) * inertia * 9. : V{};
-    double bound = 4.8 * 12600. / (12600. + cargo);
+    double bound = 4.8 * 12600. / (kit.dryMass() + cargo);
     if (length(torque) > bound)
         torque = unit(torque) * bound;
     auto deriv = [&](V w) { return (torque - w.Cross(w * inertia)) / inertia; };
@@ -330,7 +332,7 @@ bool Orbit::load(std::istream& f) {
         return false;
     auto between = [](double a, double hi) { return a >= 0 && a <= hi; };
     if (!between(warp, 5) || !between(hold, countModes - 1) || !between(epoch, 1.e13) ||
-        !between(propellant, 9600.00001) || !between(cargo, 5.e5) || !between(throttle, 1.) ||
+        !between(propellant, kit.capacity() + .00001) || !between(cargo, 5.e5) || !between(throttle, 1.) ||
         !between(burn, 10.) || !between(coastRate, 2.e5) || !between(plan.count, Route::limit) ||
         !between(length(velocity), 201.) || !between(length(omega), 2.401) ||
         !(std::abs(attitude.w * attitude.w + attitude.v.Dot(attitude.v) - 1.) < 1.e-5))
