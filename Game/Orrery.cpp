@@ -169,6 +169,7 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
     glDisable(GL_CULL_FACE);
     glBindVertexArray(engine->blank);
     chart.use();
+    engine->planets.earth(chart, g.earth);
     chart.set("layer", 2);
     chart.set("pane", float(width));
     chart.set("screen", float(width), float(height));

@@ -182,6 +182,7 @@ void PlanetMaps::assign(const Program& program) {
     program.set("planetLuma", 10);
     program.set("planetChroma", 11);
     program.set("rings", 12);
+    program.set("earthLayers", 14);
 }
 void PlanetMaps::init(const fs::path& data) {
     // Slots 10..12 stay bound for the lifetime of the renderer. Each array
@@ -193,12 +194,12 @@ void PlanetMaps::init(const fs::path& data) {
     };
     char magic[8];
     read(magic, 8);
-    if (std::string(magic, 8) != "FTPLAN01")
+    if (std::string(magic, 8) != "FTPLAN02")
         throw std::runtime_error("Incorrect planet atlas");
     GLint unpack;
     glGetIntegerv(GL_UNPACK_ALIGNMENT, &unpack);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    constexpr int layers = 10;
+    constexpr int layers = 9;
     std::vector<uint8_t> buffer;
     glGenTextures(2, resources);
     for (int channel = 0; channel < 2; ++channel) {
@@ -234,7 +235,44 @@ void PlanetMaps::init(const fs::path& data) {
     glActiveTexture(GL_TEXTURE0);
     if (in.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Unexpected planet atlas length");
+    // Share the same RGTC1 storage across charts, cruise, air and lunar views.
+    // Upload one image at a time. No second full 4K staging area.
+    constexpr GLenum target = GL_TEXTURE_2D_ARRAY;
+    std::ifstream lights(data / "night.bin", std::ios::binary);
+    std::ifstream clouds(data / "clouds.bin", std::ios::binary);
+    glActiveTexture(GL_TEXTURE14);
+    glGenTextures(1, &resources[3]);
+    glBindTexture(target, resources[3]);
+    glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    for (int i = 0; i <= 12; ++i) {
+        int w = 4096 >> i, h = std::max(1, 2048 >> i);
+        GLsizei size = ((w + 3) / 4) * ((h + 3) / 4) * 8;
+        buffer.resize(size);
+        glCompressedTexImage3D(target, i, GL_COMPRESSED_RED_RGTC1, w, h, 2, 0, 2 * size, nullptr);
+        for (int layer = 0; layer < 2; ++layer) {
+            auto& source = layer ? clouds : lights;
+            if (!source.read(reinterpret_cast<char*>(buffer.data()), size))
+                throw std::runtime_error(layer ? "Missing or incomplete clouds.bin"
+                                               : "Missing or incomplete night.bin");
+            glCompressedTexSubImage3D(target, i, 0, 0, layer, w, h, 1, GL_COMPRESSED_RED_RGTC1, size,
+                                      buffer.data());
+        }
+    }
+    if (lights.peek() != EOF || clouds.peek() != EOF)
+        throw std::runtime_error("Unexpected Earth overlay length");
+    glActiveTexture(GL_TEXTURE0);
     checkGL("Planet maps");
+}
+void PlanetMaps::earth(const Program& program, double elapsed) const {
+    // Slot 14 is also used for the lunar material pass. Rebind for each view.
+    glActiveTexture(GL_TEXTURE14);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, resources[3]);
+    glActiveTexture(GL_TEXTURE0);
+    // 11.6 m/s at the equator. Keep the period independent of the short shader clock.
+    program.set("cloudPhase", float(std::fmod(elapsed / 3456000., 1.)));
 }
 void TargetBuffer::resize(int width, int height, bool shadowOnly, bool readableDepth) {
     if (w == width && h == height)
@@ -645,24 +683,6 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
         glActiveTexture(GL_TEXTURE0);
         lunarTiles.path = assets / "data" / "selene.bin";
-        std::ifstream lights(assets / "data" / "night.bin", std::ios::binary);
-        glGenTextures(1, &night);
-        glBindTexture(GL_TEXTURE_2D, night);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        std::vector<uint8_t> blocks;
-        for (int i = 0; i <= 12; ++i) {
-            int w = 4096 >> i, h = std::max(1, 2048 >> i);
-            blocks.resize(((w + 3) / 4) * ((h + 3) / 4) * 8);
-            if (!lights.read(reinterpret_cast<char*>(blocks.data()), blocks.size()))
-                throw std::runtime_error("Incomplete night lighting map");
-            glCompressedTexImage2D(GL_TEXTURE_2D, i, GL_COMPRESSED_RED_RGTC1, w, h, 0, GLsizei(blocks.size()),
-                                   blocks.data());
-        }
-        if (lights.peek() != EOF)
-            throw std::runtime_error("Invalid night texture");
     }
     glBindVertexArray(landVao);
     glGenBuffers(1, &landIndex);
@@ -779,7 +799,6 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         auto ref = earthFrame(0.);
         backdrop.frame("portAxes", ref.geographic(ref.x), ref.geographic(ref.y), ref.geographic(ref.z));
         backdrop.set("airProfile", 13);
-        backdrop.set("cityLight", 14);
         backdrop.set("spectrumTable", 9);
         PlanetMaps::assign(backdrop);
         backdrop.set("rippleField", 9);
@@ -1562,7 +1581,6 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     sample(8, atlas);
     sample(9, spectrum);
     sample(13, airTable);
-    sample(14, night);
     bool nearby =
         !g.system && g.phase == Phase::Space &&
         (g.flight.lunar || ((g.ship.pos - core).GetSquaredLength() > 1.6e8 &&
@@ -1702,6 +1720,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         dive.x = slope({.4, 0., 0.});
         dive.z = slope({0., 0., .4});
     }
+    planets.earth(sky, g.earth);
     sky.set("dive", dive);
     if (earthView) {
         sky.set("solarAxis", localSun);
@@ -2055,7 +2074,6 @@ Render::~Render() {
     glDeleteTextures(1, &landscape);
     glDeleteTextures(1, &overflight);
     glDeleteTextures(1, &airTable);
-    glDeleteTextures(1, &night);
     glDeleteTextures(1, &lunarTiles.handle);
     glDeleteTextures(1, &atlas);
     glDeleteTextures(1, &spectrum);

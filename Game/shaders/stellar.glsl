@@ -99,9 +99,11 @@ vec3 mapColor(int layer,vec2 st,float lod) {
     vec2 c=textureLod(planetChroma,q,max(lod-2.,0.)).rg-vec2(128./255.);
     return y+vec3(1.402*c.y,-.34414*c.x-.71414*c.y,1.772*c.x);
 }
-float cloudMask(vec2 st,float lod) {
-    st.x+=.000042*time;
-    return textureLod(planetLuma,vec3(st,9.),lod).r;
+uniform sampler2DArray earthLayers;
+uniform float cloudPhase;
+float blueMarble(vec2 st,float lod) {
+    st.x-=cloudPhase;
+    return textureLod(earthLayers,vec3(st,1.),max(0.,lod)).r;
 }
 // Procedural relief shared by the orbital view, planet library and survey.
 // Two oblique projections of the body-fixed unit vector have no meridian
@@ -143,9 +145,9 @@ vec3 planetSurface(int i,vec3 n,vec3 l,vec3 viewDir,float lod){
         haze=(i==1||i==13)?vec3(0.):i==2?vec3(.96,.65,.318):i==3?vec3(.12,.47,1.):
              i==4?vec3(.736,.266,.102):color*.71;
         if(i==3){
-            float amount=cloudMask(geo,detail);
+            float amount=blueMarble(geo,detail+1.415);
             color=clamp((color-.24)*1.126+.246,0.,1.);
-            color=mix(color,vec3(.938,.969,1.),smoothstep(.105,.975,amount)*.88);
+            color=mix(color,vec3(.938,.969,1.),saturate(amount*1.17));
             float sea=1.-textureLod(coast,geo,detail).r;
             color+=vec3(.788,.644,.464)*(1.-amount)*sea*pow(max(0.,dot(reflect(viewDir,n),l)),62.);
         }else if(i==5||i==6){

@@ -379,6 +379,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
     glDisable(GL_CULL_FACE);
     glBindVertexArray(engine->blank);
     chart.use();
+    engine->planets.earth(chart, g.earth);
     double chartWidth = std::min(pane - 47., (height - 195.) * 2.) * u.trackMag;
     const bool track = u.groundTrack && !g.attractor();
     chart.set("layer", track ? 9 : 8);

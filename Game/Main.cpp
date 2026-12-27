@@ -1409,6 +1409,38 @@ Game scene(int n) {
                 g.toastTime = 0.;
         }
     }
+    if (n >= 610 && n < 628) {
+        // Earth-fixed cloud fronts at nadir, over the limb and at the terminator.
+        constexpr double height[] = {1780.,  6520., 21000., 240000., 390.,  224.,  660., 1100., 580.,
+                                     11000., 8420., 580.,   3200.,   3200., 3200., 680., 680.,  680.};
+        int k = n - 610;
+        g = Game();
+        g.stage = 5;
+        g.board();
+        g.phase = Phase::Space;
+        g.system = 0;
+        g.toGate = false;
+        g.earth = g.proper = k == 13 ? 8191.99 : k == 14 ? 8192.01 : k == 12 ? 8191. : 0.;
+        auto ref = earthFrame(g.earth);
+        V lit = ref.local(unit(-positionOf(3, g.earth)));
+        V east = unit(lit.Cross(ref.local(ref.pole)));
+        V north = unit(east.Cross(lit));
+        double offset = k == 7 || k == 9 ? 1.5 : k == 8 || k == 10 ? 2.85 : k == 5 ? .41 : k == 6 ? -.24 : -.33;
+        V radial = k == 11   ? north
+                   : k == 15 ? -north
+                             : unit(lit * cos(offset) + east * sin(offset) +
+                                    north * (k == 16   ? -.65
+                                             : k == 17 ? .65
+                                                       : .16));
+        V side = unit(east - radial * radial.Dot(east));
+        double elevation = acos(6371. / (6371. + height[k]));
+        V look = (k == 5 || k == 6 || k == 7 || k >= 15)
+                     ? unit(side * cos(elevation) - radial * (.125 + sin(elevation)))
+                     : -radial;
+        g.ship = {core + radial * ((6371. + height[k]) / orbitalScale(0)), azimuth(look),
+                  asin(std::clamp(look.y, -1., 1.))};
+        g.toastTime = 0;
+    }
     return g;
 }
 } // namespace

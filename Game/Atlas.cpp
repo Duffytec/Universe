@@ -631,6 +631,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     glDisable(GL_BLEND);
     glBindVertexArray(engine->blank);
     chart.use();
+    engine->planets.earth(chart, g.earth);
     chart.set("screen", float(width), float(height));
     chart.set("centre", float(cx), float(cy));
     chart.set("pane", float(pane));

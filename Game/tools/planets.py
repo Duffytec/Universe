@@ -20,7 +20,6 @@ MAPS = {
     "2k_uranus.jpg": "d15239d46f82d3ea13d2b260b5b29b2a382f42f2916dae0694d0387b1204a09d",
     "2k_neptune.jpg": "cb42ea82709741d28b0af44d8b283cbc6dbd0c521a7f0e1e1e010ade00977df6",
     "2k_moon.jpg": "2764ba6535ea0481a062846ee033cc7a909dae05b31a8fd13f3e98f3a7fd92bd",
-    "2k_earth_clouds.jpg": "fffd7f68d41b37274822150e54a6ef605af1d3ec35624d9f628c3b896bfa42ed",
     "2k_saturn_ring_alpha.png": "4b0644b2f3ef259fd0bfaedd9dc52f9e7d9738f65f50363e8c4dd19f650d7334",
 }
 OUT = Path(__file__).resolve().parents[1] / "data" / "planets.bin"
@@ -87,7 +86,7 @@ def main():
         # first chroma component by the second when downsampling.
         chroma.append(Image.merge("RGB", (cb, cr, cb)))
     with OUT.open("wb") as stream:
-        stream.write(b"FTPLAN01")
+        stream.write(b"FTPLAN02")
         chain(stream, luma, WIDTH, HEIGHT, True)
         chain(stream, chroma, WIDTH // 4, HEIGHT // 4, False)
         stream.write(ring.tobytes())

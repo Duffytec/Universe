@@ -1,7 +1,7 @@
 // Ground-intersecting and grazing rays have different endpoints, even for
 // neighbouring pixels. Table halves meet at the geometric horizon, without
 // ever filtering one solution into the other. Distances are in kilometres.
-uniform sampler2D airProfile,cityLight;
+uniform sampler2D airProfile;
 const float ER=6371., ATM=6471.;
 vec4 columns(float altitude,float mu,bool hit){
     float h=clamp(altitude,0.,100.);
@@ -38,46 +38,73 @@ vec4 localCoast(vec3 loc, vec3 background, float distance) {
     cache.rgb=mix(mix(cache.rgb,background,.334),cache.rgb,cover);
     return cache;
 }
-// Longitude wavelengths are integral so the antimeridian is continuous.
-// Scale short detail with orbital footprint; don't project a sphere onto
-// a slanted plane, which stretches cloud bands near its tangent.
-vec3 cloudCover(vec3 loc,float distance,float cosine,float lit){
+// Footprints and heights are kilometres. A nadir pixel subtends 2*tan(fov/2)/h.
+// Near the limb widen the filter along the grazing ray. Advect the optical
+// field in Earth coordinates, including the high-frequency detail.
+float footprintKm(float range,float cosine){
+    return range*(2.*fov.y/resolution.y)/(.19+.81*cosine);
+}
+float noiseAt(vec2 st,float lod){
+    return textureLod(noiseMap,st,clamp(lod,0.,9.)).g;
+}
+vec2 tufts(vec2 p,float mip,float field) {
+    // All multipliers give whole turns in longitude. The same detail repeats
+    // at the dateline and when the cloud clock is wrapped.
+    float ridge=noiseAt(.25*p,mip-2.);
+    float body=noiseAt(p+.13*ridge,mip);
+    float billow=noiseAt(p*3.75+body*.177,mip+1.9);
+    float flake=noiseAt(p*12.5+billow*.049,mip+3.65);
+    float ripple=(ridge-.5)*.22+(body-.5)*.52+(billow-.5)*.43+(flake-.5)*.30;
+    // Below MODIS resolution separate translucent veils from opaque cumulus.
+    float threshold=.152-.325*field;
+    float plume=smoothstep(threshold-.064,threshold+.089,ripple);
+    float column=.45*field+plume*(.41+.22*field);
+    return vec2(column,.35*(billow-.5)+.34*(flake-.5));
+}
+vec3 cloudCover(vec3 loc,vec3 below,float km,float lit){
     vec2 st=sphereUV(loc);
-    float footprint=distance/(1.+cosine*5.)/resolution.y;
-    float field=cloudMask(st,max(0.,log2(max(.01,footprint))));
-    vec2 drift=.16*weather.xz;
-    vec2 macro=st*vec2(19.,9.5)+drift*.1;
-    float low=fb(macro);
-    vec2 warp=(textureLod(noiseMap,st*vec2(46.,23.)+drift*.25,0.).rg-.5);
-    vec2 uv=st*vec2(251.,125.5)+warp.y*vec2(.15,.083)+drift;
-    float small=smoothstep(.15,.85,abs(loc.y));
-    vec2 polar=loc.zx*40.+warp.y*.129+drift;
-    // A coarser coverage field groups many cells into a coherent front.
-    float bridge=fb(st*vec2(72.,36.)+.069*low+drift*.34);
-    float group=.28*low+.23*bridge+.49*field;
-    float a=mix(fb(uv),fb(polar),small);
-    float b=fb(uv*3.+a*.043);
-    float fine=1.-smoothstep(.18,1.15,footprint);
-    float c=mix(.5,fb(uv*9.+b*.038),fine);
-    float edge=mix(.5,fb(uv*25.+c*.035),fine);
-    float body=.28*a+.24*b+.15*c+.08*edge+.25*bridge;
-    float density=body+.34*(group-.362);
-    float cover=smoothstep(.472,.609,density);
-    vec3 l=toGeo*solarAxis;
-    vec3 east=normalize(vec3(-loc.z,.000001,loc.x)), north=cross(east,loc);
-    vec2 dir=vec2(dot(east,l),dot(north,l));
-    vec2 shadeUV=uv+dir*.0028;
-    float neighbor=fb(shadeUV);
-    float shade=.5*(neighbor-a)+.34*(fb(shadeUV*3.+neighbor*.043)-b);
-    float glint=saturate(.53-2.8*shade+.78*(edge-.46)+.28*(low-.5));
-    float high=smoothstep(.55,.743,.74*fb(st*vec2(126.,136.)+.15*low+drift*.6)+.26*c+.12*(field-.23));
-    return vec3(cover,.54+.64*glint+.18*cover,high*.38);
+    float eastKm=max(.07,length(loc.xz));
+    float lod=log2(max(.001,.1023*km*inversesqrt(eastKm)));
+    float field=blueMarble(st,lod);
+    float detail=1.-smoothstep(1.25,10.,km);
+    float column=field;
+    float sculpt=0.;
+    if(detail>.001){
+        // Avoid a degenerate projection on the launch path. Use a periodic
+        // cylinder at low latitudes and tangent coordinates over each pole.
+        float polar=smoothstep(.72,.87,abs(loc.y));
+        vec2 tuftsAt=vec2(0.);
+        float mip=log2(max(.001,km*4.18));
+        if(polar<1.)tuftsAt=tufts((st-vec2(cloudPhase,0.))*vec2(320.,160.),mip,field);
+        if(polar>0.){
+            float a=6.28318531*cloudPhase;
+            vec2 q=mat2(cos(a),-sin(a),sin(a),cos(a))*loc.xz;
+            tuftsAt=mix(tuftsAt,tufts(q*51.,mip,field),polar);
+        }
+        column=mix(field,tuftsAt.x,detail);
+        sculpt=detail*tuftsAt.y;
+    }
+    float cover=saturate(column*1.202+.06*smoothstep(.26,.66,column));
+    float shade=0.;
+    float shadow=0.;
+    if(lit>.012){
+        // Cast a short ray from the receiver toward the Sun and intersect
+        // the same shell. No screen-space advection or global shadow map.
+        vec3 sun=toGeo*solarAxis;
+        float distance=1.79/max(.091,lit);
+        vec3 origin=below+sun*(distance/ER);
+        vec2 sampleUV=sphereUV(normalize(origin));
+        shadow=blueMarble(sampleUV,max(.0,lod+.31));
+        shade=field-shadow;
+    }
+    float silver=clamp(.76+.25*field+sculpt+.24*shade,.58,1.035);
+    return vec3(cover,silver,shadow);
 }
 // VIIRS intensities select the lit districts. The sub-pixel grain and
 // narrow road structure are artistic detail below the satellite resolution.
 vec3 streetLights(vec2 st,float lod,float metres, float coverage) {
-    float lamps=textureLod(cityLight,st,lod).r;
-    float glow=textureLod(cityLight,st,lod+2.3).r;
+    float lamps=textureLod(earthLayers,vec3(st,0.),lod).r;
+    float glow=textureLod(earthLayers,vec3(st,0.),lod+2.3).r;
     if(lamps<.009&&coverage<.001)return vec3(.876,.31,.102)*glow*.095;
     float field=smoothstep(.009,.66,lamps);
     vec2 p=st*vec2(12288.,6144.);
@@ -133,7 +160,7 @@ vec3 earthRadiance(vec3 d,vec3 rel,float b,float t) {
             float lod=max(0.,log2(max(.01,z/(2.+inc*10.)*1.65/resolution.y)));
             float roof=localCoast(loc,vec3(0.),z).a;
             float land=textureLod(coast,st,lod).r;
-            float cloud=cloudMask(st,lod);
+            float cloud=blueMarble(st,lod);
             vec3 radiance=vec3(.012,.028,.069)+land*vec3(.008,.014,.026);
             radiance+=streetLights(st,lod,z*2000.*fov.y/resolution.y,roof)*(1.-.78*cloud);
             radiance+=vec3(.016,.023,.044)*cloud;
@@ -164,10 +191,12 @@ vec3 earthRadiance(vec3 d,vec3 rel,float b,float t) {
         vec3 albedo=mapColor(2,st,lod);
         vec3 regional=textureLod(earthRaster,st,lod).rgb;
         vec2 patch=loc.zx+loc.y*vec2(.23,.72);
-        float rough=.62*fb(patch*94.)+.38*fb(patch*428.);
-        vec3 terrain=mix(albedo,regional*.96,.19)*(.74+.48*rough);
+        float km=footprintKm(distance,incidence);
+        float mip=log2(max(.001,km*7.55));
+        float rough=.62*noiseAt(patch*94.,mip)+.38*noiseAt(patch*428.,mip+2.19);
+        vec3 terrain=mix(albedo,regional*.96,.19)*(.73+.32*rough);
         float glint=pow(max(0.,dot(reflect(d,n),solarAxis)),148.);
-        vec3 sea=vec3(.012,.083,.173)*(.82+.44*rough)+albedo*.34;
+        vec3 sea=vec3(.011,.042,.079)*(.84+.37*rough)+albedo*.26;
         sea+=vec3(.945,.842,.653)*glint*(.38+.58*rough);
         vec3 surface=mix(sea,terrain,land);
         vec4 local=localCoast(loc,surface,distance);
@@ -182,21 +211,25 @@ vec3 earthRadiance(vec3 d,vec3 rel,float b,float t) {
         if(length(rel)*factor>cr){
             float tc=t-sqrt(max(0.,cr*cr-b*b));
             vec3 nc=normalize(origin+d*(tc-entry));
-            cloud=cloudCover(toGeo*nc,tc,incidence,sunlit);
+            cloud=cloudCover(toGeo*nc,loc,footprintKm(tc,incidence),sunlit);
             cloud.x*=smoothstep(1.82,2.94,length(rel)*factor-ER);
             cloud.z*=smoothstep(5.,12.,length(rel)*factor-ER);
         }
-        vec3 cloudRGB=vec3(.97,.982,1.)*cloud.y*(.089+illum*(.41+.79*sqrt(max(0.,sunlit))));
+        vec3 cloudRGB=vec3(.97,.982,1.)*cloud.y*(.084+illum*(.33+.615*sqrt(max(0.,sunlit))));
+        surface*=1.-.37*cloud.z;
         cloudRGB=mix(cloudRGB,cloudRGB*vec3(1.46,.90,.57),1.-smoothstep(-.01,.18,sunlit));
-        surface=mix(surface,cloudRGB,cloud.x*.93);
-        surface=mix(surface,cloudRGB,cloud.z);
+        surface=mix(surface,cloudRGB,cloud.x*.98);
         // Above the first few kilometres there is less air between the
         // observer and cloud top than between the observer and the ocean.
         vec3 surfaceT=pow(T,vec3(1.-.27*cloud.x));
         float air=1.-smoothstep(10.,41.,length(rel)*factor-ER);
         sky*=mix(.39,.92,air);
-        result=surface*surfaceT+sqrt(max(vec3(0.),sky))*vec3(.53,.67,.85)+.43*mist;
+        result=surface*surfaceT+sqrt(max(vec3(0.),sky))*vec3(.42,.57,.78)+.37*mist;
         result+=vec3(.042,.139,.349)*illum*pow(1.-incidence,7.);
+        // Roll off sunlit cloud tops before the common display contrast
+        // and bloom passes, leaving the lower exposure range untouched.
+        vec3 bright=max(result-.62,vec3(0.));
+        result-=bright*bright/(bright+.45);
     }else{
         float night=1.-smoothstep(-.21,.05,muS);
         float stars=mix(smoothstep(8.,46.,height),1.,night);

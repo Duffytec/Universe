@@ -771,6 +771,42 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             << next << "\n";
         require(noon > night + 45. && next > night + 45. && night > 1., "day and night sky");
         checkGL("Earth day/night");
+        // Exercise the actual Earth-space shader on both sides of the
+        // old 8192 s time wrap and verify that the combined layer is bound.
+        auto front = [&](int index) {
+            Game view = scene(index);
+            r.begin();
+            r.draw(view, width, height);
+            r.finish();
+            const auto& target = r.primary;
+            int w = target.w / 3, h = target.h / 3;
+            std::vector<unsigned char> rgb(4 * w * h);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, target.fb);
+            glReadPixels(w, h, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgb.data());
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+            return rgb;
+        };
+        auto earlier = front(623), later = front(624);
+        double delta = 0., mean = 0., squares = 0.;
+        require(earlier.size() == later.size() && !earlier.empty(), "matching orbital targets");
+        for (size_t i = 1; i < later.size(); i += 4) {
+            delta += std::abs(int(earlier[i]) - int(later[i]));
+            mean += later[i];
+            squares += int(later[i]) * later[i];
+        }
+        double pixels = later.size() / 4;
+        mean /= pixels;
+        double variance = squares / pixels - mean * mean;
+        log << "Earth cloud front G " << mean << " variance " << variance << " 8192 s wrap MAE "
+            << delta / pixels << "\n";
+        require(variance > 50. && delta / pixels < 1.25, "Earth front continuity");
+        glActiveTexture(GL_TEXTURE14);
+        GLint layers = 0, depth = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &layers);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_DEPTH, &depth);
+        glActiveTexture(GL_TEXTURE0);
+        require(GLuint(layers) == r.planets.resources[3] && depth == 2, "night and clouds share two layers");
+        checkGL("Earth overlays");
     }
     press(GLFW_KEY_F1);
     double before = g.earth;

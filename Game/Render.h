@@ -40,10 +40,11 @@ struct Program {
 void anchorElevation(const Program&, V n);
 void lunarLamps(const Program&, const Game&, V shift);
 struct PlanetMaps {
-    GLuint resources[3]{};
+    GLuint resources[4]{};
+    void earth(const Program& program, double elapsed) const;
     void init(const fs::path& data);
     static void assign(const Program& program);
-    ~PlanetMaps() { glDeleteTextures(3, resources); }
+    ~PlanetMaps() { glDeleteTextures(4, resources); }
 };
 struct TargetBuffer {
     GLuint fb = 0, tex = 0, depth = 0;
@@ -157,7 +158,7 @@ struct Render {
     GLuint landMesh = 0, landIndex = 0, landVao = 0, landOrigins = 0, elevation[1]{};
     GLuint soil[2]{};
     void surfaceMaterials(const fs::path& assets);
-    GLuint airTable = 0, night = 0, overflight = 0;
+    GLuint airTable = 0, overflight = 0;
     struct MoonTiles {
         fs::path path;
         GLuint handle = 0;
