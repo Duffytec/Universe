@@ -229,12 +229,8 @@ Pilot Game::observer() const {
         if (!site()) {
             if (cityObstacle(probe, .16) || fieldObstacle(probe, .14))
                 blocked = true;
-            if (probe.y < 11. && probe.x > -22. && probe.x < 108. && probe.z > -90. && probe.z < 45.)
-                for (int j = 0; j < int(nodes.size()); ++j)
-                    if (!(taken >> j & 1) && nodes[j].blocks(probe, .14, .15)) {
-                        blocked = true;
-                        break;
-                    }
+            if (!blocked && blockedByDonor(probe, .14, .15, taken))
+                blocked = true;
             for (const auto& b : blocks) {
                 if (inside(b, probe, .15) && probe.y < 4.) {
                     blocked = true;
@@ -846,10 +842,8 @@ void Game::moveSurface(V& p, V diff, Mode mode) {
             return false;
         if (mode != Mode::Drone && floorAt(v) > v.y + (mode == Mode::Car ? .57 : .32))
             return false;
-        if (v.x > -22. && v.x < 108. && v.z > -90. && v.z < 45. && v.y < 11.)
-            for (int i = 0; i < int(nodes.size()); i++)
-                if (!(taken >> i & 1) && nodes[i].blocks(v, clearance, mode == Mode::Drone ? .213 : 1.73))
-                    return false;
+        if (blockedByDonor(v, clearance, mode == Mode::Drone ? .213 : 1.73, taken))
+            return false;
         for (const auto& b : blocks)
             if (inside(b, v, mode == Mode::Car ? 1.7 : .42) && (mode != Mode::Drone || v.y < 4.))
                 return false;

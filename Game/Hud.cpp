@@ -519,6 +519,8 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         if (near.type == Target::Node) {
             auto& n = nodes[near.id];
             hint = fmt("拆解 %s   %.1f L   %.1f kg", n.name, n.litres(), n.yield().mass());
+            if (drone || g.mode == Mode::Car)
+                hint += "    I 扫描";
         } else if (near.type == Target::Station)
             hint = g.stage < 5 ? "使用制造台" : g.sampled && !g.returned ? "提交观测记录" : "补充生命维持";
         else if (near.type == Target::Ship)

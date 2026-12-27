@@ -82,10 +82,13 @@ void Printer::begin(Game& g, int focus) {
 }
 void Printer::select(const Game& g, int index, int item) {
     report.clear();
-    if (item == scanDonor - 1 || item == scanDonor - 4) {
+    auto reverse = [](int id) {
+        return id == scanDonor - 1 || id == scanDonor - 4 || id == scanDonor - 12 || id == scanDonor - 14;
+    };
+    if (reverse(item)) {
         spin = 2.61;
         tilt = .432;
-    } else if (subject == scanDonor - 1 || subject == scanDonor - 4) {
+    } else if (reverse(subject)) {
         spin = -.62;
         tilt = .43;
     }
@@ -153,6 +156,8 @@ void Printer::action(Game& g, int k) {
         active = false;
         return;
     }
+    if (g.mode != Mode::Foot && k != GLFW_KEY_X)
+        return;
     if (k == GLFW_KEY_TAB) {
         if (subject) {
             select(g, order.product);
@@ -167,7 +172,7 @@ void Printer::action(Game& g, int k) {
         select(g, 0, p ? p->id : near.front());
         return;
     }
-    if (k >= nearChoice && k < nearChoice + maxObjects + 16) {
+    if (k >= nearChoice && k < nearChoice + maxObjects + donorCount + 2) {
         auto near = g.inspectable();
         size_t i = k - nearChoice;
         if (i < near.size())
@@ -311,7 +316,9 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
     tile(right, 0, width - right, height, rail);
     tile(left - 1, 0, 1, height, low);
     tile(right, 0, 1, height, low);
-    text("打印机", 24, 33, 21, pale);
+    bool remote = (g.mode == Mode::Car || g.mode == Mode::Drone) && b.subject <= scanDonor &&
+                  b.subject > scanDonor - donorCount;
+    text(remote ? "远程扫描" : "打印机", 24, 33, 21, pale);
     button(151, 16, 76, 33, "I   返回", GLFW_KEY_I);
     int n = w.count();
     bool drawing = b.subject == 0;
@@ -345,15 +352,28 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
                 row(i + 1, w.library[i - Custom].name, designChoice + i, drawing && a.product == i,
                     str("%02d", i - Custom + 1));
     }
-    button(18, height - 108, 210, 38, "B     导入示例安装座", GLFW_KEY_B);
-    button(18, height - 60, 210, 38, drawing ? "Tab    附近实物" : "Tab    返回蓝图", GLFW_KEY_TAB, !drawing);
+    if (remote) {
+        text(g.mode == Mode::Drone ? "无人机扫描" : "车辆扫描", 25, height - 123, 17, pale);
+        auto point = g.active().pos;
+        auto& node = nodes[scanDonor - b.subject];
+        text(str("距离   %.2f m", node.distance(point + V(0., g.mode == Mode::Car ? .78 : 0., 0.))), 25,
+             height - 87, 15, teal);
+        text("I    返回驾驶", 25, height - 48, 15, soft);
+    } else {
+        button(18, height - 108, 210, 38, "B     导入示例安装座", GLFW_KEY_B);
+        button(18, height - 60, 210, 38, drawing ? "Tab    附近实物" : "Tab    返回蓝图", GLFW_KEY_TAB,
+               !drawing);
+    }
     if (!drawing) {
         int current = int(std::find(close.begin(), close.end(), b.subject) - close.begin());
         int first = std::max(0, current - 11);
         for (int j = first; j < int(close.size()) && j - first < 14; ++j) {
             int id = close[j];
             auto p = g.inspect(id);
-            row(j - first, p.name, nearChoice + j, id == b.subject, id > 0 ? str("%02d", id) : "E");
+            row(j - first, p.name, nearChoice + j, id == b.subject,
+                id > 0   ? str("%02d", id)
+                : remote ? "X"
+                         : "E");
         }
         if (close.size() > 14)
             text("上下键浏览全部", 26, height - 149, 14, soft);
@@ -456,10 +476,11 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
             text("拆船后需重新组装再升空", x, base + 112, 15., gold);
         } else if (b.subject <= scanDonor && b.subject > scanDonor - int(nodes.size())) {
             auto& item = nodes[scanDonor - b.subject];
-            rowPart(0, {Feed::Frame, item.frame});
-            rowPart(1, {Feed::Circuit, item.electronics});
-            rowPart(2, {item.stream, item.extra});
-            text("回收后按元素质量入库", x, base + 134, 15., gold);
+            auto materials = item.materials();
+            for (int i = 0; i < int(materials.size()); ++i)
+                if (materials[i].litres > 0.)
+                    rowPart(i, materials[i]);
+            text("回收后按元素质量入库", x, base + (item.roadRatio > 0 ? 156 : 134), 15., gold);
         }
     }
     double sx = right + 22, tx = width - 22;

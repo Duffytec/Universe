@@ -273,10 +273,11 @@ double Game::floorAt(V p) const {
             h = std::max(h, 8.68);
         if (p.y > .024 || (p.x > -9. && p.x < 52. && p.z > -88. && p.z < 38.))
             h = std::max(h, citySupport(p));
-        if (p.y > .36 && p.x > -22. && p.x < 108. && p.z > -90. && p.z < 45.) {
-            for (int i = 0; i < int(nodes.size()); ++i) {
+        if (p.y > .36) {
+            uint32_t mask = donorMask(p, taken);
+            for (int i = 0; mask; ++i, mask >>= 1) {
                 const auto& n = nodes[i];
-                if (taken >> i & 1)
+                if (!(mask & 1u))
                     continue;
                 double top = n.pos.y + n.base + n.size.y;
                 if (p.y > top - .32 && top > h && n.blocks({p.x, top - .01, p.z}, 0., .1))

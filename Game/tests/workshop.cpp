@@ -43,9 +43,41 @@ int main(int argc, char** argv) {
         TEST(!n.blocks(n.centre() + V(0., n.size.y * .5 + .05, 0.), .3, .5));
         sample.body.pos = {edge.x, n.pos.y, edge.z};
         auto scan = sample.inspect(scanDonor - i);
+        TEST(donorMask(n.centre(), 0) & (1u << i));
+        TEST(!(donorMask(n.centre(), 1u << i) & (1u << i)));
+        TEST(blockedByDonor(n.centre(), .32, .24, 0));
+        TEST(!blockedByDonor(n.centre(), .32, .24, 1u << i));
+        if (n.roadRatio > 0.) {
+            TEST(std::abs(n.litres() - 370. * n.roadRatio) < 1.e-8);
+            TEST(std::abs(n.yield().mass() - roadMass * n.roadRatio) < 1.e-7);
+        }
+        if (n.pos.y > 10.) {
+            Game drone;
+            drone.stage = 2;
+            drone.command(Command::Drone);
+            drone.drone.pos = n.centre() + V(0., 1.64, 0.);
+            drone.quad.start(drone.drone);
+            TEST(drone.interact().type == Target::Node && drone.interact().id == i);
+            TEST(std::abs(drone.floorAt(drone.drone.pos) - n.pos.y - n.base - n.size.y) < 1.e-6);
+            drone.command(Command::Use);
+            TEST(drone.work.store.kg == n.yield().kg);
+            TEST(drone.floorAt(drone.drone.pos) < n.pos.y + .15);
+        }
         TEST(scan.bill.kg == n.yield().kg && scan.litres == n.litres() && length(scan.size - n.size) < 1.e-8);
         TEST(sample.reclaim(scanDonor - i) && !sample.reclaim(scanDonor - i));
         TEST(sample.work.store.kg == scan.bill.kg);
+    }
+    Random probe{1175};
+    for (int j = 0; j < 52000; ++j) {
+        int donor = j % donorCount;
+        V check = nodes[donor].centre() + V(probe.range(-5., 5.), probe.range(-3., 3.), probe.range(-5., 5.));
+        double radius = probe.range(.02, 1.2);
+        uint32_t taken = uint32_t(probe.next() * (allDonors + 1u));
+        bool hit = false;
+        for (int k = 0; k < donorCount; ++k)
+            if (!(taken & (1u << k)) && nodes[k].blocks(check, radius, .87))
+                hit = true;
+        TEST(blockedByDonor(check, radius, .87, taken) == hit);
     }
     Workshop w;
     for (int f = 0; f < int(Feed::End); ++f)
@@ -98,9 +130,11 @@ int main(int argc, char** argv) {
     TEST(g.car.pos.z < 7.);
     TEST(flat(g.work.find(1)->p, g.work.find(2)->p) < .001);
     auto temp = std::filesystem::path("workshop.test");
+    g.taken = allDonors;
     TEST(g.save(temp));
     Game copy;
-    TEST(copy.load(temp) && copy.work.pilot == 1 && copy.work.find(1)->load == g.work.find(1)->load);
+    TEST(copy.load(temp) && copy.taken == allDonors && copy.work.pilot == 1 &&
+         copy.work.find(1)->load == g.work.find(1)->load);
     std::filesystem::remove(temp);
     g.body.pos = g.car.pos + V(3., 0., 0.);
     g.command(Command::Car);

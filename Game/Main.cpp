@@ -57,7 +57,7 @@ Game scene(int n) {
     if (n == 2) {
         g.stage = 5;
         g.body = {{-3., 0, -22.}, .26, .035};
-        g.taken = 255;
+        g.taken = allDonors;
     }
     if (n == 3) {
         g.stage = 5;
@@ -1287,6 +1287,28 @@ Game scene(int n) {
         g.body = {pos, azimuth(p.pos - pos), -.151};
         g.toastTime = 0.;
     }
+    if (n >= 549 && n <= 563) {
+        g = Game();
+        g.stage = 5;
+        int k = n <= 552 ? n - 549 + 8 : n <= 555 ? n - 553 + 12 : n <= 562 ? n - 556 + 8 : 12;
+        auto p = nodes[k].centre();
+        if (k >= 12) {
+            g.command(Command::Drone);
+            V eye = p + V(-2.64, 1.24, -2.02);
+            g.drone = {eye, azimuth(p - eye), atan2(p.y - eye.y, flat(p, eye))};
+            g.quad.start(g.drone);
+            if (n == 563)
+                g.taken = 1u << k;
+        } else {
+            V a = p + V(-.89, -p.y, 4.47);
+            g.body = {a, azimuth(p - a), atan2(p.y - 1.73, flat(a, p))};
+            if (n == 549)
+                g.body = {{26.2, 0., -51.65}, .972, -.072};
+        }
+        g.earth = g.proper = (n == 550 || n == 554 ? 21803. : 591.);
+        g.lastDelivery = int(g.proper / 3600.);
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -1680,7 +1702,7 @@ struct Controller {
             return;
         }
         if (ui.printer.active && k != GLFW_KEY_F6 && k != GLFW_KEY_F12 && k != GLFW_KEY_F10) {
-            if (k == GLFW_KEY_B)
+            if (k == GLFW_KEY_B && game.mode == Mode::Foot)
                 loadDesign(assets / "data" / "designs" / "Saddle.obj");
             else
                 ui.printer.action(game, k);
@@ -2299,7 +2321,16 @@ struct Controller {
             game.command(Command::Peaks);
             break;
         case GLFW_KEY_I:
-            if (game.mode == Mode::Foot) {
+            if (game.mode == Mode::Drone || game.mode == Mode::Car) {
+                auto scan = game.inspectable();
+                if (scan.empty())
+                    game.say("靠近可拆解设备后按 I 扫描");
+                else {
+                    ui.printer.begin(game, scan.front());
+                    ui.actions.clear();
+                    cursor();
+                }
+            } else if (game.mode == Mode::Foot) {
                 ui.printer.begin(game);
                 ui.actions.clear();
                 cursor();
@@ -3485,6 +3516,10 @@ int main(int argc, char** argv) {
                             ui.printer.select(g, Collector);
                         else
                             ui.printer.select(g, 0, scanDonor - i + 529);
+                    }
+                    if (i >= 556 && i <= 562) {
+                        ui.printer.begin(g);
+                        ui.printer.select(g, 0, scanDonor - (i - 556 + 8));
                     }
                     if (i == 528) {
                         ui.printer.begin(g);

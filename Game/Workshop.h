@@ -44,6 +44,14 @@ struct Matter {
 Matter material(Feed, double litres);
 Matter components(double structure, double circuit);
 Matter battery();
+struct Constituent {
+    Feed feed;
+    double litres;
+};
+using Inputs = std::array<Constituent, 7>;
+constexpr int donorCount = 15;
+static_assert(donorCount < 32);
+constexpr uint32_t allDonors = (1u << donorCount) - 1;
 struct Node {
     V pos;
     double frame, electronics;
@@ -53,23 +61,23 @@ struct Node {
     double base;
     Feed stream;
     double extra;
-    double litres() const { return frame + electronics + extra; }
+    double roadRatio = 0.;
+    Inputs materials() const;
+    double litres() const;
     Matter yield() const;
     V centre() const { return pos + V(0., base + .5 * size.y, 0.); }
     double distance(V p) const;
     bool blocks(V p, double radius, double height) const;
 };
-extern const std::array<Node, 8> nodes;
+extern const std::array<Node, donorCount> nodes;
+uint32_t donorMask(V p, uint32_t taken);
+bool blockedByDonor(V p, double radius, double height, uint32_t taken);
 inline constexpr double roadMass = 1550., roadDisplacement = 1280.;
 // Used by the startup donor table. Vector3 has a non-constexpr constructor.
 inline V roadSize() {
     return {2.165, 1.842, 4.637};
 }
-struct Constituent {
-    Feed feed;
-    double litres;
-};
-extern const std::array<Constituent, 7> roadMaterials;
+extern const Inputs roadMaterials;
 struct Plan {
     const char* name;
     double frame, electronics;

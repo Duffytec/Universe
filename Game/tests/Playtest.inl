@@ -305,6 +305,22 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         require(!(g.taken & 2), "yaw must not dismantle");
         press(GLFW_KEY_K);
         require((g.taken & 2) != 0, "dedicated pickup");
+        g.drone.pos = nodes[14].centre() + V(-.25, 1.53, .15);
+        g.quad.start(g.drone);
+        g.taken &= ~(1u << 14);
+        press(GLFW_KEY_I);
+        require(app.ui.printer.active && app.ui.printer.subject == scanDonor - 14, "remote roof inventory");
+        press(GLFW_KEY_TAB);
+        press(GLFW_KEY_ENTER);
+        press(GLFW_KEY_2);
+        require(app.ui.printer.subject == scanDonor - 14 && !(g.taken & (1u << 14)),
+                "scan without printing or reclaiming");
+        clickAction(GLFW_KEY_X);
+        require(!app.ui.printer.active && g.mode == Mode::Drone && (g.taken & (1u << 14)),
+                "remote roof salvage");
+        press(GLFW_KEY_I);
+        require(!app.ui.printer.active, "cannot reclaim twice");
+        log << "Drone inventory, no remote fabrication and roof salvage OK\n";
         press(GLFW_KEY_V);
         log << "Rooftop charging, manual lift, independent yaw and pickup OK\n";
     }

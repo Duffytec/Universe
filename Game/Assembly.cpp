@@ -81,11 +81,9 @@ const char* Game::prepare(const Order& a, Piece& p, std::vector<Piece>* draft) c
     if (item.root()) {
         double floor = floorAt(item.p);
         item.p.y = item.foot + (item.fixed() ? floor : std::max(floor, waterAt(item.p)) + .045);
-        if (!site())
-            for (int j = 0; j < int(nodes.size()); ++j)
-                if (!(taken >> j & 1) &&
-                    nodes[j].blocks(item.p - V(0., item.foot, 0.), item.radius(), item.foot + item.top))
-                    return "请避开港区设备";
+        if (!site() &&
+            blockedByDonor(item.p - V(0., item.foot, 0.), item.radius(), item.foot + item.top, taken))
+            return "请避开港区设备";
         if (!site() && cityObstacle(item.p - V(0., item.foot, 0.), item.radius()))
             return "前方有建筑或泊位";
         if (!site())
@@ -212,7 +210,15 @@ void Game::collect() {
 }
 std::vector<int> Game::inspectable() const {
     std::vector<int> choices;
-    if (phase != Phase::Ground || mode != Mode::Foot)
+    if (phase != Phase::Ground)
+        return choices;
+    if (mode == Mode::Drone || mode == Mode::Car) {
+        auto item = interact();
+        if (item.type == Target::Node)
+            choices.push_back(scanDonor - item.id);
+        return choices;
+    }
+    if (mode != Mode::Foot)
         return choices;
     for (auto& p : work.pieces)
         if (p.site == site() && length(p.p - body.pos) < 9.5)
@@ -281,6 +287,12 @@ bool Game::reclaim(int id) {
     auto list = inspectable();
     if (!id || std::find(list.begin(), list.end(), id) == list.end())
         return false;
+    if (mode == Mode::Drone || mode == Mode::Car) {
+        if (id > scanDonor || id <= scanDonor - donorCount)
+            return false;
+        command(Command::Use);
+        return (taken & (1u << (scanDonor - id))) != 0;
+    }
     if (id > 0)
         return dismantle(id);
     if (id == scanHull && (site() || work.has(0, Hull))) {

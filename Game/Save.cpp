@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 24\n"
+    f << std::setprecision(17) << "FARTIDE 25\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -103,7 +103,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 24))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 25))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -118,10 +118,10 @@ bool Game::load(const fs::path& path) {
     auto bounded = [](double x, double hi) { return x >= 0 && x <= hi; };
     if (!bounded(g.system, 2) || (g.route != 1 && g.route != 2) || !bounded(g.survey, 3) ||
         (g.system && g.route != g.system) || !bounded(g.stage, 5) || !bounded(metal, 32) ||
-        !bounded(cells, 32) || g.taken > 255 || !bounded(g.trips, 100000000) || !bounded(g.earth, 1e13) ||
-        g.lastDelivery < 0 || g.lastDelivery > g.earth / 3600. || !bounded(g.proper, g.earth) ||
-        !bounded(g.scanned, g.earth) || !bounded(g.charge, 100) || !bounded(g.droneCharge, 100) ||
-        !bounded(g.duration, p == 4 ? 1.e12 : 7.) ||
+        !bounded(cells, 32) || g.taken > (v >= 25 ? allDonors : 255u) || !bounded(g.trips, 100000000) ||
+        !bounded(g.earth, 1e13) || g.lastDelivery < 0 || g.lastDelivery > g.earth / 3600. ||
+        !bounded(g.proper, g.earth) || !bounded(g.scanned, g.earth) || !bounded(g.charge, 100) ||
+        !bounded(g.droneCharge, 100) || !bounded(g.duration, p == 4 ? 1.e12 : 7.) ||
         !bounded(std::abs(g.velocity), p == 5   ? lightSpeed * .950001
                                        : p == 4 ? 300.
                                                 : 200.) ||

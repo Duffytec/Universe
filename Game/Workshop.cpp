@@ -1,4 +1,5 @@
 #include "Workshop.h"
+#include "Landscape.h"
 #include <istream>
 #include <cstring>
 #include <ostream>
@@ -86,7 +87,19 @@ const std::array<Constituent, 7> roadMaterials{{{Feed::Steel, 91.},
                                                 {Feed::Glass, 21.},
                                                 {Feed::Carbon, 21.},
                                                 {Feed::Polymer, 25.}}};
-const std::array<Node, 8> nodes{
+namespace {
+Node depot(V position, const char* name, V size, double scale) {
+    Node vehicle{position, 0., 0., name, pi, size, .024, Feed::Steel, 0.};
+    vehicle.roadRatio = scale;
+    return vehicle;
+}
+Node roof(int lot, const char* name, V dim, Feed feed, double L) {
+    CityLot t = harbourLot(lot);
+    V pos = t.centre + V(2.923, t.size.y + 1.8, 5.68);
+    return {pos, 4., 13., name, pi * .5, dim, .113, feed, L};
+}
+} // namespace
+const std::array<Node, donorCount> nodes{
     {{{4.05, 0., 33.7}, 38., 2.8, "检修车桥", .08, {1.97, .49, .63}, .663, Feed::Steel, 8.},
      {{-5.22, 0., 6.8}, 3.5, 2., "故障光伏组件", pi * .5, {2.10, .76, 1.14}, .554, Feed::Glass, 4.3},
      {{3.75, 0., -21.3}, 232., 62., "报废巡检车", -.09, roadSize(), .022, Feed::Polymer, 32.},
@@ -94,9 +107,66 @@ const std::array<Node, 8> nodes{
      {{-4.58, 0., -81.}, 827., 269., "轨道备用电机", pi * .5, {2.74, 2.36, 2.54}, .105, Feed::Copper, 33.},
      {{-15.92, 8.84, -81.2}, 6., 18., "桥面天线", 1.2, {1.76, 1.65, 1.76}, 0., Feed::Carbon, 1.87},
      {{45., 0., 31.5}, 3380., 219., "拆解中的矿船", 1.64, {4.54, 2.2, 7.72}, .127, Feed::Titanium, 132.},
-     {{99., 0., -12.2}, 762., 114., "废弃工程车", .35, {2.61, 2.76, 4.63}, 0., Feed::Steel, 92.5}}};
+     {{99., 0., -12.2}, 762., 114., "废弃工程车", .35, {2.61, 2.76, 4.63}, 0., Feed::Steel, 92.5},
+     // The supply run ends in these service stalls, away from the player spawn.
+     depot({29.9, 0., -57.66}, "停运通勤车", {1.85, 1.46, 4.32}, .81),
+     depot({33.3, 0., -57.66}, "退役越野车", {1.98, 1.68, 4.48}, 1.12),
+     depot({40.1, 0., -57.66}, "无人配送厢车", {1.97, 2.32, 4.76}, 1.24),
+     depot({43.5, 0., -57.66}, "检修平板车", {1.98, 1.68, 4.48}, 1.31),
+     roof(3, "屋顶光伏板", {2.1, .76, 1.14}, Feed::Glass, 5.8),
+     roof(10, "微波中继天线", {1.76, 1.65, 1.76}, Feed::Copper, 2.3),
+     roof(2, "储能逆变单元", {1.51, 1.37, 1.43}, Feed::Aluminium, 12.6)}};
+Inputs Node::materials() const {
+    if (roadRatio > 0.) {
+        auto out = roadMaterials;
+        for (auto& m : out)
+            m.litres *= roadRatio;
+        return out;
+    }
+    return {{{Feed::Frame, frame}, {Feed::Circuit, electronics}, {stream, extra}}};
+}
+double Node::litres() const {
+    double total = 0.;
+    for (auto& m : materials())
+        total += m.litres;
+    return total;
+}
 Matter Node::yield() const {
-    return components(frame, electronics).add(material(stream, extra));
+    Matter mass;
+    for (auto& m : materials())
+        if (m.litres > 0.)
+            mass.add(material(m.feed, m.litres));
+    return mass;
+}
+// Each 12 m cell contains at most the donors touching it plus a 1.2 m halo.
+// Masking off recovered items is cheaper than rebuilding collision lists.
+uint32_t donorMask(V p, uint32_t taken) {
+    if (p.x < -24. || p.x >= 120. || p.z < -96. || p.z >= 60. || p.y > 51.)
+        return 0;
+    struct Lots {
+        uint32_t bins[13][12]{};
+        Lots() {
+            for (int i = 0; i < donorCount; i++) {
+                const auto& n = nodes[i];
+                double r = .5 * std::hypot(n.size.x, n.size.z) + 1.21;
+                for (int z = int(floor((n.pos.z + 96. - r) / 12.)); z <= int(floor((n.pos.z + 96. + r) / 12.));
+                     ++z)
+                    for (int x = int(floor((n.pos.x + 24. - r) / 12.));
+                         x <= int(floor((n.pos.x + 24. + r) / 12.)); ++x)
+                        if (x >= 0 && x < 12 && z >= 0 && z < 13)
+                            bins[z][x] |= 1u << i;
+            }
+        }
+    };
+    static const Lots index;
+    return index.bins[std::min(12, int((p.z + 96.) / 12.))][std::min(11, int((p.x + 24.) / 12.))] & ~taken;
+}
+bool blockedByDonor(V p, double radius, double height, uint32_t taken) {
+    uint32_t mask = radius <= 1.2 ? donorMask(p, taken) : (allDonors & ~taken);
+    for (int i = 0; mask; ++i, mask >>= 1)
+        if ((mask & 1u) && nodes[i].blocks(p, radius, height))
+            return true;
+    return false;
 }
 double Node::distance(V p) const {
     V a = p - centre();
