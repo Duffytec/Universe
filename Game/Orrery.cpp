@@ -1,0 +1,527 @@
+#include "Palette.h"
+#include <cstdio>
+
+namespace tide {
+namespace {
+using namespace palette;
+constexpr double day = 86400.;
+template <class... A> std::string fmt(const char* f, A... a) {
+    char tmp[136];
+    std::snprintf(tmp, sizeof tmp, f, a...);
+    return tmp;
+}
+std::string distanceText(double d) {
+    if (d > au * .12)
+        return fmt("%.4f AU", d / au);
+    if (d > 1.e6)
+        return fmt("%.2f 万 km", d / 10000.);
+    return fmt("%.0f km", d);
+}
+std::string periodText(double dt) {
+    if (dt > 1000. * day)
+        return fmt("%.2f 年", dt / (365.256 * day));
+    if (dt > 3. * day)
+        return fmt("%.2f 天", dt / day);
+    return fmt("%.2f 小时", dt / 3600.);
+}
+std::string lightTime(double s) {
+    if (s > 3600.)
+        return fmt("%d h  %02d min", int(s / 3600.), int(s / 60.) % 60);
+    if (s > 60.)
+        return fmt("%d min  %02d s", int(s / 60.), int(s) % 60);
+    return fmt(s < .1 ? "%.3f s" : "%.2f s", s);
+}
+using Tint = Hud::Color;
+struct Rect {
+    double x, y, w, h;
+    bool overlaps(Rect b) const { return x + w > b.x && b.x + b.w > x && y + h > b.y && b.y + b.h > y; }
+};
+constexpr Tint planetHue[] = {{1.f, .78f, .39f, 1.f},
+                              {.94f, .76f, .65f, 1.f},
+                              {1.f, .85f, .5f, 1.f},
+                              {.44f, .77f, 1.f, 1.f},
+                              {1.f, .492f, .273f, 1.f},
+                              {1.f, .78f, .61f, 1.f},
+                              {.928f, .84f, .68f, 1.f},
+                              {.49f, .975f, .98f, 1.f},
+                              {.37f, .64f, 1.f, 1.f},
+                              violet,
+                              ice,
+                              amber,
+                              {.82f, .33f, .184f, 1.f},
+                              {.86f, .89f, .93f, 1.f}};
+} // namespace
+using namespace palette;
+double Display::chartTimeOffset(const Game& g) const {
+    double span = lunar             ? bodies[moonId].periodDays
+                  : g.system        ? bodies[home(g.system)].periodDays
+                  : orbitScale == 2 ? 365.256 * 10.
+                                    : 365.256;
+    // Resolve hours near the present and years near the end of the rail.
+    return span * day * epochFraction * epochFraction;
+}
+void Hud::drawOrrery(const Game& g, const Display& u) {
+    int layout = u.solarChart(g) ? u.orbitScale : 0;
+    int chartId = u.lunar ? 3 : g.system;
+    double ahead = u.chartTimeOffset(g);
+    double epoch = g.earth + ahead;
+    bool future = ahead > 0.;
+    int primary = central(g.system);
+    int count = g.system || u.lunar ? 2 : 9;
+    auto bodyAt = [&](int j) { return u.lunar ? (j == 0 ? 3 : moonId) : primary + j; };
+    int focus = u.shownBody(g), selected = u.lunar ? int(focus == moonId) : focus - primary;
+    bool portal = u.solarChart(g) && u.gatePlot && focus == 6;
+    int rendered = layout == 1 ? 5 : count;
+    double pane = width - 296., cx = pane * .518, cy = (height - 74.) * .5;
+    double size = std::min((height - 116.) * .592, (pane - 42.) * .486) * u.zoom;
+    double reference = g.system ? length(positionOf(home(g.system), epoch)) : 1.;
+    V centre = {}, earthKm = u.lunar ? positionOf(3, epoch) : V{};
+    auto scaleDistance = [&](V q) {
+        if (u.lunar)
+            return (q - earthKm) * (.84 / 400000.);
+        if (g.system)
+            return q * (.731 / reference);
+        if (layout)
+            return q / ((layout == 1 ? 2. : 31.) * au);
+        constexpr double axes[] = {0., .387, .723, 1., 1.524, 5.203, 9.54, 19.19, 30.07, 40.};
+        constexpr double radii[] = {0., .211, .318, .436, .55, .665, .783, .893, 1., 1.09};
+        double d = length(q) / au;
+        if (d < 1.e-12)
+            return V{};
+        int k = 1;
+        while (k < 9 && d > axes[k])
+            ++k;
+        double t = (d - axes[k - 1]) / (axes[k] - axes[k - 1]);
+        return q * ((radii[k - 1] + t * (radii[k] - radii[k - 1])) / (d * au));
+    };
+    V right(cos(u.angle), 0., sin(u.angle)),
+        down(-sin(u.angle) * sin(u.incline), cos(u.incline), cos(u.angle) * sin(u.incline)),
+        toward = right.Cross(down);
+    auto project = [&](V world) {
+        V p = world - centre;
+        return V(cx + p.Dot(right) * size, cy + p.Dot(down) * size, 0.);
+    };
+    auto onScreen = [&](V a) { return a.x > 10. && a.x < pane - 6. && a.y > 6. && a.y < height - 105.; };
+    if (tracks.epoch != epoch || tracks.system != chartId || tracks.scale != layout) {
+        tracks.epoch = epoch;
+        tracks.system = chartId;
+        tracks.scale = layout;
+        for (int j = 0; j < count; ++j) {
+            int body = bodyAt(j);
+            tracks.points[j] = scaleDistance(positionOf(body, epoch));
+            if (j == 0 || j >= rendered)
+                continue;
+            auto& path = tracks.path[j - 1];
+            for (int i = 0; i < pathSteps; ++i) {
+                double phase = i / double(pathSteps);
+                path[i] = u.lunar
+                              ? moonOffset(epoch + bodies[moonId].periodDays * day * phase) * (.84 / 400000.)
+                              : scaleDistance(positionOf(body, epoch, phase * 2 * pi));
+            }
+            path.back() =
+                u.lunar ? moonOffset(epoch + bodies[moonId].periodDays * day) * (.84 / 400000.) : path[0];
+        }
+    }
+    if (u.zoom > 1.08)
+        centre = tracks.points[selected < rendered ? selected : 0] * smooth((u.zoom - 1.08) / .89);
+    constexpr double radius[] = {23.4, 4.5, 6.8, 8.7, 5.6, 14.7, 12.6, 9.5, 9.1, 65., 18., 51., 17., 13.4};
+    std::array<V, 9> screen{};
+    std::array<double, 9> extent{};
+    std::array<float, 36> markers{};
+    for (int j = 0; j < rendered; ++j) {
+        int body = bodyAt(j);
+        auto q = tracks.points[j];
+        V pos = project(q);
+        screen[j] = pos;
+        double r = u.lunar && !j ? 40. : radius[body];
+        if (layout == 2)
+            r *= j <= 4 ? .14 + .86 * smooth((u.zoom - 1.) / 18.) : .68 + .32 * smooth((u.zoom - 1.) / 2.);
+        r *= std::clamp(sqrt(u.zoom), .7, 1.51);
+        int k = j * 4;
+        markers[k] = float(pos.x);
+        markers[k + 1] = float(pos.y);
+        markers[k + 2] = float(r);
+        markers[k + 3] = float(q.Dot(toward));
+        extent[j] = r * (body == 6 ? 1.98 : body == 9 ? 1.35 : 1.);
+    }
+    // The right-hand portrait samples the actual planet textures in the
+    // same full-screen pass. Off-camera planets never instantiate a scene.
+    double fx = width - 151., fy = height * .301;
+    double portrait = portal                      ? 118. * bodies[6].radiusKm / 463000.
+                      : focus == 9                ? 48.
+                      : focus == 6                ? 53.
+                      : focus == 0 || focus == 11 ? 62.
+                                                  : 79.;
+    glDisable(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glBindVertexArray(engine->blank);
+    chart.use();
+    chart.set("layer", 2);
+    chart.set("pane", float(width));
+    chart.set("screen", float(width), float(height));
+    chart.set("centre", float(cx), float(cy));
+    chart.set("targetScreen", V(fx, fy, portrait));
+    chart.set("time", float(fmod(g.proper + u.uiTime, 8192.)));
+    chart.set("diskPhase", float(fmod(epoch / 65536., 1.)));
+    chart.set("selected", focus);
+    chart.set("site", g.site());
+    chart.set("systemId", chartId);
+    chart.frame("basis", right, -down, -toward);
+    chart.set("bodyCount", rendered);
+    glUniform4fv(chart.get("place[0]"), 9, markers.data());
+    for (int j = 0; j < 4; ++j)
+        sample(j, engine->tex[j]);
+    sample(5, engine->tex[4]);
+    sample(6, engine->tex[5]);
+    sample(7, engine->elevation[0]);
+    sample(8, engine->atlas);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    auto covered = [&](V p) {
+        for (int j = 0; j < rendered; ++j) {
+            double r = extent[j] + 2.;
+            if ((screen[j] - p).GetSquaredLength() < r * r)
+                return true;
+        }
+        return false;
+    };
+    // Soft trailing arcs are keyed to the orbit parameter, so the bright
+    // segment follows its planet in every projection, including high tilt.
+    for (int j = 1; j < rendered; ++j) {
+        V last;
+        bool was = false;
+        bool current = selected == j;
+        for (int i = 0; i <= pathSteps; ++i) {
+            V p = project(tracks.path[j - 1][i]);
+            bool draw = onScreen(p) && !covered(p);
+            if (was && draw) {
+                double phase = double(i) / pathSteps;
+                double tail = phase * phase * phase * phase;
+                auto tint = current ? ice : planetHue[bodyAt(j)];
+                if (current || tail > .776)
+                    glowLine(last, p, current ? 1.62 : 1.24, fade(tint, (current ? .53 : .19) + .43 * tail));
+                else
+                    line(last.x, last.y, p.x, p.y, 1.04, fade(ice, .136 + tail * .226));
+                if (i % 15 == 0 && current) {
+                    V v = unit(p - last);
+                    V a = p + V(-v.y, v.x, 0.) * 3.;
+                    line(a.x, a.y, p.x, p.y, 1., fade(tint, .67));
+                }
+            }
+            last = p;
+            was = draw;
+        }
+    }
+    // Bearings are anchored to the live observer. Time preview moves
+    // celestial objects only, never the player or either mission clock.
+    V site = g.positionKm(), destination = portal ? saturnMouth(epoch) : positionOf(focus, epoch);
+    // In the Earth-Moon view the slider is in the geocentric frame.
+    // Do not include Earth's heliocentric displacement in a lunar range.
+    if (u.lunar && future)
+        site += earthKm - positionOf(3, g.earth);
+    double d = length(destination - site);
+    V start = project(scaleDistance(site));
+    V end = project(scaleDistance(destination));
+    if (onScreen(start) && onScreen(end) && length(end - start) > 56.) {
+        V axis = unit(end - start);
+        double l = length(end - start) - extent[selected] - 12.;
+        for (double i = 12.; i + 6. < l; i += 13.) {
+            V a = start + axis * i, b = start + axis * (i + 5.);
+            if (!covered(a) && !covered(b))
+                line(a.x, a.y, b.x, b.y, 1.34, fade(amber, .81));
+        }
+    }
+    std::array<Rect, 28> labels{};
+    int used = 0;
+    for (int j = 0; j < rendered; ++j) {
+        auto p = screen[j];
+        double r = extent[j] + 7.;
+        labels[used++] = {p.x - r, p.y - r, 2 * r, 2 * r};
+    }
+    if (u.solarChart(g) && layout != 1) {
+        auto p = project(scaleDistance(saturnMouth(epoch)));
+        if (onScreen(p)) {
+            double dx = p.x < cx ? -1. : 1., dy = p.y < cy ? -1. : 1.;
+            V a;
+            Rect tag{};
+            for (double offset : {1., 1.43, 1.92}) {
+                bool fit = false;
+                for (int k = 0; k < 4; ++k) {
+                    double sx = (k & 1 ? -1. : 1.) * dx, sy = (k & 2 ? -1. : 1.) * dy;
+                    a = p + V(sx * 51. * offset, sy * 48. * offset, 0.);
+                    tag = {a.x + (sx < 0. ? -92. : -13.), a.y - 14., 105., 28.};
+                    if (tag.x < 10 || tag.y < 64 || tag.x + tag.w > pane - 5 || tag.y + tag.h > height - 129.)
+                        continue;
+                    if (std::any_of(labels.begin(), labels.begin() + used,
+                                    [&](Rect other) { return other.overlaps(tag); }))
+                        continue;
+                    dx = sx;
+                    fit = true;
+                    break;
+                }
+                if (fit)
+                    break;
+                if (offset > 1.9) {
+                    dx = p.x > cx ? -1. : 1.;
+                    a = p + V(dx * 53., p.y < cy ? 47. : -47., 0.);
+                    tag = {a.x + (dx < 0. ? -92. : -13.), a.y - 14., 105., 28.};
+                }
+            }
+            bool hot = hotspot(tag.x, tag.y, tag.w, tag.h, pickMouth);
+            labels[used++] = tag;
+            auto c = portal ? ice : violet;
+            auto from = p + unit(a - p) * (extent[6] * .89);
+            line(from.x, from.y, a.x, a.y, 1., fade(c, .8));
+            shadeEdge(tag.x - 10, tag.y, tag.w + 20, tag.h, fade(night, .92), fade(night, .61));
+            circle(a.x, a.y, 8., c, 1.35, 28);
+            circle(a.x, a.y, 4., fade(c, .8), 1., 18);
+            text("土星虫洞", a.x + dx * 18., a.y, 14., hot ? white : c, dx < 0. ? 1. : 0.);
+        }
+    }
+
+    for (int k = -1; k < rendered; ++k) {
+        if (k == selected)
+            continue;
+        int j = k < 0 ? selected : k;
+        if (j >= rendered)
+            continue;
+        int body = bodyAt(j);
+        V a = screen[j];
+        if (!onScreen(a) || (layout == 2 && u.zoom < 6. && j < 5 && selected != j))
+            continue;
+        bool active = j == selected;
+        double r = extent[j], hit = std::max(12., r + 7.);
+        bool hot = hotspot(a.x - hit, a.y - hit, 2 * hit, 2 * hit, pickBody + body);
+        bool here = (g.flight.lunar ? moonId : home(g.system)) == body && !g.deep() && !future;
+        auto c = active ? ice : here ? amber : hot ? white : Tint{.81f, .86f, .91f, 1.f};
+        if (active || hot) {
+            circle(a.x, a.y, r + 6., fade(c, .51), 1., 56);
+            double outer = r + 11.;
+            for (int i = 0; i < 4; ++i) {
+                double v = pi * .5 * i + .57;
+                for (int b = 0; b < 6; ++b) {
+                    double p = v + b * .07;
+                    line(a.x + outer * cos(p), a.y + outer * sin(p), a.x + outer * cos(p + .07),
+                         a.y + outer * sin(p + .07), 1.68, c);
+                }
+            }
+        } else if (here)
+            circle(a.x, a.y, r + 5., fade(c, .85), 1.36);
+        std::string name = bodies[body].name;
+        if (here)
+            name += "   ·   当前";
+        double font = active ? 16. : 14.5;
+        double w = measure(name, font) + 12.;
+        for (auto offset : {V(0, 1, 0), V(1, 0, 0), V(0, -1, 0), V(-1, 0, 0), V(-1, 1, 0), V(1, -1, 0),
+                            V(1, 1, 0), V(-1, -1, 0), V(.7, 1.66, 0), V(-.7, -1.66, 0)}) {
+            double x = a.x + offset.x * (r + 18. + w * .5), y = a.y + offset.y * (r + 26.);
+            Rect b{x - w * .5, y - 12, w, 24};
+            bool busy = x - w * .5 < 9. || x + w * .5 > pane - 4. || y < 70. || y > height - 130.;
+            for (int i = 0; i < used && !busy; i++)
+                busy = b.overlaps(labels[i]);
+            if (busy)
+                continue;
+            labels[used++] = b;
+            if (fabs(offset.y) > 1.2)
+                line(a.x, a.y + std::copysign(r + 9., offset.y), x, y, 1., fade(c, .6));
+            text(name, x + 1, y + 1, font, night, .5);
+            text(name, x, y, font, c, .5);
+            hotspot(b.x, b.y, b.w, b.h, pickBody + body);
+            break;
+        }
+    }
+    if ((g.deep() || future) && onScreen(start) && !covered(start)) {
+        V dir = unit(end - start), side = V(-dir.y, dir.x, 0.);
+        if (length(dir) < .1) {
+            dir = {0., -1., 0.};
+            side = {1., 0., 0.};
+        }
+        for (int s : {-1, 1}) {
+            auto p = start - dir * 8. + side * (7. * s);
+            glowLine(p, start + dir * 10., 1.6, amber);
+            line(p.x, p.y, start.x - dir.x * 3., start.y - dir.y * 3., 1.4, amber);
+        }
+        if (start.y > 96 && start.y < height - 130.)
+            text(future ? "出发点" : "飞船", start.x, start.y - 23., 14., amber, .5);
+    }
+    // Text tabs leave the sky unobstructed. All of these are real hit
+    // regions, not a strip of passive keyboard hints.
+    shadeEdge(0, 0, width, 88, fade(night, .81), fade(night, 0.), true);
+    shadeEdge(0, height - 166, width, 166, fade(night, 0.), night, true);
+    auto tab = [&](double x, double y, double w, const std::string& s, int action, bool on = false) {
+        bool over = hotspot(x, y - 17, w, 34, action);
+        if (over || on) {
+            shadeEdge(x, y - 17, w, 34, fade(ice, 0.), fade(ice, over ? .23 : .095), true);
+            tile(x + 5, y + 16, w - 10, 1.5, over ? white : ice);
+        }
+        text(s, x + w * .5, y, std::min(14.5, (w - 10.) / std::max(.1, measure(s, 1))),
+             over ? white
+             : on ? ice
+                  : muted,
+             .5);
+    };
+    marker(40, 36, 9.5, ice);
+    text(g.system == 1 ? "回声星域"
+         : g.system    ? "比邻星系"
+         : u.lunar     ? "地月系"
+                       : "太阳系",
+         64, 34, 20., white);
+    double x = 157;
+    if (!g.system) {
+        tab(x, 35, 101, u.lunar ? "G  太阳系" : "G  地月系", GLFW_KEY_G, u.lunar);
+        x += 111;
+    }
+    tab(x, 35, 92, "Tab  恒星", switchB);
+    x += 99;
+    if (!g.deep()) {
+        tab(x, 35, 87, "O  变轨", GLFW_KEY_O);
+        x += 97;
+    }
+    if (u.solarChart(g))
+        tab(x, 35, 120, "K  土星虫洞", GLFW_KEY_K, portal);
+    if (!g.system && !g.deep()) {
+        tab(width - 392., 35, 94, "1  夜海", GLFW_KEY_1, g.route == 1);
+        if (g.returned || u.trial)
+            tab(width - 284., 35, 126., "2  比邻星 b", GLFW_KEY_2, g.route == 2);
+    }
+    if (g.system && !g.deep())
+        tab(width - 329, 35, 193, g.mapped() ? "H  查看测绘" : "H  释放测绘卫星", GLFW_KEY_H, true);
+    tab(width - 119., 35, 94, "M  返回", GLFW_KEY_M);
+    // Scale bar in physical modes. Objects themselves are symbolic.
+    if (layout || u.lunar) {
+        double scale = layout == 1 ? 2. : layout == 2 ? 31. : 400000. / .84;
+        double val = layout == 1 ? .5 : layout == 2 ? 5. : 100000.;
+        val /= pow(2., floor(log2(std::max(1., u.zoom))));
+        double w = val * size / scale;
+        text(fmt(u.lunar ? "%.0f km" : "%.3g AU", val), 36, 81, 13., muted);
+        tile(36, 99, w, 1., muted);
+        for (double t : {0., .5, 1.})
+            tile(36 + t * w, 95, 1., 8., white);
+    }
+    const auto& def = bodies[focus];
+    double a = width - 272., b = width - 31.;
+    double top = fy + 112.;
+    for (int i = 0; i < 84; ++i) {
+        double t = i * pi / 42.;
+        if (std::abs(cos(t)) < .12)
+            continue;
+        double inner = i % 7 == 0 ? 102. : 106.;
+        line(fx + cos(t) * inner, fy + sin(t) * inner, fx + 109. * cos(t), fy + 109. * sin(t), 1.,
+             fade(ice, i % 7 ? .23 : .66));
+    }
+    if (portal) {
+        // Use one km/pixel ratio for both the station orbit and the planet.
+        V off = destination - positionOf(6, epoch);
+        const V axis = unit(V(.929, -.217, .300)), along = unit(axis.Cross({.26, .919, .294}));
+        double w = atan2(off.Dot(along), off.Dot(axis));
+        auto mark = [&](double t) {
+            double u = cos(t) * 118., v = sin(t) * 76.;
+            return V(fx + u * .9397 - v * .342, fy - u * .342 - v * .9397, 0.);
+        };
+        for (int i = 0; i < 120; ++i) {
+            double t = i * pi / 60.;
+            V p = mark(t), q = mark(t + pi / 60.);
+            if (sin(t) > 0. && (i % 3 == 0 || length(p - V(fx, fy, 0.)) < portrait))
+                continue;
+            line(p.x, p.y, q.x, q.y, 1.1, fade(violet, .78));
+        }
+        V q = mark(w);
+        dot(q.x, q.y, 7.4, night);
+        circle(q.x, q.y, 7.4, violet, 1.5);
+        circle(q.x, q.y, 4., ice, 1.25);
+        text("土星", fx, fy + 32., 13., muted, .5);
+        text("入口", q.x + (q.x > fx ? -19. : 19.), q.y, 13.5, ice, q.x > fx ? 1. : 0.);
+    }
+    auto tint = portal ? violet : planetHue[focus];
+    text(portal ? "土星虫洞" : def.name, fx, top + 23., 25., white, .5);
+    tab(a - 1, top + 22., 35., "[", GLFW_KEY_LEFT_BRACKET);
+    tab(b - 34, top + 22., 35., "]", GLFW_KEY_RIGHT_BRACKET);
+    text(distanceText(d), fx, top + 58., 19., tint, .5);
+    auto row = [&](double y, const char* name, const std::string& val) {
+        text(name, a, y, 13.5, muted);
+        text(val, b, y, 15., white, 1.);
+    };
+    tile(a, top + 85., b - a, 1., rule);
+    row(top + 111., future ? "出发点光程" : "单程光时", lightTime(d / lightSpeed));
+    row(top + 145.,
+        portal       ? "距土星中心"
+        : focus == 9 ? "视界半径"
+                     : "平均半径",
+        distanceText(portal ? length(destination - positionOf(6, epoch)) : def.radiusKm));
+    if (portal)
+        row(top + 179., "出口", g.route == 2 ? "比邻星 b" : "夜海");
+    else if (def.periodDays)
+        row(top + 179., "公转周期", periodText(day * def.periodDays));
+    else
+        row(top + 179., "参考系", focus == 9 ? "回声" : focus == 0 ? "日心" : "比邻星");
+    if (u.lunar)
+        row(top + 213., "地月间距", distanceText(length(moonOffset(epoch))));
+    if (future)
+        text("预览位置   /   飞船未移动", fx, height - 126, 13.5, amber, .5);
+    else
+        text(g.system  ? "推想轨道"
+             : u.lunar ? (epoch + epochOffset > 4018. * day ? "月球轨道外推" : "JPL    /    DE441")
+                       : "JPL    /    J2000",
+             fx, height - 126., 12.6, muted, .5);
+    // A scrub only changes the viewing epoch. An explicit return to live
+    // time avoids confusing a preview with a future launch command.
+    double sy = height - 98.;
+    double l = Display::epochStart, r = width - Display::epochEnd;
+    tab(22, sy, 80, "空格  现在", chartNow, !future);
+    text(future ? "+" + periodText(ahead) : "星历预览", 111, sy, 13.6, future ? amber : muted);
+    for (int i = 0; i <= 48; ++i) {
+        double x = l + (r - l) * i / 48.;
+        int h = i % 8 ? 4 : 12;
+        tile(x, sy - h * .5, 1, h, i % 8 ? rule : muted);
+    }
+    tile(l, sy, r - l, 1., grid);
+    tile(l, sy, (r - l) * u.epochFraction, 1.5, ice);
+    double knob = l + (r - l) * u.epochFraction;
+    bool hot = hotspot(l - 7., sy - 16, r - l + 14, 32, chartTime);
+    dot(knob, sy, 5.5, night);
+    circle(knob, sy, 5.5, hot ? white : ice, 1.6);
+    dot(knob, sy, 1.6, ice);
+    text(",  .", r + 19, sy, 14., muted); // time step
+    double rail = height - 47.;
+    if (future)
+        button(a, rail - 20, 240., 40., "空格   返回当前时刻", chartNow, true);
+    else {
+        if (!portal) {
+            hotspot(fx - 95., fy - 92., 190., 184., GLFW_KEY_ENTER);
+            button(a - 7., rail - 20., 88., 40., "Enter 近观", GLFW_KEY_ENTER);
+        }
+        button(portal ? a - 5. : a + 85., rail - 20., portal ? 119. : 74., 40.,
+               portal     ? "J  手动航行"
+               : g.deep() ? "J 返航"
+                          : "J 手动",
+               GLFW_KEY_J);
+        button(portal ? a + 122. : a + 164., rail - 20., portal ? 120. : 80., 40., "F  领航", GLFW_KEY_F, true);
+    }
+    if (u.solarChart(g)) {
+        tab(22, rail, 150.,
+            layout == 1   ? "Z   线性  2 AU"
+            : layout == 2 ? "Z   线性  31 AU"
+                          : "Z    压缩轨道",
+            GLFW_KEY_Z, true);
+    } else
+        text("滚轮缩放   拖动旋转", 31., rail, 13.5, muted);
+    double unitSpan = std::min(77., (pane - 214.) / count);
+    double x0 = 187. + (pane - 187. - unitSpan * count) * .5;
+    for (int j = 0; j < count; ++j) {
+        double x = x0 + unitSpan * (j + .5);
+        int id = bodyAt(j);
+        bool hover = hotspot(x - unitSpan * .5, rail - 24., unitSpan, 52., pickBody + id);
+        bool active = selected == j && !portal;
+        auto tint = planetHue[id];
+        double rad = std::clamp(radius[id] * .45, 2., 7.);
+        auto c = hover ? white : active ? ice : muted;
+        dot(x, rail - 10., rad, fade(tint, hover || active ? 1. : .78));
+        if (id == 6)
+            line(x - 10, rail - 7., x + 10., rail - 13., 1., tint);
+        if (hover || active)
+            circle(x, rail - 10., 11., c, 1.36);
+        text(bodies[id].name, x, rail + 14.,
+             std::min(13.5, (unitSpan - 4.) / std::max(1., measure(bodies[id].name, 1))), c, .5);
+    }
+}
+} // namespace tide

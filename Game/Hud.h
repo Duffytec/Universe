@@ -10,7 +10,7 @@ struct HotArea {
     int action;
     bool has(double u, double v) const { return u >= x && v >= y && u <= x + w && v <= y + h; }
 };
-constexpr int pickMouth = 1097;
+constexpr int pickMouth = 1097, chartTime = 1095, chartNow = 1096;
 constexpr int pickBody = 1100, pickStar = 2000, switchA = 1060, switchB = 1061;
 inline double localSpan(const Game& g) {
     return g.site() == 1 ? 112. : g.site() ? 440. : 263.;
@@ -147,6 +147,15 @@ struct Display {
     int quality = 2;
     bool flatMap = false, alternate = false, detail = false, drag = false, search = false, lunar = false;
     bool forecast = false;
+    double epochFraction = 0.;
+    bool settingEpoch = false;
+    static constexpr double epochStart = 213., epochEnd = 367.;
+    void selectEpoch() {
+        epochFraction = saturate((pointerX * canvasX - epochStart) / (canvasX - epochStart - epochEnd));
+        if (epochFraction < .001)
+            epochFraction = 0.;
+    }
+    double chartTimeOffset(const Game& g) const;
     int orbitScale = 0; // 0 compact overview, 1 inner 2 AU, 2 full 31 AU
     bool solarChart(const Game& g) const { return g.orbit() && !g.system && !lunar && layer(g) == 2; }
     double fraction = 0.;
@@ -182,7 +191,8 @@ struct Display {
     }
     void resetView(const Game& g) {
         zoom = 1.;
-        panX = panZ = fraction = wheel = 0;
+        panX = panZ = fraction = wheel = epochFraction = 0;
+        settingEpoch = false;
         drag = false;
         search = false;
         query.clear();
@@ -285,6 +295,7 @@ struct Hud {
     void drawAttitude(double x, double y, Quaternion q, V up, V velocity, V north, V aim, bool mark,
                       double radius = 104.);
     void glowLine(V a, V b, double size, Color c);
+    void drawOrrery(const Game&, const Display&);
     void drawAtlas(const Game&, const Catalog&, const Display&);
     void drawStars(const Game&, const Catalog&, const Display&, double, double, double);
     void drawTerrainMap(const Game&, const Display&, double, double, double);

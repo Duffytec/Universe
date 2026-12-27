@@ -787,6 +787,33 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     }
     press(GLFW_KEY_M);
     require(app.ui.layer(g) == 2, "Sun & planets");
+    {
+        const auto e = g.earth, p = g.proper;
+        auto& u = app.ui;
+        auto point = [&](double f) {
+            int w0, h0;
+            glfwGetWindowSize(w, &w0, &h0);
+            app.mouse((Display::epochStart + (u.canvasX - Display::epochStart - Display::epochEnd) * f) * w0 /
+                          u.canvasX,
+                      (u.canvasY - 98.) * h0 / u.canvasY);
+        };
+        point(.117);
+        require(u.hit() == chartTime, "time rail hit");
+        app.click(GLFW_PRESS);
+        point(.641);
+        app.click(GLFW_RELEASE);
+        paint();
+        require(std::abs(u.epochFraction - .641) < .002 && !u.drag && hud.tracks.epoch > e + 135. * 86400. &&
+                    e == g.earth && p == g.proper,
+                "frozen mission and future orrery");
+        press(GLFW_KEY_F);
+        require(u.epochFraction == 0. && u.map && !g.deep() && hud.tracks.epoch == e,
+                "forecast never initiates a jump");
+        press(GLFW_KEY_PERIOD);
+        clickAction(chartNow);
+        require(u.epochFraction == 0. && u.map, "return to live sky");
+        log << "Interactive ephemeris: drag and return to present, no elapsed mission time OK\n";
+    }
     clickAction(pickMouth);
     require(g.focus == 6 && app.ui.gatePlot, "choose Saturn wormhole");
     clickAction(GLFW_KEY_J);
@@ -812,6 +839,12 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(app.ui.orbitScale == 0, "compact orrery");
     clickAction(pickBody + 6);
     require(g.focus == 6, "Saturn row");
+    clickAction(GLFW_KEY_J);
+    require(g.deep() && !g.autoNav && !g.drive.gateTarget && g.focus == 6, "hand-flown planetary navigation");
+    press(GLFW_KEY_R);
+    press(GLFW_KEY_M);
+    if (g.focus != 6)
+        clickAction(pickBody + 6);
     clickAction(GLFW_KEY_ENTER);
     require(app.ui.layer(g) == 4, "body inspector");
     clickAction(GLFW_KEY_RIGHT_BRACKET);

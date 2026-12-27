@@ -1420,6 +1420,25 @@ struct Controller {
                 ui.resetView(game);
                 return;
             }
+            if (layer == 2) {
+                if (ui.epochFraction > 0. && (k == GLFW_KEY_F || k == GLFW_KEY_J || k == GLFW_KEY_ENTER)) {
+                    ui.epochFraction = 0.;
+                    return;
+                }
+                if (k == chartTime) {
+                    ui.settingEpoch = ui.drag = true;
+                    ui.selectEpoch();
+                    return;
+                }
+                if (k == GLFW_KEY_COMMA || k == GLFW_KEY_PERIOD) {
+                    ui.epochFraction = saturate(ui.epochFraction + (k == GLFW_KEY_PERIOD ? .01 : -.01));
+                    return;
+                }
+                if (k == chartNow || k == GLFW_KEY_SPACE) {
+                    ui.epochFraction = 0.;
+                    return;
+                }
+            }
             if (k == GLFW_KEY_Z && ui.solarChart(game)) {
                 ui.orbitScale = (ui.orbitScale + 1) % 3;
                 ui.zoom = 1.;
@@ -1525,6 +1544,13 @@ struct Controller {
                     game.pursueGate(k == GLFW_KEY_F);
                     return;
                 }
+            }
+            if (layer == 2 && k == GLFW_KEY_J && !game.deep()) {
+                game.targetBody(ui.shownBody(game));
+                closeMap();
+                if (!game.deep())
+                    game.command(Command::Drive);
+                return;
             }
             if (game.deep() && (k == GLFW_KEY_J || k == GLFW_KEY_R)) {
                 closeMap();
@@ -1904,8 +1930,10 @@ struct Controller {
                 ui.curve.project(game);
             return;
         }
-        if (action == GLFW_RELEASE)
+        if (action == GLFW_RELEASE) {
+            ui.settingEpoch = false;
             ui.deck.pressed = 0;
+        }
         if (action == GLFW_PRESS) {
             int hit = ui.hit();
             if (hit) {
@@ -1984,6 +2012,8 @@ struct Controller {
                     double dx = (x - ui.dragX) / w, dy = (y - ui.dragY) / h;
                     if (ui.planning)
                         ui.planDrag(game, dx * ui.canvasX, dy * ui.canvasY);
+                    else if (ui.layer(game) == 2 && ui.settingEpoch)
+                        ui.selectEpoch();
                     else if (ui.layer(game) == 7)
                         ui.pickTime();
                     else if (!game.orbit() &&
@@ -2684,7 +2714,14 @@ int main(int argc, char** argv) {
                         continue;
                     }
                     bool home = i == 66 || i == 67 || (i >= 367 && i <= 375);
-                    auto g = scene(home ? 7 : i == 383 ? 280 : i == 384 ? 266 : i == 385 ? 94 : i);
+                    auto g = scene(home                     ? 7
+                                   : i == 383               ? 280
+                                   : i == 384               ? 266
+                                   : i == 385               ? 94
+                                   : (i >= 386 && i <= 393) ? (i == 390   ? 68
+                                                               : i == 391 ? 52
+                                                                          : 352)
+                                                            : i);
                     Display ui;
                     Pilot opening;
                     if (home) {
@@ -2733,6 +2770,23 @@ int main(int argc, char** argv) {
                         ui.orbitScale = i == 89 ? 1 : 2;
                     if (i == 91)
                         ui.zoom = 3.;
+                    if (i >= 386 && i <= 393) {
+                        ui.map = true;
+                        ui.lunar = i == 390;
+                        ui.trial = true;
+                        ui.orbitScale = i == 388 ? 2 : i == 389 ? 1 : 0;
+                        ui.gatePlot = i == 386 || i == 392;
+                        if (i == 389)
+                            g.targetBody(3);
+                        if (i == 393)
+                            g.targetBody(5);
+                        ui.resetView(g);
+                        ui.epochFraction = i >= 392 ? 0. : i == 386 ? .24 : .733;
+                        if (i == 387) {
+                            ui.angle = 1.87;
+                            ui.incline = .36;
+                        }
+                    }
                     if (i == 77)
                         ui.incline = -.49;
                     if (i == 78)

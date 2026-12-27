@@ -117,6 +117,14 @@ int main(int argc, char** argv) {
         while (g.flight.plan.armed && ++steps < 90000)
             g.step({});
         REQUIRE(g.flight.lunar && !g.flight.plan.count);
+        if (!j) {
+            auto branch = g;
+            V earthV = positionOf(3, g.earth + .5) - positionOf(3, g.earth - .5);
+            V v = earthFrame(g.flight.epoch).global(lunarState(g.earth, g.flight.epoch).v + g.flight.velocity) +
+                  earthV;
+            branch.startCruise();
+            REQUIRE(branch.deep() && length(branch.cruiseVector - v) < 1.e-8);
+        }
         auto capture = elements(g.orbitState(), lunarMu);
         std::cout << "parking " << capture.low - 1737.4 << " x " << capture.high - 1737.4 << " km, "
                   << g.flight.budget(g.boost) << " m/s left\n";

@@ -507,8 +507,11 @@ void Display::zoomChart(const Game& g, double steps) {
 }
 void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     const int layer = u.layer(g);
-    const bool skyChart = layer == 2;
-    const double pane = skyChart ? width : width - 318, cx = pane * .5, cy = height * (skyChart ? .486 : .513);
+    if (layer == 2) {
+        drawOrrery(g, u);
+        return;
+    }
+    const double pane = width - 318, cx = pane * .5, cy = height * .513;
     double span = u.globeSpan(g);
     bool groundChart = layer == 1 || ((layer == 0 || (layer == 5 && u.siteKnown(g))) && !g.orbit());
     double morph =
@@ -520,94 +523,10 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     V east(-sin(u.angle), 0, cos(u.angle));
     V north(-cos(u.angle) * sin(u.incline), cos(u.incline), -sin(u.angle) * sin(u.incline));
     V front(cos(u.angle) * cos(u.incline), sin(u.incline), sin(u.angle) * cos(u.incline));
-    V e(cos(u.angle), 0, sin(u.angle)),
-        n(-sin(u.angle) * sin(u.incline), cos(u.incline), cos(u.angle) * sin(u.incline));
-    const int layout = u.solarChart(g) ? u.orbitScale : 0;
-    const double scalePx = std::min(height * .571, pane * .399) * u.zoom;
-    double modelRadius = g.system ? length(positionOf(home(g.system), g.earth)) : 1.;
-    auto compress = [&](V world) {
-        if (g.system)
-            return world * (.73 / modelRadius);
-        if (layout)
-            return world / ((layout == 1 ? 2. : 31.) * au);
-        // Overview: preserve true position angles. Give neighbouring inner
-        // orbits enough radial room without altering the physical ephemeris.
-        constexpr double axes[] = {0., .387, .723, 1., 1.524, 5.203, 9.54, 19.19, 30.07, 40.};
-        constexpr double target[] = {0., .206, .31, .43, .553, .674, .787, .899, .998, 1.09};
-        double d = length(world) / au;
-        if (d < 1.e-10)
-            return V{};
-        int k = 1;
-        while (k < 9 && d > axes[k])
-            ++k;
-        double fraction = (d - axes[k - 1]) / (axes[k] - axes[k - 1]);
-        double radius = target[k - 1] + fraction * (target[k] - target[k - 1]);
-        return world * (radius / (d * au));
-    };
-    V centre{};
-    auto project = [&](V world) {
-        V p = world - centre;
-        return V(cx + p.Dot(e) * scalePx, cy + p.Dot(n) * scalePx, 0.);
-    };
-    auto inBounds = [&](V a) {
-        return a.x > 12 && a.x < pane - 12 && a.y > (skyChart ? 13 : 76) && a.y < height - (skyChart ? 87 : 65);
-    };
-    int start = central(g.system), last = u.lunar ? 1 : g.system ? home(g.system) : 8;
-    auto bodyAt = [&](int slot) { return u.lunar ? (slot == 0 ? 3 : moonId) : slot; };
-    int chartId = u.lunar ? 3 : g.system;
     const int focus = u.shownBody(g);
-    bool portal = u.solarChart(g) && u.gatePlot && focus == 6;
-    V earthKm = u.lunar ? positionOf(3, g.earth) : V{};
-    constexpr double lunarScale = .875 / 400000.;
-    auto chartPoint = [&](V p) { return u.lunar ? (p - earthKm) * lunarScale : compress(p); };
-    std::array<float, 9 * 4> markers{};
-    constexpr double radiusPx[] = {21., 4.4, 6.5, 8.1, 5.3, 13.1, 11.8, 8.5, 8.2, 70., 18., 46., 15.};
-    auto markerRadius = [&](int id) {
-        double base = u.lunar ? (id == 0 ? 38. : 10.4) : radiusPx[id];
-        if (layout == 2 && id <= 4)
-            base *= .124 + .876 * smooth((u.zoom - 1.) / 18.);
-        if (layout == 2 && id > 4)
-            base *= .68 + .32 * smooth((u.zoom - 1.) / 2.);
-        return base * std::clamp(std::sqrt(u.zoom), .8, 1.37);
-    };
-    if (layer == 2 && (tracks.epoch != g.earth || tracks.system != chartId || tracks.scale != layout)) {
-        tracks.epoch = g.earth;
-        tracks.system = chartId;
-        tracks.scale = layout;
-        for (int id = start; id <= last; ++id) {
-            tracks.points[id - start] = chartPoint(positionOf(bodyAt(id), g.earth));
-            if (id == start)
-                continue;
-            auto& path = tracks.path[id - start - 1];
-            if (u.lunar) {
-                // One sidereal month in an Earth-centred inertial plane.
-                // Perturbations prevent exact closure. Do not join the ends.
-                for (int j = 0; j <= pathSteps; ++j)
-                    path[j] =
-                        moonOffset(g.earth + j * bodies[moonId].periodDays * 86400. / pathSteps) * lunarScale;
-            } else {
-                for (int j = 0; j < pathSteps; ++j)
-                    path[j] = compress(positionOf(id, g.earth, j * 2 * pi / pathSteps));
-                path.back() = path.front();
-            }
-        }
-    }
-    if (layer == 2 && u.zoom > 1.08) {
-        int tracked = u.lunar ? int(focus == moonId) : layout == 1 && focus > 4 ? 0 : focus - start;
-        centre = tracks.points[tracked] * smooth((u.zoom - 1.08) / .85);
-    }
-    if (layer == 2)
-        for (int id = start; id <= last; ++id) {
-            auto pos = project(tracks.points[id - start]);
-            int k = 4 * (id - start);
-            markers[k] = float(pos.x);
-            markers[k + 1] = float(pos.y);
-            markers[k + 2] = float(markerRadius(id));
-        }
-    auto displayBody = [&](int id) {
-        int j = 4 * (id - start);
-        return V(markers[j], markers[j + 1], 0.);
-    };
+    int chartId = u.lunar ? 3 : g.system;
+    int start = central(g.system);
+    auto inBounds = [&](V a) { return a.x > 12 && a.x < pane - 12 && a.y > 76 && a.y < height - 65; };
     double bearing = groundChart ? orientation(g, origin, span) : 0.;
     V gridEast = east * cos(bearing) + north * sin(bearing),
       gridUp = north * cos(bearing) - east * sin(bearing);
@@ -668,8 +587,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         V sunDir = unit(-positionOf(moonId, g.earth));
         chart.set("moonLight", V(sunDir.Dot(nearSide), sunDir.Dot(west.Cross(nearSide)), sunDir.Dot(west)));
     }
-    chart.set("bodyCount", chartId ? 2 : layout == 1 ? 5 : 9);
-    glUniform4fv(chart.get("place[0]"), 9, markers.data());
+    chart.set("bodyCount", 0);
     for (int j = 0; j < 4; ++j)
         sample(j, engine->tex[j]);
     sample(4, engine->topo.dem);
@@ -992,220 +910,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
             button(x0, height - 126, 269, 40, "Home    重新居中", GLFW_KEY_HOME);
         }
     }
-    if (layer == 2 || layer == 4) {
-        if (layer == 2) {
-            auto clipped = [&](V p) {
-                for (int j = start; j <= last; ++j) {
-                    double r = markerRadius(j) * (j == 6 ? 2.3 : 1.06) + 2.;
-                    if ((p - displayBody(j)).GetSquaredLength() < r * r)
-                        return true;
-                }
-                return false;
-            };
-            for (int id = start + 1; id <= last; ++id) {
-                if (layout == 1 && id > 4)
-                    continue;
-                double highlight = std::atan2(tracks.points[id - start].z, tracks.points[id - start].x);
-                V prior;
-                // Solve the elliptic orbit at equal intervals of mean anomaly.
-                for (int j = 0; j <= pathSteps; ++j) {
-                    V p = project(tracks.path[id - start - 1][j]);
-                    if (j && inBounds(p) && inBounds(prior) && !clipped(p) && !clipped(prior)) {
-                        V path = tracks.path[id - start - 1][j];
-                        double v = .5 + .5 * cos(std::atan2(path.z, path.x) - highlight + .6);
-                        if (focus == bodyAt(id))
-                            glowLine(prior, p, 1.49, alpha(mint, .58 + .4 * v));
-                        else
-                            line(prior.x, prior.y, p.x, p.y, 1.05,
-                                 Color{.55, .74, .88, float(.196 + .409 * v)});
-                    }
-                    prior = p;
-                }
-            }
-            // Plot a ship-target bearing, not a promised collision-free path.
-            V vessel = project(chartPoint(g.positionKm()));
-            V aim = portal ? project(chartPoint(saturnMouth(g.earth)))
-                           : displayBody(u.lunar ? int(focus == moonId) : focus);
-            if (inBounds(vessel) && inBounds(aim) && length(aim - vessel) > 60.) {
-                V axis = unit(aim - vessel);
-                double stop = length(aim - vessel) - markerRadius(u.lunar ? int(focus == moonId) : focus) - 13.;
-                for (double startD = 12.; startD + 6. < stop; startD += 12.) {
-                    V p = vessel + axis * startD, q = p + axis * 6.;
-                    if (!clipped(p) && !clipped(q))
-                        line(p.x, p.y, q.x, q.y, 1.4, alpha(gold, .78));
-                }
-            }
-            std::vector<Rectangle> labels;
-            labels.reserve(22);
-            for (int id = start; id <= last; ++id) {
-                auto p = displayBody(id);
-                double x = markerRadius(id) * (id == 6 ? 1.99 : 1.);
-                labels.push_back({p.x - x - 3, p.y - x - 3, x * 2 + 6, x * 2 + 6});
-            }
-            // The mouth and Saturn are only a few thousandths of an AU
-            // apart. Keep the world coordinate fixed and offset its label.
-            if (u.solarChart(g) && layout != 1) {
-                auto p = project(chartPoint(saturnMouth(g.earth)));
-                auto sat = displayBody(6);
-                if (inBounds(p)) {
-                    double dx = p.x > pane - 208 ? -1. : 1., dy = p.y < 182 ? 1. : -1.;
-                    auto a = p + V(dx * 49., dy * 43., 0.);
-                    Color c = portal ? mint : Color{.752, .68, .943, 1.};
-                    Rectangle label{a.x + (dx < 0. ? -92. : -12.), a.y - 13., 104., 26.};
-                    bool over = hotspot(label.x, label.y, label.w, label.h, pickMouth);
-                    labels.push_back(label);
-                    double r = length(sat - p) < markerRadius(6) * 2. ? markerRadius(6) * 1.58 : 0.;
-                    if (r < .01)
-                        circle(p.x, p.y, 4., c);
-                    auto start = p + unit(a - p) * r;
-                    line(start.x, start.y, a.x, a.y, 1., alpha(c, .73));
-                    tile(label.x, label.y, label.w, label.h, over ? navy : dark);
-                    circle(a.x, a.y, 7.8, c, 1.2, 24);
-                    circle(a.x, a.y, 4., alpha(c, .74), 1., 16);
-                    text("土星虫洞", a.x + dx * 17., a.y, 14, over ? paper : c, dx < 0. ? 1. : 0.);
-                }
-            }
-            for (int id = start; id <= last; ++id) {
-                auto a = displayBody(id);
-                int body = bodyAt(id);
-                if (!inBounds(a))
-                    continue;
-                if (layout == 2 && u.zoom < 6. && id < 5 && focus != id)
-                    continue;
-                if (layout == 1 && id > 4)
-                    continue;
-                double bodyR = markerRadius(id) * (id == 6 ? 1.86 : 1.);
-                double hitR = std::max(12., bodyR + 6.);
-                bool hover = hotspot(a.x - hitR, a.y - hitR, 2 * hitR, 2 * hitR, pickBody + body);
-                bool selected = focus == body;
-                Color c = selected ? mint : home(g.system) == body ? gold : paper;
-                if (selected || hover) {
-                    double outer = bodyR + 11.;
-                    circle(a.x, a.y, bodyR + 6, alpha(c, .69), 1.2, 64);
-                    for (int sx : {-1, 1})
-                        for (int sy : {-1, 1}) {
-                            V v = a + V(sx * outer, sy * outer, 0);
-                            line(v.x, v.y, v.x - sx * 6, v.y, 1.5, c);
-                            line(v.x, v.y, v.x, v.y - sy * 6, 1.5, c);
-                        }
-                } else if (body == home(g.system))
-                    circle(a.x, a.y, bodyR + 5, alpha(c, .78), 1.4);
-                std::string label = bodies[body].name;
-                if (!g.deep() && body == home(g.system))
-                    label += " · 当前";
-                double w = measure(label, 14.5) + 11, tx = a.x, ty = -1.;
-                for (auto offset :
-                     {V(0., 1., 0), V(0., -1., 0), V(1., 0., 0), V(-1., 0., 0), V(1., 1., 0), V(-1., -1., 0),
-                      V(1., -1., 0), V(-1., 1., 0), V(0., 1.73, 0), V(0., -1.73, 0)}) {
-                    double x = a.x + offset.x * (bodyR + 15 + w * .5), y = a.y + offset.y * (bodyR + 23.);
-                    Rectangle b{x - w * .5, y - 11., w, 22};
-                    if (b.x < 7 || b.y < 84 || x + w * .5 > pane - 7 || y + 15 > height - 58 ||
-                        std::any_of(labels.begin(), labels.end(), [&](auto& box) { return b.overlaps(box); }))
-                        continue;
-                    tx = x;
-                    ty = y;
-                    labels.push_back(b);
-                    break;
-                }
-                if (ty > 84 && ty < height - 56) {
-                    text(label, tx + 1., ty + 1., 14.5, dark, .5);
-                    text(label, tx, ty, 14.5, c, .5);
-                    hotspot(tx - w * .5, ty - 11, w, 22, pickBody + body);
-                }
-            }
-            if (layout) {
-                double barAu = (layout == 1 ? .5 : 5.) / std::pow(2., floor(log2(std::max(1., u.zoom))));
-                double w = barAu * scalePx / (layout == 1 ? 2. : 31.);
-                double y = height - 117.;
-                tile(24, y - 38, w + 59, 56, navy);
-                text(f("%.3g AU", barAu), 38, y - 21, 14, mint);
-                line(38, y, 38 + w, y, 1.6, paper);
-                for (double step : {0., .5, 1.})
-                    tile(37 + step * w, y - 4, 2, 9, paper);
-            }
-            if (g.deep()) {
-                V p = vessel;
-                if (inBounds(p)) {
-                    diamond(p.x, p.y, 8, gold);
-                    if (p.y > 130)
-                        text("飞船", p.x, p.y - 26, 14, gold, .5);
-                }
-            }
-        }
-        std::string label = g.system == 1   ? "回声星域"
-                            : g.system == 2 ? "比邻星系"
-                            : u.lunar       ? "地月系"
-                                            : "太阳系";
-        if (layer == 2) {
-            // Thin floating target rail keeps the orbital plane unobstructed.
-            tile(18, 18, 177, 37, dark);
-            tile(18, 18, 2., 37, mint);
-            text(label, 32, 36, 17., paper);
-            text(u.lunar ? "DE441" : g.system ? "航区" : "J2000", 180, 36, 12., muted, 1.);
-            if (!g.system)
-                button(204, 18, 110, 37, u.lunar ? "G  太阳系" : "G  地月系", GLFW_KEY_G, u.lunar);
-            button(g.system ? 204 : 322, 18, 115, 37, "Tab  恒星", switchB);
-            if (!g.deep())
-                button(g.system ? 327 : 445, 18, 105, 37, "O  变轨", GLFW_KEY_O);
-            button(width - 107, 18, 89, 37, "M  返回", GLFW_KEY_M);
-            if (u.solarChart(g))
-                button(width - 502., 18, 118, 37, "K  土星虫洞", GLFW_KEY_K, portal);
-            if (!g.system && !g.deep()) {
-                button(width - 373, 18, 117, 37, "1  夜海", GLFW_KEY_1, g.route == 1);
-                if (g.returned || u.trial)
-                    button(width - 249, 18, 135, 37, "2  比邻星 b", GLFW_KEY_2, g.route == 2);
-            }
-            if (g.system && !g.deep())
-                button(width - 313., 18., 193., 37., g.mapped() ? "H   查看测绘" : "H   释放测绘卫星",
-                       GLFW_KEY_H, true);
-            double y = height - 84.;
-            tile(16, y, width - 32, 69, alpha(navy, .847));
-            tile(16, y, width - 32, 1, divider);
-            double d = length((portal ? saturnMouth(g.earth) : positionOf(focus, g.earth)) - g.positionKm());
-            button(27, y + 14, 36, 41, "[", GLFW_KEY_LEFT_BRACKET);
-            text(portal ? "土星虫洞" : bodies[focus].name, 80., y + 22, 19, paper);
-            text(range(d), 80., y + 48, 13.4, gold);
-            button(207., y + 14, 36, 41, "]", GLFW_KEY_RIGHT_BRACKET);
-            double available = std::min(474., width - 730.);
-            double span = std::min(54., available / (last - start + 1));
-            double rail = 260.;
-            for (int j = start; j <= last; j++) {
-                double x = rail + (j - start + .5) * span;
-                int i = bodyAt(j);
-                bool over = hotspot(x - span * .48, y + 4, span * .96, 61, pickBody + i);
-                Color c = i == focus ? mint : home(g.system) == i ? gold : over ? paper : muted;
-                double h = i == focus ? 1. : over ? .63 : .17;
-                double ball = std::clamp(markerRadius(j) * .32, 2.6, 6.);
-                dot(x, y + 22, ball, alpha(c, .6 + .4 * h));
-                if (i == 6)
-                    line(x - 8, y + 24, x + 8, y + 20, 1., c);
-                if (i == focus || over)
-                    circle(x, y + 22, 10., alpha(c, h), 1.4);
-                text(bodies[i].name, x, y + 46,
-                     std::min(13., 13. * (span - 3) / std::max(1., measure(bodies[i].name, 13.))), c, .5);
-            }
-            if (u.solarChart(g))
-                button(width - 462, y + 14, 162, 41,
-                       layout == 1   ? "Z   2 AU  线性"
-                       : layout == 2 ? "Z   31 AU  线性"
-                                     : "Z   压缩轨道",
-                       GLFW_KEY_Z, layout != 0);
-            if (u.lunar) {
-                text(f("地月间距   %.0f km", length(moonOffset(g.earth))), width - 320, y + 22, 14, paper, 1.);
-                text(f("亮面   %.1f %%",
-                       50. * (1. + unit(earthKm + moonOffset(g.earth)).Dot(unit(moonOffset(g.earth))))),
-                     width - 320, y + 46, 13., muted, 1.);
-            }
-            if (g.system && !u.lunar)
-                text(g.system == 1 ? "回声    12 GM / c²" : "比邻星    11.186 d", width - 320, y + 35, 14,
-                     muted, 1.);
-            if (portal)
-                button(width - 290, y + 14, 120, 41, "J  手动", GLFW_KEY_J);
-            else
-                button(width - 290, y + 14., 120, 41, "Enter  近观", GLFW_KEY_ENTER);
-            button(width - 161, y + 14., 132, 41, "F  领航", GLFW_KEY_F, true);
-            return;
-        }
+    if (layer == 4) {
         text(bodies[focus].name, x0, 112, 24, paper);
         text(g.system  ? "推想轨道"
              : u.lunar ? (g.earth + epochOffset > 4018. * 86400. ? "外推轨道" : "JPL   /   DE441")

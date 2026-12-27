@@ -8,7 +8,7 @@ uniform mat3 basis;
 uniform int layer,site,systemId,selected;
 uniform vec4 place[9];
 uniform int bodyCount;
-uniform vec3 hole,moonLight,noon;
+uniform vec3 hole,moonLight,noon,targetScreen;
 uniform sampler2D noiseMap,skyA,skyB,skyC,coast,bending,earthRaster,elevation;
 const float PI=3.14159265;
 float saturate(float v){return clamp(v,0.,1.);}
@@ -246,7 +246,21 @@ vec3 stellarItem(int id,vec2 p,vec3 field,bool detail,float radius){
     // longitude convention has the opposite handedness. Preserve east/west.
     if(detail){x.z=-x.z;y.z=-y.z;f.z=-f.z;}
     if(!detail && id==6){y=vec3(0,.958,-.287);f=vec3(0,-.287,-.958);}
+    bool portrait=layer==2&&radius>41.&&id==selected&&abs(radius-targetScreen.z)<.005;
+    if(portrait&&id!=6&&id!=9) {
+        float a=mod(time*.043+float(id)*.78,2.*PI);
+        x=vec3(cos(a),0.,sin(a));
+        y=vec3(-.194*sin(a),.981,.194*cos(a));
+        f=normalize(cross(y,x));
+    }
     vec3 l=normalize(-x*.69+y*.42-f*.74);
+    if(layer==2&&!portrait&&systemId==0&&id>0&&id<=8){
+        vec2 aim=place[0].xy-place[id].xy;
+        if(dot(aim,aim)>.01){
+            vec2 side=normalize(vec2(aim.x,-aim.y));
+            l=normalize(x*side.x+y*side.y-f*(.27+clamp(place[id].w,-.68,.92)));
+        }
+    }
     if(id==13&&detail)l=moonLight;
     vec4 object=bodyDisc(id,vec2(p.x,-p.y),l,x,y,f,radius);
     return field*(1.-object.a)+object.rgb;
@@ -299,15 +313,23 @@ void main(){
         vec3 ray=normalize(vec3(delta.x,-delta.y,-screen.y*.9));
         float mist=fb(ray.xy*.41+.05*fb(ray.xy*.47));
         base+=vec3(.032,.053,.086)*mist*mist;
-        if(layer!=3)base+=textureLod(skyA,sphereUV(ray),0.).rgb*(layer==2?.69:.47);
+        if(layer!=3&&layer!=2)base+=textureLod(skyA,sphereUV(ray),0.).rgb*.47;
         if(layer==2){
-            vec3 dir=normalize(basis*ray);
-            vec2 coord=sphereUV(dir);
-            float dust=fb(coord*.58+.2*fb(coord*.93));
-            float cloud=.54*dust+.28*fb(coord*2.1)+.18*fb(coord*4.3);
-            float haze=exp(-4.*abs(.95*dir.y+.47*dir.x+.24*dust));
-            base+=mix(vec3(.024,.029,.065),vec3(.11,.205,.27),cloud)*haze*cloud;
-            base+=textureLod(skyA,coord,0.).rgb*.59;
+            vec3 view=normalize(basis*ray);
+            vec2 coord=sphereUV(view);
+            float dust=fb(view.xz*.44+.16*fb(view.xy*.88));
+            float haze=exp(-4.8*abs(.94*view.y+.61*view.x+.47*view.z+.26*dust));
+            base+=mix(vec3(.013,.019,.048),vec3(.088,.162,.213),dust)*haze;
+            base+=textureLod(skyA,coord,0.).rgb*.44;
+            base*=mix(.94,.125,smoothstep(targetScreen.x-215.,targetScreen.x-130.,p.x));
+            if(p.x>targetScreen.x-151.){
+                vec2 d=(p-targetScreen.xy)/targetScreen.z;
+                float r=length(d);
+                base+=vec3(.033,.068,.098)*exp(-.86*r*r);
+                if(r<3.8)base=stellarItem(selected,d,base,false,targetScreen.z);
+                pixel=vec4(base,1.);
+                return;
+            }
         }
         if(layer==8){
             vec2 dis=delta/scale;

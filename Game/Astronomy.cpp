@@ -288,6 +288,8 @@ void Game::startCruise() {
     // Echo coordinates already co-move with the water planet.
     int originId = home(system);
     cruiseVector = flight.valid ? local(flight.velocity) : V{};
+    if (flight.lunar)
+        cruiseVector += local(lunarState(earth, park).v);
     if (system != 1)
         cruiseVector += positionOf(originId, earth + .5) - positionOf(originId, earth - .5);
     flight.reset();
