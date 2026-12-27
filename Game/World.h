@@ -2,6 +2,7 @@
 #include "Basis.h"
 #include "Geography.h"
 #include "Orbit.h"
+#include "Quad.h"
 #include "Ascent.h"
 #include "Lunar.h"
 #include "Entry.h"
@@ -157,6 +158,9 @@ struct Game {
     Ripples ripples;
     Pilot roadCar{{14, 0, 11}};
     V streetSpeed{};
+    Quad quad;
+    void flyQuad(const Control&, double dt);
+    void quadMode(bool recover);
     bool canBuild(bool upgrade = false) const {
         return stage < 5 && work.store.can(plans[stage].bill(upgrade));
     }

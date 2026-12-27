@@ -235,6 +235,13 @@ View::View(const Game& g, int w, int h) {
     x = right(p.yaw);
     z = forward(p.yaw, p.pitch);
     y = x.Cross(z);
+    if (g.mode == Mode::Drone && g.quad.live && !exterior) {
+        auto& d = g.quad;
+        auto q = d.q * Quaternion::axis({g.drone.pitch, 0, 0});
+        x = q.turn({1, 0, 0});
+        y = q.turn({0, 1, 0});
+        z = q.turn({0, 0, -1});
+    }
     if ((g.powered() || g.entering() || g.phase == Phase::Space) && g.flight.valid) {
         x = g.flight.attitude.turn({1, 0, 0});
         y = g.flight.attitude.turn({0, 1, 0});

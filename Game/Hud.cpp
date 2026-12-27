@@ -397,6 +397,41 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         tile(width - 250, 98, 226, 29, ink);
         text(fmt("%.3f ×    +%.1f s", g.ratio(), g.earth - g.proper), width - 38, 112, 14, gold, 1);
     }
+    if (drone && g.quad.live) {
+        const auto& d = g.quad;
+        double a = std::atan2(v.x.y, v.y.y);
+        V axis(cos(a), sin(a), 0.), normal(-sin(a), cos(a), 0.);
+        double pitch = asin(std::clamp(v.z.y, -1., 1.));
+        for (int i = -8; i <= 8; ++i) {
+            double offset = pitch - i * pi / 18.;
+            if (std::abs(offset) > .26)
+                continue;
+            V mid = V(x, y, 0.) + normal * (tan(offset) * y / v.sy);
+            double half = i == 0 ? 119. : 79.;
+            for (double sign : {-1., 1.}) {
+                V A = mid + axis * (sign * 46.), B = mid + axis * (sign * half);
+                auto c = i == 0 ? aqua : fade(white, .74);
+                line(A.x, A.y + 1.3, B.x, B.y + 1.3, 2.5, ink);
+                line(A.x, A.y, B.x, B.y, 1.25, c);
+                line(B.x, B.y, B.x + normal.x * 5., B.y + normal.y * 5., 1.2, c);
+                V tag = B + axis * sign * 20.;
+                tile(tag.x - 14, tag.y - 8, 28, 16, fade(ink, .56));
+                text(fmt("%d", i * 10), tag.x, tag.y, 12, c, .5);
+            }
+        }
+        double z = height - 71;
+        double w = std::min(228., width - 700.);
+        tile(x - w * .5, z - 27, w, 62, fade(ink, .8));
+        double step = (w - 27.) / 4.;
+        for (int i = 0; i < 4; i++) {
+            double col = x - w * .5 + 13. + step * i;
+            tile(col, z - 11., step - 5., 3., lineColor);
+            tile(col, z - 11., (step - 5.) * d.speed[i] / Quad::maxSpeed, 3., aqua);
+            text(fmt("%.0f", d.speed[i] * 30. / pi), col + step * .5 - 2., z + 5, 12.5, white, .5);
+        }
+        text(fmt("RPM       %.0f%%     %+.1f m/s", 100 * d.collective, d.velocity.y), x, z + 23, 12.6, aqua,
+             .5);
+    }
     if (space || drone || car) {
         panel(x - 161, 22, 322, 34);
         double deg =
@@ -586,6 +621,9 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             if (car) {
                 text("Tab 视角    X 回正", 40, b + 61, 14, faint);
                 text(fmt("转向 %+.0f°", g.wheelAngle * 180. / pi), 262, b + 61, 14, aqua, 1);
+            } else if (drone) {
+                text(fmt("Z  %s", Quad::label(g.quad.mode)), 40, b + 61, 15, aqua);
+                text(fmt("%.1f m/s", length(g.quad.velocity)), 262, b + 61, 16, white, 1.);
             } else if (g.swim.wet > .2 && onFoot) {
                 text(g.swim.depth > 1.69 ? "水下氧气" : "涉水", 40, b + 61, 14, faint);
                 text(fmt("%.1f s   %.1f m/s", g.swim.air, length(g.swim.v)), 262, b + 61, 14,
@@ -610,7 +648,8 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         } else if (drone) {
             next = fmt("离地高度   %.1f m",
                        g.drone.pos.y - std::max(g.floorAt(g.drone.pos), g.waterAt(g.drone.pos)));
-            tip = "空格上升   Ctrl 下降   V 返回";
+            tip = g.quad.mode == Quad::Height ? "空格上升   Ctrl 下降   Q/E 航向   V 返回"
+                                              : "空格 / Ctrl 油门    X 定高   V 返回";
         } else if (g.alpine) {
             next = "雪岭   /   山谷探索";
             tip = g.stage >= 2 ? "V 无人机    M 地形图    P 返回昼岸" : "M 地形图    P 返回昼岸";

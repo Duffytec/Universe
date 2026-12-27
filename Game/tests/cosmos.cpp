@@ -201,7 +201,10 @@ int main(int argc, char** argv) {
         TEST(snowy.bob == stopped);
         snowy.mode = Mode::Drone;
         snowy.drone = {start + V(0., tree.height + 6., 0.), pi * .5, 0.};
+        // A hover start has to spool the motors and pitch over first.
         advance(snowy, .375, walk);
+        TEST(snowy.drone.pos.x > start.x && snowy.drone.pos.x < p.x);
+        advance(snowy, 1.05, walk);
         TEST(snowy.drone.pos.x > p.x + 1.);
         snowy.mode = Mode::Foot;
         tested = true;

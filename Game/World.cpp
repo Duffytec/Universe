@@ -597,8 +597,10 @@ void Game::command(Command c) {
             say("已接入勘探车   /   C 返回");
             return;
         }
-        if (!wantCar)
-            drone = {body.pos + V(0, 3, 0), body.yaw, -.23};
+        if (!wantCar) {
+            drone = {body.pos + V(0, 3, 0), body.yaw, -.16};
+            quad.start(drone);
+        }
         say(wantCar ? "已连接 07 号无人车   /   C 返回" : "无人机在线   /   空格上升   Ctrl 下降");
         return;
     }
@@ -679,6 +681,13 @@ void Game::look(double dx, double dy) {
     if (mode == Mode::Car) {
         panSurface = following() ? wrap(panSurface + dx) : std::clamp(panSurface + dx, -1.37, 1.37);
         tiltSurface = std::clamp(tiltSurface + dy, -1.02, .95);
+        return;
+    }
+    if (mode == Mode::Drone) {
+        if (!quad.live)
+            quad.start(drone);
+        quad.heading = wrap(quad.heading + dx);
+        drone.pitch = std::clamp(drone.pitch + dy, -1.51, 1.32);
         return;
     }
     auto& p = active();
@@ -922,7 +931,7 @@ void Game::step(const Control& in, double dt) {
     flash = std::max(0., flash - dt * .86);
     toastTime = std::max(0., toastTime - dt);
     if (phase != Phase::Space || freeLook)
-        look(mode == Mode::Car ? 0. : in.turn * dt * 1.8, in.tilt * dt * 1.35);
+        look((mode == Mode::Car || mode == Mode::Drone) ? 0. : in.turn * dt * 1.8, in.tilt * dt * 1.35);
     if (mode == Mode::Ship) {
         fly(in, deep() ? elapsed * gammaOf(beta()) : phase == Phase::Space ? elapsed : dt);
         return;
@@ -957,19 +966,7 @@ void Game::step(const Control& in, double dt) {
         droneCharge = std::min(100., droneCharge + dt * 3.);
     groundForces(in, dt);
     ripples.update(eye(), site(), water, dt);
-    if (mode == Mode::Drone) {
-        V delta = forward(drone.yaw) * in.move + right(drone.yaw) * in.strafe;
-        if (length(delta) > 1)
-            delta = unit(delta);
-        droneCharge = std::max(0., droneCharge - dt * .9);
-        if (droneCharge == 0) {
-            command(Command::Drone);
-            return;
-        }
-        drone.pos.y =
-            std::clamp(drone.pos.y + in.lift * dt * 9., -100., std::max(220., floorAt(drone.pos) + 140.));
-        moveGround(delta * (dt * (in.sprint ? 24. : 11.)));
-        drone.pos.y = std::max({drone.pos.y, .85 + floorAt(drone.pos), 1.3 + waterAt(drone.pos)});
-    }
+    if (mode == Mode::Drone)
+        flyQuad(in, dt);
 }
 } // namespace tide

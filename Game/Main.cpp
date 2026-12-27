@@ -660,6 +660,27 @@ Game scene(int n) {
             g.external = false;
         g.toastTime = 0.;
     }
+    if (n >= 288 && n <= 293) {
+        g = scene(n < 292 ? 127 : 0);
+        g.stage = 5;
+        g.mode = Mode::Drone;
+        if (n >= 292)
+            g.drone = {{14., 17., 67.}, 0., -.15};
+        g.quad.start(g.drone);
+        if (n == 289 || n == 291)
+            g.quad.select(Quad::Rates, g.drone);
+        Control c;
+        c.move = n == 291 ? .13 : n == 289 ? .18 : 1.;
+        c.strafe = n == 291 || n == 289 ? -.53 : .49;
+        c.lift = n == 291 || n == 289 ? .23 : 0.;
+        c.sprint = n == 293 || n == 290;
+        int ticks = n == 291 || n == 289 ? 52 : n == 292 ? 318 : 226;
+        for (int k = 0; k < ticks; k++)
+            g.step(c);
+        g.thirdPerson = n == 290 || n == 291 || n == 292;
+        g.distanceFactor = .776;
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -1351,7 +1372,9 @@ struct Controller {
             game.command(Command::Collect);
             break;
         case GLFW_KEY_X:
-            if (game.mode == Mode::Car)
+            if (game.mode == Mode::Drone)
+                game.quadMode(true);
+            else if (game.mode == Mode::Car)
                 game.panSurface = game.tiltSurface = 0.;
             else if (game.mode == Mode::Foot)
                 game.command(Command::Reclaim);
@@ -1359,7 +1382,9 @@ struct Controller {
                 game.observe(!game.freeLook, true);
             break;
         case GLFW_KEY_Z:
-            if (game.phase == Phase::Space && !game.autoNav)
+            if (game.mode == Mode::Drone)
+                game.quadMode(false);
+            else if (game.phase == Phase::Space && !game.autoNav)
                 game.flight.hold = (game.flight.hold + 1) % Orbit::countModes;
             break;
         case GLFW_KEY_COMMA:

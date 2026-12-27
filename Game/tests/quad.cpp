@@ -1,0 +1,124 @@
+#include "World.h"
+#include <iostream>
+#include <chrono>
+
+using namespace tide;
+#define CHECK(q)                                                                                               \
+    do {                                                                                                       \
+        if (!(q)) {                                                                                            \
+            std::cerr << "line " << __LINE__ << " failed: " << #q << "\n";                                     \
+            return 1;                                                                                          \
+        }                                                                                                      \
+    } while (0)
+void run(Game& g, Control c, double t) {
+    for (int i = 0; i < int(std::round(t / tick)); ++i)
+        g.step(c);
+}
+int main(int argc, char** argv) {
+    CHECK(argc > 1);
+    loadRelief(argv[1]);
+    loadLunarStates(argv[1]);
+    Quad test;
+    Pilot origin{{0, 10, 0}, 0., 0.};
+    test.start(origin);
+    const auto trim = test.speed;
+    test.plant(trim, 1. / 240., 0.);
+    CHECK(length(test.acceleration) < 1.e-7 && length(test.omega) < 1.e-7);
+    double rpm = test.rpm();
+    auto off = trim;
+    off.fill(0.);
+    test.plant(off, .01, 0.);
+    CHECK(test.rpm() < rpm && test.rpm() > rpm * .76 && test.acceleration.y < 0.);
+    for (int i = 0; i < 90; ++i)
+        test.plant(off, 1. / 240., 0.);
+    CHECK(test.acceleration.y < -8.83 && test.velocity.y < -3.2);
+    Quad dropped;
+    dropped.plant(off, 1. / 240., 0.);
+    CHECK(std::abs(dropped.acceleration.y + 9.80665) < 1.e-6);
+    std::cout << "Trim " << rpm << " RPM, unpowered descent after 385 ms " << test.velocity.y << " m/s\n";
+    test.start(origin);
+    auto one = trim;
+    one[3] *= 1.26;
+    for (int i = 0; i < 15; i++)
+        test.plant(one, 1. / 240., 0.);
+    CHECK(test.omega.x < 0 && test.omega.y > 0 && test.omega.z > 0);
+    Game g;
+    g.stage = 5;
+    g.body = {{14, 0, -4.}, 0., -.23};
+    g.command(Command::Drone);
+    CHECK(g.mode == Mode::Drone && g.quad.live);
+    g.drone.pos.y = 65.;
+    g.quad.start(g.drone);
+    V hover = g.drone.pos;
+    run(g, {}, 6.);
+    double drift = length(g.drone.pos - hover);
+    CHECK(drift < .85 && std::abs(g.drone.pos.y - 65.) < .055);
+    Control c;
+    c.move = 1.;
+    run(g, c, .05);
+    CHECK(flat(g.drone.pos, hover) < 1. && -g.quad.velocity.z < .15 && g.quad.nose().y < 0.);
+    run(g, c, 2.45);
+    V v = g.quad.velocity;
+    CHECK(-v.z > 6. && g.quad.top().z < -.27);
+    auto file =
+        std::filesystem::temp_directory_path() /
+        ("quad-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".sav");
+    Game copy;
+    CHECK(g.save(file) && copy.load(file));
+    std::filesystem::remove(file);
+    run(copy, {}, .75);
+    run(g, {}, .75);
+    CHECK(length(g.drone.pos - copy.drone.pos) < 1.e-7 && length(g.quad.omega - copy.quad.omega) < 1.e-8);
+    CHECK(-g.quad.velocity.z > 2. && g.quad.top().z > 0.);
+    run(g, {}, 6.);
+    CHECK(length(g.quad.velocity) < .38 && g.drone.pos.y > 64.85);
+    g.look(1.28, 0.);
+    double before = g.drone.yaw;
+    run(g, {}, .01);
+    CHECK(std::abs(wrap(g.drone.yaw - before)) < .004);
+    run(g, {}, 2.);
+    std::cout << "Yaw target " << g.quad.heading << " actual " << g.drone.yaw << " rate " << g.quad.omega.y
+              << " altitude " << g.drone.pos.y << "\n";
+    CHECK(std::abs(wrap(g.drone.yaw - 1.28)) < .16);
+    std::cout << "6 s hover drift " << drift << " m, acceleration to " << -v.z << " m/s, servo heading "
+              << g.drone.yaw << " rad. Restore and coast match.\n";
+    g.quadMode(false);
+    CHECK(g.quad.mode == Quad::Angle);
+    Control down;
+    down.lift = -1;
+    run(g, down, .37);
+    CHECK(g.quad.velocity.y < -.35);
+    g.quadMode(false);
+    CHECK(g.quad.mode == Quad::Rates);
+    c = {};
+    c.strafe = 1.;
+    run(g, c, .34);
+    c = {};
+    run(g, c, .47);
+    double bank = g.quad.bank();
+    std::cout << "Stick release retains " << bank * 180 / pi << " deg bank. Body rates " << length(g.quad.omega)
+              << " rad/s\n";
+    CHECK(std::abs(bank) > .61 && length(g.quad.omega) < .65);
+    g.quadMode(true);
+    run(g, {}, 4.5);
+    CHECK(g.quad.mode == Quad::Height && g.quad.top().y > .98 && g.drone.pos.y > 40.);
+    std::cout << "Recovery altitude " << g.drone.pos.y << " m, speed " << length(g.quad.velocity) << " m/s\n";
+    for (int i = 0; i < 5500; ++i) {
+        c.strafe = std::sin(.018 * i);
+        c.move = std::cos(.024 * i);
+        c.turn = std::cos(i * .019);
+        c.lift = std::sin(.021 * i);
+        c.sprint = i % 40 >= 20;
+        if (i % 430 == 0)
+            g.quadMode(false);
+        if (i % 997 == 0)
+            g.quadMode(true);
+        g.step(c);
+        CHECK(g.mode == Mode::Drone && length(g.quad.velocity) <= 64.001);
+        for (double a : g.quad.speed)
+            CHECK(a >= 0 && a <= Quad::maxSpeed);
+        CHECK(std::abs(length(g.quad.top()) - 1.) < 1.e-8);
+        CHECK(std::isfinite(g.quad.bank()) && g.drone.pos.y >= g.floorAt(g.drone.pos));
+    }
+    std::cout << "5500 mixed commands and alternating controllers OK\n";
+}

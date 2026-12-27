@@ -365,7 +365,7 @@ void explorer(Model& root, const Game& g) {
         sphere(body, hand, {.149, .192, .157}, pewter);
     }
 }
-void droneView(Model& d, double t) {
+void droneView(Model& d, double t, const Quad& q) {
     d.gem({}, {.408, .174, .327}, pewter);
     d.gem({0., .052, 0.}, {.354, .094, .314}, white);
     d.gem({0., -.078, -.131}, {.163, .136, .148}, ink);
@@ -377,7 +377,8 @@ void droneView(Model& d, double t) {
             d.rod(tip - Y * .042, tip + Y * .041, .049, pewter);
             d.rod(tip + Y * .031, tip + Y * .046, .048, k == 1 ? red : mint, Light);
             d.rod(tip + Y * .04, tip + Y * .068, .023, black);
-            d.box(tip + Y * .065, {.378, .011, .034}, ink, Metal, Box, t * s * k * 86.);
+            d.box(tip + Y * .065, {.378, .011, .034}, ink, Metal, Box,
+                  q.live ? q.theta[(s > 0 ? 2 : 0) + (k > 0 ? 1 : 0)] : t * s * k * 86.);
             d.gem(tip + Y * .074, {.049, .029, .049}, white);
         }
 }
@@ -845,7 +846,13 @@ void Scene::update(const Game& g, bool exterior) {
     }
     if (exterior && g.mode == Mode::Drone) {
         Model flyer(moving, g.drone.pos, g.drone.yaw);
-        droneView(flyer, g.proper);
+        auto& q = g.quad;
+        if (q.live) {
+            flyer.u = q.q.turn(X);
+            flyer.v = q.top();
+            flyer.w = -q.nose();
+        }
+        droneView(flyer, g.proper, q);
     }
 }
 double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& assembly) {
