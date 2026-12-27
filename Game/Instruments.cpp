@@ -224,6 +224,19 @@ void Hud::drawDrive(const Game& g, const View& v, const std::string& distance) {
     text(Drive::marks[d.gear], x - 122, b - 31, 16, above ? amber : white);
     text(fmt("%s    %s", g.autoNav ? "领航" : "手控", state), x + 90, b - 31, 15, white, 1.);
     text(fmt("T    %.0f ×", d.active), x + 206, b - 31, 15, d.active > 1 ? amber : muted, 1.);
+    if (!g.autoNav) {
+        auto orbit = g.localOrbit();
+        if (orbit.status == Game::LocalOrbit::Ready) {
+            auto e = elements(orbit.p, gravityKm(orbit.primary));
+            bool safe = e.closed && e.low >= bodies[home(orbit.primary)].radiusKm + safeHeight(orbit.primary);
+            std::string mode = safe ? "已闭合" : e.closed ? "低近点" : "逃逸";
+            text(std::string(bodies[home(orbit.primary)].name) + "   /   " + mode, 35., 115., 15.,
+                 safe ? ice : amber);
+            text("O   接入轨道", 35., 144., 16., white);
+            text(fmt("%.3f km/s", length(orbit.p.v)), 270., 144., 16., ice, 1.);
+            tile(35., 165., 235., 1., rule);
+        }
+    }
     double vMark = 0.;
     for (int k = 0; k < 4; ++k) {
         double a = x - 206 + k * 104;

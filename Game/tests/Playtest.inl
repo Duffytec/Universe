@@ -841,6 +841,17 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(g.focus == 6, "Saturn row");
     clickAction(GLFW_KEY_J);
     require(g.deep() && !g.autoNav && !g.drive.gateTarget && g.focus == 6, "hand-flown planetary navigation");
+    {
+        auto v = g.cruiseVector, p = g.cruisePos;
+        press(GLFW_KEY_O);
+        paint();
+        require(g.phase == Phase::Space && app.ui.planning && g.flight.plan.count == 1, "orbit handover");
+        press(GLFW_KEY_ESCAPE);
+        press(GLFW_KEY_J);
+        require(g.deep() && length(g.cruisePos - p) < .00002 && length(g.cruiseVector - v) < .000001,
+                "return to cruise preserves momentum");
+        log << "Manual O/J handover between inertial frames OK\n";
+    }
     press(GLFW_KEY_R);
     press(GLFW_KEY_M);
     if (g.focus != 6)

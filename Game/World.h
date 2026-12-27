@@ -361,6 +361,15 @@ struct Game {
     const char* cruiseName() const { return drive.gateTarget && !system ? "土星虫洞" : bodies[focus].name; }
     void pursueGate(bool assisted);
     void startCruise();
+    struct LocalOrbit {
+        enum Status { Ready, Far, AboveLimit, Low };
+        Status status = Far;
+        int primary = 0;
+        KeplerState p{};
+        double altitude = 0.;
+    };
+    LocalOrbit localOrbit() const;
+    bool resumeOrbit();
     void leaveCruise();
     void through(double dt, const Control& in = {});
     void enterPeaks();

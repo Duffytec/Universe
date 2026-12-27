@@ -958,6 +958,13 @@ Game scene(int n) {
             g.magnification = 5.;
         g.toastTime = 0.;
     }
+    if (n == 400) {
+        g = scene(4);
+        g.setParking();
+        g.startCruise();
+        g.focus = 3;
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -1388,6 +1395,10 @@ struct Controller {
                 cursor();
             }
             return;
+        }
+        if (k == GLFW_KEY_O && !ui.paused && game.deep() && !ui.map) {
+            if (!game.resumeOrbit())
+                return;
         }
         if (game.phase == Phase::Space && k == GLFW_KEY_O && !ui.paused) {
             ui.guided = false;

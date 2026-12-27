@@ -85,6 +85,35 @@ int main(int argc, char** argv) {
                   length(h.cruisePos - g.cruisePos) < 1.e-6);
         }
     }
+    for (int sys : {0, 1, 2}) {
+        Game g;
+        g.stage = 5;
+        g.system = sys;
+        g.route = sys ? sys : 1;
+        g.board();
+        g.phase = Phase::Space;
+        g.earth = 41567.;
+        g.ship.pos = core + V(0., radius + 49., 0.);
+        g.setParking();
+        g.flight.attitude = Quaternion::view(2.3, .21) * Quaternion::axis({0., 0., 1.13});
+        g.flight.omega = {.1, .05, .14};
+        g.syncAttitude();
+        g.startCruise();
+        V v = g.cruiseVector, p = g.cruisePos;
+        auto q = g.flight.attitude;
+        for (int n = 0; n < 5; n++) {
+            CHECK(g.resumeOrbit());
+            CHECK(g.phase == Phase::Space && g.flight.epoch == g.earth);
+            g.startCruise();
+        }
+        CHECK(length(g.cruisePos - p) < 2.e-6 && length(g.cruiseVector - v) < 1.e-7);
+        CHECK(length(g.flight.attitude.turn({1., 0., 0.}) - q.turn({1., 0., 0.})) < 1.e-8);
+        CHECK(length(g.flight.omega - V(.1, .05, .14)) < 1.e-8);
+        g.cruiseVector.x += 300.;
+        CHECK(g.localOrbit().status == Game::LocalOrbit::AboveLimit && !g.resumeOrbit() && g.deep());
+        g.cruisePos += V(3.e6, 0., 0.);
+        CHECK(g.localOrbit().status == Game::LocalOrbit::Far && !g.resumeOrbit() && g.deep());
+    }
     // A sudden change of destination can only bend the flight path with
     // bounded momentum change. A moving ship cannot turn in one tick.
     {

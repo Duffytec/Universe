@@ -497,7 +497,8 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     double y = 399.;
     if (orbit || deep) {
         keycap(0., y, 150., 40., "星图    M", GLFW_KEY_M);
-        keycap(158., y, 160., 40., deep ? "返回    J" : "轨道    O", deep ? GLFW_KEY_J : GLFW_KEY_O);
+        bool remote = deep && g.localOrbit().status != Game::LocalOrbit::Ready;
+        keycap(158., y, 160., 40., remote ? "返回    J" : "轨道    O", remote ? GLFW_KEY_J : GLFW_KEY_O);
     } else {
         label(14., y + 19., pad ? val("M+  %.1f s", l.age) : val("M+  %.1f s", a.age), 17., bright);
     }

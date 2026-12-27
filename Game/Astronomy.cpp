@@ -286,6 +286,7 @@ void Game::startCruise() {
     };
     V aim = local(forward(ship.yaw, ship.pitch));
     V right = local(vessel().turn({1., 0., 0.}));
+    V bodyRate = flight.omega;
     // Preserve the orbital tangent and the reference body's translation.
     // Echo coordinates already co-move with the water planet.
     int originId = home(system);
@@ -297,6 +298,7 @@ void Game::startCruise() {
     flight.reset();
     flight.valid = true;
     phase = Phase::Cruise;
+    flight.omega = bodyRate;
     drive.gateTarget = false;
     drive.warp = 0;
     drive.active = 1.;
@@ -312,6 +314,80 @@ void Game::startCruise() {
     if (hypot(horizontal.x, horizontal.y) > .999)
         flight.attitude = flight.attitude * Quaternion::axis({0., 0., atan2(horizontal.y, horizontal.x)});
     say("深空巡航    1–4 换挡    W 加速    S 减速    F 领航");
+}
+Game::LocalOrbit Game::localOrbit() const {
+    LocalOrbit out;
+    if (!deep())
+        return out;
+    int planet = home(system);
+    V from = cruisePos - positionOf(planet, earth);
+    if (length(from) > 2.e6)
+        return out;
+    V relative = cruiseVector;
+    if (system != 1)
+        relative -= positionOf(planet, earth + .5) - positionOf(planet, earth - .5);
+    auto local = [&](V u) {
+        return !system ? earthFrame(earth).local(u)
+                       : Frame(lightSource(system)).apply(Frame(targetDir(system, earth)).inv(u));
+    };
+    out.p = {local(from), local(relative)};
+    out.primary = system;
+    if (!system) {
+        auto moon = lunarState(earth, earth);
+        if (length(out.p.r - moon.r) < lunarBoundary) {
+            out.primary = moonGravity;
+            out.p.r -= moon.r;
+            out.p.v -= moon.v;
+        }
+    }
+    out.altitude = length(out.p.r) - bodies[home(out.primary)].radiusKm;
+    out.status = length(out.p.v) > 100.                   ? LocalOrbit::AboveLimit
+                 : out.altitude < safeHeight(out.primary) ? LocalOrbit::Low
+                                                          : LocalOrbit::Ready;
+    return out;
+}
+bool Game::resumeOrbit() {
+    // A coordinate change only. This must never insert a parking orbit,
+    // spend propellant, align the nose or advance either clock.
+    if (!deep())
+        return false;
+    auto link = localOrbit();
+    if (link.status != LocalOrbit::Ready) {
+        say(link.status == LocalOrbit::Far   ? "距本地行星超过 200 万公里"
+            : link.status == LocalOrbit::Low ? "低于当地轨道高度下限"
+                                             : "相对速度超过 100 km/s    S 减速后再接入");
+        return false;
+    }
+    auto local = [&](V u) {
+        return !system ? earthFrame(earth).local(u)
+                       : Frame(lightSource(system)).apply(Frame(targetDir(system, earth)).inv(u));
+    };
+    V dir = local(vessel().turn({0., 0., -1.})), horizontal = local(vessel().turn({1., 0., 0.}));
+    auto q = Quaternion::view(azimuth(dir), asin(std::clamp(dir.y, -1., 1.)));
+    V right = q.local(horizontal);
+    auto bodyRate = flight.omega;
+    observe(false);
+    flight.reset();
+    flight.valid = true;
+    flight.epoch = earth;
+    flight.attitude = q * Quaternion::axis({0., 0., atan2(right.y, right.x)});
+    flight.omega = bodyRate;
+    flight.attitude.normalize();
+    syncAttitude();
+    flight.lunar = link.primary == moonGravity;
+    flight.velocity = link.p.v;
+    velocity = length(link.p.v);
+    ship.pos = core + (link.p.r + (flight.lunar ? lunarState(earth, earth).r : V{})) / orbitalScale(system);
+    phase = Phase::Space;
+    if (flight.lunar)
+        focus = moonId;
+    toGate = !flight.lunar && drive.gateTarget;
+    autoNav = drive.gateTarget = false;
+    drive.warp = 0;
+    drive.command = 0.;
+    drive.active = 1.;
+    cruiseVector = {};
+    return true;
 }
 void Game::leaveCruise() {
     if (!deep())

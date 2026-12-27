@@ -124,6 +124,11 @@ int main(int argc, char** argv) {
                   earthV;
             branch.startCruise();
             REQUIRE(branch.deep() && length(branch.cruiseVector - v) < 1.e-8);
+            auto current = branch.cruisePos;
+            REQUIRE(branch.resumeOrbit() && branch.flight.lunar);
+            REQUIRE(fabs(length(branch.orbitState().v) - length(g.orbitState().v)) < .000001);
+            branch.startCruise();
+            REQUIRE(length(branch.cruisePos - current) < .000002 && length(branch.cruiseVector - v) < 1.e-8);
         }
         auto capture = elements(g.orbitState(), lunarMu);
         std::cout << "parking " << capture.low - 1737.4 << " x " << capture.high - 1737.4 << " km, "
