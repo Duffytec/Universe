@@ -37,3 +37,5 @@ To compare the same scene, run the following sequence in a separate output direc
 ```
 
 Add `--passes` to this command to save `gpu_passes.csv`. Each row gives the measured GPU time of successive rendering stages in milliseconds. The program uses [OpenGL timestamp queries](https://wikis.khronos.org/opengl/Query_Object) in a ring. A skipped stage has zero cost. A value for a stage includes any setup since the previous marker. This optional diagnostic can affect timings. Use a separate run without it to compare overall frame times.
+
+Use `--full-mirrors` to compare the same harbour camera without the opaque-depth visibility query. A triangle above the highest possible Earth wave tests if any sample could see water. A discarded, stale or unfinished result defaults to refreshing the reflection. If the projection changes or the view moves beyond tolerance, the regular pass runs immediately. The local wave surface remains active even if the reflection pass was culled.

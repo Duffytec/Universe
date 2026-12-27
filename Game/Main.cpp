@@ -3163,7 +3163,8 @@ int main(int argc, char** argv) {
     bool directDemo = false, recordFlight = false, timings = false, passes = false;
     int onlyScene = -1;
     std::vector<int> captureList;
-    bool shots = false, bench = false, clean = false, selftest = false, noSwap = false, fullMeshes = false;
+    bool shots = false, bench = false, clean = false, selftest = false, noSwap = false, fullMeshes = false,
+         fullMirrors = false;
     int width = 1366, height = 768, frames = 360, quality = 2, firstShot = 0, lastShot = 92;
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -3197,6 +3198,8 @@ int main(int argc, char** argv) {
                 cur = end + int(*end != 0);
             }
         }
+        if (arg == "--full-mirrors")
+            fullMirrors = true;
         if (arg == "--full-mesh")
             fullMeshes = true;
         if (arg == "--offscreen")
@@ -3290,6 +3293,7 @@ int main(int argc, char** argv) {
             startup(1);
             cat.read(base / "data");
             r.adaptiveMeshes = !fullMeshes;
+            r.waterfront.enabled = !fullMirrors;
             r.init(base, cat, startup);
             startup(6);
             while (hud.chart.pending()) {

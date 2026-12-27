@@ -419,6 +419,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     world.submit(path, "world.vert", "world.frag");
     leaves.submit(path, "grove.vert", "grove.frag");
     shadow.submit(path, "world.vert", "depth.frag");
+    shore.submit(path, "shore.vert", "depth.frag");
     post.submit(path, "screen.vert", "post.frag");
     terrainProgram.submit(path, "world.vert", "world.frag", true);
     terrainShadow.submit(path, "world.vert", "depth.frag", true);
@@ -663,7 +664,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     // Queue all shader jobs before doing any blocking status queries. This
     // lets the driver link in parallel with terrain and starfield generation.
     for (Program* p : {&moonMesh.map, &moonMesh.shader, &rotor, &jet, &terrainShadow, &terrainProgram, &leaves,
-                       &world, &shadow, &post, &mist, &swell, &sky}) {
+                       &world, &shadow, &shore, &post, &mist, &swell, &sky}) {
         while (p->pending()) {
             progress(5);
             glfwWaitEventsTimeout(.025);
@@ -1294,6 +1295,58 @@ void Render::drawLand(const Game& g, const View& v, int pass, V lx, V ly) {
     glDrawElementsInstanced(GL_TRIANGLES, side * side * 6, GL_UNSIGNED_SHORT, nullptr, count);
     ++stats.calls;
 }
+bool Render::ShoreTest::needed(const View& v, int w, int h) {
+    for (int i = 0; i < 4; ++i) {
+        auto& s = slots[i];
+        if (!s.frame)
+            continue;
+        GLint ready = 0;
+        glGetQueryObjectiv(handles[i], GL_QUERY_RESULT_AVAILABLE, &ready);
+        if (!ready)
+            continue;
+        if (s.frame > latest.frame) {
+            GLint any = 0;
+            glGetQueryObjectiv(handles[i], GL_QUERY_RESULT, &any);
+            latest = s;
+            visible = any != 0;
+        }
+        s.frame = 0;
+    }
+    // A failed depth test cannot remove water geometry. For a close match
+    // use the sky fallback only, and re-evaluate visibility again this frame.
+    return visible || frame - latest.frame > 4 || latest.w != w || latest.h != h || latest.sx != v.sx ||
+           latest.sy != v.sy || length(latest.eye - v.pos) > .39 || latest.fwd.Dot(v.z) < .99982 ||
+           latest.up.Dot(v.y) < .99982;
+}
+void Render::ShoreTest::issue(const View& v, int w, int h, GLuint blank, const Program& program, Stats& stats) {
+    if (!handles[0])
+        glGenQueries(4, handles);
+    int slot = head;
+    head = (head + 1) % 4;
+    if (slots[slot].frame)
+        return;
+    slots[slot] = {v.pos, v.z, v.y, v.sx, v.sy, w, h, frame};
+    program.use();
+    // The water phase terms sum to .187 m. The ripple field is clamped
+    // to .19 m. Bound them by a .7 m allowance in the port.
+    program.set("slope", V(v.x.y * v.sx, v.y.y * v.sy, v.z.y));
+    program.set("inverseHeight", float(.160006 / (v.pos.y + 1.3)));
+    glBindVertexArray(blank);
+    glEnable(GL_CLIP_DISTANCE0);
+    glDepthMask(GL_FALSE);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glBeginQuery(GL_ANY_SAMPLES_PASSED, handles[slot]);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glEndQuery(GL_ANY_SAMPLES_PASSED);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_CLIP_DISTANCE0);
+    ++stats.calls;
+}
+Render::ShoreTest::~ShoreTest() {
+    if (handles[0])
+        glDeleteQueries(4, handles);
+}
 void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     View v(g, width, height, camera);
     int w = std::max(1, int(width * stats.scale)), h = std::max(1, int(height * stats.scale));
@@ -1348,6 +1401,11 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     if (!g.system && v.pos.x > 2. && v.pos.x < 96 && v.pos.y < 4 && v.z.x > std::abs(v.x.x) * v.sx + .2 &&
         std::abs(v.pos.z + 10) < 62.)
         mirrored = false;
+    ++waterfront.frame;
+    const bool queryWater = mirrored && waterfront.enabled && !g.site() && v.pos.y > -.46 && v.pos.y < 25. &&
+                            portDeck(v.pos.x, v.pos.z);
+    if (queryWater)
+        mirrored = waterfront.needed(v, w, h);
     bool lunarDraw = g.onMoon() && v.pos.y < 240000.;
     moonMesh.prepare(lunarDraw || (g.flight.lunar && length(g.orbitState().r) < 6000.),
                      lunarDraw && v.pos.y < 18000.);
@@ -1425,6 +1483,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (ground) {
         geometry(g, v, 0);
+        if (queryWater)
+            waterfront.issue(v, w, h, blank, shore, stats);
         mark(GpuMarkers::Canopy);
     }
     glDisable(GL_CULL_FACE);

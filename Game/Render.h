@@ -80,7 +80,7 @@ struct Grove {
     ~Grove();
 };
 struct Render {
-    Program world, shadow, sky, post, terrainProgram, terrainShadow, swell, mist, leaves, jet, rotor;
+    Program world, shadow, shore, sky, post, terrainProgram, terrainShadow, swell, mist, leaves, jet, rotor;
     Grove grove;
     GLuint oceanVAO = 0, oceanIndex = 0;
     int oceanIndices = 0, localIndices = 0;
@@ -208,6 +208,24 @@ struct Render {
         if (gpuMarks.active)
             gpuMarks.active->write(k);
     }
+    // An upper bound for all port waves is tested against opaque depth.
+    // Discard old results as soon as the camera or projection has changed.
+    struct ShoreTest {
+        bool enabled = true;
+        GLuint handles[4]{};
+        struct Result {
+            V eye, fwd, up;
+            double sx = 0., sy = 0.;
+            int w = 0, h = 0;
+            uint64_t frame = 0;
+        } slots[4], latest;
+        bool visible = true;
+        uint64_t frame = 0;
+        int head = 0;
+        bool needed(const View&, int w, int h);
+        void issue(const View&, int w, int h, GLuint blank, const Program& program, Stats&);
+        ~ShoreTest();
+    } waterfront;
     GLuint tex[7]{}, queries[8]{};
     bool pending[8]{};
     int current = 0, lastSystem = -1;
