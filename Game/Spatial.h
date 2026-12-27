@@ -93,10 +93,11 @@ struct WaterFrame {
         V p{};
         double width = 0, level = 0;
         V speed{};
+        bool wash = false;
     };
     std::array<Wake, 8> wakes{};
     int count = 0, moving = 0, sleeping = 0, submerged = 0, contacts = 0;
-    void add(V eye, V p, double width, double level, V speed) {
+    void add(V eye, V p, double width, double level, V speed, bool wash = false) {
         if (level < .01 || length(eye - p) > 85.)
             return;
         int i = count;
@@ -104,7 +105,7 @@ struct WaterFrame {
             if (i < 8)
                 wakes[i] = wakes[i - 1];
         if (i < 8)
-            wakes[i] = {p, width, level, speed};
+            wakes[i] = {p, width, level, speed, wash};
         count = std::min(count + 1, 8);
     }
 };

@@ -196,7 +196,7 @@ V Game::eye() const {
     if (mode == Mode::Car)
         return car.pos + V(0, 1.32 + motion.heave, 0);
     if (mode == Mode::Drone)
-        return drone.pos;
+        return quad.fpv && quad.live ? drone.pos + quad.q.turn({0., -.083, -.235}) : drone.pos;
     if (ski.on)
         return body.pos + V(0., 1.48 - .18 * ski.brake, 0.);
     return body.pos + V(0, 1.7 + .035 * sin(bob), 0);
@@ -792,7 +792,8 @@ void Game::look(double dx, double dy) {
         if (!quad.live)
             quad.start(drone);
         quad.heading = wrap(quad.heading + dx);
-        drone.pitch = std::clamp(drone.pitch + dy, -1.51, 1.32);
+        if (!quad.fpv)
+            drone.pitch = std::clamp(drone.pitch + dy, -1.51, 1.32);
         return;
     }
     auto& p = active();
@@ -1062,8 +1063,8 @@ void Game::step(const Control& in, double dt) {
     V startFoot = body.pos, startCar = car.pos;
     groundForces(in, dt);
     snowStep(startFoot, startCar, dt);
-    ripples.update(eye(), site(), water, dt);
     if (mode == Mode::Drone)
         flyQuad(in, dt);
+    ripples.update(eye(), site(), water, dt);
 }
 } // namespace tide

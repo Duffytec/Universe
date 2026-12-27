@@ -245,6 +245,14 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         button(Stick::North);
         require(g.mode == Mode::Drone && !s.ready, "Launch drone manually via D-pad");
         button(-1);
+        button(Stick::RB);
+        require(g.quad.fpv && !g.thirdPerson, "FPV pad camera");
+        button(-1);
+        button(Stick::North);
+        require(g.quad.uptilt == 25, "Steer camera");
+        press(GLFW_KEY_F);
+        require(!g.quad.fpv, "Return to observation camera");
+        button(-1);
         button(Stick::X);
         require(g.quad.mode == Quad::Angle, "Select angle");
         button(Stick::X);

@@ -487,6 +487,29 @@ float disturbance(vec2 p, float distanceToEye, inout vec2 slope){
         vec4 wave=wake[i];
         vec2 q=p-wave.xy;
         float r=dot(q,q);
+        if(wave.z<0.) {
+            // Aerated annuli expand under each individual rotor. Use
+            // dimensionless radius so they merge as the aircraft climbs.
+            float size=-wave.z;
+            if(r>size*size*12.)continue;
+            float d=sqrt(max(.00001,r));
+            vec2 v=q/size;
+            vec2 normal=q/d;
+            vec2 tangent=vec2(-normal.y,normal.x);
+            float u=d/size;
+            float shear=dot(wakeFlow[i],normal)*.22;
+            vec2 drift=(p*.91+vec2(time*.095,-time*.158)+v*.067);
+            vec3 noise=textureLod(noiseMap,drift*.086,0.).rgb-.5;
+            vec3 fine=textureLod(noiseMap,v*.124+noise.gb*.14-time*vec2(.13,.19),0.).rgb-.5;
+            float radius=u+.16*noise.x+.12*fine.g;
+            float envelope=wave.w*(1.-smoothstep(.92,3.28,radius))*smoothstep(.09,.68,radius);
+            float phase=radius*24.8-time*(16.8+3.3*wave.w)+2.*noise.g+shear;
+            float band=sin(phase)+.36*sin(phase*1.624+3.*noise.b);
+            slope+=envelope*(normal*(.072*band+.11*noise.x)+tangent*(.092*noise.y+.14*fine.x));
+            float ridge=smoothstep(.42,1.4,band+fine.y)*smoothstep(-.015,.37,noise.z+.64*fine.y);
+            foam+=envelope*(.014+.32*ridge+.055*smoothstep(.19,.45,fine.z));
+            continue;
+        }
         float radius=wave.z+6.;
         if(r>=radius*radius)continue;
         vec2 v=wakeFlow[i];

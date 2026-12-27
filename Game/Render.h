@@ -78,7 +78,7 @@ struct Grove {
     ~Grove();
 };
 struct Render {
-    Program world, shadow, sky, post, terrainProgram, terrainShadow, swell, mist, leaves, jet;
+    Program world, shadow, sky, post, terrainProgram, terrainShadow, swell, mist, leaves, jet, rotor;
     Grove grove;
     GLuint oceanVAO = 0, oceanIndex = 0;
     int oceanIndices = 0, localIndices = 0;

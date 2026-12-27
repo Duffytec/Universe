@@ -32,6 +32,19 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 90; ++i)
         test.plant(off, 1. / 240., 0.);
     CHECK(test.acceleration.y < -8.83 && test.velocity.y < -3.2);
+    Quad cushion;
+    cushion.start(origin);
+    cushion.ground({.25, .25, .25, .25});
+    cushion.plant(trim, 1. / 240., 0.);
+    CHECK(cushion.acceleration.y > .32 && cushion.acceleration.y < .49 && length(cushion.omega) < 1.e-8);
+    std::cout << "Level ground effect, rotor height 25 cm: " << cushion.acceleration.y << " m/s^2\n";
+    cushion.ground({.25, .25, 1.6, 1.6});
+    cushion.plant(trim, 1. / 240., 0.);
+    CHECK(cushion.omega.z < 0. && cushion.boost[0] > 0. && cushion.boost[3] == 0.);
+    cushion.start(origin);
+    cushion.velocity = {2., -3., 0.};
+    cushion.touch({.132, -.152, -.169}, {0, 1, 0}, 0.);
+    CHECK(cushion.impact > .1 && cushion.velocity.y > -3. && cushion.velocity.x < 2. && cushion.omega.z > 0.);
     Quad dropped;
     dropped.plant(off, 1. / 240., 0.);
     CHECK(std::abs(dropped.acceleration.y + 9.80665) < 1.e-6);
@@ -64,8 +77,11 @@ int main(int argc, char** argv) {
         std::filesystem::temp_directory_path() /
         ("quad-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".sav");
     Game copy;
+    g.quad.fpv = true;
+    g.quad.tilt(5);
     CHECK(g.save(file) && copy.load(file));
     std::filesystem::remove(file);
+    CHECK(copy.quad.fpv && copy.quad.uptilt == 25);
     run(copy, {}, .75);
     run(g, {}, .75);
     CHECK(length(g.drone.pos - copy.drone.pos) < 1.e-7 && length(g.quad.omega - copy.quad.omega) < 1.e-8);
@@ -121,4 +137,45 @@ int main(int argc, char** argv) {
         CHECK(std::isfinite(g.quad.bank()) && g.drone.pos.y >= g.floorAt(g.drone.pos));
     }
     std::cout << "5500 mixed commands and alternating controllers OK\n";
+    g = Game();
+    g.stage = 5;
+    g.command(Command::Drone);
+    g.drone.pos = {-26., -.985, 16.};
+    g.drone.pos.y = g.waterAt(g.drone.pos) + .43;
+    g.quad.start(g.drone);
+    CHECK(g.waterAt(g.drone.pos) > g.floorAt(g.drone.pos));
+    run(g, {}, 1.);
+    CHECK(g.ripples.active() && g.water.count >= 4);
+    double depression = 0.;
+    for (float h : g.ripples.h)
+        depression = std::min(depression, double(h));
+    std::cout << "Quad rotor downwash, depression " << depression << " m, " << g.water.count << " wakes, "
+              << g.ripples.sequence << " updates\n";
+    CHECK(depression < -.001 && depression > -.09);
+    g.drone.pos.y = 6.;
+    g.quad.start(g.drone);
+    run(g, {}, 4.6);
+    CHECK(!g.ripples.active());
+    // At 70 degrees of bank the lower propeller reaches the pad before
+    // the skids. Its disc, not the centre, sets the clearance.
+    g.drone.pos = {14., .413, -4.};
+    g.quad.start(g.drone);
+    g.quad.select(Quad::Rates, g.drone);
+    g.quad.q = Quaternion::axis({0., 0., 1.22});
+    g.quad.velocity.y = -3.1;
+    c = {};
+    c.collective = .15;
+    double minGap = 1.e6, impact = 0.;
+    for (int i = 0; i < 240; i++) {
+        g.step(c);
+        const auto& d = g.quad;
+        impact = std::max(impact, d.impact);
+        V normal = d.q.local({0., 1., 0.});
+        for (int j = 0; j < 4; ++j) {
+            V p = g.drone.pos + d.q.turn({j >= 2 ? Quad::gx : -Quad::gx, .087, (j & 1) ? Quad::gz : -Quad::gz});
+            minGap = std::min(minGap, p.y - g.floorAt(p) - Quad::radius * hypot(normal.x, normal.z));
+        }
+    }
+    std::cout << "Banked contact, minimum clearance " << minGap << " m, impulse " << impact << "\n";
+    CHECK(impact > .15 && minGap > .007 && length(g.quad.omega) < 14.01);
 }

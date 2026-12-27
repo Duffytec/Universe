@@ -122,14 +122,17 @@ void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, d
 }
 void Quad::plant(const std::array<double, 4>& desired, double dt, double now) {
     V torque;
-    double thrust = 0.;
+    double thrust = 0., rotorMomentum = 0., reaction = 0.;
     drawn = 0.;
     for (int i = 0; i < 4; i++) {
         int sx = i >= 2 ? 1 : -1, sz = (i & 1) ? 1 : -1;
         double command = std::clamp(desired[i], 0., maxSpeed);
+        double before = speed[i];
         speed[i] += (command - speed[i]) * (1. - exp(-dt / (command > speed[i] ? .039 : .055)));
         theta[i] = wrap(theta[i] - dt * sx * sz * speed[i]);
-        double f = thrustConstant * speed[i] * speed[i];
+        double f = thrustConstant * speed[i] * speed[i] * (1. + boost[i]);
+        rotorMomentum -= sx * sz * rotorInertia * (before + speed[i]) * .5;
+        reaction += sx * sz * rotorInertia * (speed[i] - before) / dt;
         thrust += f;
         torque += V(-sz * gz, sx * sz * yawArm, sx * gx) * f;
         drawn += speed[i] * speed[i] * speed[i];
@@ -138,7 +141,9 @@ void Quad::plant(const std::array<double, 4>& desired, double dt, double now) {
     drawn = .115 + .885 * drawn / (4. * hover * hover * hover);
     requested = thrust / weight;
     torque -= omega * .007;
-    V net = torque - omega.Cross(inertia(omega));
+    // Spinning propellers carry momentum opposite to their air-drag yaw.
+    torque.y += reaction;
+    V net = torque - omega.Cross(inertia(omega) + V(0., rotorMomentum, 0.));
     V next = clip(omega + V(net.x / J.x, net.y / J.y, net.z / J.z) * dt, 14.);
     q = q * Quaternion::axis((next + omega) * (.5 * dt));
     q.normalize();
@@ -149,6 +154,48 @@ void Quad::plant(const std::array<double, 4>& desired, double dt, double now) {
            air.z * (.122 + .021 * std::abs(air.z))};
     acceleration = q.turn(V(0., thrust, 0.) - drag) / mass - V(0., g0, 0.);
     velocity = clip(velocity + acceleration * dt, 64.);
+}
+namespace {
+V inverseInertia(V v) {
+    return V(v.x / J.x, v.y / J.y, v.z / J.z);
+}
+V hub(int i) {
+    return {(i >= 2 ? 1. : -1.) * Quad::gx, .087, (i & 1 ? 1. : -1.) * Quad::gz};
+}
+} // namespace
+// Four local rotor discs, no raycasts far above the ground. Near a
+// slope the lower rotor has a stronger cushion, giving a real moment.
+void Quad::ground(const std::array<double, 4>& clearance) {
+    double normal = saturate(top().y);
+    for (int i = 0; i < 4; ++i) {
+        double h = std::max(.114, clearance[i]);
+        double ratio = radius / (4. * h);
+        boost[i] = std::min(.158, 1.14 * ratio * ratio) * normal * normal * (1. - smooth((h - .82) / .5));
+    }
+}
+// Resolve an impulse at the actual skid, rotor tip or body contact
+// instead of reflecting only the vehicle's centre of mass.
+void Quad::touch(V point, V n, double wet) {
+    V normal = q.local(n);
+    V arm = point.Cross(normal);
+    V local = q.local(velocity) + omega.Cross(point);
+    double incoming = local.Dot(normal);
+    if (incoming >= 0.)
+        return;
+    impact = std::max(impact, saturate(-incoming / 7.8));
+    double restitution = incoming < -1.3 ? .126 * (1. - wet) : 0.;
+    double j = -(1. + restitution) * incoming / (1. / mass + arm.Dot(inverseInertia(arm)));
+    V impulse = normal * j;
+    V slide = local - normal * incoming;
+    double speed = length(slide);
+    if (speed > .0001) {
+        V tangent = slide / speed;
+        V p = point.Cross(tangent);
+        double jt = speed / (1. / mass + p.Dot(inverseInertia(p)));
+        impulse -= tangent * std::min(jt, j * (.62 - .37 * wet));
+    }
+    velocity = clip(velocity + q.turn(impulse) * (1. / mass), 64.);
+    omega = clip(omega + inverseInertia(point.Cross(impulse)), 14.);
 }
 void Game::flyQuad(const Control& in, double dt) {
     auto& d = quad;
@@ -162,6 +209,23 @@ void Game::flyQuad(const Control& in, double dt) {
     double h = dt / n;
     for (int k = 0; k < n; ++k) {
         V initial = drone.pos, previous = d.velocity;
+        double surface = floorAt(initial), wave = waterAt(initial);
+        double range = initial.y - std::max(surface, wave);
+        const bool near = range < 2.;
+        std::array<double, 4> bed{};
+        if (near) {
+            std::array<double, 4> clearance{};
+            for (int j = 0; j < 4; ++j) {
+                V center = initial + d.q.turn(hub(j));
+                bed[j] = std::max(floorAt(center), wave > surface - 1. ? waterAt(center) : wave);
+                // A vertical cliff next to the vehicle cannot be used
+                // as a spring launching it onto a roof.
+                bed[j] = std::min(bed[j], std::max(surface, wave) + .39);
+                clearance[j] = center.y - bed[j];
+            }
+            d.ground(clearance);
+        } else
+            d.boost = {};
         d.servo(in, drone, h, proper - dt + (k + 1) * h, droneCharge);
         V travel = (previous + d.velocity) * (.5 * h);
         drone.pos.y += travel.y;
@@ -174,16 +238,48 @@ void Game::flyQuad(const Control& in, double dt) {
             collide(d.velocity.x);
         if (drone.pos.z == initial.z && std::abs(travel.z) > .000001)
             collide(d.velocity.z);
-        double floor = floorAt(drone.pos), water = waterAt(drone.pos);
-        double bottom = std::max(floor + .17, water + .143);
-        if (drone.pos.y < bottom) {
-            drone.pos.y = bottom;
-            if (d.velocity.y < 0.)
-                collide(d.velocity.y);
-            double friction = exp(-h * (water >= floor ? 18. : 6.));
-            d.velocity.x *= friction;
-            d.velocity.z *= friction;
-            d.altitude = std::max(bottom, d.altitude);
+        double floor = floorAt(drone.pos), plane = std::max(floor, waterAt(drone.pos));
+        if (near || drone.pos.y < plane + .76) {
+            const double wet = plane > floor ? 1. : 0.;
+            auto q = d.q;
+            V up = q.local({0., 1., 0.});
+            // Lowest point on the rotor rim in the current orientation.
+            V rim = V(up.x, 0., up.z);
+            if (length(rim) > .001)
+                rim = unit(rim) * (-Quad::radius);
+            V normal{0., 1., 0.};
+            if (near) {
+                V moment{(bed[0] + bed[1] - bed[2] - bed[3]) / (4. * Quad::gx), 0.,
+                         (bed[0] + bed[2] - bed[1] - bed[3]) / (4. * Quad::gz)};
+                V slope = q.turn(moment);
+                normal = unit({limit(slope.x, .64), 1., limit(slope.z, .64)});
+            }
+            double penetration = 0.;
+            auto project = [&](V local, double y) {
+                double delta = y - drone.pos.y - up.Dot(local);
+                if (delta < -.001)
+                    return;
+                penetration = std::max(penetration, delta);
+                d.touch(local, normal, wet);
+            };
+            for (int j = 0; j < 4; ++j) {
+                // Radiused skids, with the real fore and aft dimensions.
+                V leg{(j >= 2 ? .132 : -.132), -.152, (j & 1 ? .154 : -.169)};
+                double a = near ? bed[j] : plane;
+                project(leg, plane + limit((a - plane) * .47, .12));
+                project(hub(j) + rim, a + .009);
+            }
+            project({0., -.083, -.235}, plane + .013);
+            project(-up * .094, plane);
+            if (penetration > 0.) {
+                drone.pos.y += penetration;
+                double friction = exp(-h * (wet ? 9. : 1.43));
+                d.velocity.x *= friction;
+                d.velocity.z *= friction;
+                if (wet)
+                    d.velocity.y *= friction;
+                d.altitude = std::max(plane + .153, d.altitude);
+            }
         }
         V line = d.nose();
         if (std::abs(line.y) < .99999)
@@ -191,6 +287,32 @@ void Game::flyQuad(const Control& in, double dt) {
         if (d.mode == Quad::Rates)
             d.heading = drone.yaw;
         droneCharge = std::max(0., droneCharge - h * .694 * d.drawn);
+    }
+    if (site() <= 1 && d.top().y > .41) {
+        V pos = drone.pos;
+        double level = waterAt(pos);
+        double gap = pos.y - level;
+        if (gap < 3.7 && level > floorAt(pos)) {
+            // At low height each rotor has its own footprint. At distance
+            // the jets merge. Use the same local wave solver as swimming.
+            auto wake = [&](V source, double strength, double radius) {
+                V direction = d.top();
+                V jet = source - direction * (std::max(0., source.y - level) / direction.y);
+                if (floorAt(jet) >= level)
+                    return;
+                double intensity = strength * smooth((3.7 - gap) / 2.65) * direction.y;
+                V wind = d.velocity * .135 - direction * (2.71 + .31 * sin(proper * 27.));
+                water.add(pos, jet, radius, std::min(1.48, intensity), wind, true);
+            };
+            double near = 1. - smooth((gap - .47) / .82);
+            if (near > .01)
+                for (int j = 0; j < 4; ++j)
+                    wake(pos + d.q.turn(hub(j)),
+                         near * .69 * d.speed[j] * d.speed[j] * Quad::thrustConstant * 4. / Quad::weight,
+                         .24 + gap * .105);
+            if (near < .99)
+                wake(pos, (1. - near) * d.requested, .36 + .172 * gap);
+        }
     }
     if (!droneCharge)
         command(Command::Drone);

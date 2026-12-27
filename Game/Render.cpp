@@ -246,7 +246,12 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
     }
     if (g.mode == Mode::Drone && g.quad.live && !exterior) {
         auto& d = g.quad;
-        auto q = d.q * Quaternion::axis({g.drone.pitch, 0, 0});
+        double a = d.fpv ? d.cameraPitch() : g.drone.pitch;
+        auto q = d.q * Quaternion::axis({a, 0, 0});
+        if (d.impact > .001) {
+            double e = d.impact * d.impact * .047;
+            q = q * Quaternion::axis({e * sin(g.proper * 63.), 0., e * sin(g.proper * 87.)});
+        }
         x = q.turn({1, 0, 0});
         y = q.turn({0, 1, 0});
         z = q.turn({0, 0, -1});
@@ -283,6 +288,8 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
         x = a;
     }
     double ground = g.system == 1 ? 41. : 33.;
+    if (g.mode == Mode::Drone && g.quad.fpv && !exterior)
+        ground = 43.;
     double orbit = g.orbit() ? 1. : g.mode == Mode::Ship ? smooth((pos.y - 160.) / 4800.) : 0.;
     sy = tan(pi / 180. * (ground + (35. - ground) * orbit));
     if (g.orbit() && g.freeLook)
@@ -390,6 +397,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     moonMesh.map.submit(path, "screen.vert", "luna_map.frag");
     moonMesh.shader.submit(path, "regolith.vert", "regolith.frag");
     jet.submit(path, "exhaust.vert", "exhaust.frag");
+    rotor.submit(path, "rotor.vert", "rotor.frag");
     world.submit(path, "world.vert", "world.frag");
     leaves.submit(path, "grove.vert", "grove.frag");
     shadow.submit(path, "world.vert", "depth.frag");
@@ -634,8 +642,8 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     progress(5);
     // Queue all shader jobs before doing any blocking status queries. This
     // lets the driver link in parallel with terrain and starfield generation.
-    for (Program* p : {&moonMesh.map, &moonMesh.shader, &jet, &terrainShadow, &terrainProgram, &leaves, &world,
-                       &shadow, &post, &mist, &swell, &sky}) {
+    for (Program* p : {&moonMesh.map, &moonMesh.shader, &rotor, &jet, &terrainShadow, &terrainProgram, &leaves,
+                       &world, &shadow, &post, &mist, &swell, &sky}) {
         while (p->pending()) {
             progress(5);
             glfwWaitEventsTimeout(.025);
@@ -1314,7 +1322,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                             dynamic ? 1. / (Ripples::spacing * Ripples::side) : 0.));
         prog.set("tide", V(tide.centre, tide.amplitude, tide.speed));
         prog.set("resolution", float(w), float(h));
-        int n = ground ? std::min(g.water.count, stats.quality ? 8 : 3) : 0;
+        int n = ground ? std::min(g.water.count, stats.quality ? 8 : g.mode == Mode::Drone ? 5 : 3) : 0;
         prog.set("wakeCount", n);
         if (n && prog.get("wake[0]") >= 0) {
             GLfloat foam[32], velocities[16];
@@ -1322,7 +1330,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                 auto& a = g.water.wakes[j];
                 foam[j * 4] = float(a.p.x - shift.x);
                 foam[j * 4 + 1] = float(a.p.z - shift.z);
-                foam[j * 4 + 2] = float(a.width);
+                foam[j * 4 + 2] = float(a.wash ? -a.width : a.width);
                 foam[j * 4 + 3] = float(a.level);
                 velocities[j * 2] = float(a.speed.x);
                 velocities[j * 2 + 1] = float(a.speed.z);
@@ -1530,6 +1538,28 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             glDisable(GL_BLEND);
             ++stats.calls;
         }
+    }
+    if (v.exterior && g.mode == Mode::Drone && g.quad.live && ground) {
+        const auto& q = g.quad;
+        auto cameraSpace = [&](V d) { return V(d.Dot(v.x), d.Dot(v.y), d.Dot(v.z)); };
+        rotor.use();
+        rotor.frame("body", cameraSpace(q.q.turn({1., 0., 0.})), cameraSpace(q.top()), cameraSpace(-q.nose()));
+        rotor.set("relative", cameraSpace(g.drone.pos - v.pos));
+        rotor.set("span", V(Quad::gx, Quad::gz, Quad::radius));
+        rotor.set("fov", float(v.sx), float(v.sy));
+        rotor.set("illumination", float(.31 + .47 * smooth((groundLight.y + .03) * 6.) +
+                                        .25 * saturate(q.top().Dot(groundLight))));
+        glUniform4f(rotor.get("phases"), float(q.theta[0]), float(q.theta[1]), float(q.theta[2]),
+                    float(q.theta[3]));
+        glUniform4f(rotor.get("omega"), float(q.speed[0]), float(q.speed[1]), float(q.speed[2]),
+                    float(q.speed[3]));
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glBindVertexArray(blank);
+        glDrawArraysInstanced(GL_TRIANGLES, 0, 6, 4);
+        glDisable(GL_BLEND);
+        ++stats.calls;
     }
     if ((g.mode == Mode::Ship && !g.freeLook) || (g.mode == Mode::Car && !v.exterior)) {
         glDepthMask(GL_TRUE);

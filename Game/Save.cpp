@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 21\n"
+    f << std::setprecision(17) << "FARTIDE 22\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -52,6 +52,7 @@ bool Game::save(const fs::path& path) const {
       << "\n";
     f << "PRIMARY " << flight.lunar << " " << flight.transferWarp << " " << flight.returning << "\n";
     quad.save(f);
+    f << "LENS " << quad.fpv << ' ' << quad.uptilt << '\n';
     auto& d = motion;
     f << "WHEELS " << d.drive << ' ' << d.lateral << ' ' << d.accel << ' ' << d.jerk << ' ' << d.heave << ' '
       << d.heaveRate << ' ' << d.pitch << ' ' << d.pitchRate << ' ' << d.roll << ' ' << d.rollRate << ' '
@@ -100,7 +101,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 21))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 22))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -238,6 +239,9 @@ bool Game::load(const fs::path& path) {
         }
     }
     if (v >= 13 && !g.quad.load(f))
+        return false;
+    if (v >= 22 && (!(f >> tag >> g.quad.fpv >> g.quad.uptilt) || tag != "LENS" || g.quad.uptilt < -15 ||
+                    g.quad.uptilt > 60))
         return false;
     if (v >= 14) {
         auto& d = g.motion;

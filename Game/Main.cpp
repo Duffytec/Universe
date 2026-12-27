@@ -1118,6 +1118,36 @@ Game scene(int n) {
         g.distanceFactor = .71;
         g.toastTime = 0.;
     }
+    if (n >= 470 && n <= 477) {
+        g = Game();
+        g.stage = 5;
+        g.earth = g.proper = 521.;
+        g.command(Command::Drone);
+        g.drone = {{14., n == 474 ? 22. : 9., n == 471 ? 90. : 65.}, .0, -.046};
+        if (n >= 475) {
+            g.drone = {{-25., 0., 19.}, -.884, -1.15};
+            g.drone.pos.y = g.waterAt(g.drone.pos) + (n == 477 ? 1.22 : .45);
+        }
+        g.quad.start(g.drone);
+        g.quad.fpv = n <= 473;
+        g.quad.uptilt = n == 470 ? 21 : 29;
+        g.thirdPerson = n == 476 || n == 477;
+        g.distanceFactor = n == 476 ? .875 : 1.34;
+        g.tiltSurface = n == 476 ? .235 : .28;
+        Control c;
+        if (n <= 474) {
+            c.move = .91;
+            c.sprint = n >= 471 && n <= 473;
+        }
+        for (int i = 0; i < (n == 473 ? 411 : n >= 475 ? 159 : 260); i++) {
+            if ((n == 472 || n == 473) && i > 199)
+                c.strafe = .62;
+            if (n == 471 && i > 183)
+                c.strafe = -.3;
+            g.step(c);
+        }
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -1311,6 +1341,10 @@ struct Controller {
                 cmd = GLFW_KEY_Z;
             else if (fire(Stick::B))
                 cmd = GLFW_KEY_V;
+            else if (fire(Stick::RB))
+                cmd = GLFW_KEY_F;
+            else if (game.quad.fpv && (fire(Stick::North) || fire(Stick::South)))
+                game.quad.tilt(fire(Stick::North) ? 5 : -5);
         } else if (game.mode == Mode::Foot) {
             if (fire(Stick::X))
                 cmd = GLFW_KEY_E;
@@ -2200,7 +2234,14 @@ struct Controller {
                 game.command(Command::Drone);
             break;
         case GLFW_KEY_F:
-            game.command(Command::Pilot);
+            if (game.mode == Mode::Drone) {
+                auto& cam = game.quad;
+                cam.fpv = !cam.fpv;
+                if (cam.fpv)
+                    game.thirdPerson = false;
+                game.say(cam.fpv ? "固定广角   /   滚轮调倾角" : "侦察镜头   /   鼠标调俯仰");
+            } else
+                game.command(Command::Pilot);
             break;
         case GLFW_KEY_G:
             game.command(Command::Alternate);
@@ -2464,6 +2505,8 @@ struct Controller {
             } else if (!ctl.menu() && ctl.game.tracking()) {
                 auto& g = ctl.game;
                 g.zoomShip = std::clamp(g.zoomShip * exp(-y * .104), .52, 3.);
+            } else if (!ctl.menu() && ctl.game.mode == Mode::Drone && ctl.game.quad.fpv) {
+                ctl.game.quad.tilt(y > 0. ? 2 : -2);
             } else if (ui.printer.active)
                 ui.printer.magnify = std::clamp(ui.printer.magnify * exp(y * .13), .42, 3.6);
             else if (ui.planning)

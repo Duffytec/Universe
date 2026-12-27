@@ -313,9 +313,21 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
     if (drone && g.quad.live) {
         const auto& d = g.quad;
         double a = std::atan2(v.x.y, v.y.y);
+        if (!v.exterior) {
+            double u, h;
+            if (length(d.velocity) > 1.3 && v.project(v.pos + d.velocity, u, h) && std::abs(u) < .83 &&
+                std::abs(h) < .58) {
+                double dx = x * (1. + u), dy = y * (1. - h);
+                circle(dx, dy, 6., ink, 3.);
+                circle(dx, dy, 6., aqua, 1.4);
+                for (int sign : {-1, 1})
+                    line(dx + sign * 6., dy, dx + sign * 16., dy, 1.5, aqua);
+                line(dx, dy - 6., dx, dy - 13., 1.5, aqua);
+            }
+        }
         V axis(cos(a), sin(a), 0.), normal(-sin(a), cos(a), 0.);
         double pitch = asin(std::clamp(v.z.y, -1., 1.));
-        for (int i = -8; i <= 8; ++i) {
+        for (int i = -8; !v.exterior && i <= 8; ++i) {
             double offset = pitch - i * pi / 18.;
             if (std::abs(offset) > .26)
                 continue;
@@ -514,8 +526,12 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             next = fmt("转向 %+.0f°    侧偏 %.1f°", g.wheelAngle * 180. / pi, g.motion.tireSlip * 180. / pi);
             tip = "W/S 驱动   A/D 转向    空格 刹车   Z 防滑   C 返回";
         } else if (drone) {
-            next = fmt("离地高度   %.1f m",
-                       g.drone.pos.y - std::max(g.floorAt(g.drone.pos), g.waterAt(g.drone.pos)));
+            next =
+                fmt("离地   %.1f m", g.drone.pos.y - std::max(g.floorAt(g.drone.pos), g.waterAt(g.drone.pos)));
+            if (g.quad.fpv && !v.exterior)
+                next = fmt("FPV   %+.0f°    ", double(g.quad.uptilt)) + next;
+            else
+                next = "F   广角    " + next;
             tip = g.quad.mode == Quad::Height ? "空格上升   Ctrl 下降   Q/E 航向   V 返回"
                                               : "空格 / Ctrl 油门    X 定高   V 返回";
         } else if (g.swim.wet > .32 && onFoot) {

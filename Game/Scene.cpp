@@ -1203,7 +1203,10 @@ void Scene::update(const Game& g, bool exterior) {
             flyer.v = q.top();
             flyer.w = -q.nose();
         }
-        droneView(flyer, g.proper, q);
+        if (q.live)
+            flyer.box({0., .00166055, 0.}, {.726, .307321, .566}, V(1.), RoadCoat, SurveyQuad);
+        else
+            droneView(flyer, g.proper, q);
     }
 }
 double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& assembly, const Loadout* choice,
