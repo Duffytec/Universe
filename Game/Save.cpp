@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 20\n"
+    f << std::setprecision(17) << "FARTIDE 21\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -56,6 +56,11 @@ bool Game::save(const fs::path& path) const {
     f << "WHEELS " << d.drive << ' ' << d.lateral << ' ' << d.accel << ' ' << d.jerk << ' ' << d.heave << ' '
       << d.heaveRate << ' ' << d.pitch << ' ' << d.pitchRate << ' ' << d.roll << ' ' << d.rollRate << ' '
       << d.tireSlip << '\n';
+    f << "TRACTION " << d.initialized << ' ' << d.assist << ' ' << d.intervention << ' ' << d.sliding << ' '
+      << d.skid << '\n';
+    for (const auto& t : d.tyres)
+        f << t.surface << ' ' << t.spin << ' ' << t.steer << ' ' << t.compression << ' ' << t.normal << ' '
+          << t.slip << '\n';
     f << "SKI " << ski.on << " " << ski.latch << " ";
     vec(ski.v);
     f << ski.edge << " " << ski.headingRate << " " << ski.brake << " " << ski.pitch << " " << ski.bank << " "
@@ -95,7 +100,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 20))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 21))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -239,11 +244,25 @@ bool Game::load(const fs::path& path) {
         if (!(f >> tag >> d.drive >> d.lateral >> d.accel >> d.jerk >> d.heave >> d.heaveRate >> d.pitch >>
               d.pitchRate >> d.roll >> d.rollRate >> d.tireSlip) ||
             tag != "WHEELS" ||
-            !(std::abs(d.drive) <= 12. && std::abs(d.lateral) <= 48. && std::abs(d.accel) <= 22. &&
-              std::abs(d.jerk) <= 15000. && std::abs(d.heave) < .4 && std::abs(d.heaveRate) < 8. &&
-              std::abs(d.pitch) < .5 && std::abs(d.pitchRate) < 8. && std::abs(d.roll) < .5 &&
-              std::abs(d.rollRate) < 8. && d.tireSlip >= 0. && d.tireSlip <= 3.2))
+            !(std::abs(d.drive) <= 12. && std::abs(d.lateral) <= 48. &&
+              std::abs(d.accel) <= (v >= 21 ? 1100. : 22.) && std::abs(d.jerk) <= 15000. &&
+              std::abs(d.heave) < .4 && std::abs(d.heaveRate) < 8. && std::abs(d.pitch) < .5 &&
+              std::abs(d.pitchRate) < 8. && std::abs(d.roll) < .5 && std::abs(d.rollRate) < 8. &&
+              d.tireSlip >= 0. && d.tireSlip <= 3.2))
             return false;
+    }
+    if (v >= 21) {
+        auto& d = g.motion;
+        if (!(f >> tag >> d.initialized >> d.assist >> d.intervention >> d.sliding >> d.skid) ||
+            tag != "TRACTION" ||
+            !(d.intervention >= 0. && d.intervention <= 1. && d.sliding >= 0. && d.sliding <= 2.001 &&
+              d.skid >= 0. && d.skid <= 1.))
+            return false;
+        for (auto& t : d.tyres)
+            if (!(f >> t.surface >> t.spin >> t.steer >> t.compression >> t.normal >> t.slip) ||
+                !(t.surface >= -45. && t.surface <= 55. && fabs(t.spin) <= 3.15 && fabs(t.steer) < 1.24 &&
+                  fabs(t.compression) < .2 && t.normal >= 0. && t.normal < 1.e9 && fabs(t.slip) <= 2.001))
+                return false;
     }
     if (v >= 15) {
         auto& s = g.ski;

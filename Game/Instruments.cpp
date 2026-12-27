@@ -164,7 +164,30 @@ void Hud::groundGauge(const Game& g, const View& v) {
     text(water ? "氧气 s" : foot || drone ? "%" : car ? "g" : "km/s", 73, b + 19, 12.5, c, .5);
     double a = 136.;
     if (car) {
-        text(g.work.pilot ? "勘探车" : "无人车  07", a, b - 29, 17, white);
+        text(g.luna.landed ? "月球车" : g.work.pilot ? "勘探车" : "无人车  07", a, b - 29, 17, white);
+        bool six = g.luna.landed || g.work.pilot;
+        auto& d = g.motion;
+        double fx = a + 145.;
+        auto accent = !d.assist ? muted : d.intervention > 0. ? amber : ice;
+        tile(fx - 1., b - 22., 2., 39., fade(white, .23));
+        for (int i = 0; i < (six ? 6 : 4); ++i) {
+            const auto& t = d.tyres[i];
+            double side = (i & 1) ? 1. : -1.;
+            double row = b - 4. + (i < 2 ? -18. : i < 4 ? 18. : 0.);
+            if (side < 0)
+                tile(fx - 13., row, 26., 1.2, fade(white, .34));
+            double mid = fx + side * 15.;
+            double ratio = std::clamp(std::abs(t.slip) * 4.6, 0., 1.);
+            V delta{sin(t.steer) * 6.8, -cos(t.steer) * 6.8, 0.};
+            line(mid - delta.x, row - delta.y, mid + delta.x, row + delta.y, 6., fade(white, .34));
+            if (t.normal > 1.) {
+                auto heat = ratio > .83 ? alarm : ratio > .39 ? amber : ice;
+                line(mid, row, mid + delta.x * ratio * (t.slip < 0 ? -1. : 1.),
+                     row + delta.y * ratio * (t.slip < 0 ? -1. : 1.), 4., heat);
+            }
+        }
+        text(d.assist ? d.intervention > 0. ? "防滑介入" : "TCS  ABS" : "辅助关闭", fx, b + 30., 12.5, accent,
+             .5);
         text(fmt("a   %+.1f m/s²", g.motion.accel), a, b, 15, ice);
         text(fmt("j    %+.1f m/s³", g.motion.jerk), a, b + 25, 15, white);
         double yy = !v.exterior ? height * .799 : b;

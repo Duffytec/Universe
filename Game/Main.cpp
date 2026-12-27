@@ -1095,6 +1095,29 @@ Game scene(int n) {
         if (n == 460)
             g.stage = 1;
     }
+    if (n >= 464 && n <= 469) {
+        g = Game();
+        g.stage = 5;
+        if (n < 468) {
+            g.earth = g.proper = 73160.;
+            g.enterPeaks();
+        }
+        g.command(Command::Car);
+        g.motion.assist = (n % 2) == 0;
+        Control c;
+        c.move = 1.;
+        c.sprint = true;
+        int steps = n < 468 ? 257 : 313;
+        for (int t = 0; t < steps; t++) {
+            c.strafe = t > steps - 44 ? (n < 468 ? .31 : -.5) : 0.;
+            g.step(c);
+        }
+        g.thirdPerson = n == 464 || n == 465 || n == 469;
+        g.tiltSurface = g.thirdPerson ? -.116 : 0.;
+        g.panSurface = g.thirdPerson ? (n == 469 ? -.2 : 2.43) : 0.;
+        g.distanceFactor = .71;
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -1298,7 +1321,9 @@ struct Controller {
             else if (fire(Stick::South))
                 cmd = GLFW_KEY_K;
         } else if (game.mode == Mode::Car) {
-            if (fire(Stick::East))
+            if (fire(Stick::X))
+                cmd = GLFW_KEY_Z;
+            else if (fire(Stick::East))
                 cmd = GLFW_KEY_C;
         } else {
             if (fire(Stick::A) && (game.powered() || game.entering()))
@@ -2114,7 +2139,12 @@ struct Controller {
                 game.observe(!game.freeLook, true);
             break;
         case GLFW_KEY_Z:
-            if (game.mode == Mode::Drone)
+            if (game.mode == Mode::Car) {
+                auto& d = game.motion;
+                d.assist = !d.assist;
+                d.intervention = 0.;
+                game.say(d.assist ? "防抱死和牵引力控制已启用" : "辅助已关闭   /   注意车轮打滑");
+            } else if (game.mode == Mode::Drone)
                 game.quadMode(false);
             else if (game.deep() && !game.autoNav) {
                 auto& f = game.flight;

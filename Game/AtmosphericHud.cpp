@@ -364,7 +364,7 @@ void Hud::lunarDeck(const Game& g, const View& v, const Display& ui) {
         }
         text(fmt("返航余量    %.0f m/s", delta), rightEdge, b - 35., 17., delta < 1800. ? amber : white, 1.);
         text(fmt("载荷    %.1f kg", g.flight.cargo), rightEdge, b - 6., 15., ice, 1.);
-        text(rover       ? "空格   制动      C   下车"
+        text(rover       ? "空格   制动     Z   防滑     C   下车"
              : far < 6.8 ? "E   登船     C   月球车     K   取样"
                          : "K   取样     R   返回着陆器",
              rightEdge, b + 30., 16., white, 1.);

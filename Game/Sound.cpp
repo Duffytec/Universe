@@ -63,6 +63,17 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent, double
         else
             freq = 0.;
     }
+    double slip = 0.;
+    if (g.mode == Mode::Car && !g.onMoon()) {
+        const auto& d = g.motion;
+        double surface = 0.;
+        int n = g.work.pilot ? 6 : 4;
+        for (int k = 0; k < n; ++k)
+            surface += std::abs(d.tyres[k].surface) / n;
+        // The drivetrain follows wheel speed even during wheelspin.
+        freq = std::min(280., (surface * 5.1 + 22.) * saturate(surface * .8));
+        slip = .055 * smooth(speed / 25.) + d.skid * (g.alpine ? .124 : .181);
+    }
     const double strain = g.vibration();
     double under = g.immersed(), splash = g.mode == Mode::Foot ? g.swim.splash : 0.;
     for (int i = 0; i < count; i++) {
@@ -81,8 +92,9 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent, double
         double surf = air * (.30 + .13 * sin(clock * 1.17) + .1 * sin(clock * .63)) * (low * .38 + mid * .12);
         surf = surf * (1. - under * .88) + wash * under * .54 + splash * (.17 * mid + .28 * low);
         double engine = std::min(motor * .038, 1.) * (.045 * sin(phase) + .019 * sin(phase * 2) + .08 * low);
-        double contact =
-            impact * (low * .64 + mid * .24 + sin(clock * 577) * .038) + n * .135 * pow(impact, 7.);
+        tyre += .002 * (slip - tyre);
+        double contact = tyre * (mid - .7 * low) + impact * (low * .64 + mid * .24 + sin(clock * 577) * .038) +
+                         n * .135 * pow(impact, 7.);
         if (g.onMoon())
             contact *= .41;
         // Inside a pressure hull the pilot hears structural vibration, not an

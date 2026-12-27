@@ -452,7 +452,15 @@ struct Game {
     double distanceFactor = 1., panSurface = 0., tiltSurface = 0., gait = 0., helm = 0., steering = 0.;
     double wheelAngle = 0., wheelSpin = 0., turnRate = 0., lateralG = 0., longG = 0., roadPitch = 0.,
            roadBank = 0.;
+    // For each axle, left followed by right. Front pair, rear pair,
+    // then the fixed centre pair on the six-wheel exploration vehicle.
+    struct Tyre {
+        double surface = 0., spin = 0., steer = 0., compression = 0., normal = 0., slip = 0.;
+    };
     struct RoadMotion {
+        std::array<Tyre, 6> tyres{};
+        bool initialized = false, assist = true;
+        double intervention = 0., sliding = 0., skid = 0.;
         double drive = 0., lateral = 0., accel = 0., jerk = 0., heave = 0., heaveRate = 0., pitch = 0.,
                pitchRate = 0., roll = 0., rollRate = 0., tireSlip = 0.;
     } motion;

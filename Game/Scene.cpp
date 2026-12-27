@@ -202,10 +202,17 @@ void courierEV(Model frame, const Game* g = nullptr, double advance = 0., double
         body.box({s * .645, .704, -2.291}, {.282, .023, .018}, V(.61, .923, 1.), Light);
         for (int k : {-1, 1}) {
             double turn = k < 0 ? atan2(tan(angle), 1. - s * .839 * tan(angle) / 2.79) : 0.;
-            V z = -forward(turn);
             V center(s * .839, .344, k * 1.395);
-            running.put(center, right(turn) * .276, (Y * cos(advance) - z * sin(advance)) * .688,
-                        (z * cos(advance) + Y * sin(advance)) * .688, V(1.), RoadCoat, RoadWheel);
+            double spin = advance;
+            if (g && g->motion.initialized) {
+                const auto& tyre = g->motion.tyres[(k < 0 ? 0 : 2) + (s > 0)];
+                spin = tyre.spin;
+                turn = tyre.steer;
+                center.y += tyre.compression;
+            }
+            V z = -forward(turn);
+            running.put(center, right(turn) * .276, (Y * cos(spin) - z * sin(spin)) * .688,
+                        (z * cos(spin) + Y * sin(spin)) * .688, V(1.), RoadCoat, RoadWheel);
         }
     }
 }
@@ -222,7 +229,8 @@ void vehicle(Model& m, int id, bool near) {
         m.box({0, .725, 2.25}, {1.44, .089, .05}, red, Light);
     }
 }
-void part(Model& m, const Piece& p, double distance, double spin, double steering = 0.) {
+void part(Model& m, const Piece& p, double distance, double spin, double steering = 0.,
+          const Game::RoadMotion* d = nullptr) {
     int id = p.order.product;
     auto size = mountSize(p.size, p.order.face);
     V f = forward(p.yaw, p.pitch), u = right(p.yaw);
@@ -266,6 +274,12 @@ void part(Model& m, const Piece& p, double distance, double spin, double steerin
             for (double z : {-1.23, 0., 1.23}) {
                 V c(s * .924, -.451, z);
                 double a = -steering * z / 1.23;
+                if (d && d->initialized) {
+                    const auto& tyre = d->tyres[(z < 0 ? 0 : z > 0 ? 2 : 4) + (s > 0)];
+                    a = tyre.steer;
+                    spin = tyre.spin;
+                    c.y += tyre.compression - d->heave - z * d->pitch - s * .924 * d->roll;
+                }
                 V w = -forward(a);
                 m.put(c, right(a) * .34, (Y * cos(spin) - w * sin(spin)) * .716,
                       (w * cos(spin) + Y * sin(spin)) * .716, V(1.), Metal, Rim);
@@ -923,7 +937,7 @@ void Scene::update(const Game& g, bool exterior) {
                 buggy.bank = atan2(g.floorAt(g.car.pos + x * .91) - g.floorAt(g.car.pos - x * .91), 1.82) +
                              g.motion.roll;
                 Model rover(moving, g.car.pos + Y * (.812 + g.motion.heave));
-                part(rover, buggy, flat(g.car.pos, eye), g.wheelSpin, g.wheelAngle);
+                part(rover, buggy, flat(g.car.pos, eye), g.wheelSpin, g.wheelAngle, &g.motion);
             }
             if (exterior && g.mode == Mode::Foot) {
                 Model person(moving, g.body.pos, g.body.yaw);
@@ -1149,7 +1163,8 @@ void Scene::update(const Game& g, bool exterior) {
         if (d > 228. || d > 300. * length(p.size))
             continue;
         Model obj(moving, p.p);
-        part(obj, p, d, p.id == g.work.pilot ? g.wheelSpin : 0., p.id == g.work.pilot ? g.wheelAngle : 0.);
+        part(obj, p, d, p.id == g.work.pilot ? g.wheelSpin : 0., p.id == g.work.pilot ? g.wheelAngle : 0.,
+             p.id == g.work.pilot ? &g.motion : nullptr);
     }
     if (!exterior && g.mode == Mode::Foot && g.swim.wet > .25 && system < 2) {
         // Arms remain in world coordinates, crossing the actual waterline.

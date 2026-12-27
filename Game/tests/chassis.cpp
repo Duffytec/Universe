@@ -57,6 +57,15 @@ int main() {
              other.wheelAngle == g.wheelAngle && other.motion.lateral == g.motion.lateral &&
              other.motion.pitchRate == g.motion.pitchRate,
          "chassis save");
+    test(other.motion.initialized && other.motion.tyres[1].surface == g.motion.tyres[1].surface &&
+             other.motion.tyres[1].spin == g.motion.tyres[1].spin,
+         "Wheel save");
+    Game predicted = g;
+    for (int i = 0; i < 24; ++i) {
+        other.step(c);
+        predicted.step(c);
+        test(std::abs(other.velocity - predicted.velocity) < 1.e-9, "Wheel phase preserved");
+    }
     std::filesystem::remove(path);
     c = {};
     c.jump = true;
@@ -96,4 +105,73 @@ int main() {
     for (int i = 0; i < 540; i++)
         coast.step({});
     test(flat(p, coast.car.pos) > 4. && length(coast.streetSpeed) < .03, "remote park must brake to rest");
+    Game snow;
+    snow.stage = 5;
+    snow.enterPeaks();
+    snow.command(Command::Car);
+    Game raw = snow;
+    raw.motion.assist = false;
+    c.move = 1.;
+    c.sprint = true;
+    double maxSlip = 0., maxRaw = 0., events = 0.;
+    for (int j = 0; j < 260; ++j) {
+        snow.step(c);
+        raw.step(c);
+        if (j < 200) {
+            maxSlip = std::max(maxSlip, snow.motion.sliding);
+            maxRaw = std::max(maxRaw, raw.motion.sliding);
+        }
+        events += snow.motion.intervention > 0.;
+    }
+    std::cout << "Snow acceleration: slip " << maxSlip << " vs " << maxRaw << " torque limiter ticks " << events
+              << " speed " << snow.velocity << " vs " << raw.velocity << " m/s\n";
+    test(maxSlip < .23 && maxRaw > .5 && events > 40., "Torque control under slip");
+    test(snow.velocity > raw.velocity + .1, "Snow traction usable");
+    // Equal initial state and zero drive torque before the brake request.
+    snow = Game();
+    snow.stage = 5;
+    snow.enterPeaks();
+    snow.command(Command::Car);
+    for (int i = 0; i < 124; i++)
+        snow.step(c);
+    for (int i = 0; i < 58; i++)
+        snow.step({});
+    Game brake = snow;
+    V from = snow.car.pos;
+    double brakeSpeed = snow.velocity;
+    brake.motion.assist = false;
+    c = {};
+    c.jump = true;
+    maxSlip = maxRaw = 0.;
+    for (int j = 0; j < 770 && snow.velocity > 3.; ++j) {
+        snow.step(c);
+        brake.step(c);
+        maxSlip = std::max(maxSlip, snow.motion.sliding);
+        maxRaw = std::max(maxRaw, brake.motion.sliding);
+    }
+    std::cout << "Snow brake: slip " << maxSlip << " vs " << maxRaw << " speed at assisted 3m/s "
+              << brake.velocity << " vs " << snow.velocity << std::endl;
+    for (int i = 0; i < 1650 && (std::abs(snow.velocity) > .00001 || std::abs(brake.velocity) > .00001); ++i) {
+        snow.step(c);
+        brake.step(c);
+    }
+    double best = flat(from, snow.car.pos), rawStop = flat(from, brake.car.pos);
+    std::cout << "From " << brakeSpeed << " m/s, distances " << best << " m and " << rawStop
+              << " m (final speed " << snow.velocity << " " << brake.velocity << ")\n";
+    test(best + .1 < rawStop && snow.velocity == 0. && brake.velocity == 0., "Braking on gentle snow grade");
+    test(maxSlip < .30 && maxRaw > .88, "Anti-lock");
+    Game turn;
+    turn.stage = 5;
+    turn.command(Command::Car);
+    c = {};
+    c.strafe = 1.;
+    c.move = 1.;
+    for (int i = 0; i < 117; ++i)
+        turn.step(c);
+    const auto& tyres = turn.motion.tyres;
+    test(tyres[1].steer > tyres[0].steer && tyres[2].steer == 0., "Ackermann");
+    test(tyres[2].surface > tyres[3].surface && tyres[0].normal > tyres[1].normal,
+         "Outer tyre covers more distance and carries load");
+    for (int i = 0; i < 4; ++i)
+        test(tyres[i].normal > 0., "Contact patch");
 }

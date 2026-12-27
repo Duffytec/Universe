@@ -254,13 +254,19 @@ void Game::snowStep(V start, V startCar, double dt) {
         if (!powder(car.pos) || speed < 1e-6 || speed > .56 || car.pos.y > floorAt(car.pos) + .12)
             return;
         V mid = (old + car.pos) * .5;
-        for (int sign : {-1, 1})
-            for (int end : {-1, 1}) {
-                V c =
-                    mid + side * (sign * (work.pilot ? .91 : .819)) + dir * (end * (work.pilot ? 1.23 : 1.395));
-                field.stamp(c, wrap(car.yaw + (end > 0 ? wheelAngle : 0.)), Field::Tread,
-                            std::clamp(.96 - .16 * end * longG + .15 * sign * lateralG, .64, 1.), speed);
-            }
+        for (int i = 0; i < (work.pilot ? 6 : 4); ++i) {
+            int sign = (i & 1) ? 1 : -1, end = i < 2 ? 1 : i < 4 ? -1 : 0;
+            V c = mid + side * (sign * (work.pilot ? .924 : .839)) + dir * (end * (work.pilot ? 1.23 : 1.395));
+            const auto& w = motion.tyres[i];
+            bool active = drive && motion.initialized;
+            if (active && w.normal < 1.)
+                continue;
+            double pressure =
+                active ? std::clamp(.74 + .27 * std::abs(w.slip) + .13 * w.normal / 3800., .63, 1.) : .89;
+            double amount = active ? std::max(speed, std::abs(w.surface) * dt) : speed;
+            field.stamp(c, wrap(car.yaw + (active ? w.steer : (end > 0 ? wheelAngle : 0.))), Field::Tread,
+                        pressure, amount);
+        }
     };
     if (drive || passive)
         tread(startCar);

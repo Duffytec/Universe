@@ -9,23 +9,74 @@ void strut(double& y, double& rate, double target, double frequency, double damp
     rate = std::clamp(rate, -6., 6.);
     y += rate * dt;
 }
-struct Axle {
-    double forward = 0., lateral = 0., slip = 0.;
+struct Patch {
+    double longitudinal = 0., lateral = 0., moment = 0.;
 };
-Axle tire(double fx, double normal, double grip, double forwardSpeed, double sideSpeed, double steer,
-          double stiffness) {
-    double c = cos(steer), s = sin(steer);
-    double along = c * forwardSpeed + s * sideSpeed;
-    double cross = c * sideSpeed - s * forwardSpeed;
-    double alpha = atan2(cross, std::max(2.8, std::abs(along)));
-    double force = normal * grip;
-    if (force < .0001)
-        return {};
-    // Saturating slip-angle response and combined-slip friction circle.
-    // Throttle and braking therefore take away available cornering force.
-    double fy = -force * std::tanh(stiffness * alpha / force);
-    double scale = force / std::max(force, hypot(fx, fy));
-    return {(fx * c - fy * s) * scale, (fx * s + fy * c) * scale, alpha};
+// The rotational degree of freedom is integrated in m/s at the tread.
+// I / R^2 has units of kg. Solving the linear slip relation implicitly
+// avoids the low-speed chatter of an explicit stiff torque feedback loop.
+Patch tyre(Game::RoadMotion& d, Game::Tyre& w, double command, double mu, double alongX, double sideX, double u,
+           double v, double r, double stiffness, double massEq, double radius, bool brake, double dt) {
+    const double c = cos(w.steer), s = sin(w.steer);
+    const double uf = u - r * sideX, vf = v + r * alongX;
+    const double along = uf * c + vf * s, cross = vf * c - uf * s;
+    const double scale = std::max(2.6, std::abs(along));
+    if (!d.initialized)
+        w.surface = along;
+    double prev = w.surface;
+    double slip = (prev - along) / scale;
+    double angle = atan2(cross, scale);
+    double available = mu * w.normal * (1. - .218 * smooth((std::abs(slip) - .11) * 3.7));
+    double fy = 0., fx = 0.;
+    const double impulse = dt / massEq;
+    if (brake) {
+        // Clamp brake torque at zero angular speed. A locked wheel can
+        // still skid along the road, but the brake cannot propel it.
+        double sign = std::abs(prev) > .02 ? prev : along;
+        command = -std::copysign(std::abs(command), sign);
+    }
+    if (available > .05) {
+        const double ky = stiffness * angle / available;
+        double crossDemand = -available * std::tanh(ky);
+        double reserve = std::sqrt(
+            std::max(.0144 * available * available, available * available - crossDemand * crossDemand));
+        if (d.assist && (!brake || std::abs(along) > .88)) {
+            // Local torque limiter. No force is added to the car.
+            // Give up drive/brake torque before losing lateral authority.
+            double dir = command >= 0. ? 1. : -1.;
+            double target = brake ? .115 : .097;
+            double permitted = std::max(0., reserve + (target * scale - dir * (prev - along)) / impulse);
+            if (permitted + .05 < std::abs(command)) {
+                command = permitted * dir;
+                d.intervention = .172;
+            }
+        }
+        double free = prev + command * impulse;
+        double invK = scale / (available * 14.);
+        fx = (free - along) / (impulse + invK);
+        // Slip at the end of the step sets the elastic lateral reserve.
+        // Let a spinning or locked wheel lose some directional authority.
+        double loss = 1. / std::sqrt(1. + 15. * slip * slip);
+        fy = crossDemand * loss;
+        fx = std::clamp(fx, -available, available);
+        double m = available / std::max(available, std::sqrt(fx * fx + fy * fy));
+        fy *= m;
+        fx *= m;
+        d.tireSlip = std::max(d.tireSlip, std::abs(angle));
+    }
+    double after = prev + (command - fx) * impulse;
+    if (brake && after * (std::abs(prev) > .02 ? prev : along) < 0.)
+        after = 0.;
+    w.surface = std::clamp(after, -45., 55.);
+    w.spin = wrap(w.spin + .5 * (w.surface + prev) * dt / radius);
+    w.slip = (w.surface - along) / std::max(scale, std::abs(w.surface));
+    if (available > .05) {
+        d.sliding = std::max(d.sliding, std::abs(w.slip));
+        double scrub = std::max(std::abs(cross), std::abs(w.surface - along) - .08 * std::abs(along));
+        d.skid = std::max(d.skid, smooth((scrub - .39) * .38));
+    }
+    double x = fx * c - fy * s, y = fy * c + fx * s;
+    return {x, y, y * alongX - x * sideX};
 }
 } // namespace
 void Game::driveGround(Pilot& seat, const Control& in, double wet, double power, double dt) {
@@ -41,12 +92,23 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     double steer = steering * (rover ? .635 : .56) / (1. + velocity * velocity * .0041);
     wheelAngle += std::clamp(steer - wheelAngle, -1.43 * dt, 1.43 * dt);
     V dir = forward(seat.yaw), side = right(seat.yaw), p = seat.pos;
-    double front = floorAt(p + dir * a), rear = floorAt(p - dir * b), left = floorAt(p - side * .79),
-           rightY = floorAt(p + side * .79);
-    double y = floorAt(p);
+    const int n = rover ? 6 : 4;
+    const double track = rover ? .924 : .839;
+    // Sample under the actual wheel centres. The mean contact plane
+    // determines the grade. Residuals change compression and wheel load.
+    double y = floorAt(p), heights[6] = {};
+    double left = 0., rightY = 0., mean = 0.;
+    for (int i = 0; i < n; ++i) {
+        double z = i < 2 ? base * .5 : i < 4 ? -base * .5 : 0.;
+        double x = (i & 1) ? track : -track;
+        heights[i] = floorAt(p + dir * z + side * x);
+        ((i & 1) ? rightY : left) += heights[i] * 2. / n;
+        mean += heights[i] / n;
+    }
+    double front = .5 * (heights[0] + heights[1]), rear = .5 * (heights[2] + heights[3]);
     double contact = saturate((y + .225 - p.y) / .21) * (1. - smooth((wet - .03) / .79));
     double grade = std::clamp(atan2(front - rear, base), -.71, .71);
-    double bank = std::clamp(atan2(rightY - left, 1.58), -.74, .74);
+    double bank = std::clamp(atan2(rightY - left, 2. * track), -.74, .74);
     double follow = 1. - exp(-dt * 10.);
     roadPitch += (grade - roadPitch) * follow;
     roadBank += (bank - roadBank) * follow;
@@ -71,46 +133,96 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     double cap = std::min(.951 * ratio * torque / radius, 1000. * kw / std::max(1., speed));
     double pedal = in.sprint ? 1. : .579;
     double requested = power * cap * pedal * in.move * (1. - smooth((speed - .86 * top) / (.14 * top))) / mass;
-    if (braking)
-        requested = -std::copysign(std::min(brake > 0. ? brake * 9.64 : 6.34, std::max(.32, speed * 6.8)), u);
-    else if (coast)
+    if (braking) {
+        // A static brake must still oppose the component of gravity along
+        // a hill as speed tends to zero. Never make more grip than N * mu.
+        double slopeLoad = std::max(0., -gravity * sin(grade) * std::copysign(1., u));
+        requested = -std::copysign(
+            std::min(brake > 0. ? brake * 9.64 : 6.34, slopeLoad + std::max(.32, speed * 6.8)), u);
+    } else if (coast)
         requested = -std::copysign((rover ? .66 : .39) * smooth(speed / .93), u);
+    // Do not wind the motor controller up to full dry-road torque when
+    // the traction limiter already knows only a fraction reaches the road.
+    double achievable = 1.13 * normal * mu / mass;
+    if (d.assist && d.intervention > 0.)
+        requested = std::clamp(requested, -achievable, achievable);
     double slew = braking ? 26. : coast ? 12.25 : in.sprint ? 13.5 : 8.85;
     double step =
         std::clamp((requested - d.drive) * (1. - exp(-dt * (braking ? 24. : 10.3))), -dt * slew, dt * slew);
     d.drive += step;
     double frontShare = std::clamp(b / base - cg * longG / base, .22, .79);
-    double driveShare = braking ? .616 : coast ? .49 : .435;
+    // A pedal change does not instantaneously reverse the axle torques.
+    const bool retarding = d.drive * u < 0. || ((braking || coast) && speed < .001);
+    double driveShare = retarding ? (coast ? .49 : .616) : .435;
     double traction = mass * d.drive;
-    auto f = tire(traction * driveShare, normal * frontShare, mu, u, v + a * r, wheelAngle, mass * 53.);
-    auto h = tire(traction * (1. - driveShare), normal * (1. - frontShare), mu, u, v - b * r, 0., mass * 57.);
-    d.tireSlip = std::max(std::abs(f.slip), std::abs(h.slip));
+    const double transfer = std::clamp(cg * lateralG / track, -.8, .8);
+    double axleScale = rover ? 2. / 3. : 1.;
+    const double bend = tan(wheelAngle) * (rover ? 2. : 1.) / base;
+    double total = 0.;
+    for (int i = 0; i < n; ++i) {
+        auto& w = d.tyres[i];
+        double sign = (i & 1) ? 1. : -1.;
+        const double z = i < 2 ? .5 : i < 4 ? -.5 : 0.;
+        double tilt = heights[i] - mean - (front - rear) * z - (rightY - left) * sign * .5;
+        w.compression += std::clamp(std::clamp(tilt, -.16, .13) - w.compression, -1.6 * dt, 1.6 * dt);
+        double axle = i < 2 ? frontShare * axleScale : i < 4 ? (1. - frontShare) * axleScale : 1. / 3.;
+        w.normal =
+            .5 * axle * (1. - sign * transfer) * std::clamp(1. + w.compression * (rover ? 4.9 : 7.62), 0., 2.);
+        total += w.normal;
+        w.steer = (i < 2 ? 1. : i < 4 && rover ? -1. : 0.) * atan2(tan(wheelAngle), 1. - sign * track * bend);
+    }
+    Patch sum;
+    d.tireSlip = d.sliding = 0.;
+    d.intervention = std::max(0., d.intervention - dt);
+    d.skid = std::max(0., d.skid - dt * 4.);
+    for (int i = 0; i < n; ++i) {
+        auto& w = d.tyres[i];
+        w.normal *= normal / std::max(1.e-6, total);
+        const double arm = i < 2 ? a : i < 4 ? -b : (a - b) * .5;
+        const double sideArm = (i & 1) ? track : -track;
+        double split = rover ? 1. / 6. : .5 * (i < 2 ? driveShare : 1. - driveShare);
+        double stiffness = mass * (i < 2 ? 53. : 57.) / double(n / 2);
+        auto f = tyre(d, w, traction * split, mu, arm, sideArm, u, v, r, stiffness, rover ? 6.4 : 11.3, radius,
+                      retarding, dt);
+        sum.longitudinal += f.longitudinal;
+        sum.lateral += f.lateral;
+        sum.moment += f.moment;
+    }
+    d.initialized = true;
     double drag = luna.landed ? 0. : (rover ? .00093 : .000278) * u * speed;
     double rolling = contact * (luna.landed ? .049 : tarmac ? .123 : snow ? .297 : .249) * std::tanh(u * 4.);
-    double Fx = (f.forward + h.forward) / mass;
-    double Fy = (f.lateral + h.lateral) / mass;
+    double Fx = sum.longitudinal / mass;
+    double Fy = sum.lateral / mass;
     double accel = Fx - rolling - gravity * sin(grade) * contact - drag;
     double ay = Fy - gravity * sin(bank) * contact;
-    double moment = a * f.lateral - b * h.lateral;
+    double moment = sum.moment;
     double grip = mu * gravity * contact;
     double yawLimit = std::min(2.25, grip / std::max(.001, speed));
     double rate = std::clamp(r + dt * moment / inertia, -yawLimit, yawLimit);
     double slipSpeed = std::clamp(v + dt * (ay - u * r), -32., 32.);
     // Near parking pace the no-slip constraint is better conditioned
     // than dividing the contact-patch velocity by nearly zero.
-    double k = std::clamp(tan(wheelAngle) / base, -grip / std::max(.02, u * u), grip / std::max(.02, u * u));
+    double k = std::clamp(bend, -grip / std::max(.02, u * u), grip / std::max(.02, u * u));
     double low = smooth((speed - 1.85) / 2.6);
     turnRate = (1. - low) * u * k + low * rate;
-    d.lateral = ((1. - low) * u * b * k + low * slipSpeed) * exp(-dt * wet * 2.);
+    d.lateral = ((1. - low) * u * (rover ? (b - base * .5) : b) * k + low * slipSpeed) * exp(-dt * wet * 2.);
     double measured = std::clamp(accel + r * v, -21., 21.);
     velocity = std::clamp((u + measured * dt) * exp(-dt * wet * 1.21), -19., 42.);
     if ((braking || coast) && (velocity * u < 0. || speed < (braking ? .05 : .055)) &&
-        std::abs(sin(grade)) < mu) {
+        std::abs(tan(grade)) < mu * contact && (brake <= 0. || std::abs(sin(grade)) * gravity < brake * 9.64)) {
         velocity = 0.;
         d.lateral = 0.;
         turnRate = 0.;
-        if (brake > 0. || coast)
+        if (brake > 0. || coast) {
             d.drive = 0.;
+            if (contact > .05) {
+                for (int i = 0; i < n; ++i) {
+                    auto& w = d.tyres[i];
+                    if (std::abs(w.surface) < .16 || brake > .05)
+                        w.surface = w.slip = 0.;
+                }
+            }
+        }
     }
     if (contact < .001) {
         d.drive = 0.;
@@ -123,16 +235,17 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     double moved = flat(p, seat.pos);
     double progress = length(travel) > 1.e-6 ? saturate(moved / length(travel)) : 0.;
     seat.yaw = wrap(seat.yaw + turnRate * dt * progress);
-    wheelSpin = wrap(wheelSpin + std::copysign(moved / radius, w));
+    wheelSpin = d.tyres[0].spin;
     if (moved < .25 * length(travel)) {
         velocity *= exp(-dt * 21.);
         d.lateral *= exp(-dt * 20.);
     }
+    measured = std::clamp((velocity - u) / dt, -1100., 1100.);
     d.jerk = std::clamp((measured - d.accel) / dt, -12000., 12000.);
     d.accel = measured;
     lateralG += (std::clamp(Fy / gravity, -1., 1.) - lateralG) * follow;
     longG += (std::clamp(accel / gravity, -1.32, 1.32) - longG) * follow;
-    double bump = std::clamp((front + rear + rightY + left) * .25 - y, -.148, .148);
+    double bump = std::clamp(mean - y, -.148, .148);
     strut(d.heave, d.heaveRate, bump, 15.2, .49, dt);
     strut(d.pitch, d.pitchRate, longG * .054, 10.4, .65, dt);
     strut(d.roll, d.rollRate, -lateralG * .083, 11.3, .58, dt);
