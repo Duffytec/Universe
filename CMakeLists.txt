@@ -53,3 +53,6 @@ else()
 endif()
 
 target_link_libraries(universe PUBLIC ${GLFW_TARGET} ${GLEW_TARGET} ${OPENGL_LIBRARIES})
+
+include(CTest)
+add_subdirectory(Game)

@@ -1,0 +1,77 @@
+#pragma once
+#define GLFW_INCLUDE_NONE
+#include <GL/glew.h>
+#include <GLFW/glfw3.h>
+#include "Scene.h"
+#include <filesystem>
+#include <string>
+#include <unordered_map>
+
+namespace tide {
+namespace fs = std::filesystem;
+struct Program {
+    GLuint id = 0;
+    std::unordered_map<std::string, GLint> uniforms;
+    void init(fs::path path, const char* vs, const char* ps);
+    void use() const { glUseProgram(id); }
+    GLint get(const char* name) const { return uniforms.at(name); }
+    void set(const char* name, int v) const { glUniform1i(get(name), v); }
+    void set(const char* name, float v) const { glUniform1f(get(name), v); }
+    void set(const char* name, V v) const { glUniform3f(get(name), float(v.x), float(v.y), float(v.z)); }
+    void set(const char* name, float x, float y) const { glUniform2f(get(name), x, y); }
+    void frame(const char* name, V x, V y, V z) const;
+    ~Program() {
+        if (id)
+            glDeleteProgram(id);
+    }
+};
+struct TargetBuffer {
+    GLuint fb = 0, tex = 0, depth = 0;
+    int w = 0, h = 0;
+    bool sampledDepth = false;
+    void resize(int width, int height, bool shadowOnly = false, bool readableDepth = false);
+    void bind() const {
+        glBindFramebuffer(GL_FRAMEBUFFER, fb);
+        glViewport(0, 0, w, h);
+    }
+    ~TargetBuffer();
+};
+struct View {
+    V pos, x, y, z;
+    double sx, sy, nx, ny;
+    View(const Game& g, int width, int height);
+    bool visible(V c, double radius) const;
+    bool project(V p, double& x, double& y) const;
+};
+struct Stats {
+    double gpu = 0, cpu = 0, fps = 0, scale = 1;
+    int visible = 0, total = 0, calls = 0, quality = 2;
+};
+struct Render {
+    Program world, shadow, sky, post;
+    TargetBuffer primary, reflection, shade;
+    Scene scenes[3];
+    GLuint landMesh = 0, landIndex = 0, landVao = 0;
+    int landCount = 0;
+    std::vector<Instance> batch[Count];
+    GLuint mesh[Count]{}, instances[Count]{}, vao[Count]{}, blank = 0;
+    int meshCount[Count]{};
+    GLuint tex[6]{}, queries[8]{};
+    bool pending[8]{};
+    int current = 0, lastSystem = -1;
+    V lightCenter;
+    double lastShadow = -100;
+    bool drawQuery = false;
+    Stats stats;
+    void init(const fs::path& assets, const Catalog& catalog);
+    void begin();
+    void finish();
+    void draw(const Game& g, int width, int height);
+    void geometry(const Game& g, const View& v, int pass);
+    ~Render();
+};
+GLuint texture(GLint internal, GLenum type, GLenum format, int w, int h, const void* pixels, bool repeat,
+               bool mip);
+void sample(int slot, GLuint tex);
+void checkGL(const char* where);
+} // namespace tide

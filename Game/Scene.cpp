@@ -1,0 +1,631 @@
+#include "Scene.h"
+#include <map>
+#include <tuple>
+namespace tide {
+using Lists = std::array<std::vector<Instance>, Count>;
+namespace {
+const V white(.86, .87, .84), pewter(.42, .49, .52), ink(.084, .117, .15), black(.028, .047, .067),
+    glass(.08, .19, .24), amber(1, .40, .055), blue(.018, .51, .75), cyan(.13, .89, 1.), red(.99, .105, .025),
+    sand(.66, .62, .51), mint(.31, .92, .72), brass(.66, .37, .14);
+const V X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1);
+struct Model {
+    Lists& list;
+    V p, u, v, w;
+    Model(Lists& l, V pos = {}, double yaw = 0) : list(l), p(pos), u(right(yaw)), v(Y), w(-forward(yaw)) {}
+    V axis(V a) { return u * a.x + v * a.y + w * a.z; }
+    void put(V pos, V x, V y, V z, V col, Material mat, Shape shape) {
+        list[shape].push_back({floats(p + axis(pos)), floats(axis(x)), floats(axis(y)), floats(axis(z)),
+                               floats(col), float(mat)});
+    }
+    void box(V pos, V size, V col, Material mat = Metal, Shape shape = Box, double angle = 0) {
+        put(pos, right(angle) * size.x, Y * size.y, -forward(angle) * size.z, col, mat, shape);
+    }
+    void rod(V a, V b, double r, V col, Material mat = Metal, Shape shape = Tube) {
+        V j = unit(b - a), i = unit(j.Cross(std::abs(j.y) > .98 ? Z : Y)), k = i.Cross(j);
+        put((a + b) * .5, i * (r * 2), b - a, k * (r * 2), col, mat, shape);
+    }
+    void gem(V a, V dim, V col, Material mat = Metal) { box(a, dim, col, mat, Bevel); }
+    void tire(V pos, double r, double width, V col) {
+        rod(pos - X * (width * .5), pos + X * (width * .5), r, col, Tread);
+    }
+};
+
+void tower(Model& m, double w, double h, double d, Random& rng, bool far) {
+    V frame = mix(white, pewter, rng.next() * .87);
+    V pane = mix(V(.08, .18, .24), V(.29, .425, .47), rng.next());
+    if (rng.next() < .24)
+        pane = mix(pane, V(.48, .31, .22), .5);
+    int tiers = h > 70 ? 3 : h > 25 ? 2 : 1;
+    double y0 = 0;
+    for (int i = 0; i < tiers; i++) {
+        double y1 = h * (i + 1) / tiers;
+        double a = (1 - .13 * i) * w, b = (1 - .08 * i) * d;
+        m.box({0, (y0 + y1) * .5, 0}, {a, y1 - y0, b}, pane, Windows);
+        m.box({0, y1 - .42, 0}, {a + .6, .95, b + .6}, frame);
+        if (!far) {
+            for (int s : {-1, 1}) {
+                m.box({s * (a * .5 - .45), (y0 + y1) * .5, 0}, {.89, y1 - y0, b + .4}, frame);
+                m.box({s * (a * .5 + .02), (y0 + y1) * .5, 0}, {.3, y1 - y0, b * .15}, frame);
+            }
+            if (rng.next() > .47)
+                for (double y = y0 + 4; y < y1; y += 5.9)
+                    m.box({0, y, 0}, {a + 1.25, .23, b + 1.25}, frame);
+        }
+        y0 = y1;
+    }
+    m.box({0, h + .8, 0}, {w * .44, 2, d * .54}, pewter);
+    if (h > 70) {
+        m.rod({0, h, 0}, {0, h + 13, 0}, .18, ink);
+        m.box({0, h + 13, 0}, {.64, .65, .64}, red, Light);
+    }
+    if (!far) {
+        m.box({0, 1.7, 0}, {w + .45, 3.3, d + .45}, glass, Glass);
+        m.box({0, 3.55, 0}, {w + 2, .31, d + 2}, frame);
+        for (int s : {-1, 1})
+            m.box({s * (w * .5 + .24), 3.24, 0}, {.1, .095, d}, cyan, Light);
+    }
+}
+
+void spire(Model& t, double h, double r) {
+    // Tapered service core with a helical sequence of observation decks.
+    t.rod({}, Y * h, r * .49, pewter);
+    for (int i = 0; i < 18; i++) {
+        double y = i * h / 18, rad = r * (1. - .019 * i);
+        t.rod(Y * y, Y * (y + h / 18), rad, V(.119, .242, .329), Windows);
+        t.rod(Y * y, Y * (y + .39), rad + 1., white);
+        if (i % 5 == 4) {
+            t.rod(Y * y, Y * (y + 1.18), rad + 2., pewter);
+            t.rod(Y * (y + .36), Y * (y + .68), rad + 2.04, cyan, Light);
+        }
+        for (int j = 0; j < 4; j++) {
+            double a = i * .093 + j * pi * .5;
+            t.rod(Y * y + right(a) * (rad + .37), Y * (y + h / 18) + right(a + .093) * (rad + .22), .38, white,
+                  Metal, Box);
+        }
+    }
+    t.rod(Y * h, Y * (h + 6.), r * .36, white);
+    t.rod(Y * h, Y * (h + 26.), .29, ink);
+    t.rod(Y * (h + 25), Y * (h + 26.), .56, red, Light);
+}
+void road(Model& m, double len) {
+    m.box({0, .018, 0}, {11, .035, len}, V(.19, .215, .23), Asphalt);
+    for (int s : {-1, 1}) {
+        m.box({s * 5.18, .044, 0}, {.13, .014, len}, white, Paint);
+        m.box({s * 5.55, .085, 0}, {.24, .17, len}, pewter, Concrete);
+        m.box({s * .14, .045, 0}, {.07, .012, len}, amber, Paint);
+    }
+    for (double z = -len * .5 + 3; z < len * .5 - 2; z += 6)
+        for (int s : {-1, 1})
+            m.box({s * 2.65, .047, z}, {.09, .018, 2.6}, white, Paint);
+}
+void tree(Model& m, Random& r) {
+    double h = r.range(3.8, 6.2);
+    m.rod({}, Y * h * .68, .14, V(.27, .21, .16), Bark);
+    for (int i = 0; i < 9; i++) {
+        V q = right(i * 2.39) * (r.range(.3, 1.45)) + Y * h * (.7 + i * .032);
+        m.rod(Y * h * .49, q, .057, V(.26, .22, .16), Bark, Box);
+        m.box(q, V(r.range(1.35, 2.95), r.range(1.3, 2.2), 2.4),
+              mix(V(.09, .22, .18), V(.46, .54, .21), r.next()), Leaves, Stone, i);
+    }
+}
+void lamp(Model& m) {
+    m.rod({}, Y * .66, .19, white);
+    m.rod(Y * .15, Y * 5.9, .082, ink);
+    m.rod(Y * 5.1, Y * 6.45 + X * 1.9, .084, pewter, Metal, Box);
+    m.gem({2, 6.46, 0}, {1.34, .115, .22}, white);
+    m.box({2, 6.37, 0}, {1.3, .05, .17}, cyan, Light);
+    m.box({0, 3, 0}, {.275, .85, .23}, ink);
+    m.box({0, 3, .12}, {.13, .62, .04}, mint, Light);
+}
+void rail(Model& m, int n) {
+    for (int i = 0; i <= n; ++i) {
+        double z = i * 4.;
+        m.gem({0, .12, z}, {.29, .24, .3}, ink);
+        m.box({0, .58, z}, {.093, 1.04, .11}, white);
+        m.box({0, .89, z + .065}, {.11, .12, .024}, amber, Light);
+    }
+    for (double h : {.34, .62, 1.06})
+        m.rod(Y * h, Y * h + Z * (4. * n), h > 1 ? .048 : .019, h > 1 ? white : pewter);
+}
+void pad(Model& m) {
+    for (int i = 0; i < 48; ++i) {
+        double a = i * pi / 24;
+        V q = right(a) * 4.8;
+        m.box(q + Y * .035, {.13, .03, .54}, i % 4 ? white : amber, Paint, Box, a);
+        if (i % 4 == 0)
+            m.box(q * 1.035 + Y * .07, {.12, .08, .32}, cyan, Light, Box, a);
+    }
+    for (int s : {-1, 1})
+        m.box({s * 1.4, .028, 0}, {.22, .03, 3.25}, white, Paint);
+    m.box({0, .028, 0}, {3., .03, .22}, white, Paint);
+}
+void station(Model& m) {
+    m.gem({0, .24, 0}, {2.5, .48, 1.44}, ink);
+    m.gem({0, .87, 0}, {2.35, .95, 1.38}, white);
+    m.gem({0, 1.4, 0}, {2.65, .19, 1.62}, black);
+    for (int s : {-1, 1}) {
+        m.gem({s * 1.15, 1.67, -.48}, {.22, 2.75, .35}, amber);
+        m.box({s * .85, .92, .71}, {.24, .58, .06}, ink);
+        m.box({s * .85, 1.13, .75}, {.17, .09, .025}, mint, Light);
+    }
+    m.gem({0, 3.06, 0}, {2.85, .25, 1.84}, white);
+    m.box({0, 2.9, .62}, {2.38, .04, .12}, cyan, Light);
+    m.gem({0, 2.15, -.45}, {1.96, 1., .18}, glass, Glass);
+    for (int j = 0; j < 6; j++)
+        m.box({-.43, 2.46 - j * .11, -.34}, {.65 + .23 * sin(4 * j), .034, .03}, cyan, Light);
+    for (int j = 0; j < 3; j++)
+        m.box({.45, 2.3 - j * .14, -.34}, {.45, .065, .03}, j == 0 ? amber : mint, Light);
+    for (int j = 0; j < 8; j++)
+        m.box({0, .62 + .075 * j, .7}, {.85, .028, .03}, ink);
+}
+void cargo(Model& m, bool energy) {
+    V accent = energy ? blue : amber;
+    m.gem({0, .43, 0}, {1.18, .83, .87}, ink);
+    m.gem({0, .48, 0}, {1.22, .62, .905}, accent);
+    m.gem({0, .84, 0}, {1.27, .15, .945}, white);
+    for (int s : {-1, 1}) {
+        m.gem({s * .43, .47, 0}, {.116, .91, .99}, black);
+        m.box({0, .47, s * .47}, {.63, .34, .04}, ink);
+        m.box({0, .51, s * .495}, {.44, .045, .02}, energy ? cyan : amber, Light);
+        m.box({0, .409, s * .495}, {.26, .028, .02}, white, Paint);
+    }
+    m.box({0, .932, 0}, {.55, .04, .17}, accent, Light);
+}
+void vehicle(Model& m, int id, bool near) {
+    V paint = id % 4 == 0 ? white : id % 4 == 1 ? pewter : id % 4 == 2 ? V(.74, .27, .1) : blue;
+    m.gem({0, .47, 0}, {1.93, .47, 4.38}, ink);
+    m.gem({0, .72, 0}, {1.99, .59, 4.56}, paint);
+    m.gem({0, 1.17, .12}, {1.82, .75, 3.27}, glass, Glass);
+    m.gem({0, 1.56, .21}, {1.78, .145, 2.85}, paint);
+    m.gem({0, 1.69, 0}, {.37, .17, .52}, ink);
+    m.box({0, 1.73, 0}, {.4, .043, .56}, cyan, Light);
+    for (int s : {-1, 1}) {
+        for (int a : {-1, 1}) {
+            m.tire({s * .909, .388, a * 1.48}, .356, .26, black);
+            if (near)
+                m.tire({s * 1.05, .388, a * 1.48}, .227, .04, pewter);
+        }
+        m.box({s * .62, .774, -2.275}, {.52, .078, .05}, cyan, Light);
+        if (near) {
+            m.box({s * .91, 1.19, .3}, {.072, .72, .102}, ink);
+            m.box({s * .994, .65, .02}, {.02, .094, 1.96}, black);
+        }
+    }
+    m.box({0, .76, 2.28}, {1.5, .076, .06}, red, Light);
+}
+void walker(Model& m, double t) {
+    m.gem({0, .96, 0}, {.49, .56, .32}, white);
+    m.gem({0, 1.41, 0}, {.43, .34, .39}, white);
+    m.gem({0, 1.41, -.165}, {.38, .21, .105}, black);
+    m.gem({0, 1.41, -.221}, {.23, .04, .014}, cyan, Light);
+    m.gem({0, 1.05, .21}, {.42, .32, .19}, amber);
+    for (int s : {-1, 1}) {
+        double a = s * sin(t);
+        V foot(s * .144, .088 + std::max(0., s * cos(t)) * .11, -a * .235);
+        V knee(s * .13, .43, -a * .135 - .085), elbow(s * .322, .86, a * .12);
+        m.rod({s * .15, .75, 0}, knee, .095, ink);
+        m.rod(knee, foot, .081, white);
+        m.gem(foot, {.19, .13, .32}, ink);
+        m.rod({s * .315, 1.16, 0}, elbow, .083, ink);
+        m.rod(elbow, {s * .32, .635, a * .18 - .115}, .085, white);
+        m.gem({s * .31, 1.16, 0}, {.19, .19, .21}, white);
+    }
+}
+void craft(Model& m, int stage, bool boost) {
+    m.gem({0, .93, 0}, {2.54, .61, 6.68}, ink);
+    for (int s : {-1, 1}) {
+        m.gem({s * .92, .48, .1}, {.18, .87, 4.1}, pewter);
+        m.gem({s * .92, .16, .1}, {.4, .22, 4.35}, black);
+        m.box({s * 1.85, 1., .56}, {1.7, .28, 3.64}, white, Metal, Bevel, -s * .46);
+        m.box({s * 1.76, 1.18, .4}, {1.31, .12, 3.45}, amber, Metal, Bevel, -s * .46);
+    }
+    if (stage < 4)
+        return;
+    m.gem({0, 1.48, -.14}, {2.56, 1.21, 5.59}, white);
+    m.gem({0, 2.12, -.67}, {2.1, 1.35, 3.42}, glass, Glass);
+    m.gem({0, 2.81, -.49}, {1.85, .18, 2.9}, pewter);
+    m.gem({0, 1.61, 2.73}, {1.28, 1.36, .37}, ink);
+    for (int i = 0; i < 6; i++)
+        m.box({0, 1.08 + .16 * i, 2.935}, {1., .045, .03}, pewter);
+    m.box({0, 2.15, 2.95}, {.91, .056, .04}, cyan, Light);
+    if (stage < 5)
+        return;
+    for (int s : {-1, 1}) {
+        V pos(s * 1.69, 1.37, .5);
+        for (int j = 0; j < 12; j++) {
+            double z = j * .323 - 1.65;
+            m.rod(pos + Z * z, pos + Z * (z + .31), .637 - .035 * std::abs(5 - j),
+                  j % 4 == 0 ? ink
+                  : j == 2   ? amber
+                             : white);
+        }
+        m.rod(pos + Z * 2.21, pos + Z * 2.4, .52, ink);
+        m.rod(pos + Z * 2.4, pos + Z * 2.41, .39, boost ? amber : cyan, Light);
+        m.rod(pos + Z * 2.41, pos + Z * 2.43, .27, black);
+        m.rod(pos + Y * .5 + Z * .25, pos + Y * 1.84 + Z * 1.66, .22, pewter, Metal, Box);
+    }
+}
+} // namespace
+void Scene::build(int id, const Game& game) {
+    system = id;
+    staticObjects.clear();
+    chunks.clear();
+    bounds.clear();
+    Lists all;
+    Model m(all);
+    Random rng{0x2134859u};
+    if (!system) {
+        m.box({59.5, -2.1, -10}, {133, 4.2, 201}, V(.58, .605, .60), Concrete);
+        for (int i = 0; i < 4; i++) {
+            bool side = i >= 2;
+            Model lane(all, side ? V(64, 0, i == 2 ? -100 : 80) : V(i ? 114 : 14, 0, -10), side ? pi * .5 : 0);
+            road(lane, side ? 89 : 191);
+        }
+        for (int j = 0; j < 12; j++) {
+            auto& b = game.blocks[j];
+            Model t(all, b.center);
+            tower(t, 20, rng.range(13, 66), 30, rng, false);
+        }
+        for (int j = 0; j < 4; j++) {
+            for (int i = -12; i < 11; i++) {
+                V c(i * 32. + rng.range(-3, 3), -3, -152 - j * 41 + rng.range(-5, 5));
+                Model t(all, c);
+                double h = rng.range(14, 76) * (1 + j * .42);
+                if (j == 1 && i == -2) {
+                    spire(t, 137, 16);
+                    continue;
+                }
+                if (j == 0 && i == -4) {
+                    spire(t, 89, 14.3);
+                    continue;
+                }
+                tower(t, rng.range(17, 30), h, rng.range(21, 29), rng, j > 1);
+            }
+        }
+        for (int i = 0; i < 44; ++i) {
+            for (int side : {-1, 1}) {
+                Model t(all, {side * (193. + (i % 4) * 44), -3, 33. * (i / 4) - 100});
+                tower(t, 26, rng.range(20, 123), 28, rng, true);
+            }
+        }
+        for (int side : {-1, 1})
+            m.box({side * 295., -8, 50}, {240, 13, 375}, pewter, Concrete);
+        m.box({0, -8, -211}, {820, 13, 157}, pewter, Concrete);
+        // Dry quay walls and a low ferry terminal in front of the opposite skyline.
+        m.box({-88, -1.94, -147}, {338, 3.4, 36}, ink, Concrete);
+        m.box({-188, -1.94, 13}, {39, 3.4, 283}, pewter, Concrete);
+        for (int j = 0; j < 20; j++) {
+            double x = -162. + j * 11;
+            m.box({x, 1.62, -133}, {10.8, 4., 7.5}, glass, Glass);
+            m.box({x, 3.71, -133}, {11.4, .34, 9.5}, white);
+            m.box({x, 3.54, -129.23}, {10., .19, .22}, j % 4 ? cyan : amber, Light);
+        }
+        for (int i = 0; i < 22; i++) {
+            double z = i * 8.6 - 101;
+            Model t(all, {7.1, 0, z});
+            tree(t, rng);
+            Model t2(all, {21.7, 0, z});
+            tree(t2, rng);
+            if (i % 2 == 0) {
+                Model l(all, {8., 0, z + 3.9});
+                lamp(l);
+            }
+            m.gem({7.12, .24, z}, {1.68, .49, 3.44}, white, Concrete);
+        }
+        Model r(all, {-6.8, 0, -110});
+        rail(r, 50);
+        for (double z = -110; z < 90; z += 5.) {
+            m.box({-5.97, .018, z}, {.087, .026, 4.88}, white, Paint);
+            m.box({5.59, .018, z}, {.08, .026, 4.93}, white, Paint);
+            for (int j = 0; j < 8; j++)
+                m.box({-6.23, .023, z + .5 * j - 2}, {.37, .035, .14}, amber, Paint, Box, .54);
+            m.box({3.9, .02, z}, {.15, .02, 3.6}, amber, Paint);
+        }
+        // A cable stayed automated rail link across the harbour.
+        for (int s : {-1, 1})
+            m.box({-97, 9.05, -81. + s * 2.9}, {205, .91, .24}, ink);
+        m.box({-97, 8, -81}, {205, 1.36, 6}, pewter, Concrete);
+        m.box({-97, 8.72, -77.91}, {205, .15, .14}, cyan, Light);
+        for (int i = 0; i < 2; i++) {
+            double x = -53 - 89 * i;
+            for (int s : {-1, 1}) {
+                V top(x, 54, -81. + s * 1.3);
+                m.rod({x, -5, -81. + s * 3.2}, top, 1.15, white, Concrete, Box);
+                for (int j = 1; j <= 9; j++)
+                    for (int k : {-1, 1})
+                        m.rod(top - Y * (j * .85), {x + k * j * 4.38, 8.35, -81. + s * 2.36}, .048, white,
+                              Metal, Box);
+            }
+            m.box({x, 54, -81}, {2.3, 1., 5}, amber);
+            m.box({x, 54.7, -81}, {.55, .47, .56}, red, Light);
+        }
+        for (int j = 0; j < 3; j++) {
+            V p(-57. - j * 43., -3, 58. - j * 18.);
+            m.rod(p, p + Y * 37, .76, white);
+        }
+        Model work(all, fabricator);
+        station(work);
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 8; j++) {
+                V p(1.65 + .99 * i, .038, -8. - j);
+                m.box(p, {.31, .026, .045}, white, Paint);
+                m.box(p, {.045, .026, .31}, white, Paint);
+            }
+        m.gem({2.64, .21, -11}, {.82, .42, .82}, amber);
+        Model base(all, pads[0]);
+        pad(base);
+        m.gem({5.27, 1.4, -32}, {2.3, 2.8, 6}, pewter, Panel);
+        m.box({5.27, 2.87, -32}, {2.47, .29, 6.34}, white);
+        m.box({5.27, 2.48, -28.93}, {2.18, .124, .19}, amber, Light);
+        for (int i = 0; i < 2; i++) {
+            m.box({-5.3, .04, -38 - i * 4.6}, {1.7, .08, 3.6}, ink, Panel);
+        }
+    } else if (system == 2) {
+        Model base(all, pads[2]);
+        pad(base);
+        m.box(pads[2] - Y * .12, {12, .27, 12}, ink, Panel);
+        for (int j = 0; j < 3; j++) {
+            Model b(all, surveySite(j));
+            b.rod(-Y * .63, Y * .43, .79, black);
+            b.rod(Y * .43, Y * 1.87, .24, white);
+            b.rod(Y * 1.87, Y * 2.23, .36, amber);
+            b.rod(Y * 2.23, Y * 3.74, .046, ink);
+            b.box(Y * 3.74, {.3, .16, .3}, cyan, Light);
+            for (int side : {-1, 1}) {
+                b.box(Y * 1.48 + X * 1.15 * side, {1.8, .08, 1.4}, blue, Panel);
+                b.rod(Y * .65, X * side * 1.35 - Y * .38, .06, white);
+            }
+        }
+        for (int i = 0; i < 1170; i++) {
+            double a = rng.next() * 2 * pi, d = rng.range(19, 220);
+            V p = right(a) * d;
+            double r = .12 + pow(rng.next(), 3.) * (d < 114 ? .53 : 7.8);
+            p.y = groundHeight(p.x, p.z) - .2 * r;
+            m.box(p, {r * 1.8, r * 1.51, r * 1.22}, mix(V(.29, .148, .098), V(.63, .377, .27), rng.next()),
+                  Rock, Stone, a);
+        }
+        for (int j = 0; j < 61; j++) {
+            double a = rng.next() * 2 * pi;
+            double d = rng.range(120, 193);
+            V p = right(a) * d;
+            p.y = groundHeight(p.x, p.z) - 4.;
+            double h = rng.range(6, 48);
+            for (int i = 0; i < 7; i++)
+                m.box(p + Y * (h * .107 * i), {h * (.92 - .092 * i), h * .59, h * (.74 - .07 * i)},
+                      V(.42, .228, .136) * rng.range(.61, 1.1), Rock, Stone, a + i * .03);
+        }
+    } else {
+        m.box({0, -1, 0}, {16, 2, 44}, V(.27, .29, .31), Concrete);
+        for (int s : {-1, 1}) {
+            Model r(all, {7.8 * s, 0, -22});
+            rail(r, 11);
+            for (int j = 0; j < 11; j++)
+                m.box({s * 6.6, .028, -20. + 4 * j}, {.046, .032, 3.94}, amber, Light);
+        }
+        Model base(all, pads[1]);
+        pad(base);
+        Model b(all, beacon);
+        b.rod({}, Y * .44, 1, ink);
+        b.rod(Y * .44, Y * 2.82, .5, white);
+        for (int i = 0; i < 4; i++)
+            b.rod(Y * (2.2 + i * .17), Y * (2.28 + i * .17), .529, amber, Light);
+        b.rod(Y * 2.82, Y * 4.5, .046, white);
+        b.box(Y * 4.5, {.12, .18, .12}, red, Light);
+        for (int i = 0; i < 195; i++) {
+            double a = rng.next() * 2 * pi;
+            double d = rng.range(35, 430);
+            double h = (2 + std::pow(rng.next(), 3.) * 29) * (.22 + std::abs(cos(a))) * std::min(d / 185., 1.);
+            if (std::abs(cos(a)) < .45)
+                h *= .38;
+            m.box(right(a) * d - Y * 3, V(h * 1.82, h * 2, h * 1.36), mix(ink, pewter, rng.next() * .5), Rock,
+                  Stone, a);
+        }
+    }
+    for (int i = 0; i < 256; i++) {
+        double a = rng.next() * 2 * pi;
+        double d = rng.range(560, 1450);
+        double h = rng.range(20, 127) * (.98 + .64 * sin(a * 6.)) * (system ? .44 : 1.);
+        m.box(right(a) * d - Y * (system ? 8. : 18.), {h * 2.7, h * 2, h * 2.2}, pewter * .56, Rock, Stone, a);
+    }
+    // One spatial index per immutable scene. Small features disappear before whole blocks.
+    using Key = std::tuple<int, int, int, int>;
+    std::map<Key, std::vector<Instance>> cells;
+    for (int k = 0; k < Count; k++)
+        for (auto& a : all[k]) {
+            double span = std::max({a.x.GetLength(), a.y.GetLength(), a.z.GetLength()});
+            int far = span < 1 ? 90 : span < 6 ? 320 : span < 22 ? 670 : 2200;
+            double size = far < 300 ? 24 : far <= 670 ? 72 : 180;
+            cells[{k, far, int(floor(a.center.x / size)), int(floor(a.center.z / size))}].push_back(a);
+        }
+    for (auto& pair : cells) {
+        auto& items = pair.second;
+        V lo(1e6), hi(-1e6);
+        for (auto& a : items)
+            for (int j = 0; j < 3; ++j) {
+                double r = .5 * (std::abs(a.x[j]) + std::abs(a.y[j]) + std::abs(a.z[j]));
+                lo[j] = std::min(lo[j], a.center[j] - r);
+                hi[j] = std::max(hi[j], a.center[j] + r);
+            }
+        chunks.push_back({(hi + lo) * .5, length(hi - lo) * .5, double(std::get<1>(pair.first)),
+                          int(staticObjects.size()), int(items.size()), Shape(std::get<0>(pair.first))});
+        staticObjects.insert(staticObjects.end(), items.begin(), items.end());
+        for (auto& a : items)
+            bounds.push_back({a.center, .5f * sqrtf(a.x.Dot(a.x) + a.y.Dot(a.y) + a.z.Dot(a.z))});
+    }
+    for (auto& l : moving)
+        l.reserve(1400);
+}
+
+void Scene::update(const Game& g) {
+    for (auto& l : moving)
+        l.clear();
+    if (g.phase != Phase::Ground && g.ship.pos.y > 240)
+        return;
+    Model m(moving);
+    double t = fmod(g.earth, 3600.);
+    if (!system) {
+        for (int i = 0; i < int(nodes.size()); i++)
+            if (!(g.taken >> i & 1)) {
+                Model box(moving, nodes[i].pos);
+                cargo(box, nodes[i].cell > nodes[i].metal);
+            }
+        const auto& courier = g.relay;
+        double alpha = smooth(courier.fraction);
+        V p(1.65 + .99 * (courier.px + (courier.x - courier.px) * alpha), 0.,
+            -8. - courier.pz - (courier.z - courier.pz) * alpha);
+        Model bot(moving, p);
+        bot.gem({0, .265, 0}, {.76, .34, .72}, ink);
+        bot.gem({0, .558, 0}, {.65, .41, .63}, amber);
+        bot.box({0, .78, 0}, {.68, .065, .64}, courier.enabled ? mint : pewter,
+                courier.enabled ? Light : Metal);
+        for (int i : {-1, 1})
+            for (int j : {-1, 1})
+                bot.tire({i * .33, .14, j * .21}, .14, .15, black);
+        m.box({1.65 + .99 * courier.tx, .063, -8. - courier.tz}, {.66, .03, .66}, mint, Light);
+        if (g.mode != Mode::Car) {
+            Model car(moving, g.car.pos, g.car.yaw);
+            vehicle(car, 0, true);
+        }
+        for (int i = 0; i < Traffic::count; i++) {
+            Pilot car = g.traffic.pose(i);
+            double d = length(car.pos - g.eye());
+            if (d < 184) {
+                Model runner(moving, car.pos, car.yaw);
+                vehicle(runner, i, d < 41);
+            }
+        }
+        for (int i = 0; i < 9; i++) {
+            double s = fmod(i * 33. + t * 1.34, 320.);
+            V p(i % 2 ? 4.8 : 1.65, 0, s < 160 ? 72. - s : s - 248.);
+            if (length(p - g.eye()) < 85) {
+                Model robot(moving, p, s < 160 ? 0 : pi);
+                walker(robot, t * 5.6 + i);
+            }
+        }
+        for (int j = 0; j < 3; j++) {
+            double phase = std::fmod(t + j * 54., 145.);
+            V pos(-48. - j * 32., -1.92 + .1 * sin(2.37 * t + j), 85. - phase * 1.33);
+            Model ferry(moving, pos);
+            ferry.gem({0, .23, 0}, {3.8, 1.2, 9.9}, ink);
+            ferry.gem({0, .92, .2}, {3.5, .36, 8.9}, white);
+            ferry.gem({0, 1.65, -.2}, {2.95, 1.24, 6.2}, glass, Glass);
+            ferry.gem({0, 2.32, -.2}, {3.12, .18, 6.54}, white);
+            ferry.rod(Y * 2.3, Y * 3.6, .062, ink);
+            ferry.box({0, 3.6, 0}, {.16, .16, .16}, amber, Light);
+            for (int k : {-1, 1})
+                ferry.box({k * 1.75, .94, 0}, {.08, .11, 8}, cyan, Light);
+        }
+        for (int j = 0; j < 3; j++) {
+            V p(-57. - j * 43., 34, 58. - j * 18.);
+            for (int i = 0; i < 3; i++) {
+                double a = t * .79 + 2 * pi * i / 3 + j;
+                m.rod(p, p + V(cos(a) * 18, sin(a) * 18, 0), .45, white, Metal, Box);
+            }
+        }
+        for (int i = 0; i < 4; i++) {
+            V p(fmod(t * 14., 320.) - 250 - i * 11., 10.1, -81);
+            m.gem(p, {10.85, 2.44, 3.12}, white);
+            m.box(p + Z * 1.54, {9.8, .76, .13}, glass, Glass);
+            m.box(p + Z * 1.55 - Y * .61, {10., .12, .15}, blue);
+        }
+    }
+    if (system == 2)
+        for (int i = 0; i < 3; ++i) {
+            m.rod(surveySite(i) + Y * 2.1, surveySite(i) + Y * 2.22, .384, i < g.survey ? mint : amber, Light);
+        }
+    if (g.phase == Phase::Ground && g.stage >= 3) {
+        Model hull(moving, pads[system]);
+        craft(hull, g.stage, g.boost);
+    }
+    if (g.mode == Mode::Drone || g.mode == Mode::Car) {
+        Model person(moving, g.body.pos, g.body.yaw);
+        walker(person, 0);
+    }
+}
+// Cockpit coordinates are camera-relative, with x/y scaled by the view frustum.
+void Scene::console(const Game& g) {
+    for (auto& a : moving)
+        a.clear();
+    Model m(moving);
+    bool car = g.mode == Mode::Car;
+    V trim = car ? blue : g.boost ? amber : pewter;
+    m.gem({0, -1.08, -1.05}, {2.9, .36, .36}, black, Cabinet);
+    m.gem({0, -.968, -1.1}, {.77, .217, .24}, ink, Cabinet);
+    m.gem({0, -.889, -1.04}, {.64, .175, .17}, black, Cabinet);
+    for (int s : {-1, 1}) {
+        V a(s * .71, -.99, -1.09), b(s * .428, -.835, -1.06);
+        m.rod(a, b, .093, pewter, Cabinet, Box);
+        m.rod(a + Y * .086, b + Y * .078, .011, trim, Cabinet, Box);
+        m.gem({s * .894, -.979, -1.1}, {.67, .32, .24}, ink, Cabinet);
+        for (int i = 0; i < 6; i++) {
+            m.box({s * (.648 + .04 * i), -.829, -1.107}, {.018, .009, .06}, i < 3 ? cyan : pewter, Light);
+        }
+        if (!car) {
+            V x(s * 1.11, -.93, -1.2), y(s * 1.32, .42, -1.18), z(s * .74, 1.25, -1.2);
+            m.rod(x, y, .087, ink, Cabinet, Box);
+            m.rod(y, z, .073, ink, Cabinet, Box);
+            m.rod(x - X * (s * .093), y - X * (s * .093), .012, trim, Cabinet, Box);
+            m.rod(y - X * (s * .093), z - X * (s * .093), .011, pewter, Cabinet, Box);
+            m.gem({s * .881, -.733, -1.034}, {.18, .289, .19}, black, Cabinet);
+            m.gem({s * .881, -.614, -1.02}, {.162, .032, .13}, trim, Cabinet);
+        } else {
+            m.rod({s * 1.22, -.93, -1.16}, {s * .97, 1.21, -1.13}, .048, ink, Cabinet, Box);
+            m.rod({s * 1.159, -.93, -1.16}, {s * .92, 1.21, -1.13}, .009, pewter, Cabinet, Box);
+        }
+    }
+}
+std::array<std::vector<Vertex>, Count> meshes() {
+    std::array<std::vector<Vertex>, Count> out;
+    for (int k = 0; k < Count; k++) {
+        auto tri = [&](V a, V b, V c) {
+            V n = unit((b - a).Cross(c - a));
+            if (n.Dot(a) < 0) {
+                n = -n;
+                std::swap(b, c);
+            }
+            for (V p : {a, b, c})
+                out[k].push_back({floats(p), floats(n)});
+        };
+        auto quad = [&](V a, V b, V c, V d) {
+            tri(a, b, c);
+            tri(a, c, d);
+        };
+        if (k == Box || k == Bevel) {
+            double b = k == Box ? .5 : .411;
+            for (int j = 0; j < 3; j++) {
+                V a = j == 0 ? X : j == 1 ? Y : Z, v = j == 0 ? Y : j == 1 ? Z : X, w = a.Cross(v);
+                for (double s : {-1., 1.}) {
+                    V p = a * .5 * s;
+                    quad(p + v * b + w * b, p - v * b + w * b, p - v * b - w * b, p + v * b - w * b);
+                    if (k == Bevel)
+                        for (double r : {-1., 1.}) {
+                            V c = p + v * b * r, d = a * b * s + v * .5 * r;
+                            quad(c + w * b, c - w * b, d - w * b, d + w * b);
+                        }
+                }
+            }
+            if (k == Bevel)
+                for (double i : {-1., 1.})
+                    for (double j : {-1., 1.})
+                        for (double h : {-1., 1.})
+                            tri({i * .5, j * b, h * b}, {i * b, j * .5, h * b}, {i * b, j * b, h * .5});
+        } else {
+            for (int j = 0; j < 10; j++) {
+                V a = right(j * pi / 5) * .5, b = right((j + 1) * pi / 5) * .5;
+                if (k == Tube) {
+                    quad(a + Y * .5, b + Y * .5, b - Y * .5, a - Y * .5);
+                    for (double s : {-.5, .5})
+                        tri(a + Y * s, b + Y * s, Y * s);
+                } else {
+                    V c = a * (.6 + .22 * sin(14 * j)) + Y * (.28 + .08 * cos(j * 4));
+                    V d = b * (.6 + .22 * sin(14 * ((j + 1) % 10))) + Y * (.28 + .08 * cos(((j + 1) % 10) * 4));
+                    quad(a - Y * .14, b - Y * .14, d, c);
+                    tri(c, d, Y * .5 + X * .12);
+                    tri(a - Y * .14, b - Y * .14, -Y * .5);
+                }
+            }
+        }
+    }
+    return out;
+}
+} // namespace tide

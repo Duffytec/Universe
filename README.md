@@ -1,5 +1,29 @@
 # Universe
 
+## 远潮 · 可玩原型
+
+人类消失后，昼岸港的列车、无人车和维护机器人仍在运行。步行回收物资、建造无人机和飞船，穿越虫洞前往黑洞旁的夜海，再把时钟记录带回地球。完成第一趟往返后，可切换到比邻星 b 的推想地貌。
+
+![夜海着陆区](docs/night-sea.jpg)
+
+游戏和原行星浏览器并存。游戏需要 C++17、CMake 3.16+ 和 OpenGL 3.3。下方原版的 Linux / MinGW 依赖同样适用。
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target far_tide -j 6
+cmake --install build --prefix dist/FarTide --component FarTide
+```
+
+Windows 双击 `dist/FarTide/far_tide.exe`，Linux 运行 `./dist/FarTide/far_tide`。按 F6 试飞，F 领航，出洞后再按 F 着陆，再按 F6 还原正式进度。按 F1 查看操作。
+
+[玩法与存档](Game/PLAY.md) · [渲染、模拟与验证](docs/FarTide.md) · [数据来源](Game/data/NOTICE.md) · [本机性能记录](docs/Performance.md)
+
+| 昼岸港 | 虫洞入口 |
+|---|---|
+| ![昼岸港](docs/arrival.jpg) | ![虫洞入口](docs/wormhole.jpg) |
+
+## 原版行星浏览器
+
 `Universe` 是一个基于 `C++11 + OpenGL + GLFW + GLEW` 的程序化宇宙/行星渲染示例。仓库现在已经内置 `GLFW` 和 `GLEW` 源码，`git pull` 后会优先使用 `third_party/` 里的依赖进行构建。
 
 ## 依赖
@@ -7,7 +31,7 @@
 - CMake 3.16+
 - 支持 OpenGL 的桌面图形驱动
 - GLU
-- C++11 编译器
+- C++11 编译器，构建游戏时需要支持 C++17
 
 ## 当前支持的平台
 
@@ -84,6 +108,7 @@ cmake --build build
 ```text
 Universe/
 |-- Application/
+|-- Game/
 |-- Geometry/
 |   `-- QuadtreeTerrain/
 |-- GL/
