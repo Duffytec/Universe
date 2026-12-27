@@ -224,7 +224,7 @@ Probe skiffMotion(Game& g, const Sea& sea, Piece& hull, const Control& keys, dou
     bool aboard = pod.id == g.work.skipper;
     double rider = aboard ? PumpDrive::pilotMass : 0.;
     auto mass = hull.mass() + rider;
-    V passenger = pod.offset + V(-sin(pod.twist) * .235, .427, cos(pod.twist) * .235);
+    V passenger = riderOffset(pod);
     V d = passenger - hull.centreMass;
     V cm = hull.centreMass + d * (rider / mass);
     V inertia = hull.inertia +

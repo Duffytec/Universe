@@ -195,9 +195,12 @@ struct Render {
     void installMesh(int index, const Geometry&);
     void loadFleet(const fs::path&);
     void design(int index, const Game&);
-    void displayPart(const Game&, int subject, Order, const std::vector<Piece>& assembly, double azimuth,
-                     double tilt, double magnify, int x, int y, int w, int h, const Loadout* choice = nullptr,
-                     int focus = -1);
+    struct BenchMarks {
+        V mass{}, buoyancy{};
+    };
+    BenchMarks displayPart(const Game&, int subject, Order, const std::vector<Piece>& assembly, double azimuth,
+                           double tilt, double magnify, int x, int y, int w, int h,
+                           const Loadout* choice = nullptr, int focus = -1, const Flotation* launch = nullptr);
     // Optional pipelined GPU markers for the offline --passes diagnostic.
     // No objects allocated and no additional GL calls in a normal session.
     struct GpuMarkers {

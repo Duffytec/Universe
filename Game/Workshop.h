@@ -164,6 +164,7 @@ struct Piece {
     // indicates the ship's cargo rack. The root's own frame contains every
     // descendant so the hot path needs no ID lookups or pointer chasing.
     PumpDrive drive;
+    bool obstructed = false;
     int helm = -1; // index of the twin-jet controls in this rigid group
     V inertia{};   // kg m^2, about the unoccupied mass centre
     int base = -2, link = -1, depth = 0, first = -1, next = -1;
@@ -176,6 +177,19 @@ struct Piece {
     double mass() const { return kg + load; }
     double radius() const { return std::max(reach, .5 * std::max(size.x, size.z)); }
 };
+// Upright waterline with a seated pilot in still water. One calculation
+// per assembly change. Runtime roll and trim still come from the wave solver.
+struct Flotation {
+    V centre{}, buoyancy{};
+    double mass = 0., capacity = 0., waterline = 0., draft = 0.;
+    double gm = 0., offset = 0.;
+    bool obstructed = false;
+    bool hull() const { return mass > 0.; }
+    bool floats() const { return capacity > mass; }
+    bool risky() const { return gm < .056 || std::abs(offset) > .27 * gm; }
+};
+Flotation flotation(const std::vector<Piece>&);
+V riderOffset(const Piece& pod);
 void poseRig(std::vector<Piece>&, int system, V pad, int site);
 const char* composeRig(std::vector<Piece>& pieces, bool validate = true);
 bool orientable(int product);

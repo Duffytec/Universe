@@ -221,6 +221,7 @@ struct Game {
     V localLight() const;
     double panelFlux(const Piece&, V light) const;
     double immersed() const;
+    bool clearSurface(V v, V from, Mode mode) const;
     void moveSurface(V& p, V diff, Mode type);
     Orbit flight;
     Ascent launch;

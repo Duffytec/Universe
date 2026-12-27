@@ -123,8 +123,8 @@ struct Scene {
     void scatter(const Landscape::Tile& tile, V eye, int quality);
     void console(const Game& g, int width, int height);
     void vehicleView(const Game&);
-    double exhibit(const Game&, int subject, Order, const std::vector<Piece>& assembly,
-                   const Loadout* choice = nullptr, int focus = -1);
+    double exhibit(const Game&, int subject, Order, const std::vector<Piece>& assembly, const Loadout* choice,
+                   int focus, V& centre);
 };
 struct Vertex {
     F p, n;

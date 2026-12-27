@@ -13,7 +13,7 @@ uniform vec2 climate,geoShift;
 uniform vec3 eye,sun;
 #include "lamps.glsl"
 uniform int pass,world,ascending;
-uniform float clearance;
+uniform float clearance,draft;
 uniform vec4 contacts[8];
 uniform int footprints,streetLamps;
 uniform vec4 streetCars[10];
@@ -135,6 +135,13 @@ void main(){
         vec3 paint=base*(.413+.57*wrap+.164*n.y);
         paint+=vec3(.27,.47,.68)*pow(max(0.,dot(n,rim)),3.)*.67;
         paint+=vec3(.19,.42,.55)*edge*.81+vec3(.97,.88,.67)*spec*.44;
+        if(draft>-.99) {
+            float dy=P.y-draft;
+            float w=max(fwidth(P.y),.00043);
+            float submerged=1.-smoothstep(-w,w,dy);
+            paint=mix(paint,paint*vec3(.21,.58,.72)+vec3(.01,.093,.185),submerged);
+            paint=mix(paint,vec3(.191,.932,1.),1.-smoothstep(.42*w,1.49*w,abs(dy)));
+        }
         pixel=vec4(mat.w==1.?mat.rgb*1.2:paint,1.);
         return;
     }

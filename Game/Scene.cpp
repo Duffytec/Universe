@@ -1491,7 +1491,7 @@ void Scene::update(const Game& g, bool exterior) {
     }
 }
 double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& assembly, const Loadout* choice,
-                      int focus) {
+                      int focus, V& centre) {
     moving.origin = {};
     for (auto& v : moving)
         v.clear();
@@ -1539,6 +1539,8 @@ double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& 
             }
         }
     float span = std::max(.000001f, (hi - lo).GetLength());
+    F centreF = (lo + hi) * .5f;
+    centre = {centreF.x, centreF.y, centreF.z};
     for (auto& l : moving)
         for (auto& p : l) {
             p.center = (p.center - (hi + lo) * .5f) / span;

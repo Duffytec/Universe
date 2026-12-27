@@ -44,6 +44,7 @@ void Printer::preview(const Game& g) const {
     if (!dirty)
         return;
     dirty = false;
+    launch = {};
     selected = {};
     selected.id = std::max(subject, 0);
     assembly.clear();
@@ -69,6 +70,8 @@ void Printer::preview(const Game& g) const {
         p.pitch = p.bank = 0.;
         p.yaw = p.twist;
     }
+    if (!conflict)
+        launch = flotation(assembly);
 }
 void Printer::begin(Game& g, int focus) {
     active = true;
@@ -308,10 +311,55 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
     flush();
     points.clear();
     int wpx = int(std::lround(width * scale)), hpx = int(std::lround(height * scale));
-    engine->displayPart(g, b.subject, a, b.assembly, b.spin + (a.socket < Hull ? a.yaw : 0.), b.tilt, b.magnify,
-                        int((left + 6) * scale), int((height - base + 7) * scale), int((span - 12) * scale),
-                        int((base - 69) * scale));
+    const auto& check = b.launch;
+    auto marks = engine->displayPart(g, b.subject, a, b.assembly, b.spin + (a.socket < Hull ? a.yaw : 0.),
+                                     b.tilt, b.magnify, int((left + 6) * scale),
+                                     int((height - base + 7) * scale), int((span - 12) * scale),
+                                     int((base - 69) * scale), nullptr, -1, check.hull() ? &check : nullptr);
     glViewport(0, 0, wpx, hpx);
+    if (check.hull()) {
+        double py = base - (a.socket >= Hull ? 74. : 34.);
+        auto pip = [&](V point, Color col, bool gravity) {
+            double x = left + 6 + (span - 12) * point.x, y = 62. + (base - 69) * point.y;
+            if (x < left + 14 || x > right - 14 || y < 116 || y > py - 21)
+                return;
+            circle(x, y, 6.2, field, 3.8, 20);
+            circle(x, y, 5.8, col, 1.7, 20);
+            if (gravity) {
+                tile(x - 7.9, y - .6, 15.8, 1.2, col);
+                tile(x - .6, y - 7.9, 1.2, 15.8, col);
+            } else
+                diamond(x, y, 2.65, col);
+        };
+        if (check.floats())
+            pip(marks.buoyancy, teal, false);
+        pip(marks.mass, gold, true);
+        bool small = span < 520.;
+        double statusY = small ? py - 25 : py;
+        if (small || b.stage || !b.report.empty())
+            statusY = 128.;
+        auto info = check.floats() ? str("载人吃水  %.0f mm    余量  %+.0f kg", check.draft * 1000.,
+                                         check.capacity - check.mass)
+                                   : str("载人超重  %.1f kg", check.mass - check.capacity);
+        double labelY = small ? 151. : 128.;
+        if (b.report.empty() && !b.stage) {
+            tile(left + 16, statusY - 14, measure(info, 14) + 15, 27, tint(rail, .84f));
+            text(info, left + 23, statusY, 14, check.floats() ? pale : gold);
+        }
+        if (check.obstructed || !check.floats() || check.risky()) {
+            auto warning = check.obstructed    ? "座位被挡住"
+                           : !check.floats()   ? "将下沉"
+                           : check.gm < .056   ? "横稳性不足"
+                           : check.offset < 0. ? "左侧偏重"
+                                               : "右侧偏重";
+            double x = right - 23, yy = small ? labelY : statusY;
+            tile(x - measure(warning, 14) - 8, yy - 14, measure(warning, 14) + 16, 27, tint(rail, .87f));
+            text(warning, x, yy, 14, gold, 1.);
+        }
+        text("重心", left + 24, labelY, 13, gold);
+        if (check.floats())
+            text("浮心", left + 65, labelY, 13, teal);
+    }
     tile(0, 0, left, height, rail);
     tile(right, 0, width - right, height, rail);
     tile(left - 1, 0, 1, height, low);
@@ -397,7 +445,7 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
         button(x + dx * 5., y, dx - 2., 32, "W", GLFW_KEY_W);
         button(x + dx * 6., y, dx * 2. - 2., 32, str("M  %.0f mm", 1000. * b.increment()), GLFW_KEY_M);
         text("Z  居中", right - 24, 66, 13, soft, 1.);
-    } else
+    } else if (!check.hull())
         text("拖动旋转    滚轮缩放", right - 23, base - 26, 13, soft, 1.);
     if (!neutral) {
         if (orientable(a.product))

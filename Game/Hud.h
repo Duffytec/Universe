@@ -31,6 +31,7 @@ struct Printer {
         return steps[interval];
     }
     mutable std::vector<Piece> assembly;
+    mutable Flotation launch;
     mutable const char* conflict = nullptr;
     mutable Piece selected;
     mutable bool dirty = true;

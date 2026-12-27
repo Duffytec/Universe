@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Blueprint.h"
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -93,6 +94,72 @@ void verifyCraft(const char* legacy) {
                   << " kg\n";
     }
 }
+void exitSpace() {
+    auto test = makeBoat();
+    auto& g = *test;
+    double direction = g.body.yaw;
+    g.body.yaw = wrap(direction + pi);
+    need(g.interact().type != Target::Skiff, "controls behind character");
+    g.body.yaw = direction;
+    need(g.interact().type == Target::Skiff, "controls in reach");
+    g.command(Command::Use);
+    auto& p = g.work.pieces.front();
+    p.p = {-43., -1.73, 27.};
+    g.attach();
+    g.rideSkiff();
+    g.blocks.push_back({p.p, {5., 0., 5.}});
+    g.command(Command::Use);
+    need(g.sailing(), "no space to dismount");
+    g.blocks.back().half = {5., 0., .92};
+    g.command(Command::Use);
+    need(!g.sailing() && !inside(g.blocks.back(), g.body.pos, .42) &&
+             g.clearSurface(g.body.pos, p.p, Mode::Foot),
+         "safe side");
+}
+void hydrostatics(fs::path dir) {
+    auto boat = makeBoat(), wide = makeBoat(true);
+    auto bare = flotation(boat->work.pieces), sponsons = flotation(wide->work.pieces);
+    std::cout << "Loaded waterlines " << bare.draft << " m vs " << sponsons.draft << " m  GM " << bare.gm
+              << " / " << sponsons.gm << " m\n";
+    need(bare.hull() && bare.floats() && !bare.risky() && !bare.obstructed, "can launch");
+    double expected = .56 * bare.mass / (356. * 1.025);
+    need(std::abs(bare.draft - expected) < 1.e-8 && std::abs(bare.offset) < 1.e-7, "still-water column load");
+    need(sponsons.draft < bare.draft && sponsons.gm > bare.gm, "stability gain");
+    Order o;
+    o.product = Collector;
+    o.parent = 1;
+    o.socket = Roof;
+    need(boat->print(o) && flotation(boat->work.pieces).obstructed, "blocked seat");
+    boat->boardSkiff(1);
+    need(!boat->sailing(), "no overlapping driver");
+    o.socket = Tail;
+    need(boat->relocate(2, o) && !flotation(boat->work.pieces).obstructed, "aft collector clears seat");
+    boat->boardSkiff(1);
+    need(boat->sailing(), "clear station");
+    auto test = makeBoat();
+    Importer tools;
+    auto bracket = tools.read(dir / "designs" / "Saddle.obj", dir.parent_path());
+    need(bracket.error.empty() && test->work.addDesign(bracket.design) == Custom, "import saddle");
+    o.product = Custom;
+    o.socket = Starboard;
+    o.scale = 1.3;
+    o.feed = Feed::Steel;
+    need(test->print(o), "mount bracket");
+    auto small = flotation(test->work.pieces);
+    need(small.offset > .01 && !small.risky(), "small outboard tool");
+    need(test->dismantle(2), "replace tool");
+    o.scale = 2.1;
+    need(test->print(o), "mount enlarged tool");
+    auto starboard = flotation(test->work.pieces);
+    std::cout << "Imported steel " << test->work.pieces[1].kg << " kg, lateral load " << starboard.offset
+              << " m, GM " << starboard.gm << " m\n";
+    need(starboard.floats() && starboard.offset > .021 && starboard.risky(), "one-sided load");
+    o.socket = Port;
+    need(test->relocate(3, o), "mirror CAD");
+    auto port = flotation(test->work.pieces);
+    need(std::abs(starboard.offset + port.offset) < 1.e-6 && std::abs(starboard.gm - port.gm) < 1.e-6,
+         "mirror moments");
+}
 void overload() {
     auto game = makeBoat();
     auto& g = *game;
@@ -110,6 +177,7 @@ void overload() {
     auto& pod = g.work.pieces[0];
     std::cout << "Overload " << pod.mass() << " kg, " << pod.volume << " L";
     need(pod.mass() > pod.volume * 1.025, "negative reserve");
+    need(!flotation(g.work.pieces).floats(), "sink prediction");
     // The slipway is just over a metre deep. Move to the same open
     // channel used by the two cruise tests before measuring sinking.
     pod.p = {-43., -1.73, 27.};
@@ -202,5 +270,7 @@ int main(int argc, char** argv) {
     need(bare.speed > floating.speed * 1.07 && floating.speed > count * 3., "drag and powered cruise");
     need(floating.bank < bare.bank * .72, "wider flotation reduces bank");
     verifyCraft(argc >= 4 ? argv[3] : nullptr);
+    exitSpace();
+    hydrostatics(argv[1]);
     overload();
 }

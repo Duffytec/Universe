@@ -2071,11 +2071,12 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     stats.calls += 2;
     mark(GpuMarkers::Post);
 }
-void Render::displayPart(const Game& g, int id, Order order, const std::vector<Piece>& assembly, double angle,
-                         double tilt, double magnify, int x, int y, int w, int h, const Loadout* choice,
-                         int focus) {
+Render::BenchMarks Render::displayPart(const Game& g, int id, Order order, const std::vector<Piece>& assembly,
+                                       double angle, double tilt, double magnify, int x, int y, int w, int h,
+                                       const Loadout* choice, int focus, const Flotation* launch) {
     Scene& stage = scenes[g.site()];
-    stage.exhibit(g, id, order, assembly, choice, focus);
+    V centre;
+    double span = stage.exhibit(g, id, order, assembly, choice, focus, centre);
     glViewport(x, y, w, h);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
@@ -2091,6 +2092,7 @@ void Render::displayPart(const Game& g, int id, Order order, const std::vector<P
     world.set("fov", f * w / h, f);
     world.set("world", 0);
     world.set("pass", 4);
+    world.set("draft", launch && launch->floats() ? float((launch->waterline - centre.y) / span) : -2.f);
     for (int k = 0; k < Count; ++k) {
         auto& list = stage.moving[k];
         if (list.empty())
@@ -2109,6 +2111,14 @@ void Render::displayPart(const Game& g, int id, Order order, const std::vector<P
     }
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
+    if (!launch)
+        return {};
+    auto project = [&](V p) {
+        V v = (p - centre) / span + z * 2.42;
+        double d = v.Dot(z);
+        return V(.5 + (.5 * h / w) * v.Dot(side) / (f * d), .5 - .5 * v.Dot(side.Cross(z)) / (f * d), d);
+    };
+    return {project(launch->centre), project(launch->buoyancy)};
 }
 Render::~Render() {
     glDeleteTextures(1, &landAtlas);

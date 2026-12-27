@@ -1506,6 +1506,16 @@ Game scene(int n) {
             g.toastTime = 0.;
         }
     }
+    if (n >= 640 && n <= 646) {
+        g = scene(630);
+        if (n == 644) {
+            Order o;
+            o.socket = Port;
+            o.parent = 1;
+            if (!g.print(o))
+                throw std::runtime_error("port float");
+        }
+    }
     return g;
 }
 } // namespace
@@ -3726,6 +3736,31 @@ int main(int argc, char** argv) {
                             p.select(g, 0, scanEV);
                         if (i == 121)
                             p.select(g, 0, 2);
+                    }
+                    if (i >= 640 && i <= 646) {
+                        auto& p = ui.printer;
+                        p.begin(g);
+                        p.select(g, i == 640 || i == 644 ? Float : i == 641 || i == 642 ? Collector : Girder);
+                        p.action(g, fitChoice + (i == 640   ? Port
+                                                 : i == 641 ? Roof
+                                                 : i == 642 ? Tail
+                                                            : Starboard));
+                        p.order.parent = 1;
+                        if (i >= 645) {
+                            Importer importer;
+                            auto result = importer.read(base / "data" / "designs" / "Saddle.obj", base);
+                            if (!result.design.valid())
+                                throw std::runtime_error("CAD flotation");
+                            p.imported(g, std::move(result.design));
+                            p.action(g, fitChoice + (i == 645 ? Port : Starboard));
+                            p.order.feed = Feed::Steel;
+                            p.order.scale = 2.1;
+                        }
+                        if (i == 643)
+                            p.order.scale = 1.35;
+                        p.spin = i == 646 ? -1.05 : 1.05;
+                        p.tilt = .256;
+                        p.dirty = true;
                     }
                     if (i == 628 || i == 629) {
                         ui.trial = true;

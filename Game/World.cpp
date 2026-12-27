@@ -370,24 +370,27 @@ Goal Game::interact() const {
         return result;
     if (sailing())
         return result;
-    if (mode == Mode::Foot && site() <= 1 && !work.pieces.empty()) {
-        const Piece* seat = nullptr;
-        double d = 5.28;
-        for (const auto& part : work.pieces) {
-            if (part.order.product != JetPod || part.base < 0 || part.site != site())
-                continue;
-            double distance = length(part.p - p);
-            if (distance < d) {
-                d = distance;
-                seat = &part;
+    if (mode == Mode::Foot) {
+        if (site() <= 1 && !work.pieces.empty()) {
+            auto ahead = forward(body.yaw);
+            for (const auto& part : work.pieces) {
+                if (part.order.product != JetPod || part.base < 0 || part.site != site())
+                    continue;
+                V d = part.p - p;
+                double reach = length(d);
+                if (reach > 5.28)
+                    continue;
+                double facing = d.Dot(ahead) / std::max(.001, flat(p, part.p));
+                if (facing < -.12 && reach > 2.1)
+                    continue;
+                offer(Target::Skiff, part.p, part.obstructed ? "座位被挡住" : "驾驶水上底盘", part.id,
+                      .38 + 1.65 * smooth((facing + .12) / .79));
             }
         }
-        if (seat)
-            return {Target::Skiff, seat->p, "驾驶水上底盘", seat->id};
+        if (auto pick = closestPart(false, false, 3.3))
+            if (pick->order.product != JetPod || pick->id != result.id)
+                offer(Target::Part, pick->p, "查看与装配", pick->id, pick->radius());
     }
-    if (mode == Mode::Foot)
-        if (auto p = closestPart(false, false, 3.3))
-            offer(Target::Part, p->p, "查看与装配", p->id, p->radius());
     if (alpine)
         return result;
     if (mode == Mode::Foot && result.type == Target::None)
@@ -887,55 +890,55 @@ void Game::look(double dx, double dy) {
 void Game::moveGround(V diff) {
     moveSurface(active().pos, diff, mode);
 }
+bool Game::clearSurface(V v, V p, Mode mode) const {
+    if (luna.landed) {
+        V rel{v.Dot(right(luna.heading)), v.y, -v.Dot(forward(luna.heading))};
+        if (inside({{}, {2.07, 0., 3.12}}, rel, mode == Mode::Car ? 1.36 : .36))
+            return false;
+        if (mode == Mode::Foot && flat(v, car.pos) < 1.2)
+            return false;
+        return floorAt(v) < v.y + (mode == Mode::Car ? .48 : .31);
+    }
+    if (site()) {
+        if (streaming() && highlandObstacle(site(), v, mode == Mode::Car ? 1.12 : .31))
+            return false;
+        if (mode == Mode::Foot) {
+            double support = floorAt(v);
+            if (support > v.y + .294)
+                return false;
+            if (alpine && support > v.y + 1.21 * flat(v, p) + .002)
+                return false;
+        } else if (mode == Mode::Drone && floorAt(v) > v.y + .04)
+            return false;
+        if (alpine)
+            return true;
+        V d = v - pad();
+        V rel{d.Dot(right(approach.yaw)), d.y, -d.Dot(forward(approach.yaw))};
+        return (mode == Mode::Drone && rel.y > 4.) || !inside({{}, {2, 0, 3.2}}, rel, .4);
+    }
+    double clearance = mode == Mode::Car ? 1.15 : .32;
+    if (outpost() && (mode != Mode::Drone || v.y < earthPad.y + 4.) &&
+        inside({earthPad, {2., 0., 3.2}}, v, clearance))
+        return false;
+    if (auto boat = nearFerry(v); boat && boat->blocked(v, clearance))
+        return false;
+    if (cityObstacle(v, clearance) || fieldObstacle(v, clearance))
+        return false;
+    if (mode != Mode::Drone && floorAt(v) > v.y + (mode == Mode::Car ? .57 : .32))
+        return false;
+    if (blockedByDonor(v, clearance, mode == Mode::Drone ? .213 : 1.73, taken))
+        return false;
+    for (const auto& b : blocks)
+        if (inside(b, v, mode == Mode::Car ? 1.7 : .42) && (mode != Mode::Drone || v.y < 4.))
+            return false;
+    return true;
+}
 void Game::moveSurface(V& p, V diff, Mode mode) {
-    auto valid = [&](V v) {
-        if (luna.landed) {
-            V rel{v.Dot(right(luna.heading)), v.y, -v.Dot(forward(luna.heading))};
-            if (inside({{}, {2.07, 0., 3.12}}, rel, mode == Mode::Car ? 1.36 : .36))
-                return false;
-            if (mode == Mode::Foot && flat(v, car.pos) < 1.2)
-                return false;
-            return floorAt(v) < v.y + (mode == Mode::Car ? .48 : .31);
-        }
-        if (site()) {
-            if (streaming() && highlandObstacle(site(), v, mode == Mode::Car ? 1.12 : .31))
-                return false;
-            if (mode == Mode::Foot) {
-                double support = floorAt(v);
-                if (support > v.y + .294)
-                    return false;
-                if (alpine && support > v.y + 1.21 * flat(v, p) + .002)
-                    return false;
-            } else if (mode == Mode::Drone && floorAt(v) > v.y + .04)
-                return false;
-            if (alpine)
-                return true;
-            V d = v - pad();
-            V rel{d.Dot(right(approach.yaw)), d.y, -d.Dot(forward(approach.yaw))};
-            return (mode == Mode::Drone && rel.y > 4.) || !inside({{}, {2, 0, 3.2}}, rel, .4);
-        }
-        double clearance = mode == Mode::Car ? 1.15 : .32;
-        if (outpost() && (mode != Mode::Drone || v.y < earthPad.y + 4.) &&
-            inside({earthPad, {2., 0., 3.2}}, v, clearance))
-            return false;
-        if (auto boat = nearFerry(v); boat && boat->blocked(v, clearance))
-            return false;
-        if (cityObstacle(v, clearance) || fieldObstacle(v, clearance))
-            return false;
-        if (mode != Mode::Drone && floorAt(v) > v.y + (mode == Mode::Car ? .57 : .32))
-            return false;
-        if (blockedByDonor(v, clearance, mode == Mode::Drone ? .213 : 1.73, taken))
-            return false;
-        for (const auto& b : blocks)
-            if (inside(b, v, mode == Mode::Car ? 1.7 : .42) && (mode != Mode::Drone || v.y < 4.))
-                return false;
-        return true;
-    };
     V x = p + V(diff.x, 0, 0);
-    if (diff.x != 0. && valid(x))
+    if (diff.x != 0. && clearSurface(x, p, mode))
         p = x;
     V z = p + V(0, 0, diff.z);
-    if (diff.z != 0. && valid(z))
+    if (diff.z != 0. && clearSurface(z, p, mode))
         p = z;
 }
 bool hitSphere(V a, V b, V center, double r, double& t) {

@@ -395,6 +395,8 @@ bool Game::load(const fs::path& path) {
         if (g.onMoon() || g.ski.on || g.phase != Phase::Ground || g.factory || !g.helmPod())
             return false;
         g.rideSkiff();
+        if (g.helmPod()->obstructed)
+            g.leaveSkiff();
     }
     *this = std::move(g);
     say("航行记录已恢复");

@@ -87,6 +87,7 @@ const char* composeRig(std::vector<Piece>& parts, bool validate) {
             return "安装参数无效";
         p.first = p.next = p.link = -1;
         p.helm = -1;
+        p.obstructed = false;
         p.inertia = {};
         p.top = p.foot = p.size.y * .5;
         p.reach = .5 * std::max(p.size.x, p.size.z);
@@ -193,6 +194,17 @@ const char* composeRig(std::vector<Piece>& parts, bool validate) {
             if (b.helm >= 0)
                 return "同一船体已有驾驶台";
             b.helm = i;
+            // Reserve the seated torso, helmet and the handlebar sweep. A
+            // blocked mount can still be printed, towed, salvaged or moved.
+            Piece suit;
+            suit.size = {.77, 1.113, 1.023};
+            suit.offset = p.offset + yawed({0., .781, .054}, p.twist);
+            suit.twist = p.twist;
+            for (const auto& other : parts)
+                if (other.base == p.base && other.id != p.id && intersect(other, suit)) {
+                    p.obstructed = true;
+                    break;
+                }
         }
         V d = p.offset - b.centreMass;
         if (p.order.product == JetPod)
@@ -205,6 +217,74 @@ const char* composeRig(std::vector<Piece>& parts, bool validate) {
         b.inertia += V(yy + zz, xx + zz, xx + yy) * p.kg;
     }
     return nullptr;
+}
+V riderOffset(const Piece& pod) {
+    return pod.offset + V(-sin(pod.twist) * .235, .427, cos(pod.twist) * .235);
+}
+Flotation flotation(const std::vector<Piece>& parts) {
+    const Piece *base = nullptr, *seat = nullptr;
+    for (const auto& p : parts)
+        if (p.order.product == JetPod && p.base >= 0) {
+            seat = &p;
+            break;
+        }
+    Flotation out;
+    if (!seat)
+        return out;
+    for (const auto& p : parts)
+        if (p.root() && p.base == seat->base) {
+            base = &p;
+            break;
+        }
+    if (!base || base->helm < 0)
+        return out;
+    out.obstructed = seat->obstructed;
+    out.capacity = 1.025 * base->volume;
+    out.mass = base->mass() + PumpDrive::pilotMass;
+    out.centre = (base->centreMass * base->mass() + riderOffset(*seat) * PumpDrive::pilotMass) / out.mass;
+    if (!out.floats())
+        return out;
+    // Match footprint()'s columns, including the two hollow runners. The
+    // pilot and the foam above the saddle do not increase sealed volume.
+    auto columns = [&](double y, auto&& add) {
+        for (const auto& p : parts) {
+            if (p.base != seat->base || p.displaced <= 0.)
+                continue;
+            bool pump = p.order.product == JetPod;
+            double h = pump ? .56 : p.size.y;
+            double low = p.offset.y - (pump ? .20 : 0.) - .5 * h;
+            double wet = saturate((y - low) / h);
+            double kg = p.displaced * 1.025;
+            add(p, kg * wet, low + .5 * h * wet, wet > 0. && wet < 1. ? kg / h : 0.);
+        }
+    };
+    double low = -base->foot, high = base->top;
+    for (int i = 0; i < 32; ++i) {
+        double y = .5 * (low + high), carried = 0.;
+        columns(y, [&](const Piece&, double kg, double, double) { carried += kg; });
+        (carried >= out.mass ? high : low) = y;
+    }
+    out.waterline = .5 * (low + high);
+    out.draft = out.waterline + base->foot;
+    V beam = right(seat->twist);
+    double area = 0., first = 0., second = 0.;
+    columns(out.waterline, [&](const Piece& p, double kg, double y, double slope) {
+        out.buoyancy += V(p.offset.x, y, p.offset.z) * kg;
+        // d(weight displaced)/dy = density * waterplane area. The central
+        // second moment about the longitudinal flotation axis gives BM.
+        double arm = beam.Dot(p.offset);
+        double c = beam.Dot(right(p.twist)), s = beam.Dot(forward(p.twist));
+        double xx = p.order.product == JetPod ? .411 * .411 : p.size.x * p.size.x / 12.;
+        double zz = p.size.z * p.size.z / 12.;
+        area += slope;
+        first += arm * slope;
+        second += slope * (arm * arm + xx * c * c + zz * s * s);
+    });
+    out.buoyancy *= 1. / out.mass;
+    double bm = area > 0. ? std::max(0., second - first * first / area) / out.mass : 0.;
+    out.gm = bm + out.buoyancy.y - out.centre.y;
+    out.offset = (out.centre - out.buoyancy).Dot(beam);
+    return out;
 }
 bool Workshop::recount() {
     return composeRig(pieces, false) == nullptr;
