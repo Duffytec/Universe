@@ -148,6 +148,12 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(fabs(parking.inclination * 180 / pi - 31.) < .1 && fabs(parking.low - 6671.) < 3., "coast plane");
     press(GLFW_KEY_O);
     require(app.ui.planning, "insertion planner");
+    clickAction(GLFW_KEY_G);
+    app.ui.scroll(g, 4.);
+    require(app.ui.groundTrack && app.ui.trackMag > 1., "track zoom");
+    press(GLFW_KEY_HOME);
+    clickAction(GLFW_KEY_G);
+    require(!app.ui.groundTrack && app.ui.trackMag == 1., "orbit view");
     press(GLFW_KEY_ESCAPE);
     press(GLFW_KEY_F6);
     require(app.ui.title && !fs::exists(app.path), "staged flight isolation");
@@ -406,11 +412,17 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         app.click(GLFW_RELEASE);
         require(std::abs(g.flight.plan.burns[1].time - app.ui.timeSpan * .73) < .01, "burn timeline");
         clickAction(GLFW_KEY_1);
+        clickAction(GLFW_KEY_B);
+        require(!app.ui.continuous, "reference impulses");
+        clickAction(GLFW_KEY_B);
+        auto sim = g.flight.project(g.orbitState(), g.system, g.boost);
+        require(sim.status == Projection::Clear, "launch windows");
         clickAction(GLFW_KEY_ENTER);
         require(!app.ui.map && g.flight.plan.armed, "arm injection and circularization");
         advance(4200);
         auto el = elements(g.orbitState(), gravityKm(0));
-        require(!g.flight.plan.armed && std::abs(el.high - 10371.) < .01 && el.eccentricity < 1.e-5,
+        require(!g.flight.plan.armed && std::abs(el.high - 10371.) < .5 && el.eccentricity < 3.e-5 &&
+                    fabs(el.high - elements(sim.after[1], gravityKm(g.system)).high) < .0005,
                 "transfer result");
         press(GLFW_KEY_Z);
         press(GLFW_KEY_PERIOD);
@@ -421,7 +433,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         press(GLFW_KEY_X);
         press(GLFW_KEY_F6);
         press(GLFW_KEY_F6);
-        log << "Two impulse transfer, timeline drag, budget and circular orbit OK\n";
+        log << "Two finite engine firings, timeline drag, budget and circular orbit OK\n";
     }
     press(GLFW_KEY_M);
     require(app.ui.layer(g) == 2, "Sun & planets");

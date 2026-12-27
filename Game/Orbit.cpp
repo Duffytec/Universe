@@ -189,11 +189,13 @@ int Route::insert(double time, V dv) {
 void Route::erase(int i) {
     if (i < 0 || i >= count)
         return;
-    for (int j = i; j < count - 1; j++)
+    for (int j = i; j < count - 1; j++) {
         burns[j] = burns[j + 1];
+        program[j] = program[j + 1];
+    }
     count--;
     if (!count)
-        armed = false;
+        armed = continuous = false;
 }
 void Route::move(int i, double time) {
     if (i < 0 || i >= count)
@@ -202,10 +204,9 @@ void Route::move(int i, double time) {
     double hi = i + 1 < count ? burns[i + 1].time - .1 : 604800.;
     burns[i].time = std::clamp(time, lo, std::max(lo, hi));
 }
-bool Route::transfer(KeplerState p, double mu, double r1) {
+bool Route::transfer(KeplerState p, double mu, double r1, double delay) {
     if (r1 < 1.)
         return false;
-    const double delay = 30.;
     p = kepler(p, delay, mu);
     const double r = length(p.r), a = (r + r1) * .5;
     const double first = sqrt(mu * (2. / r - 1. / a)), last = sqrt(mu * (2. / r1 - 1. / a));

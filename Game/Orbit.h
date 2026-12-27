@@ -43,24 +43,40 @@ struct NodeBurn {
     double time = 0;
     V dv{};
 };
+struct Firing {
+    V aim{};
+    double wait = 0., remaining = 0., duration = 0.;
+};
 struct Route {
     static constexpr int limit = 3;
     int count = 0;
-    bool armed = false;
+    bool armed = false, continuous = false;
+    std::array<Firing, limit> program{};
     std::array<NodeBurn, limit> burns{};
     void reset() {
         count = 0;
-        armed = false;
+        armed = continuous = false;
     }
     double cost() const;
     int insert(double time, V dv);
     void erase(int index);
     void move(int index, double time);
-    bool transfer(KeplerState initial, double mu, double targetRadius);
+    bool transfer(KeplerState initial, double mu, double targetRadius, double delay = 30.);
     bool circular(KeplerState initial, double mu);
     bool evaluate(KeplerState initial, double mu, double bodyRadius, std::array<KeplerState, limit>& at,
                   std::array<KeplerState, limit>& after) const;
 };
+struct Projection {
+    std::array<Firing, Route::limit> program{};
+    std::array<KeplerState, Route::limit> before{}, at{}, after{};
+    enum Status { Clear, Intercept, Overlap, OutOfFuel, TooEarly };
+    Status status = Clear;
+    double earliest = 0.;
+    double gateAt = -1.;
+    V portal{};
+};
+bool encounter(KeplerState start, int system, double seconds, double& time, V& point);
+KeplerState burnPath(KeplerState p, V aim, double mass, double time, bool boost, double mu);
 struct Control;
 struct Orbit {
     bool valid = false, approach = false;
@@ -72,6 +88,11 @@ struct Orbit {
     static constexpr double rates[6] = {1., 5., 25., 120., 600., 2400.};
     static constexpr const char* modes[7] = {"自由姿态", "姿态保持", "顺行锁定", "逆行锁定",
                                              "径向朝外", "轨道法向", "对准目标"};
+    static double thrust(bool fast) { return fast ? 615000. : 408000.; }
+    double flow(bool fast) const { return thrust(fast) / exhaust(fast); }
+    Projection project(KeplerState p, int system, bool boost) const;
+    bool loadSequence(std::istream&, bool boost);
+    void saveSequence(std::ostream&) const;
     double mass() const { return 12600. + cargo + propellant; }
     double exhaust(bool fast) const { return fast ? 9150. : 8120.; }
     double budget(bool fast) const { return exhaust(fast) * std::log(mass() / (mass() - propellant)); }

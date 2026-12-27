@@ -184,7 +184,9 @@ struct Game {
     void setParking(bool backwards = false);
     void syncAttitude();
     void setGuidance(bool enable);
-    bool armPlan();
+    bool armPlan(bool continuous = true);
+    double slewBurn(const Control&, double dt);
+    void executeBurn(KeplerState&, double dt);
     double orbitalDelta(const Control&, double dt);
     void coast(const Control&, double dt);
     void manualAttitude(const Control&, double dt);

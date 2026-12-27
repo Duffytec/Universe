@@ -384,6 +384,17 @@ Game scene(int n) {
             g.focus = 9;
         }
     }
+    if (n >= 188 && n <= 195) {
+        g = scene(n == 194 ? 4 : 167);
+        if (n == 191 || n == 192) {
+            g.flight.plan.transfer(g.orbitState(), gravityKm(g.system), 10371., 60.);
+            g.armPlan();
+            for (int i = 0; i < 2000 && g.flight.plan.armed && g.flight.propellant > 9360.; ++i)
+                g.step({});
+            g.external = n == 191;
+        }
+        g.toastTime = 0.;
+    }
     if (n >= 178 && n <= 187) {
         double seconds[] = {3., 8., 11., 13., 16., 18., 22., 29., 35., 68.};
         g.stage = 5;
@@ -1878,6 +1889,22 @@ int main(int argc, char** argv) {
                         ui.resetView(g);
                         if (i >= 103)
                             ui.zoom = i == 103 ? 1.8 : i == 104 ? 2.17 : i == 105 ? 2.7 : 2.42;
+                    }
+                    if (i == 188 || i == 189 || i == 190 || i == 193 || i == 194 || i == 195) {
+                        if (i == 194)
+                            ui.transferHeight = 8629.;
+                        ui.beginPlan(g, true);
+                        if (i == 189 || i == 190 || i == 193)
+                            ui.planAction(g, GLFW_KEY_G);
+                        if (i == 190) {
+                            ui.trackMag = 1.71;
+                            ui.trackLon = 2.2;
+                            ui.trackLat = .48;
+                        }
+                        if (i == 193)
+                            ui.planAction(g, GLFW_KEY_4);
+                        if (i == 195)
+                            ui.planAction(g, GLFW_KEY_3);
                     }
                     if (i >= 93 && i <= 95) {
                         ui.beginPlan(g, i == 93);

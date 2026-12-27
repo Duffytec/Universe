@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 7\n"
+    f << std::setprecision(17) << "FARTIDE 8\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -36,6 +36,7 @@ bool Game::save(const fs::path& path) const {
     f << roadCar.yaw << " " << roadCar.pitch << "\n";
     if (powered())
         launch.save(f);
+    flight.saveSequence(f);
     f << "END\n";
     f.close();
     if (!f)
@@ -56,7 +57,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 7))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 8))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -134,6 +135,8 @@ bool Game::load(const fs::path& path) {
         g.external = true;
         g.syncLaunch();
     }
+    if (v >= 8 && (!g.flight.loadSequence(f, g.boost) || (g.flight.plan.continuous && p != 2)))
+        return false;
     if (!(f >> tag) || tag != "END")
         return false;
     g.mode = Mode(m);

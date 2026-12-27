@@ -178,7 +178,8 @@ void main(){
         if(layer==7&&(p.y>screen.y-313.||p.x>pane*.553)){pixel=vec4(base,1.);return;}
         pixel=vec4(streets(p),1.);return;
     }
-    if(layer==6){
+    if(layer==6||layer==9){
+        if(layer==9&&(p.y<72.||p.y>screen.y-106.)){pixel=vec4(base,1.);return;}
         vec2 st=flatCenter+delta*vec2(1.,-2.)/scale;
         st.x=fract(st.x);
         if(st.y>=0.&&st.y<=1.&&abs(delta.x)<scale*.5){

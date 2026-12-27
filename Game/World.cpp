@@ -763,8 +763,20 @@ void Game::step(const Control& in, double dt) {
         return;
     const bool fast = in.wait && mode == Mode::Foot;
     double elapsed = dt * (fast ? 3600. : deep() && in.wait ? 72. : 1.);
-    if (phase == Phase::Space)
+    if (phase == Phase::Space) {
         elapsed = orbitalDelta(in, dt);
+        // Resolve a swept conic event before charging either clock. A 2400x
+        // warp step can otherwise spend almost 20 s beyond the mouth.
+        double gap = (length(ship.pos - gate) - throat) * orbitalScale(system);
+        bool firing = flight.plan.armed && flight.plan.continuous && flight.plan.program[0].wait <= 1.e-9;
+        if (!firing && flight.throttle == 0. && !in.rcs && (!autoNav || flight.approach) &&
+            gap < elapsed * (length(flight.velocity) + elapsed * .012) + .0001) {
+            double t = 0.;
+            V hit;
+            if (encounter(orbitState(), system, elapsed, t, hit))
+                elapsed = std::min(elapsed, t + 1.e-7);
+        }
+    }
     double prevEarth = earth;
     double dilation = ratio();
     proper += elapsed;

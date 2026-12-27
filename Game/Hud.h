@@ -43,6 +43,8 @@ struct Display {
     bool planning = false;
     int node = 0, handle = -1, handleSign = 1;
     mutable double timeSpan = 7200., hoverTime = -1.;
+    bool continuous = true, groundTrack = false;
+    double trackLon = 0., trackLat = 0., trackMag = 1.;
     double transferHeight = 4000., editStep = 10.;
     mutable V handles[3]{};
     int row = 1;

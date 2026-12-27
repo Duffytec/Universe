@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
     g.flight.cargo = 1200.;
     EXPECT(g.flight.budget(false) < budget);
     double target = 10021.;
-    EXPECT(g.flight.plan.transfer(g.orbitState(), mu, target) && g.armPlan());
+    EXPECT(g.flight.plan.transfer(g.orbitState(), mu, target) && g.armPlan(false));
     double cost = g.flight.plan.cost(), initial = g.flight.mass(), startClock = g.proper;
     double planned = g.flight.plan.burns[1].time;
     for (int i = 0; i < 18000 && g.flight.plan.armed; i++) {
@@ -114,7 +114,7 @@ int main(int argc, char** argv) {
     EXPECT(!g.armPlan());
     g.flight.plan.reset();
     g.flight.plan.insert(2., {0, -4, 100});
-    EXPECT(g.armPlan());
+    EXPECT(g.armPlan(false));
     g.step(turn);
     EXPECT(!g.flight.plan.armed);
     Game a;

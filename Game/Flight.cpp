@@ -70,13 +70,23 @@ void Game::setGuidance(bool enabled) {
     flight.coastRate = seconds / (boost ? 5.1 : 6.5);
     flight.hold = 6;
 }
-bool Game::armPlan() {
+bool Game::armPlan(bool continuous) {
     if (phase != Phase::Space || !flight.plan.count)
         return false;
     auto& plan = flight.plan;
     std::array<KeplerState, Route::limit> at{}, out{};
-    if (!plan.evaluate(orbitState(), gravityKm(system), bodies[home(system)].radiusKm + safeHeight(system), at,
-                       out)) {
+    if (continuous) {
+        auto arc = flight.project(orbitState(), system, boost);
+        if (arc.status != Projection::Clear) {
+            say(arc.status == Projection::OutOfFuel  ? "推进剂不足"
+                : arc.status == Projection::Overlap  ? "点火时间重叠"
+                : arc.status == Projection::TooEarly ? "请将首个节点向后移动"
+                                                     : "轨迹与大气层相交");
+            return false;
+        }
+        plan.program = arc.program;
+    } else if (!plan.evaluate(orbitState(), gravityKm(system),
+                              bodies[home(system)].radiusKm + safeHeight(system), at, out)) {
         say("点火前会进入大气层或离开近轨");
         return false;
     }
@@ -88,6 +98,7 @@ bool Game::armPlan() {
     flight.approach = false;
     flight.throttle = 0;
     flight.burn = 0;
+    plan.continuous = continuous;
     plan.armed = true;
     flight.warp = 0;
     flight.hold = 1;
@@ -119,6 +130,8 @@ double Game::orbitalDelta(const Control& in, double dt) {
         say("变轨已中止   /   保留当前速度");
     }
     if (plan.armed) {
+        if (plan.continuous)
+            return slewBurn(in, dt);
         double after = plan.burns[0].time;
         if (after <= 4.) {
             V aim = rtn(orbitState()).vector(plan.burns[0].dv);
@@ -191,7 +204,7 @@ void Game::coast(const Control& in, double dt) {
     V kick{};
     if (!autoNav && !flight.plan.armed && flight.propellant > 0.) {
         double ve = flight.exhaust(boost);
-        double thrust = flight.throttle * (boost ? 615000. : 408000.);
+        double thrust = flight.throttle * Orbit::thrust(boost);
         V force(0., 0., -thrust);
         if (in.rcs)
             force += V(in.strafe, in.lift, -in.move) * 12800.;
@@ -204,11 +217,16 @@ void Game::coast(const Control& in, double dt) {
             flight.burn = std::max(flight.burn, mag / 615000.);
         }
     }
-    p.v += kick;
-    p = kepler(p, dt, mu);
-    p.v += kick;
     auto& plan = flight.plan;
-    if (!autoNav && plan.count) {
+    bool scheduled = !autoNav && plan.armed && plan.continuous;
+    if (scheduled)
+        executeBurn(p, dt);
+    else {
+        p.v += kick;
+        p = kepler(p, dt, mu);
+        p.v += kick;
+    }
+    if (!scheduled && !autoNav && plan.count) {
         for (int i = 0; i < plan.count; i++)
             plan.burns[i].time -= dt;
         if (plan.burns[0].time <= 1.e-8) {
