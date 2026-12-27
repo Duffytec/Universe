@@ -17,7 +17,9 @@ enum Material {
     Leaves,
     Dust,
     Cabinet,
-    Instrument
+    Instrument,
+    HullCoat = 16,
+    RoadCoat
 };
 enum Shape {
     Box,
@@ -49,10 +51,13 @@ enum Shape {
     FlightPanel,
     ThrustHandle,
     Tender,
+    TenderFar,
+    CourierEV,
+    RoadWheel,
     FirstDesign,
     Count = FirstDesign + maxBlueprints
 };
-static_assert(FirstDesign - Sedan == 22);
+static_assert(FirstDesign - Sedan == 25);
 inline Shape designShape(int k) {
     return Shape(FirstDesign + k);
 }

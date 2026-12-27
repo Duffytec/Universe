@@ -21,8 +21,8 @@ uniform vec3 eye,lightCenter,shadowExtent;
 uniform vec2 fov,cabinShift;
 uniform int pass,world;
 uniform float seaLevel;
-out vec3 P,N,shadowPos;
-flat out vec4 mat;
+out vec3 P,N,shadowPos,modelPos;
+out vec4 paintedSurface;
 void main(){
 #ifdef HEIGHTFIELD
     vec2 xz;
@@ -61,9 +61,10 @@ void main(){
 #else
     N=normalize(basis*(normal/vec3(dot(ax,ax),dot(ay,ay),dot(az,az))));
 #endif
-    mat=material;
+    paintedSurface=material;
+    modelPos=vec3(0.);
 #ifndef HEIGHTFIELD
-    if(mat.w<0.)mat=vec4(mat.rgb*painted,-1.-mat.w);
+    if(paintedSurface.w<0.){paintedSurface=vec4(paintedSurface.rgb*painted,-1.-paintedSurface.w);modelPos=local;}
 #endif
     vec3 p=P;
     if(pass==1)p.y=2.*seaLevel-p.y;

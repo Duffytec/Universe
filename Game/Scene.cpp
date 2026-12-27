@@ -176,6 +176,37 @@ void wreck(Model& m, int i) {
             m.gem({sign * .85, .095, 2.36}, {.63, .19, .86}, ink);
         }
 }
+// The reusable front/rear wheel instances remain separate from the body.
+void courierEV(Model frame, const Game* g = nullptr, double advance = 0., double angle = 0., V shade = V(1.)) {
+    Model body = frame;
+    double pitch = g ? g->roadPitch : 0., bank = g ? g->roadBank : 0.;
+    auto align = [&](Model& a, double tilt, double roll) {
+        V f = forward(0., tilt), side = right(0.);
+        V x = side * cos(roll) + side.Cross(f) * sin(roll);
+        a.u = frame.axis(x);
+        a.v = frame.axis(x.Cross(f));
+        a.w = frame.axis(-f);
+    };
+    double brake = g ? g->longG : 0.;
+    align(body, pitch + .036 * brake, bank - (g ? g->lateralG * .051 : 0.));
+    body.box({0., .9655, -.00225}, {2.165, 1.753, 4.6365}, shade, RoadCoat, CourierEV);
+    body.box({0., .706, -2.304}, {.85, .016, .014}, cyan, Light);
+    body.box({0., .897, 2.307}, {1.198, .013, .013}, red * (brake < -.1 ? 1. : .6), Light);
+    body.rod({0., 1.749, .305}, {0., 1.761, .305}, .157, cyan, Light);
+    Model running = frame;
+    align(running, pitch, bank);
+    for (int s : {-1, 1}) {
+        body.box({s * .67, .881, 2.284}, {.304, .031, .018}, red * (brake < -.1 ? 1. : .67), Light);
+        body.box({s * .645, .704, -2.291}, {.282, .023, .018}, V(.61, .923, 1.), Light);
+        for (int k : {-1, 1}) {
+            double turn = k < 0 ? atan2(tan(angle), 1. - s * .839 * tan(angle) / 2.79) : 0.;
+            V z = -forward(turn);
+            V center(s * .839, .344, k * 1.395);
+            running.put(center, right(turn) * .276, (Y * cos(advance) - z * sin(advance)) * .688,
+                        (z * cos(advance) + Y * sin(advance)) * .688, V(1.), RoadCoat, RoadWheel);
+        }
+    }
+}
 void vehicle(Model& m, int id, bool near) {
     Shape type = Shape(Sedan + id % 4);
     V dim = type == Van ? V(1.97, 2.32, 4.76) : type == Sedan ? V(1.85, 1.46, 4.32) : V(1.98, 1.68, 4.48);
@@ -665,7 +696,11 @@ void Scene::update(const Game& g, bool exterior) {
         auto& ev = g.work.pilot ? g.roadCar : g.car;
         if (flat(ev.pos, eye) < 360.) {
             Model car(moving, ev.pos, ev.yaw);
-            vehicle(car, 0, true);
+            if (flat(ev.pos, eye) < 71.) {
+                bool live = g.mode == Mode::Car && !g.work.pilot;
+                courierEV(car, live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0.);
+            } else
+                vehicle(car, 0, false);
         }
     }
     if (!system && flat(eye, initial) < 600.) {
@@ -692,7 +727,11 @@ void Scene::update(const Game& g, bool exterior) {
             double d = length(car.pos - g.eye());
             if (d < 184) {
                 Model runner(moving, car.pos, car.yaw);
-                vehicle(runner, i, d < 41);
+                if (i % 4 == 0 && d < 31.)
+                    courierEV(runner, nullptr, g.traffic.cars[i].arcLength / .344, 0.,
+                              i % 3 ? V(.74, .854, .96) : V(1., .753, .43));
+                else
+                    vehicle(runner, i, d < 41);
             }
         }
         for (int i = 0; i < 9; i++) {
@@ -738,18 +777,34 @@ void Scene::update(const Game& g, bool exterior) {
     }
     if (system != 3 && g.phase == Phase::Ground && g.stage >= 3 && flat(eye, g.pad()) < 500.) {
         Model hull(moving, g.pad());
+        if (g.outpost() && g.pad().y < -1.99) {
+            V p = g.pad();
+            double tilt = (g.waterAt(p + X * 1.83) - g.waterAt(p - X * 1.83)) / 3.66;
+            double pitch = (g.waterAt(p + Z * 2.3) - g.waterAt(p - Z * 2.3)) / 4.6;
+            hull.p.y += .87 * (g.waterAt(p) + 2.) - .21;
+            hull.u = unit(X + Y * tilt);
+            hull.v = unit((Z + Y * pitch).Cross(hull.u));
+            hull.w = hull.u.Cross(hull.v);
+        }
+        for (const auto& p : g.work.pieces)
+            if (p.order.socket == Hull && p.site == system && length(p.p - eye) < 228.) {
+                Model obj = hull;
+                obj.p += obj.axis(p.p - g.pad());
+                part(obj, p, length(p.p - eye), 0.);
+            }
         if (g.stage < 5)
             craft(hull, g.stage, g.boost);
         else {
-            hull.box({0, 1.475, -.094}, {6.42, 2.87, 6.354}, V(1.), Metal, Tender);
+            hull.box({0, 1.475, -.094}, {6.42, 2.87, 6.354}, V(1.), HullCoat,
+                     flat(eye, g.pad()) < 64. ? Tender : TenderFar);
             for (int s : {-1, 1}) {
-                hull.rod({s * 1.71, 1.46, 2.901}, {s * 1.71, 1.46, 2.91}, .283, g.boost ? amber : cyan, Light);
-                hull.box({s * .762, 1.497, -2.761}, {.249, .062, .102}, cyan, Light);
+                hull.rod({s * 1.71, 1.48, 2.606}, {s * 1.71, 1.48, 2.624}, .256, g.boost ? amber : cyan, Light);
+                hull.box({s * .762, 1.56, -2.719}, {.249, .062, .102}, cyan, Light);
             }
         }
     }
     for (auto& p : g.work.pieces) {
-        if ((g.mode == Mode::Ship && p.order.socket == Hull) || p.site != system ||
+        if (p.order.socket == Hull || p.site != system ||
             (!exterior && (p.id == g.work.pilot || (g.work.pilot && p.order.parent == g.work.pilot))))
             continue;
         double d = length(p.p - g.eye());
@@ -775,9 +830,9 @@ double Scene::exhibit(const Game& g, int id, Order a) {
         v.clear();
     Model m(moving);
     if (id == scanHull)
-        m.box({}, {6.42, 2.87, 6.354}, V(1.), Metal, Tender);
+        m.box({}, {6.42, 2.87, 6.354}, V(1.), HullCoat, Tender);
     else if (id == scanEV)
-        vehicle(m, 0, true);
+        courierEV(m);
     else if (id <= scanDonor && id > scanDonor - int(nodes.size()))
         wreck(m, scanDonor - id);
     else {
@@ -831,12 +886,12 @@ void Scene::vehicleView(const Game& g) {
     m.v = cam(Y);
     m.w = cam(Z);
     auto hull = [&](Model& h) {
-        h.box({}, {6.42, 2.87, 6.354}, V(1.), Metal, Tender);
+        h.box({}, {6.42, 2.87, 6.354}, V(1.), HullCoat, view.distance > 89. ? TenderFar : Tender);
         for (int s : {-1, 1}) {
-            h.rod({s * 1.71, -.015, 2.985}, {s * 1.71, -.015, 3.02}, .276, g.flight.burn > .02 ? cyan : brass,
+            h.rod({s * 1.71, .012, 2.699}, {s * 1.71, .012, 2.718}, .277, g.flight.burn > .02 ? cyan : brass,
                   Light);
-            h.box({s * .762, .028, -2.665}, {.249, .062, .102}, cyan, Light);
-            h.box({s * 3.14, .234, 1.31}, {.065, .073, .245}, s < 0 ? red : mint, Light);
+            h.box({s * .762, .086, -2.618}, {.249, .062, .102}, cyan, Light);
+            h.box({s * 3.173, -.342, 1.33}, {.065, .073, .245}, s < 0 ? red : mint, Light);
         }
         for (auto& p : g.work.pieces)
             if (p.order.socket == Hull) {

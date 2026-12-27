@@ -26,7 +26,7 @@ kits = [
     ('space-station-kit','215e79bd5415cff93665183390f0343ed9acf87780306331013b78520170c6d8',
      'computer-system chair-armrest-headrest')
 ]
-original = 'Pathfinder Rim FlightPanel ThrustHandle Tender'
+original = 'Pathfinder Rim FlightPanel ThrustHandle Tender TenderFar CourierEV RoadWheel'
 
 def unit(v):
     return v/np.maximum(1.e-12, np.linalg.norm(v,axis=-1,keepdims=True))
@@ -63,6 +63,18 @@ def pack(name,obj,mtl,image=None,reverse=False):
     pos=np.array(p)
     if reverse: pos[:,[0,2]]*=-1
     points=pos[tri[:,:,0]]
+    smooth=None
+    if image is None and uv and name in ("Tender","CourierEV","RoadWheel"):
+        # Interpolate visibility instead of baking a constant brightness on
+        # each triangle. Fixed material seams and duplicated normals stay hard.
+        shade=np.array(uv)[tri[:,0,1],0]
+        groups=np.zeros(len(pos))
+        counts=np.zeros(len(pos))
+        for i in range(3):
+            np.add.at(groups,tri[:,i,0],shade)
+            np.add.at(counts,tri[:,i,0],1)
+        gain=(groups/np.maximum(counts,1.))[tri[:,:,0]]
+        smooth=np.rint(np.asarray(ink)[:,None,:]*gain[:,:,None]).astype(np.uint8)
     size=np.ptp(pos,axis=0)
     center=pos.min(axis=0)+.5*size
     xyz=np.rint(65534.*(points-center)/size).astype(np.int16)
@@ -81,7 +93,7 @@ def pack(name,obj,mtl,image=None,reverse=False):
     for i,face in enumerate(xyz):
         if np.dot(cross[i],cross[i])<1.e-21: continue
         for j,x in enumerate(face):
-            binary=struct.pack('<3h3b3B',*x,*sn[i,j],*ink[i])
+            binary=struct.pack('<3h3b3B',*x,*sn[i,j],*(ink[i] if smooth is None else smooth[i,j]))
             if binary not in unique:
                 unique[binary]=len(unique)
                 vertices.extend(binary)

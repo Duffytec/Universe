@@ -206,6 +206,7 @@ Game scene(int n) {
         if (n == 126 || n == 131 || n == 134) {
             g.mode = Mode::Car;
             g.car = g.body;
+            g.body = {initial};
         }
         if (n == 136) {
             g.body.pos.x -= 86;
@@ -383,6 +384,33 @@ Game scene(int n) {
             g.trips = 1;
             g.focus = 9;
         }
+    }
+    if (n >= 240 && n <= 252) {
+        if (n <= 247) {
+            g = scene(126);
+            g.thirdPerson = n != 246 && n != 247;
+            g.body = {initial};
+            double pan[] = {.45, 1.81, 2.68, -2.93, -.92, .05, 0., .44};
+            g.panSurface = pan[n - 240];
+            g.tiltSurface = (n == 241 || n == 242 || n == 243) ? .135 : 0.;
+            g.distanceFactor = n == 245 ? .99 : .79;
+            if (n >= 243) {
+                Control c;
+                c.move = 1.;
+                c.sprint = true;
+                for (int it = 0; it < 343; it++) {
+                    c.strafe = it < 295 ? 0. : .64;
+                    g.step(c);
+                }
+            }
+        } else {
+            g = scene(167);
+            g.external = true;
+            g.zoomShip = .87;
+            g.panShip = 1.24 + (n - 248) * .59;
+            g.tiltShip = (n - 248) * .27 - .49;
+        }
+        g.toastTime = 0.;
     }
     if (n >= 227 && n <= 239) {
         g = scene(n == 227   ? 0
@@ -1620,9 +1648,9 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
     out << "scene,fps,wall50_ms,wall95_ms,wall99_ms,cpu50_ms,cpu95_ms,gpu50_ms,gpu95_ms,calls,visible,total,"
            "working_set_MiB,peak_MiB,present95_ms,present99_ms,frames_over_16_67ms,terrain_patches,celestial_"
            "bodies,cpu99_ms,gpu99_ms,gpu_samples,wall_max_ms\n";
-    for (int n : {0,   1,   3,   5,   7,   8,   14,  22,  26,  30,  33,  35,  38,  39,  41,
-                  42,  48,  68,  70,  83,  85,  93,  96,  99,  108, 114, 117, 126, 127, 136,
-                  141, 142, 150, 156, 158, 160, 165, 174, 193, 199, 204, 207, 216, 221}) {
+    for (int n : {0,   1,   3,   5,   7,   8,   14,  22,  26,  30,  33,  35,  38,  39,  41,  42,
+                  48,  68,  70,  83,  85,  93,  96,  99,  108, 114, 117, 126, 127, 136, 141, 142,
+                  150, 156, 158, 160, 165, 174, 193, 199, 204, 207, 216, 221, 229, 244}) {
         if ((onlyScene == -2 && n < 93) || (onlyScene == -1 && n >= 93) || (onlyScene >= 0 && n != onlyScene))
             continue;
         measured = true;
@@ -1675,7 +1703,10 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 g.panShip = (n == 174 ? 1. : 0.) + sin(unitTime * 2. * pi) * 1.15;
                 g.step({});
                 g.step({});
-            } else if (n == 126) {
+            } else if (n == 221) {
+                g.step({});
+                g.step({});
+            } else if (n == 126 || n == 229 || n == 244) {
                 for (int j = 0; j < 2; ++j) {
                     Control c;
                     c.move = 1.;

@@ -81,23 +81,68 @@ def hull(stations,mat):
     bm.faces.new(rings[-1])
     bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces))
     make(bm,mat,(0,0,0))
-def dump():
-    # Export only evaluated triangle geometry and material IDs; no runtime plug-in dependency.
+def dump(detail=False):
+    """Write a renderer-only interchange. UV.x stores baked cavity visibility.
+    Source materials and named geometry stay editable in the .blend file."""
     bpy.context.view_layer.update()
-    at=0
+    points=[]
+    faces=[]
+    normals=[]
+    colours=[]
+    for obj in collection.objects:
+        world=obj.matrix_world.copy()
+        world.translation-=Vector(collection['offset'])
+        mesh=obj.data
+        mesh.calc_loop_triangles()
+        at=len(points)
+        points.extend(world@v.co for v in mesh.vertices)
+        rotation=world.to_3x3()
+        for tri in mesh.loop_triangles:
+            faces.append(tuple(at+v for v in tri.vertices))
+            colours.append(obj.data.materials[0].name)
+            if detail:
+                normals.append([rotation@mesh.corner_normals[i].vector for i in tri.loops])
+    if detail:
+        from mathutils.bvhtree import BVHTree
+        from math import sqrt
+        tree=BVHTree.FromPolygons(points,faces,all_triangles=True)
+        count=24
+        dirs=[]
+        for j in range(count):
+            phi=j*2.39996322972865
+            u=(j+.5)/count
+            dirs.append(Vector((sqrt(1-u)*cos(phi),sqrt(1-u)*sin(phi),sqrt(u))))
+        def cavity(face):
+            a,b,c=(points[i] for i in face)
+            n=(b-a).cross(c-a).normalized()
+            center=(a+b+c)/3.+n*.0017
+            q=n.to_track_quat('Z','Y')
+            radius=.53 if collection.name.startswith('Tender') else .271
+            blocked=0.
+            for ray in dirs:
+                hit=tree.ray_cast(center,q@ray,radius)[-1]
+                if hit is not None:
+                    blocked+=(1.-hit/radius)
+            return round(24*(1.-.65*blocked/count))/24.
     with (out/(collection.name+'.obj')).open('w',encoding='ascii') as f:
-        for obj in collection.objects:
-            world=obj.matrix_world.copy()
-            world.translation-=Vector(collection['offset'])
-            mesh=obj.data
-            mesh.calc_loop_triangles()
-            for v in mesh.vertices:
-                f.write("v %.8g %.8g %.8g\n"%game(world@v.co))
-            f.write('usemtl '+obj.data.materials[0].name+'\n')
-            for tri in mesh.loop_triangles:
-                f.write('f %d %d %d\n'%tuple(at+v+1 for v in tri.vertices))
-            at+=len(mesh.vertices)
-    print(collection.name,at,'source vertices')
+        for p in points:
+            f.write("v %.8g %.8g %.8g\n"%game(p))
+        if detail:
+            for tri in normals:
+                for n in tri:
+                    f.write('vn %.7g %.7g %.7g\n'%game(n))
+            for face in faces:
+                f.write('vt %.6f 0\n'%cavity(face))
+        previous=''
+        for i,face in enumerate(faces):
+            if previous!=colours[i]:
+                previous=colours[i]
+                f.write('usemtl '+previous+'\n')
+            if detail:
+                f.write('f '+' '.join(f'{v+1}/{i+1}/{3*i+j+1}' for j,v in enumerate(face))+'\n')
+            else:
+                f.write('f %d %d %d\n'%tuple(v+1 for v in face))
+    print(collection.name,len(points),'source vertices,',len(faces),'triangles')
 
 # Traversable ice / regolith rover. Wheels are a separate instanced mesh.
 start('Pathfinder',(0,0,0))
@@ -191,7 +236,7 @@ for s in (-1,1):
 dump()
 
 # Original orbital tender. Common scales with the assembly dock and cargo spine.
-start('Tender',(-6,0,0))
+start('TenderFar',(-6,0,0))
 hull([(-3.27,1.2,.37,.24),(-2.48,1.35,1.,.59),(-1.56,1.51,1.25,.93),(1.55,1.41,1.35,.98),(2.9,1.41,.98,.76)],'Porcelain')
 hull([(-2.68,1.53,.58,.13),(-1.43,2.04,1.05,.63),(-.68,2.16,1.11,.64),(.23,1.97,1.08,.56)],'Glass')
 hull([(-1.54,2.62,.718,.052),(-.68,2.75,.875,.09),(.82,2.37,.86,.19)],'Titanium')
@@ -226,12 +271,290 @@ for s in (-1,1):
         plate((s*1.07,.071,z+.27),(.46,.142,.77),'Graphite',.061)
     plate((s*.784,1.46,-2.651),(.293,.099,.066),'Frost',.02)
     tube((s*2.07,1.05,1.75),(s*2.68,2.4,2.318),.108,'Alloy',box=True)
-    tube((s*2.74,2.51,2.39),(s*2.84,2.75,2.48),.112,'Amber',box=True)
+    tube((s*2.675,2.385,2.309),(s*2.84,2.75,2.48),.112,'Amber',box=True)
 plate((0,1.47,2.919),(1.32,1.323,.151),'Titanium',.071)
 plate((0,1.47,2.996),(1.08,1.163,.089),'Graphite',.044)
 for i in range(7):
     plate((0,1.062+i*.13,3.051),(.9,.051,.066),'Alloy')
 dump()
+# Hard-surface foreground vehicles. All coordinates are in metres.
+# Medium-distance shuttle geometry above is retained as a separate LOD.
+def shell(rows,material,smooth=True,close=True):
+    bm=bmesh.new()
+    bands=[[bm.verts.new(coord(v)) for v in layer] for layer in rows]
+    if close:
+        bm.faces.new(bands[0])
+    for a,b in zip(bands,bands[1:]):
+        for i in range(len(a)):
+            face=bm.faces.new((a[i-1],a[i],b[i],b[i-1]))
+            face.smooth=smooth
+    if close:
+        bm.faces.new(bands[-1])
+    bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces))
+    return make(bm,material,(0,0,0))
+def profile(stations,material,section,**opts):
+    return shell([[(sx*w,y+sy*h,z) for sx,sy in section] for z,y,w,h in stations],material,**opts)
+def cylinder(a,b,r,material,r2=None,n=28):
+    obj=tube(a,b,r,material,r2,n=n)
+    for face in obj.data.polygons:
+        face.use_smooth=len(face.vertices)==4
+    return obj
+def strut(a,b,r,material):
+    return tube(a,b,r,material,n=7)
+def sheet(points,width,material):
+    return shell([points,[(p[0]+width[0],p[1]+width[1],p[2]+width[2]) for p in points]],material,False)
+def pipe(points,r,material):
+    for a,b in zip(points,points[1:]):
+        strut(a,b,r,material)
+def annulus(origin,axis,radii,material,n=32):
+    # Closed circular shell with an actual open nozzle or vent.
+    layers=[]
+    for depth,r in radii:
+        layers.append([(origin[0]+(depth if axis==0 else r*cos(i*2.*pi/n)),
+                     origin[1]+r*sin(i*2.*pi/n),origin[2]+(depth if axis==2 else r*cos(i*2.*pi/n)))
+                     for i in range(n)])
+    bm=bmesh.new()
+    bands=[[bm.verts.new(coord(p)) for p in row] for row in layers]
+    for i,ring in enumerate(bands):
+        a,b=bands[i-1],ring
+        for j in range(n):
+            face=bm.faces.new((a[j-1],a[j],b[j],b[j-1]))
+            face.smooth=abs(radii[i][0]-radii[i-1][0])>.004
+    bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces))
+    return make(bm,material,(0,0,0))
+def outline(samples):
+    return samples+[(-x,y) for x,y in reversed(samples) if x>0.]
+lifting=outline([(0.,-1.),(.6,-.98),(.85,-.84),(.962,-.59),(1.,-.22),(.992,.18),(.927,.60),
+                 (.732,.844),(.4,.971),(0.,1.)])
+windshield=outline([(0.,-1.),(.81,-.95),(.972,-.6),(1.,-.104),(.892,.47),(.684,.876),(.31,.993),(0.,1.)])
+
+start('Tender',(-6.,0.,-8.))
+mainbody=[(-3.23,1.271,.212,.206),(-3.14,1.293,.452,.327),(-2.95,1.32,.745,.42),
+          (-2.54,1.36,1.029,.547),(-1.87,1.402,1.265,.666),(-1.02,1.413,1.352,.784),
+          (-.32,1.427,1.393,.863),(.44,1.418,1.392,.87),(1.693,1.38,1.383,.876),
+          (2.53,1.40,1.18,.831),(2.89,1.45,.96,.767)]
+profile(mainbody,'Porcelain',lifting)
+profile([(-3.27,1.238,.176,.181),(-3.197,1.243,.359,.279),(-3.106,1.246,.544,.341),
+         (-2.385,1.162,1.16,.423),(-1.84,1.078,1.292,.461),(-.81,1.019,1.408,.52),
+         (.24,1.013,1.419,.54),(1.91,.98,1.338,.495),(2.79,1.064,1.132,.437),
+         (2.953,1.172,.906,.326)],'Graphite',lifting)
+# The raised, recessed bridge and sealed canopy.
+canopy=[(-2.638,1.797,.58,.119),(-2.36,1.872,.89,.277),(-1.508,2.109,1.13,.608),
+        (-1.058,2.13,1.159,.681),(-.626,2.13,1.142,.666),(-.14,2.112,1.09,.537),(.276,1.84,.984,.489)]
+profile([(z-.05,y-.021,w+.055,h+.022) for z,y,w,h in canopy],'Alloy',windshield)
+profile([(z,y+.032,w+.064,h+.048) for z,y,w,h in canopy],'Glass',windshield)
+profile([(-1.66,2.633,.568,.04),(-1.36,2.746,.77,.059),(-.828,2.793,.878,.075),
+         (-.406,2.718,.901,.109),(.68,2.406,1.034,.18)],'Ceramic',lifting)
+pipe([(0,1.91,-2.698),(0,2.216,-2.35),(0,2.769,-1.48),(0,2.841,-.86)],.039,'Titanium')
+plate((0.,2.23,1.31),(1.967,.448,2.278),'Graphite',.108)
+plate((0.,2.497,1.15),(1.914,.242,2.134),'Ceramic',.081)
+plate((0.,2.646,1.21),(1.768,.149,1.914),'Alloy',.042)
+plate((0.,2.735,1.26),(1.516,.08,1.697),'Hatch',.035)
+for j in range(14):
+    plate((0.,2.784,.488+j*.113),(1.477,.041,.078),'Titanium' if j%3 else 'Graphite',tilt=-.28)
+# Service airlock and modular loading rails.
+plate((0.,1.456,2.875),(1.744,1.51,.197),'Graphite',.081)
+plate((0.,1.466,2.951),(1.411,1.46,.114),'Ceramic',.055)
+annulus((0.,1.496,2.991),2,[(0.,.684),(.045,.664),(.046,.588),(-.012,.57)],'Alloy')
+annulus((0.,1.496,3.015),2,[(0.,.594),(.061,.558),(.061,.496),(-.015,.494)],'Titanium')
+cylinder((0.,1.496,2.973),(0.,1.496,3.049),.492,'Rubber')
+plate((0,1.43,3.048),(.765,.461,.045),'Alloy',.022)
+for i in range(9):
+    plate((0.,1.269+i*.041,3.074),(.642,.019,.02),'Titanium')
+for j in range(12):
+    theta=j*pi/6
+    x=.633*cos(theta);y=1.496+.633*sin(theta)
+    cylinder((x,y,3.03),(x,y,3.056),.039,'Amber' if j%3==0 else 'Porcelain',n=8)
+for s in (-1,1):
+    # Window frames follow the profile instead of cutting straight through it.
+    pipe([(s*.57,1.882,-2.619),(s*.802,2.174,-2.37),(s*.831,2.652,-1.51),
+          (s*.896,2.756,-1.087),(s*.894,2.707,-.61)],.042,'Titanium')
+    pipe([(s*1.127,2.032,-1.523),(s*1.112,2.38,-1.482),(s*.808,2.739,-1.381)],.041,'Graphite')
+    pipe([(s*1.173,2.056,-.808),(s*1.14,2.38,-.753),(s*.765,2.755,-.746)],.043,'Ceramic')
+    pipe([(s*.557,1.87,-2.68),(s*1.002,1.89,-2.382),(s*1.217,1.983,-1.527),
+          (s*1.246,2.006,-.712),(s*1.161,2.046,-.198)],.046,'Porcelain')
+    plate((s*.857,2.732,1.234),(.088,.192,1.975),'Porcelain',.016)
+    for j in range(4):
+        plate((s*.859,2.804,.423+j*.536),(.112,.091,.122),'Amber',.014)
+    plate((s*1.039,2.278,1.315),(.219,.343,1.842),'Titanium',.036)
+    for j in range(7):
+        plate((s*1.047,2.449,.606+j*.219),(.156,.024,.167),'Solar')
+    # Carbon heat shield and swept, thick delta wings.
+    wing=[(s*1.036,.932,-1.955),(s*1.438,.914,-1.613),(s*3.129,1.065,1.118),
+          (s*3.21,1.08,2.269),(s*2.291,1.044,2.461),(s*.871,.949,2.221)]
+    sheet(wing,(0.,-.202,0.),'Graphite')
+    sheet(wing,(0.,.062,0.),'Ceramic')
+    wingtip=[(s*2.26,1.08,.416),(s*3.088,1.136,1.286),(s*3.142,1.143,2.179),(s*2.323,1.12,2.36)]
+    sheet(wingtip,(0.,.018,0.),'Alloy')
+    for j in range(6):
+        plate((s*2.659,1.166,1.259+j*.138),(.503,.029,.069),'Titanium')
+    # Cantilevered dorsal fins. The painted tips remain attached to the spars.
+    sheet([(s*2.486,1.063,.893),(s*2.866,2.423,2.096),(s*2.905,2.51,2.479),
+           (s*2.498,1.074,2.307)],(s*.112,0.,0.),'Ceramic')
+    sheet([(s*2.838,2.318,2.013),(s*2.879,2.452,2.119),(s*2.921,2.541,2.504),
+           (s*2.857,2.313,2.47)],(s*.128,0.,0.),'Amber')
+    pipe([(s*2.51,1.063,.87),(s*2.89,2.417,2.101)],.043,'Graphite')
+    plate((s*3.144,1.102,1.687),(.103,.129,.954),'Burn' if s<0 else 'Sea',.032)
+    # Cryogenic nacelles with exposed manifold, insulated wraps and open bell.
+    x=s*1.71
+    def band(z,end,r,mat,r2=None,n=28):
+        cylinder((x,1.453,z),(x,1.453,end),r,mat,r2,n)
+    band(-2.152,-1.873,.229,'Graphite',.431)
+    band(-2.158,-2.144,.135,'Alloy')
+    band(-1.876,-1.47,.438,'Ceramic',.565)
+    band(-1.47,-1.236,.568,'Alloy',.623)
+    band(-1.24,1.917,.612,'Graphite')
+    for j,(a,b) in enumerate([(-1.207,-.843),(-.803,-.329),(-.289,.47),(.56,1.051),(1.111,1.746)]):
+        band(a,b,.644,'Porcelain' if j!=1 else 'Ceramic')
+        band(a+.01,a+.049,.648,'Amber' if j%2==0 else 'Titanium')
+        band(b-.046,b-.027,.646,'Titanium')
+    band(1.78,2.304,.618,'Alloy',.548)
+    for j in range(4):
+        z=1.84+j*.107
+        band(z,z+.026,.628-j*.014,'Titanium')
+    band(2.305,2.446,.546,'Porcelain',.493)
+    band(2.408,2.608,.471,'Alloy',.375)
+    band(2.564,2.615,.353,'Hatch')
+    annulus((x,1.453,0),2,[(2.57,.353),(2.774,.433),(2.978,.567),(2.983,.521),
+                             (2.796,.406),(2.57,.314)],'Graphite',32)
+    annulus((x,1.453,0),2,[(2.914,.562),(2.996,.58),(3.006,.527),(2.972,.529)],'Titanium')
+    annulus((x,1.453,0),2,[(2.84,.487),(2.882,.517),(2.899,.482),(2.857,.45)],'Copper')
+    for j in range(14):
+        cs,sn=cos(pi*j/7),sin(pi*j/7)
+        strut((x+.611*cs,1.453+.611*sn,1.80),(x+.513*cs,1.453+.513*sn,2.376),.017,'Copper' if j%2 else 'Titanium')
+        strut((x+.386*cs,1.453+.386*sn,2.64),(x+.579*cs,1.453+.579*sn,2.951),.016,'Titanium')
+    for j,angle in enumerate((.39,.815,1.34)):
+        u,v=cos(angle)*s,sin(angle)
+        c=x+u*.671;h=1.453+v*.671
+        pipe([(c-u*.112,h-v*.112,-1.39),(c,h,-1.194),(c,h,1.706),
+              (c-u*.1,h-v*.1,2.073)],.025 if j else .043,'Copper' if j==2 else 'Alloy')
+        for z in (-1.093,-.487,.301,.962,1.52):
+            cylinder((c,h,z),(c,h,z+.062),.053,'Titanium',n=8)
+    # Main gear pylons and hydraulic cylinders.
+    for z in (-1.641,1.346):
+        cylinder((s*.79,.719,z),(s*1.093,.154,z+.19),.104,'Alloy',.072,12)
+        cylinder((s*.91,.574,z+.041),(s*1.104,.179,z+.166),.087,'Titanium',n=12)
+        pipe([(s*1.257,.83,z+.021),(s*1.25,.412,z+.072),(s*1.116,.189,z+.192)],.046,'Graphite')
+        cylinder((s*.951,.55,z-.407),(s*1.098,.107,z+.202),.036,'Titanium',n=8)
+        plate((s*1.09,.08,z+.17),(.489,.159,.748),'Graphite',.062)
+        plate((s*1.09,.162,z+.187),(.379,.071,.51),'Alloy',.029)
+        for j in (-1,1):
+            plate((s*1.089,.045,z+.17+j*.266),(.468,.085,.087),'Rubber',.027)
+    # Service panels and clearance lights.
+    plate((s*.781,1.531,-2.625),(.356,.127,.138),'Graphite',.039)
+    plate((s*.763,1.531,-2.69),(.248,.068,.038),'Frost',.009)
+    for u in range(3):
+        band(-1.686+u*.057,-1.652+u*.057,.524+.013*u,'Titanium')
+    for y in (1.,1.318,1.63,1.95):
+        plate((s*.82,y,2.941),(.135,.125,.105),'Titanium',.014)
+    plate((s*.916,1.421,2.875),(.074,.582,.139),'Burn',.017)
+dump(True)
+
+
+# Autonomous utility crossover. The front and rear arches are cut into the
+# station profiles, keeping tyre clearance with turned wheels.
+from math import sqrt
+start('CourierEV',(1,0,-8))
+stations=[-2.249,-2.226,-2.142,-2.053,-1.87,-1.834]
+for s in (-1,1):
+    stations.extend([s*1.395+.421*cos(a*pi/16.) for a in range(17)])
+    stations.extend([s*j for j in (.21,.462,.625,.941,1.887,2.054,2.15,2.237)])
+stations=sorted(set(stations))
+def extent(z):return .927-.28*max(0.,abs(z)-1.942)**.68
+def skirt(z):
+    dz=abs(abs(z)-1.395)
+    return .191 if dz>.421 else .356+sqrt(max(0.,.421*.421-dz*dz))
+def belt(z):return .937+.033*z-.091*max(0.,-z-1.581)
+def siding(z):
+    w=extent(z)
+    lo=skirt(z)
+    top=belt(z)
+    section=[(0.,lo),(.82,lo),(.95,lo+.026),(.988,lo+.048),(1.,lo*.43+top*.57),
+             (1.008,top-.036),(.98,top),(.894,top+.054),(.5,top+.084),(0.,top+.088)]
+    return [(w*x,y,z) for x,y in outline(section)]
+shell([siding(z) for z in stations],'Porcelain')
+# Battery shield and lower air guides
+plate((0.,.246,.041),(1.498,.16,3.806),'Rubber',.054)
+plate((0.,.267,0.),(1.89,.166,1.924),'Graphite',.049)
+canopy=[(-1.552,1.008,.704,.042),(-1.351,1.059,.796,.127),(-.62,1.229,.814,.329),
+        (-.401,1.278,.82,.371),(-.12,1.292,.834,.405),(.578,1.319,.831,.386),(.974,1.299,.837,.372),
+        (1.281,1.253,.836,.322),(1.634,1.201,.83,.229),(1.933,1.166,.764,.095)]
+profile(canopy,'Glass',outline([(0.,-1.),(.91,-.99),(1.,-.814),(.989,-.327),(.911,.562),(.84,.784),(.758,.906),(.38,.984),(0.,1.)]))
+profile([(-.608,1.566,.568,.016),(-.363,1.632,.626,.025),(-.03,1.68,.611,.023),
+         (.598,1.69,.612,.024),(.964,1.651,.632,.026),(1.249,1.553,.619,.029)],'Graphite',lifting)
+for s in (-1,1):
+    # One continuous strip follows the cantrail. Visible door frames are
+    # structural geometry even when the vehicle is stationary.
+    rail=[(s*.789,1.033,-1.46),(s*.758,1.206,-1.084),(s*.682,1.501,-.593),
+          (s*.664,1.612,-.343),(s*.665,1.658,-.054),(s*.669,1.67,.548),
+          (s*.689,1.632,.924),(s*.697,1.553,1.274),(s*.738,1.378,1.693),(s*.788,1.099,1.998)]
+    pipe(rail,.037,'Porcelain')
+    pipe([(p[0]+s*.016,p[1]-.046,p[2]) for p in rail],.021,'Alloy')
+    sheet([(s*.823,1.057,.131),(s*.699,1.635,.173),(s*.722,1.619,.299),(s*.834,1.067,.232)],(s*.033,0.,0.),'Hatch')
+    sheet([(s*.831,1.048,1.257),(s*.686,1.617,.989),(s*.703,1.573,1.182),
+           (s*.834,1.082,1.685)],(s*.046,0.,0.),'Ceramic')
+    pipe([(s*.811,.987,-1.456),(s*.863,1.019,-.749),(s*.865,1.057,.21),
+          (s*.879,1.104,1.221),(s*.801,1.124,1.932)],.027,'Titanium')
+    # Doors, camera pods, marker lights and sills.
+    plate((s*.935,.314,-.02),(.073,.162,1.807),'Graphite',.029)
+    plate((s*.967,.362,-.023),(.017,.029,1.75),'Copper',.006)
+    for z in (-.821,.209,.882):
+        pipe([(s*.931,.39,z-.032),(s*.938,.693,z),(s*.943,belt(z)-.036,z+.044)],.006,'Graphite')
+    for z in (.028,.875):
+        plate((s*.936,.803,z),(.026,.048,.182),'Alloy',.009)
+        plate((s*.951,.809,z),(.018,.029,.135),'Ceramic',.006)
+    tube((s*.842,1.023,-.782),(s*.993,1.133,-.74),.032,'Graphite',box=True)
+    plate((s*1.016,1.14,-.731),(.133,.091,.183),'Porcelain',.031)
+    plate((s*1.021,1.136,-.633),(.123,.069,.018),'Hatch',.009)
+    for z in (-1.395,1.395):
+        rings=[]
+        for j in range(25):
+            a=(-.164+j*1.328/24.)*pi
+            rings.append([(s*x,.356+r*sin(a),z+r*cos(a)) for x,r in ((.889,.373),(.962,.377),(.965,.408),(.929,.431),(.877,.423))])
+        shell(rings,'Graphite')
+        plate((s*.911,.343,z+.422),(.109,.253,.059),'Rubber',.021)
+        cylinder((s*.573,.351,z),(s*.749,.351,z),.262,'Hatch',n=20)
+    plate((s*.636,.693,-2.194),(.418,.136,.131),'Graphite',.041)
+    plate((s*.647,.701,-2.264),(.311,.058,.034),'Frost',.012)
+    for j in range(3):
+        plate((s*(.52+.069*j),.703,-2.287),(.052,.042,.016),'Lumen',.003)
+    plate((s*.657,.498,-2.185),(.226,.168,.148),'Rubber',.027)
+    for j in range(3):
+        plate((s*.657,.446+.048*j,-2.259),(.189,.017,.019),'Titanium')
+    plate((s*.666,.854,2.197),(.459,.137,.146),'Graphite',.047)
+    plate((s*.675,.879,2.271),(.336,.061,.019),'Burn',.008)
+    plate((s*.701,.431,2.207),(.245,.082,.096),'Rubber',.028)
+    plate((s*.618,.316,2.226),(.117,.056,.074),'Burn',.019)
+plate((0.,.342,-2.183),(1.671,.181,.169),'Graphite',.064)
+plate((0.,.462,-2.25),(.98,.213,.119),'Rubber',.034)
+for i in range(8):
+    plate((0.,.371+i*.024,-2.311),(.888,.015,.019),'Alloy')
+plate((0.,.697,-2.254),(1.138,.111,.073),'Graphite',.026)
+plate((0.,.704,-2.292),(.869,.034,.014),'Frost')
+plate((0.,.479,2.236),(1.496,.249,.104),'Graphite',.051)
+plate((0.,.537,2.295),(.466,.124,.042),'Hatch',.011)
+plate((0.,.876,2.241),(1.438,.152,.099),'Graphite',.029)
+plate((0.,.892,2.294),(1.219,.046,.014),'Burn')
+plate((0.,1.117,1.998),(1.569,.072,.278),'Porcelain',.029)
+plate((0.,1.151,2.032),(1.381,.022,.142),'Titanium',.009)
+# Forward camera and roof lidar.
+plate((0.,1.713,.321),(.406,.082,.392),'Rubber',.034)
+cylinder((0.,1.729,.305),(0.,1.822,.305),.154,'Titanium',.134)
+cylinder((0.,1.746,.305),(0.,1.797,.305),.153,'Hatch')
+cylinder((0.,1.823,.305),(0.,1.842,.305),.108,'Frost')
+dump(True)
+start('RoadWheel',(3.,0,-8))
+annulus((0.,0.,0.),0,[(-.119,.226),(-.122,.296),(-.094,.334),(-.064,.344),(.064,.344),(.094,.334),(.121,.296),(.117,.226)],'Rubber',36)
+cylinder((-.085,0.,0.),(.085,0.,0.),.226,'Graphite',n=28)
+for s in (-1,1):
+    annulus((0.,0.,0.),0,[(s*.08,.216),(s*.123,.227),(s*.127,.218),(s*.094,.201)],'Titanium',32)
+    cylinder((s*.089,0,0),(s*.135,0.,0.),.061,'Alloy',n=16)
+    cylinder((s*.129,0,0),(s*.138,0.,0.),.035,'Copper',n=12)
+    for j in range(10):
+        a=j*pi/5.
+        sheet([(s*.115,r*sin(a+u),r*cos(a+u)) for u,r in ((-.14,.041),(.018,.211),(.19,.218),(.155,.054))],(s*.009,0.,0.),'Ceramic')
+dump(True)
+
 with (out/'studio.mtl').open('w',encoding='ascii') as f:
     for name,code in palette.items():
         f.write('newmtl '+name+'\nKd %.6f %.6f %.6f\n'%tuple(int(code[j:j+2],16)/255 for j in (0,2,4)))

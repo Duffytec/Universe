@@ -1,6 +1,7 @@
 #version 330 core
-in vec3 P,N,shadowPos;
-flat in vec4 mat;
+in vec3 P,N,shadowPos,modelPos;
+in vec4 paintedSurface;
+vec4 mat;
 uniform sampler2DShadow shadow;
 uniform sampler2D noiseMap,snowMap;
 uniform sampler2DArray soilColor,soilSlope;
@@ -9,6 +10,8 @@ uniform vec2 climate,geoShift;
 uniform vec3 eye,sun;
 uniform int pass,world,ascending;
 uniform float clearance;
+uniform vec4 contacts[8];
+uniform int footprints;
 out vec4 pixel;
 float hash(vec2 s){
     vec3 p=fract(vec3(s.xyx)*vec3(.1031,.1030,.0973));
@@ -56,7 +59,32 @@ vec3 panelColor(){
     c+=teal*.45*(1.-smoothstep(.024,.072,abs(q.y+.615)))*step(abs(q.x),.249);
     return glass+c;
 }
+// Markings and panel joints stay fixed in the vehicle's object frame.
+// Filter joints before distant undersampling, independent of camera motion.
+vec3 panels(vec3 source,vec3 norm,vec3 ref,float fres,float direct){
+    bool glass=source.b>source.r*2.1&&source.g>source.r*1.48;
+    if(glass){
+        float horizon=smoothstep(-.26,.27,ref.y);
+        vec3 reflected=mix(vec3(.062,.128,.171),vec3(.398,.624,.788),horizon);
+        float stripe=pow(max(0.,1.-abs(ref.y-.28)),31.);
+        return source*.37+reflected*(.27+.78*fres+.55*stripe)*(.34+.66*direct);
+    }
+    if(mat.w==16.){
+        vec2 p=vec2((modelPos.x+modelPos.y*.164)*5.31,modelPos.z*7.5);
+        vec2 span=max(vec2(.0001),fwidth(p));
+        vec2 d=abs(fract(p+.15)-.5);
+        vec2 line=(1.-smoothstep(vec2(.002),vec2(.005)+span*.87,d))*(1.-smoothstep(vec2(.01),vec2(.058),span));
+        float joint=max(line.x,line.y);
+        vec2 st=vec2(modelPos.x+.419*modelPos.z,modelPos.y+.518*modelPos.z);
+        float scuff=texture(noiseMap,st*vec2(1.1,3.15)).r;
+        source*=.951+.093*scuff-.264*joint;
+        float hot=smoothstep(.47,.92,modelPos.z)*smoothstep(.21,.39,abs(modelPos.x))*(1.-smoothstep(.68,.91,abs(modelPos.x)));
+        source*=1.-.19*hot;
+    }
+    return source+vec3(.25,.46,.66)*(.18*fres+.067*direct*smoothstep(.0,.65,ref.y));
+}
 void main(){
+    mat=vec4(paintedSurface.rgb,floor(paintedSurface.a+.5));
     if(pass==4){
         vec3 n=normalize(N),view=normalize(eye-P);
         vec3 rim=normalize(vec3(.63,.77,-.81));
@@ -82,6 +110,11 @@ void main(){
         body+=vec3(.236,.429,.61)*(.32*edge+.079*stripe+.128*max(0.,normal.y));
         body+=warm*(.047*max(0.,-normal.z)+.44*gloss+.36*dial.z*edge);
         body*=.854+.29*grain;
+        if(mat.w>=16.){
+            float lit=max(0.,dot(normal,cabinLight));
+            body=panels(mat.rgb,normal,rimRay,edge,lit)*(.214+.097*normal.y+warm*(.24+.62*lit));
+            body+=warm*gloss*.38+vec3(.34,.61,.76)*(.154*edge+.092*stripe);
+        }
         body*=mix(vec3(.195,.285,.412),vec3(1.),eclipse);
         if(mat.w==1.)body=mat.rgb*1.19;
         if(mat.w==14.)body=panelColor();
@@ -269,6 +302,10 @@ void main(){
     }
     vec3 key=(world==0||world==3)?vec3(1.,.874,.68):vec3(1.,.61,.32);
     vec3 ambient=world==2?vec3(.547,.351,.324):(world==0||world==3)?vec3(.47,.578,.69):vec3(.21,.291,.38);
+    if(kind>=16){
+        base=panels(base,n,ref,fres,day);
+        spec=.43;shine=61.;
+    }
     vec3 result=base*(ambient*(.71+.20*n.y)+key*(ndl*vis*.76+.066));
     if(world==3)result=base*(vec3(.329,.458,.636)*(.67+.21*n.y)+vec3(1.,.864,.682)*(.79*vis*ndl+.082));
     if(terra&&day<1.){
@@ -290,6 +327,17 @@ void main(){
     }
     if(world==0&&kind==15)result*=.935-.103*smoothstep(.73,1.,max(result.r,result.g));
     result+=light+vis*key*spec*pow(max(0.,dot(sun,ref)),shine)*(terra?smoothstep(.0,.18,sun.y):1.);
+    if(footprints>0 && dist<44. && n.y>.48 && (kind==15 || kind==4 || kind==5 || kind==12 || kind==7)){
+        float ao=0.;
+        for (int k=0;k<footprints;k++) {
+            vec4 c=contacts[2*k],axes=contacts[2*k+1];
+            vec2 d=P.xz-c.xy;
+            vec2 q=vec2(dot(d,axes.xy),dot(d,axes.zw));
+            float lift=clamp(1.-abs(P.y-c.z)*1.52,0.,1.);
+            ao=max(ao,c.w*lift*(1.-smoothstep(.06,1.30,dot(q,q))));
+        }
+        result*=1.-ao*(1.-smoothstep(29.,42.,dist));
+    }
     if(kind==1)result=mat.rgb*1.21+.12;
     float h=max(0.,P.y);
     float inland=world==0?smoothstep(210.,451.,max(abs(eye.x),abs(eye.z))):0.;

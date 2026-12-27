@@ -694,6 +694,41 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     V shift = s.moving.origin;
     V light = groundLight;
     V ly = unit(light.Cross(V(1, 0, 0))), lx = ly.Cross(light);
+    // Near-field contact occlusion anchors the wheels, boots and lander even
+    // in diffuse light. Inverse oriented radii are constant across the pass.
+    float contacts[32]{};
+    int footprints = 0;
+    auto stamp = [&](V base, double yaw, double width, double depth, double weight) {
+        if (footprints >= 4 || (base - v.pos).GetSquaredLength() > 42. * 42.)
+            return;
+        float* p = contacts + 8 * footprints++;
+        base -= shift;
+        p[0] = float(base.x);
+        p[1] = float(base.z);
+        p[2] = float(base.y);
+        p[3] = float(weight);
+        p[4] = float(cos(yaw) / width);
+        p[5] = float(sin(yaw) / width);
+        p[6] = float(-sin(yaw) / depth);
+        p[7] = float(cos(yaw) / depth);
+    };
+    if (pass < 2 && g.phase == Phase::Ground) {
+        if (!g.site() && !g.work.stripped) {
+            const auto& car = g.work.pilot ? g.roadCar : g.car;
+            stamp(car.pos, car.yaw, 1.33, 2.79, .75);
+        }
+        if (g.mode != Mode::Car || flat(g.body.pos, g.car.pos) > 1.6)
+            stamp(g.body.pos, g.body.yaw, .55, .47, .62);
+        if (g.stage >= 3 && g.site() != 3)
+            stamp(g.pad(), 0., 3.62, 3.48, .68);
+        for (const auto& part : g.work.pieces) {
+            if (footprints == 4)
+                break;
+            if (part.site == g.site() && part.root() && part.radius() > .16)
+                stamp(part.p - V(0., .5 * part.size.y, 0.), part.yaw, .62 * part.size.x + .09,
+                      .62 * part.size.z + .09, .65);
+        }
+    }
     auto bindPass = [&](const Program& pr) {
         pr.use();
         pr.frame("lightFrame", lx, ly, -light);
@@ -740,6 +775,12 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         }
         if (pass != 2) {
             pr.set("sun", light);
+            GLint pos = pr.get("contacts[0]");
+            if (pos >= 0) {
+                pr.set("footprints", footprints);
+                if (footprints)
+                    glUniform4fv(pos, footprints * 2, contacts);
+            }
             pr.set("world", g.site());
             pr.set("ascending", int(g.powered() || g.entering()));
             pr.set("clearance", float(g.entering() ? g.descent.clearance : v.pos.y));
@@ -1325,7 +1366,7 @@ void Render::draw(const Game& g, int width, int height) {
                 }
             } else if (!g.powered()) {
                 for (int s : {-1, 1})
-                    flame({s * 1.71, -.015, 3.01}, 5.5, .63, 1.1);
+                    flame({s * 1.71, .012, 2.709}, 5.8, .456, 1.25);
             } else if (g.launch.level)
                 flame({0, 0, 20.72}, 14., 1.9, 5.2);
             else {
