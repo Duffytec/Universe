@@ -357,6 +357,8 @@ struct Game {
     void cruiseSlice(const Control&, double dt, double elapsed, const struct GravityField&);
     V positionKm() const;
     Drive drive;
+    Drive::Sight lead(const GravityField* snapshot = nullptr) const;
+    double driveFactor() const;
     V cruiseGoal() const { return drive.gateTarget && !system ? saturnMouth(earth) : positionOf(focus, earth); }
     const char* cruiseName() const { return drive.gateTarget && !system ? "土星虫洞" : bodies[focus].name; }
     void pursueGate(bool assisted);

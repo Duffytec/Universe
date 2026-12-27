@@ -818,6 +818,22 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(g.focus == 6 && app.ui.gatePlot, "choose Saturn wormhole");
     clickAction(GLFW_KEY_J);
     require(g.deep() && g.drive.gateTarget && !g.autoNav, "manual route to Saturn");
+    press(GLFW_KEY_TAB);
+    clickAction(GLFW_KEY_Z);
+    require(g.atPanel() && g.flight.hold == 6 && !g.autoNav, "aim without propulsion");
+    paint();
+    {
+        auto p = g.cruisePos;
+        auto v = g.cruiseVector;
+        Control key;
+        app.ui.deck.action(g, cruiseKey + 4, 0., 720.);
+        app.ui.deck.input(key);
+        require(key.lift < 0., "lateral correction control");
+        app.ui.deck.pressed = 0;
+        require(length(p - g.cruisePos) < 1.e-8 && length(v - g.cruiseVector) < 1.e-8,
+                "pilot command queued only");
+    }
+    press(GLFW_KEY_TAB);
     press(GLFW_KEY_R);
     require(!g.deep() && g.phase == Phase::Space, "leave manual route at Earth");
     press(GLFW_KEY_M);

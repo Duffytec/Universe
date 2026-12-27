@@ -965,6 +965,36 @@ Game scene(int n) {
         g.focus = 3;
         g.toastTime = 0.;
     }
+    if (n >= 401 && n <= 403) {
+        g = scene(n == 403 ? 338 : 340);
+        g.autoNav = false;
+        g.drive.warp = 0;
+        g.drive.active = 1.;
+        g.flight.hold = n == 401 ? 1 : 6;
+        g.toastTime = 0.;
+        if (n == 402) {
+            auto normal = unit(g.cruisePos - saturnMouth(g.earth));
+            g.cruiseVector = unit(-normal + V(.15, -.1, .22)) * 19500.;
+            g.velocity = length(g.cruiseVector);
+        }
+    }
+    if (n == 404 || n == 405) {
+        g = Game();
+        g.stage = 5;
+        g.boost = true;
+        g.board();
+        g.phase = Phase::Space;
+        V aim = unit(g.aimingPoint() - landing);
+        g.ship = {landing, azimuth(aim), asin(std::clamp(aim.y, -1., 1.))};
+        g.setParking();
+        g.pursueGate(false);
+        if (n == 405) {
+            g.flight.hold = 6;
+            for (int k = 0; k < 450; ++k)
+                g.step({});
+        }
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -1842,7 +1872,12 @@ struct Controller {
         case GLFW_KEY_Z:
             if (game.mode == Mode::Drone)
                 game.quadMode(false);
-            else if (game.phase == Phase::Space && !game.autoNav)
+            else if (game.deep() && !game.autoNav) {
+                auto& f = game.flight;
+                f.mouse = {};
+                f.hold = f.hold == 6 ? 1 : 6;
+                game.say(f.hold == 6 ? "对准预计交会方向    油门和制动由你控制" : "手动航向");
+            } else if (game.phase == Phase::Space && !game.autoNav)
                 game.flight.hold = (game.flight.hold + 1) % Orbit::countModes;
             break;
         case GLFW_KEY_COMMA:

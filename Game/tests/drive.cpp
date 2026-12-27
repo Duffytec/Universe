@@ -85,6 +85,49 @@ int main(int argc, char** argv) {
                   length(h.cruisePos - g.cruisePos) < 1.e-6);
         }
     }
+    {
+        // A curved trim burn costs no speed. Compare with exact substeps
+        // both before the turn is complete and on the following coast.
+        for (double duration : {.03, 11., 57.}) {
+            V axis = unit(V(.2, -.58, -1.)), v = unit(V(-1., .28, .13)) * (.92 * lightSpeed);
+            double speed = length(v);
+            auto one = Drive::bend(v, axis, 22000., duration);
+            double clock = 0.;
+            V p{};
+            for (int i = 0; i < 4096; i++) {
+                auto l = Drive::bend(v, axis, 22000., duration / 4096.);
+                v = l.v;
+                p += l.km;
+                clock += l.seconds;
+            }
+            std::cout << "curved trim " << duration << " s  speed err " << fabs(length(v) - speed)
+                      << " angular vector " << length(one.v - v) << "  dx " << length(one.km - p) << "  dt "
+                      << fabs(clock - one.seconds) << std::endl;
+            CHECK(length(one.v - v) < .000005 && length(one.km - p) < .01 &&
+                  fabs(clock - one.seconds) < 1.e-7 && fabs(length(v) - speed) < .000005);
+        }
+    }
+    for (int gear = 0; gear < 4; gear++)
+        for (bool hard : {true, false}) {
+            Drive d;
+            d.gear = gear;
+            V v = unit(V(1., 2., -1.)) * (.95 * lightSpeed);
+            double factor = gear == 2 ? .35 : 1.1;
+            auto all = d.slow(v, factor, 180., hard);
+            double t = 0.;
+            V travel;
+            for (int i = 0; i < 180 * 120 && length(v) > 1.e-8; i++) {
+                auto l = d.slow(v, factor, tick, hard);
+                t += l.seconds;
+                travel += l.km;
+                v = l.v;
+            }
+            CHECK(length(all.v) < 1.e-7 && length(v) < 1.e-6 && length(travel - all.km) < .00005);
+            CHECK(t > 0. && t < 200.);
+            if (hard)
+                std::cout << "gear " << gear + 1 << " speed .95 c  emergency brake " << length(all.km) << " km"
+                          << std::endl;
+        }
     for (int sys : {0, 1, 2}) {
         Game g;
         g.stage = 5;
@@ -217,6 +260,85 @@ int main(int argc, char** argv) {
                   << length(saturnMouth(g.earth) - g.cruisePos) - mouthKm << " v " << g.velocity << " auto "
                   << g.autoNav << std::endl;
         CHECK(g.transit() && fabs(length(g.cruisePos - saturnMouth(g.earth)) - mouthKm) < .01);
+    }
+    {
+        Game g;
+        g.stage = 5;
+        g.board();
+        g.phase = Phase::Space;
+        g.ship.pos = landing;
+        g.setParking();
+        g.pursueGate(false);
+        auto goal = saturnMouth(g.earth);
+        V approach = unit(goal - positionOf(6, g.earth));
+        g.cruisePos = goal + approach * 36100.;
+        g.cruiseVector = unit(-approach + V(.1, -.12, .2)) * 1180.;
+        g.velocity = length(g.cruiseVector);
+        auto old = g.lead();
+        CHECK(old.closing && old.miss > mouthKm);
+        g.flight.hold = 6;
+        Control trim;
+        trim.lift = -1.;
+        for (int k = 0; k < 160; ++k)
+            g.step(trim);
+        auto predicted = g.lead();
+        std::cout << "arrival trim target " << predicted.miss << " km speed " << g.velocity << " km/s"
+                  << std::endl;
+        CHECK(!g.autoNav && predicted.miss < .1 && fabs(g.velocity - 1180.) < .01);
+        for (int k = 0; k < 5000 && g.deep(); k++)
+            g.step({});
+        std::cout << "manual crossing, initial miss " << old.miss << " km, corrected " << predicted.miss
+                  << " km" << std::endl;
+        CHECK(g.transit() && !g.autoNav);
+    }
+    {
+        // Reproduce F6 -> M K J, Z for nose pointing. The only other
+        // controls in this leg are W, Shift, Ctrl, warp and the brake.
+        Game g;
+        g.stage = 5;
+        g.boost = true;
+        g.board();
+        g.phase = Phase::Space;
+        V n = unit(g.aimingPoint() - landing);
+        g.ship = {landing, azimuth(n), asin(std::clamp(n.y, -1., 1.))};
+        g.setParking();
+        g.pursueGate(false);
+        g.flight.hold = 6;
+        Control push, correct, brake;
+        push.move = 1.;
+        push.sprint = true;
+        correct.lift = -1.;
+        brake.jump = true;
+        int tickCount = 0;
+        auto fly = [&](Control keys, int frames, double within = 0.) {
+            for (int k = 0; k < frames && g.deep() && length(g.cruiseGoal() - g.cruisePos) > within; k++) {
+                g.step(keys);
+                ++tickCount;
+                CHECK(!g.autoNav);
+            }
+            std::cout << "hand flight " << tickCount << " range " << length(g.cruisePos - saturnMouth(g.earth))
+                      << " km speed " << g.velocity << " km/s angle miss " << g.lead().miss << " message "
+                      << g.message << std::endl;
+        };
+        fly({}, 450);
+        fly(push, 1700);
+        CHECK(g.beta() > .89);
+        fly(correct, 120);
+        g.drive.warp = 4;
+        fly({}, 1850, 4.e6);
+        g.drive.shift(1);
+        for (int i = 0; i < 1900 && g.deep() && g.velocity > 2997.; ++i)
+            g.step(brake);
+        fly(correct, 130);
+        g.drive.warp = 3;
+        fly({}, 1200, 60000.);
+        g.drive.shift(0);
+        for (int i = 0; i < 1800 && g.deep() && g.velocity > 119.; ++i)
+            g.step(brake);
+        fly(correct, 520);
+        g.drive.warp = 3;
+        fly({}, 7000);
+        CHECK(g.transit() && !g.autoNav && g.entrySpeed < 144.);
     }
     if (argc > 2) {
         int count = std::clamp(std::atoi(argv[2]), 1, 4096), failures = 0;

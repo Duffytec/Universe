@@ -349,7 +349,7 @@ void Hud::drawPause(const Display& u) {
                                              {"M   Tab   /", "在星图搜索恒星，选中后按 X 观测"},
                                              {"W/S   A/D", "虫洞内推进或反推、横向修正"},
                                              {"空格   Ctrl   F", "虫洞内上移、下移、切换稳定辅助"},
-                                             {"T   R", "巡航时加速时间、返回近轨"}}};
+                                             {"Z   Ctrl   O", "巡航瞄准、按住修正航迹、接入本地轨道"}}};
     int group = std::clamp(u.guide, 0, 5);
     for (int j = 0; j < 8; j++) {
         auto& a = lessons[group][j];

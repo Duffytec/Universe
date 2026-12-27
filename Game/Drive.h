@@ -21,6 +21,14 @@ struct Drive {
     // interval measured on board. Integrates momentum, not a camera offset.
     static Leg advance(V v, V force, double proper, double speedLimit, bool brake);
     static Leg approach(V v, V desired, double force, double proper);
+    static Leg bend(V v, V direction, double acceleration, double proper);
+    Leg slow(V v, double multiplier, double dt, bool emergency) const;
+    struct Sight {
+        V aim{};
+        double radial = 0., miss = 0., time = 0., brake = 0., radius = 0., travel = 0.;
+        bool closing = false;
+        int obstacle = -1;
+    };
     void shift(int i) { gear = std::clamp(i, 0, 3); }
 };
 } // namespace tide

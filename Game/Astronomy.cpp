@@ -411,6 +411,91 @@ void Game::leaveCruise() {
     setParking(true);
     say("已接入近轨导航   /   F 着陆   G 切换虫洞");
 }
+double Game::driveFactor() const {
+    return std::clamp(22200. / flight.mass() * flight.thrust(boost) / (boost ? 615000. : 408000.), .34, 2.);
+}
+Drive::Sight Game::lead(const GravityField* snapshot) const {
+    Drive::Sight s;
+    const bool gate = drive.gateTarget && !system;
+    auto location = [&](double after) {
+        double epoch = earth + after * (system == 1 ? 1. / sqrt(1. - 3. / orbitM) : 1.);
+        V p = gate ? saturnMouth(epoch) : positionOf(focus, epoch);
+        if (system == 1)
+            p -= positionOf(10, epoch) - positionOf(10, earth);
+        return p - cruisePos;
+    };
+    V now = location(0.);
+    s.aim = unit(now);
+    s.radius = gate ? mouthKm : bodies[focus].radiusKm * (focus == 6 ? 2.45 : 1.);
+    s.travel = length(now) - s.radius;
+    s.radial = (cruiseVector - (location(.5) - location(-.5))).Dot(s.aim);
+    double speed = length(cruiseVector);
+    s.brake = length(drive.slow(cruiseVector, driveFactor(), 240., true).km);
+    auto safeBearing = [&]() {
+        // Project the nearest blocking limb into the pilot's flight
+        // director. A Z lock may point at its tangent. Steering alone
+        // still cannot apply engine force or change the velocity vector.
+        double nearest = length(now);
+        V intended = s.aim;
+        for (int j = 0; j < systemSize(system); ++j) {
+            int id = systemMember(system, j);
+            if (!gate && id == focus)
+                continue;
+            V p = snapshot ? snapshot->bodiesAt[id] : positionOf(id, earth);
+            V line = p - cruisePos;
+            double along = intended.Dot(line);
+            if (along <= 0. || along >= nearest)
+                continue;
+            double safe = bodies[id].radiusKm * (id == 6 ? 2.75 : 1.055);
+            if (id == 9)
+                safe = echoRadius * .982;
+            if (length(line - intended * along) >= safe)
+                continue;
+            nearest = along;
+            s.obstacle = id;
+            V out = -unit(line);
+            V tangent = unit(intended - out * intended.Dot(out));
+            if (length(tangent) < .9)
+                tangent = unit(out.Cross(fabs(out.y) < .9 ? V(0., 1., 0.) : V(1., 0., 0.)));
+            double dist = length(line);
+            double sine = saturate((safe * 1.026) / dist);
+            double cos = dist < safe * 1.026 ? .29 : -sqrt(std::max(0., 1. - sine * sine));
+            s.aim = unit(tangent * sine + out * cos);
+        }
+        return s;
+    };
+    if (speed < 1.e-4 || length(now) < 1.)
+        return safeBearing();
+    // Fixed-point intercept for a moving celestial body, assuming the
+    // pilot holds inertial speed. Only iterate where the target is
+    // substantially slower, never extrapolate over a long orbital coast.
+    double eta = length(now) / speed;
+    if (eta > 5.e6 || speed < 55.)
+        return safeBearing();
+    for (int i = 0; i < 5; ++i) {
+        V at = location(eta);
+        double t = length(at) / speed;
+        if (t > 5.e6)
+            return safeBearing();
+        s.aim = unit(at);
+        if (std::abs(t - eta) < 1.e-7)
+            break;
+        eta = t;
+    }
+    V at = location(eta);
+    s.closing = s.radial > 0.;
+    // Closest approach along the uncorrected tangent. Use actual planetary
+    // positions at the estimated encounter, not the current bearing.
+    V dir = cruiseVector / speed;
+    double near = eta;
+    for (int n = 0; n < 3; ++n) {
+        near = std::clamp(at.Dot(dir) / speed, 0., 5.e6);
+        at = location(near);
+    }
+    s.miss = length(at - cruiseVector * near);
+    s.time = near;
+    return safeBearing();
+}
 void Game::cruise(const Control& in, double dt) {
     if (dt <= 0.)
         return;
@@ -425,7 +510,7 @@ void Game::cruise(const Control& in, double dt) {
     double factor = Drive::rates[drive.warp];
     if (in.wait)
         factor = std::max(factor, 72.);
-    if (!autoNav && (in.move || in.jump || in.turn || in.tilt || in.roll || in.strafe) && !in.wait) {
+    if (!autoNav && (in.move || in.jump || in.lift || in.turn || in.tilt || in.roll || in.strafe) && !in.wait) {
         drive.warp = 0;
         factor = 1.;
     }
@@ -440,10 +525,11 @@ void Game::cruise(const Control& in, double dt) {
     double elapsed = dt * factor;
     // A 3600x coast in low orbit is still 3600x. Limit the angle per
     // substep rather than slowing the player's clocks near every planet.
-    double step =
-        elapsed > tick ? initial.stepCap(cruisePos, cruiseVector, !autoNav && !in.move && !in.jump) : elapsed;
+    double step = elapsed > tick
+                      ? initial.stepCap(cruisePos, cruiseVector, !autoNav && !in.move && !in.jump && !in.lift)
+                      : elapsed;
     int n = 1;
-    if (!autoNav && !in.move && !in.jump && step < elapsed) {
+    if (!autoNav && !in.move && !in.jump && !in.lift && step < elapsed) {
         n = std::clamp(int(std::ceil(elapsed / step)), 1, 48);
         elapsed = std::min(elapsed, step * n);
     } else if (elapsed > step)
@@ -468,8 +554,7 @@ void Game::cruiseSlice(const Control& in, double dt, double elapsed, const Gravi
     V old = cruisePos;
     double before = earth;
     Drive::Leg leg;
-    double boostFactor =
-        std::clamp(22200. / flight.mass() * flight.thrust(boost) / (boost ? 615000. : 408000.), .34, 2.);
+    double boostFactor = driveFactor();
     if (autoNav) {
         d = unit(toward);
         double allowance = std::max(0., remaining);
@@ -562,19 +647,37 @@ void Game::cruiseSlice(const Control& in, double dt, double elapsed, const Gravi
         flight.mouse = flight.omega = {};
         syncAttitude();
     } else {
-        flight.steer(in, dt, {}, unit(toward), freeLook);
+        bool trim = in.lift < 0. && !in.rcs && !in.move && !in.jump;
+        V reference = flight.hold == 6 || trim ? lead(&initial).aim : unit(toward);
+        flight.steer(in, dt, {}, reference, freeLook);
         syncAttitude();
         d = flight.attitude.turn({0., 0., -1.});
-        bool brake = in.jump || in.move < 0.;
-        double a = Drive::force[drive.gear];
-        if (brake)
-            a = std::max(a, velocity * (in.jump ? .69 : .18));
-        double cmd = in.jump ? 2.6 : in.move < 0. ? 1.47 : in.move > 0. ? (in.sprint ? 1.8 : 1.) : 0.;
-        if (!brake && velocity >= drive.top() - 1.e-7 && cruiseVector.Dot(d) > 0.)
-            cmd = 0.;
-        drive.command = brake ? -1. : saturate(cmd);
+        double a = Drive::force[drive.gear] * boostFactor;
         auto v = initial.kick(old, cruiseVector, .5 * elapsed);
-        leg = Drive::advance(v, d * (a * cmd * boostFactor), elapsed, drive.top(), brake);
+        if (in.rcs) {
+            // Fine translation uses the current vehicle axes, irrespective
+            // of the turret and lookout cameras.
+            V demand(in.strafe, in.lift, -in.move);
+            if (length(demand) > 1.)
+                demand = unit(demand);
+            V force = flight.attitude.turn(demand) * (a * (in.sprint ? .025 : .0035));
+            drive.command = length(demand) * .12;
+            leg = Drive::advance(v, force, elapsed, drive.top(), false);
+        } else if (in.jump || in.move < 0.) {
+            drive.command = -1.;
+            leg = drive.slow(v, boostFactor, elapsed, in.jump);
+        } else if (trim) {
+            // Hold Ctrl to cancel cross-track velocity. The endpoint has
+            // the same speed, and the actuator is still force limited.
+            leg = Drive::bend(v, reference, a * .41, elapsed);
+            drive.command = length(leg.v - v) > .00001 ? .27 : 0.;
+        } else {
+            double cmd = in.move > 0. ? (in.sprint ? 1.8 : 1.) : 0.;
+            if (velocity >= drive.top() - 1.e-7 && cruiseVector.Dot(d) > 0.)
+                cmd = 0.;
+            drive.command = saturate(cmd);
+            leg = Drive::advance(v, d * (a * cmd), elapsed, drive.top(), false);
+        }
     }
     // Sweep in moving body frames. No close pass can step over a body
     // or over the mouth, even if a warp step covers millions of km.

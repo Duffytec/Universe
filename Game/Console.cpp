@@ -73,7 +73,7 @@ void Console::action(Game& g, int key, double y, double h) {
     }
 }
 void Console::input(Control& c) const {
-    if (pressed >= cruiseKey && pressed < cruiseKey + 4) {
+    if (pressed >= cruiseKey && pressed < cruiseKey + 5) {
         if (pressed == cruiseKey)
             c.move = 1.;
         if (pressed == cruiseKey + 1)
@@ -82,6 +82,8 @@ void Console::input(Control& c) const {
             c.jump = true;
         if (pressed == cruiseKey + 3)
             c.wait = true;
+        if (pressed == cruiseKey + 4)
+            c.lift = -1.;
         return;
     }
     if (pressed < stickKey || pressed >= stickKey + 6)
@@ -256,7 +258,7 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         pole = axes.pole;
         velocity = axes.wind;
     }
-    V aim = deep ? g.cruiseGoal() - g.cruisePos : g.aimingPoint() - g.ship.pos;
+    V aim = deep ? g.lead().aim : g.aimingPoint() - g.ship.pos;
     Quaternion facing = f.attitude;
     if (sequence) {
         aim = route.continuous
@@ -490,7 +492,12 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         pairKeys(0, "抬头", "低头", stickKey, stickKey + 1);
         pairKeys(1, "右转", "左转", stickKey + 2, stickKey + 3);
         keycap(721., 184., 313., 45., g.autoNav ? "取消领航" : "自动领航", GLFW_KEY_F, g.autoNav);
-        keycap(721., 243., 313., 45., "按住加速航程", cruiseKey + 3);
+        if (g.autoNav)
+            keycap(721., 243., 313., 45., "按住加速航程", cruiseKey + 3);
+        else {
+            keycap(721., 243., 153., 45., "对准交会点", GLFW_KEY_Z, f.hold == 6);
+            keycap(881., 243., 153., 45., "按住修正", cruiseKey + 4);
+        }
         keycap(721., 302., 313., 45., "返回本地轨道", GLFW_KEY_J);
     }
     // A single, reachable row of bezel switches. No permanent heading bar.

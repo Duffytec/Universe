@@ -225,6 +225,48 @@ void Hud::drawDrive(const Game& g, const View& v, const std::string& distance) {
     text(fmt("%s    %s", g.autoNav ? "领航" : "手控", state), x + 90, b - 31, 15, white, 1.);
     text(fmt("T    %.0f ×", d.active), x + 206, b - 31, 15, d.active > 1 ? amber : muted, 1.);
     if (!g.autoNav) {
+        const auto lead = g.lead();
+        // Moving-target corrections use a diamond. Keep the amber brackets
+        // for the line of sight to the body at the current epoch.
+        shadeEdge(width, 106., -330., 114., fade(night, .58), fade(night, 0.));
+        const double r = width - 35., p = r - 222.;
+        auto range = [](double km) {
+            if (km > 5.e6)
+                return fmt("%.4f AU", km / au);
+            if (km > 1.e5)
+                return fmt("%.2f 万 km", km * 1.e-4);
+            return km < 1. ? fmt("%.0f m", km * 1000.) : km < 100. ? fmt("%.1f km", km) : fmt("%.0f km", km);
+        };
+        const bool alert = lead.radial > 0. && lead.brake > 0. && lead.brake * 1.18 > lead.travel;
+        auto aim = sourceRay(lead.aim, g.course() * (-g.beta()));
+        double u, h;
+        if (v.project(v.pos + aim * 100., u, h) && fabs(u) < .86 && fabs(h) < .60) {
+            double xx = x + x * u, yy = height * .5 * (1. - h);
+            diamond(xx, yy, 6., g.flight.hold == 6 ? ice : violet);
+        }
+        text("空格   制动距离", p, 131., 14., alert ? alarm : white);
+        text(range(lead.brake), r, 131., 16., alert ? alarm : ice, 1.);
+        if (lead.obstacle >= 0) {
+            double angle = acos(std::clamp(g.vessel().turn({0., 0., -1.}).Dot(lead.aim), -1., 1.)) * 180. / pi;
+            text(std::string(bodies[lead.obstacle].name) + "遮挡", p, 162., 14., amber);
+            text(angle > 1. ? fmt("绕行   %.1f°", angle) : "已对准绕行点", r, 162., 15.,
+                 angle > 1. ? amber : ice, 1.);
+        } else if (lead.closing && lead.time > 0.) {
+            bool hit = lead.miss < lead.radius;
+            const bool portal = d.gateTarget;
+            auto tint = hit ? (portal ? ice : amber) : muted;
+            text(hit ? (portal ? "预计入洞" : "轨迹相交") : "预计错距", p, 162., 14., tint);
+            text(range(lead.miss), r, 162., 16., tint, 1.);
+        } else {
+            text("接近速度", p, 162., 14., muted);
+            text(fmt("%+.2f km/s", lead.radial), r, 162., 15., white, 1.);
+        }
+        tile(p, 182., r - p, 1., rule);
+        text(g.flight.hold == 6   ? "Z   手动航向"
+             : lead.obstacle >= 0 ? "Z   对准绕行点"
+                                  : "Z   对准交会点",
+             p, 204., 14., g.flight.hold == 6 ? ice : white);
+        text("Ctrl   修正", r, 204., 14., ice, 1.);
         auto orbit = g.localOrbit();
         if (orbit.status == Game::LocalOrbit::Ready) {
             auto e = elements(orbit.p, gravityKm(orbit.primary));
