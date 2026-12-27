@@ -88,7 +88,10 @@ struct Blueprint {
 // A bracket, beam and block support real material and dimensional changes.
 // The rover and collector have a component bill and an enclosed displacement.
 enum Product { Float, Girder, Plate, Collector, Rover, DroneBay, Custom, Products = Custom + maxBlueprints };
-enum Socket { Loose, Fixed, Hull, Roof, Port, Starboard, Nose, Sockets };
+enum Socket { Loose, Fixed, Hull, Roof, Port, Starboard, Nose, Tail, Belly, Sockets };
+constexpr int faces = 6, maxDepth = 12;
+extern const char* const orientations[faces];
+V mountSize(V physical, int face);
 extern const char* const fittings[];
 struct Part {
     std::string name;
@@ -103,6 +106,8 @@ struct Order {
     double scale = 1, yaw = 0;
     Socket socket = Loose;
     int parent = 0;
+    int face = 0;
+    double along = 0., across = 0.;
 };
 struct Piece {
     Order order;
@@ -112,13 +117,22 @@ struct Piece {
     double yaw = 0, pitch = 0, bank = 0, wet = 0, rest = 0;
     V size{};
     double kg = 0., displaced = 0., load = 0.;
+    // Derived only at assembly edits / save restoration. A negative base
+    // indicates the ship's cargo rack. The root's own frame contains every
+    // descendant so the hot path needs no ID lookups or pointer chasing.
+    int base = -2, link = -1, depth = 0, first = -1, next = -1;
+    V offset{}, centreMass{};
+    double twist = 0., foot = 0., top = 0., reach = 0., volume = 0.;
+    bool onboard() const { return base == -1; }
     bool root() const { return order.socket <= Fixed; }
     bool rover() const { return order.product == Rover; }
     bool fixed() const { return order.socket == Fixed; }
     double mass() const { return kg + load; }
-    double radius() const { return .5 * std::max(size.x, size.z); }
+    double radius() const { return std::max(reach, .5 * std::max(size.x, size.z)); }
 };
-void snap(Piece&, const Piece*, int system);
+void poseRig(std::vector<Piece>&, int system, V pad, int site);
+const char* composeRig(std::vector<Piece>& pieces, bool validate = true);
+bool orientable(int product);
 constexpr int scanHull = -1, scanEV = -2, scanDonor = -3;
 struct Workshop {
     Matter store;
@@ -132,7 +146,8 @@ struct Workshop {
     Part recipe(const Order&) const;
     Piece* find(int id);
     const Piece* find(int id) const;
-    void recount();
+    bool recount();
+    bool contains(int parent, int id) const;
     double payload() const;
     bool has(int parent, Socket s) const;
     void save(std::ostream&) const;

@@ -222,13 +222,37 @@ void vehicle(Model& m, int id, bool near) {
 }
 void part(Model& m, const Piece& p, double distance, double spin, double steering = 0.) {
     int id = p.order.product;
-    auto size = p.size;
+    auto size = mountSize(p.size, p.order.face);
     V f = forward(p.yaw, p.pitch), u = right(p.yaw);
     V rolled = u * cos(p.bank) + u.Cross(f) * sin(p.bank);
     V side = m.axis(rolled), behind = m.axis(-f), up = m.axis(rolled.Cross(f));
     m.u = side;
     m.w = behind;
     m.v = up;
+    switch (p.order.face) {
+    case 1:
+        m.v = -behind;
+        m.w = up;
+        break;
+    case 2:
+        m.u = up;
+        m.v = -side;
+        break;
+    case 3:
+        m.v = -up;
+        m.w = -behind;
+        break;
+    case 4:
+        m.v = behind;
+        m.w = -up;
+        break;
+    case 5:
+        m.u = -up;
+        m.v = side;
+        break;
+    default:
+        break;
+    }
     V color = feeds[int(p.order.feed)].color;
     if (id == Rover) {
         if (distance > 63.) {
@@ -787,7 +811,7 @@ void Scene::update(const Game& g, bool exterior) {
             hull.w = hull.u.Cross(hull.v);
         }
         for (const auto& p : g.work.pieces)
-            if (p.order.socket == Hull && p.site == system && length(p.p - eye) < 228.) {
+            if (p.onboard() && p.site == system && length(p.p - eye) < 228.) {
                 Model obj = hull;
                 obj.p += obj.axis(p.p - g.pad());
                 part(obj, p, length(p.p - eye), 0.);
@@ -804,8 +828,8 @@ void Scene::update(const Game& g, bool exterior) {
         }
     }
     for (auto& p : g.work.pieces) {
-        if (p.order.socket == Hull || p.site != system ||
-            (!exterior && (p.id == g.work.pilot || (g.work.pilot && p.order.parent == g.work.pilot))))
+        if (p.onboard() || p.site != system ||
+            (!exterior && g.work.pilot && p.base >= 0 && g.work.pieces[p.base].id == g.work.pilot))
             continue;
         double d = length(p.p - g.eye());
         if (d > 228. || d > 300. * length(p.size))
@@ -824,7 +848,7 @@ void Scene::update(const Game& g, bool exterior) {
         droneView(flyer, g.proper);
     }
 }
-double Scene::exhibit(const Game& g, int id, Order a) {
+double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& assembly) {
     moving.origin = {};
     for (auto& v : moving)
         v.clear();
@@ -835,20 +859,18 @@ double Scene::exhibit(const Game& g, int id, Order a) {
         courierEV(m);
     else if (id <= scanDonor && id > scanDonor - int(nodes.size()))
         wreck(m, scanDonor - id);
-    else {
+    else if (!assembly.empty()) {
+        if (assembly.front().onboard())
+            m.box({0., -1.475, -.094}, {6.42, 2.87, 6.354}, V(1.), HullCoat, Tender);
+        for (auto& p : assembly) {
+            Model item(moving, p.p);
+            part(item, p, 0., .15);
+        }
+    } else {
         Piece p;
         p.order = a;
-        p.size = g.work.recipe(a).size;
-        p.yaw = 0.;
-        if (p.order.socket >= Roof && g.work.find(a.parent)) {
-            auto parent = *g.work.find(a.parent);
-            parent.p = {};
-            parent.yaw = parent.pitch = parent.bank = 0.;
-            part(m, parent, 0., .15);
-            snap(p, &parent, g.system);
-        }
-        Model component(moving, p.p);
-        part(component, p, 0., .15);
+        p.size = mountSize(g.work.recipe(a).size, a.face);
+        part(m, p, 0., .15);
     }
     F lo(1.e9f), hi(-1.e9f);
     for (auto& l : moving)
@@ -894,9 +916,9 @@ void Scene::vehicleView(const Game& g) {
             h.box({s * 3.173, -.342, 1.33}, {.065, .073, .245}, s < 0 ? red : mint, Light);
         }
         for (auto& p : g.work.pieces)
-            if (p.order.socket == Hull) {
+            if (p.onboard()) {
                 Model a = h;
-                a.p += a.axis(V(0, 1.545 + p.size.y * .5, .954));
+                a.p += a.axis(V(0, 1.545, .954) + p.offset);
                 part(a, p, 1., 0.);
             }
     };

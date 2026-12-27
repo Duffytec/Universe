@@ -1577,8 +1577,11 @@ struct Controller {
     void bind() {
         glfwSetWindowUserPointer(win, this);
         glfwSetKeyCallback(win, [](GLFWwindow* w, int k, int, int action, int) {
-            if (action == GLFW_PRESS)
-                static_cast<Controller*>(glfwGetWindowUserPointer(w))->key(k);
+            auto& app = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
+            if (action == GLFW_PRESS || (action == GLFW_REPEAT && app.ui.printer.active &&
+                                         (k == GLFW_KEY_W || k == GLFW_KEY_S || k == GLFW_KEY_A ||
+                                          k == GLFW_KEY_D || k == GLFW_KEY_EQUAL || k == GLFW_KEY_MINUS)))
+                app.key(k);
         });
         glfwSetCursorPosCallback(win, [](GLFWwindow* w, double x, double y) {
             static_cast<Controller*>(glfwGetWindowUserPointer(w))->mouse(x, y);

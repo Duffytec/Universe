@@ -69,13 +69,16 @@ Probe sample(const Sea& sea, V center, V size, double heading) {
 }
 // Exact scalar decay over dt for a constant fluid velocity and quadratic
 // resistance. It cannot reverse a light object even at the steep wave front.
-void integrate(V& v, const Probe& q, double kg, double litres, V size, double dt) {
+double area(V size) {
+    return std::max(.0001, (size.x * size.z + size.y * (size.x + size.z)) / 3.);
+}
+void integrate(V& v, const Probe& q, double kg, double litres, V size, double dt, double footprint = -1.) {
     double displaced = 1.025 * litres * q.wet;
     v.y += dt * gravity * std::clamp(displaced / kg - 1., -1., 14.);
     if (q.wet > 0.) {
         V u = v - q.flow;
-        double area = std::max(.0001, (size.x * size.z + size.y * (size.x + size.z)) / 3.);
-        double k = .5 * 1025. * .83 * area * q.wet / kg;
+        double wetArea = footprint >= 0. ? footprint : area(size);
+        double k = .5 * 1025. * .83 * wetArea * q.wet / kg;
         v = q.flow + u / (1. + k * dt * length(u));
     }
     double speed = length(v);
@@ -95,6 +98,23 @@ V safeUnit(V delta) {
     return length(delta) < 1.e-6 ? V(1, 0, 0) : unit(delta);
 }
 } // namespace
+V Game::localLight() const {
+    if (system)
+        return lightSource(system);
+    auto frame = alpine ? earthFrame(earth, true) : earthFrame(earth, location(), gridNorth(active().pos));
+    return frame.local(unit(-positionOf(3, earth)));
+}
+double Game::panelFlux(const Piece& p, V light) const {
+    if (light.y <= 0. || p.order.product != Collector || p.order.socket == Belly || waterAt(p.p) > p.p.y + .08)
+        return 0.;
+    // The panel's inclined cover faces the forward edge of its base.
+    V f = forward(p.yaw, p.pitch), x = right(p.yaw);
+    V normal = (x * cos(p.bank) + x.Cross(f) * sin(p.bank)).Cross(f);
+    V collector = normal * .906307787 + f * .422618262;
+    double exposure = std::max(0., collector.Dot(light));
+    double power = system == 1 ? .14 : system == 2 ? .55 : 1.;
+    return power * smooth(light.y / .09) * (.21 + .79 * exposure);
+}
 double Game::waterAt(V p) const {
     return Sea(*this).level(p.x, p.z);
 }
@@ -175,6 +195,8 @@ void Game::groundForces(const Control& in, double dt) {
         return;
     V viewer = eye();
     auto& all = work.pieces;
+    V light;
+    bool sampledLight = false;
     for (int i = 0; i < int(all.size()); ++i) {
         Piece& p = all[i];
         if (p.site != site())
@@ -185,8 +207,12 @@ void Game::groundForces(const Control& in, double dt) {
             ++water.sleeping;
             continue;
         }
-        if (p.order.product == Collector && length(from) < 8. && p.wet < .2) {
-            double solar = system == 1 ? .14 : system == 2 ? .55 : 1.;
+        if (p.order.product == Collector && length(from) < 8. && (charge < 100. || droneCharge < 100.)) {
+            if (!sampledLight) {
+                light = localLight();
+                sampledLight = true;
+            }
+            double solar = panelFlux(p, light);
             charge = std::min(100., charge + solar * dt * 2.4);
             droneCharge = std::min(100., droneCharge + solar * dt * 2.9);
         }
@@ -194,13 +220,22 @@ void Game::groundForces(const Control& in, double dt) {
             droneCharge = std::min(100., droneCharge + dt * 7.);
         if (!p.root())
             continue;
-        double r = p.radius(), half = p.size.y * .5;
-        V old = p.p, extent(r, half, r);
+        double r = .5 * std::max(p.size.x, p.size.z), half = p.foot;
+        V old = p.p, extent(r, p.size.y * .5, r);
+        auto registerGroup = [&]() {
+            nearby.add(i, old, p.p, extent);
+            V d = p.p - old;
+            for (int j = p.first; j >= 0; j = all[j].next) {
+                auto& child = all[j];
+                double radius = .5 * std::max(child.size.x, child.size.z);
+                nearby.add(j, child.p, child.p + d, {radius, child.size.y * .5, radius});
+            }
+        };
         if (p.fixed() || (!pilot && p.rest > .7 &&
                           (sea.site > 1 || (sea.site == 0 && p.p.y - half > -1.61) ||
                            (sea.site == 1 && p.p.y - half > sea.tide.height + sea.tide.amplitude + 2.7)))) {
             ++water.sleeping;
-            nearby.add(i, old, old, extent);
+            registerGroup();
             continue;
         }
         ++water.moving;
@@ -212,12 +247,46 @@ void Game::groundForces(const Control& in, double dt) {
             p.yaw = car.yaw;
             p.p = car.pos + V(0., half, 0.);
         }
-        double litres = p.displaced;
-        if (p.load > 0. && q.wet > .001)
-            for (auto& child : all)
-                if (child.order.parent == p.id)
-                    litres += child.displaced * sample(sea, child.p, child.size, child.yaw).wet / q.wet;
-        integrate(p.v, q, p.mass(), litres, p.size, dt);
+        // A flat list on the root contains all welded descendants, in any
+        // print order. Sample each wet shape once. A pontoon can supply lift
+        // even while its parent is completely clear of the water.
+        double litres = p.volume;
+        double dragArea = -1.;
+        if (p.first >= 0 && sea.site <= 1) {
+            double lift = p.displaced * q.wet;
+            V moment{}, flux = q.flow * lift;
+            double projected = area(p.size) * q.wet;
+            double tilt = q.pitch * lift, roll = q.bank * lift;
+            for (int j = p.first; j >= 0; j = all[j].next) {
+                Piece& child = all[j];
+                auto s = sample(sea, child.p, child.size, child.yaw);
+                child.wet = s.wet;
+                if (s.wet <= 0.)
+                    continue;
+                double displaced = child.displaced * s.wet;
+                lift += displaced;
+                moment += child.offset * displaced;
+                flux += s.flow * displaced;
+                tilt += s.pitch * displaced;
+                roll += s.bank * displaced;
+                projected += area(child.size) * s.wet;
+                q.surface = std::max(q.surface, s.surface);
+                if (std::abs(s.surface - child.p.y) < child.size.y * .5 + .31)
+                    water.add(viewer, child.p, child.radius(), std::min(.86, .06 + .108 * length(p.v - s.flow)),
+                              p.v - s.flow);
+            }
+            if (lift > 1.e-10) {
+                q.wet = lift / litres;
+                dragArea = projected / std::max(.000001, q.wet);
+                V lever = moment / lift - p.centreMass;
+                q.flow = flux / lift;
+                double response = .41 * std::min(1., lift / p.mass()) / std::max(.2, p.reach);
+                q.pitch = std::clamp(tilt / lift - response * lever.z, -.82, .82);
+                q.bank = std::clamp(roll / lift + response * lever.x, -.82, .82);
+            }
+        }
+        p.wet = q.wet;
+        integrate(p.v, q, p.mass(), litres, p.size, dt, dragArea);
         p.p += p.v * dt;
         if (q.wet > .01) {
             ++water.submerged;
@@ -247,15 +316,20 @@ void Game::groundForces(const Control& in, double dt) {
         double damp = 1. - exp(-dt * (p.rover() ? 7. : 4.3));
         p.pitch += (pitch - p.pitch) * damp;
         p.bank += (bank - p.bank) * damp;
-        nearby.add(i, old, p.p, extent);
+        registerGroup();
     }
 
     nearby.resolve();
+    if (!nearby.pairs.empty())
+        poseRig(work.pieces, system, pad(), site());
     struct Contact {
         V* pos;
         V* speed;
         double radius, height, inverse;
         V input;
+        V offset{};
+        double bottom = 0.;
+        int owner = -1;
     };
     auto proxy = [&](int i) -> Contact {
         if (i == -1)
@@ -265,19 +339,23 @@ void Game::groundForces(const Control& in, double dt) {
             return {&ev.pos, &streetSpeed, 1.52,
                     .76,     1. / 1550.,   driving && !work.pilot ? forward(ev.yaw) * velocity : V{}};
         }
-        Piece& p = all[i];
+        const auto& child = all[i];
+        auto& p = all[child.base];
         return {&p.p,
                 &p.v,
-                std::max(.03, std::min(p.radius(), .62 * hypot(p.size.x, p.size.z))),
-                .5 * p.size.y,
+                std::max(.03, .5 * std::max(child.size.x, child.size.z)),
+                .5 * child.size.y,
                 p.fixed() ? 0. : 1. / p.mass(),
-                work.pilot == p.id ? forward(p.yaw) * velocity : V{}};
+                work.pilot == p.id ? forward(p.yaw) * velocity : V{},
+                child.p - p.p,
+                p.foot,
+                child.base};
     };
     for (auto pair : nearby.pairs) {
         auto a = proxy(pair.a), b = proxy(pair.b);
-        if (a.inverse + b.inverse == 0.)
+        if (a.pos == b.pos || a.inverse + b.inverse == 0.)
             continue;
-        V centerA = *a.pos, centerB = *b.pos;
+        V centerA = *a.pos + a.offset, centerB = *b.pos + b.offset;
         if (pair.a < 0)
             centerA.y += a.height;
         if (pair.b < 0)
@@ -298,9 +376,9 @@ void Game::groundForces(const Control& in, double dt) {
                 return;
             *c.pos += axis * (sign * c.inverse * reduced * std::min(.45, depth));
             *c.speed += axis * (sign * c.inverse * impulse);
-            c.pos->y = std::max(c.pos->y, floorAt(*c.pos) + (id < 0 ? 0. : c.height));
+            c.pos->y = std::max(c.pos->y, floorAt(*c.pos) + c.bottom);
             if (id >= 0)
-                all[id].rest = 0.;
+                all[c.owner].rest = 0.;
         };
         resolve(a, pair.a, -1.);
         resolve(b, pair.b, 1.);

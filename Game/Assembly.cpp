@@ -2,35 +2,6 @@
 #include <cstdio>
 
 namespace tide {
-void snap(Piece& p, const Piece* parent, int system) {
-    if (p.order.socket == Hull) {
-        p.site = system;
-        p.p = pads[system] + V(0, 3.02 + p.size.y * .5, .86);
-        p.yaw = p.order.yaw;
-        return;
-    }
-    if (!parent)
-        return;
-    p.yaw = wrap(parent->yaw + p.order.yaw);
-    p.pitch = parent->pitch;
-    p.bank = parent->bank;
-    p.v = parent->v;
-    V f = forward(parent->yaw, parent->pitch), x = right(parent->yaw);
-    V u = x.Cross(f);
-    V side = x * cos(parent->bank) + u * sin(parent->bank);
-    V above = side.Cross(f);
-    V r = (p.size + parent->size) * .5;
-    double cs = std::abs(cos(p.order.yaw)), sn = std::abs(sin(p.order.yaw));
-    r.x = .5 * (parent->size.x + cs * p.size.x + sn * p.size.z);
-    r.z = .5 * (parent->size.z + cs * p.size.z + sn * p.size.x);
-    V delta = p.order.socket == Port        ? -side * r.x
-              : p.order.socket == Starboard ? side * r.x
-              : p.order.socket == Nose      ? f * r.z
-                                            : above * r.y;
-    if (parent->rover() && p.order.socket == Roof)
-        delta -= above * .53;
-    p.p = parent->p + delta;
-}
 const Piece* Game::closestPart(bool rootsOnly, bool roversOnly, double distance) const {
     const Piece* best = nullptr;
     for (auto& p : work.pieces) {
@@ -51,115 +22,120 @@ const Piece* Game::closestPart(bool rootsOnly, bool roversOnly, double distance)
     }
     return best;
 }
-const char* Game::prepare(const Order& a, Piece& p) const {
+const char* Game::prepare(const Order& a, Piece& p, std::vector<Piece>* draft) const {
     bool moving = p.id != 0;
     if (phase != Phase::Ground || mode != Mode::Foot)
         return "请切换到步行";
-    if (!moving && work.pieces.size() >= maxObjects)
+    if (!moving && (work.pieces.size() >= maxObjects || work.next >= 1000000000))
         return "先回收闲置部件";
+    if (moving) {
+        auto old = work.find(p.id);
+        if (!old || old->site != site() || length(body.pos - old->p) > 10.)
+            return "靠近需要装配的部件";
+        if (old->order.product != a.product || old->order.feed != a.feed || old->order.scale != a.scale)
+            return "不能在移动时改变材料";
+    }
     auto r = work.recipe(a);
-    if (r.name.empty() || !(a.yaw >= -pi && a.yaw <= pi))
+    if (r.name.empty() || !(std::abs(a.yaw) <= pi) || a.face < 0 || a.face >= faces)
         return "设计无效";
     if (!(r.bill.mass() >= 1.e-7 && r.bill.mass() <= 500000. && length(r.size) <= 12. &&
           length(r.size) >= .015))
         return "请调整尺寸至 15 mm 至 12 m";
-    if (!moving && !work.store.can(r.bill))
-        return "元素不足";
-    auto available = [&](int parent, Socket socket) {
-        for (auto& other : work.pieces)
-            if (other.id != p.id && other.order.parent == parent && other.order.socket == socket)
-                return false;
-        return true;
-    };
     p.order = a;
     p.site = site();
-    p.size = r.size;
+    p.size = mountSize(r.size, a.face);
     p.kg = r.bill.mass();
     p.displaced = r.displacement;
-    p.v = V{};
+    p.v = {};
     p.pitch = p.bank = p.wet = p.rest = 0.;
     p.yaw = wrap(body.yaw + a.yaw);
     if (a.socket == Hull) {
         if (alpine || stage != 5 || flat(pad(), body.pos) > 11.)
             return "靠近飞船再装载";
-        if (!available(0, Hull))
-            return "飞船货架已占用";
-        if (r.size.x > 3.8 || r.size.z > 4.6 || r.size.y > 2.3 || p.kg > 6200.)
-            return "超出货架尺寸或承重";
-        snap(p, nullptr, system);
-        p.p += pad() - pads[system];
     } else if (a.socket >= Roof) {
         auto* q = work.find(a.parent);
-        if (!q || q->id == p.id || q->site != site() || !q->root() || length(body.pos - q->p) > 10.)
-            return "靠近需要装配的底座";
-        if (!available(q->id, a.socket))
-            return "此安装点已占用";
-        if (p.kg > 5000. || p.rover())
-            return "超出安装点承重";
-        snap(p, q, system);
+        if (!q || q->site != site() || length(body.pos - q->p) > 10.)
+            return "靠近需要装配的部件";
+        if (moving && work.contains(p.id, q->id))
+            return "不能将组件安装到自身";
     } else {
-        p.p = body.pos + forward(body.yaw) * (2.18 + .5 * hypot(p.size.x, p.size.z));
-        double floor = floorAt(p.p);
-        p.p.y = std::max(floor, waterAt(p.p)) + .5 * p.size.y + (p.fixed() ? 0. : .045);
-        if (p.fixed())
-            p.p.y = floor + .5 * p.size.y;
         if (a.socket != Loose && p.rover())
             return "勘探车需要可移动底盘";
+        p.p = body.pos + forward(body.yaw) * (2.18 + .5 * hypot(p.size.x, p.size.z));
+    }
+    std::vector<Piece> scratch;
+    auto& trial = draft ? *draft : scratch;
+    trial = work.pieces;
+    int target = int(trial.size());
+    if (moving) {
+        target = int(work.find(p.id) - work.pieces.data());
+        trial[target] = p;
+    } else {
+        trial.push_back(p);
+        trial.back().id = work.next;
+    }
+    if (auto reason = composeRig(trial))
+        return reason;
+    auto& item = trial[target];
+    if (item.root()) {
+        double floor = floorAt(item.p);
+        item.p.y = item.foot + (item.fixed() ? floor : std::max(floor, waterAt(item.p)) + .045);
         if (!site())
             for (auto& b : blocks)
-                if (inside(b, p.p, p.radius()))
+                if (inside(b, item.p, item.radius()))
                     return "前方有建筑或泊位";
-        if ((system || outpost()) && inside({pad(), {2., 0., 3.2}}, p.p, p.radius()))
+        if ((system || outpost()) && inside({pad(), {2., 0., 3.2}}, item.p, item.radius()))
             return "请避开飞船";
-        for (auto& q : work.pieces)
-            if (p.id != q.id && q.site == site() && q.root() && flat(p.p, q.p) < p.radius() + q.radius() &&
-                std::abs(p.p.y - q.p.y) < .5 * (p.size.y + q.size.y))
+        for (auto& q : trial)
+            if (item.id != q.id && q.site == site() && q.root() &&
+                flat(item.p, q.p) < item.radius() + q.radius() && q.p.y - q.foot < item.p.y + item.top &&
+                item.p.y - item.foot < q.p.y + q.top)
                 return "前方已有部件";
+    } else if (item.base >= 0) {
+        auto& root = trial[item.base];
+        root.rest = 0.;
+        double ground = floorAt(root.p) + root.foot;
+        if (root.fixed() && root.p.y + .001 < ground)
+            return "底部部件穿过地面";
+        root.p.y = std::max(root.p.y, ground);
     }
-    if (a.socket < Roof && a.parent)
-        return "底座编号无效";
+    poseRig(trial, system, pad(), site());
+    p = item;
+    if (!moving && !work.store.can(r.bill))
+        return "元素不足";
     return nullptr;
 }
 bool Game::print(const Order& a) {
     Piece p;
-    if (auto reason = prepare(a, p)) {
+    std::vector<Piece> draft;
+    if (auto reason = prepare(a, p, &draft)) {
         say(reason);
         return false;
     }
-    auto r = work.recipe(a);
-    if (!work.store.take(r.bill))
+    if (!work.store.take(work.recipe(a).bill))
         return false;
-    p.id = work.next++;
-    work.pieces.push_back(p);
-    work.recount();
+    ++work.next;
+    work.pieces.swap(draft);
     attach();
-    say(p.rover()          ? "勘探车就绪   /   C 驾驶"
-        : a.socket == Hull ? "货架安装完成   /   已更新飞船质量"
+    say(p.onboard()        ? "货架安装完成   /   已更新飞船质量"
+        : p.rover()        ? "勘探车就绪   /   C 驾驶"
         : a.socket >= Roof ? "部件已锁入安装点"
                            : "打印完成   /   I 装配    X 回收");
     return true;
 }
-bool Game::relocate(int id, Socket socket, int parent, double yaw) {
+bool Game::relocate(int id, const Order& a) {
     auto* old = work.find(id);
-    if (!old || old->site != site() || length(body.pos - old->p) > 10.)
+    if (!old)
         return false;
-    if (old->load > 0. && socket >= Hull) {
-        say("请先卸下附属件");
-        return false;
-    }
     Piece copy = *old;
-    Order a = copy.order;
-    a.socket = socket;
-    a.parent = parent;
-    a.yaw = yaw;
-    if (auto reason = prepare(a, copy)) {
+    std::vector<Piece> draft;
+    if (auto reason = prepare(a, copy, &draft)) {
         say(reason);
         return false;
     }
-    *old = copy;
-    work.recount();
+    work.pieces.swap(draft);
     attach();
-    say("已重新装配");
+    say(copy.load > 0. ? "已移动整个组件" : "已重新装配");
     return true;
 }
 bool Game::dismantle(int id) {
@@ -182,14 +158,7 @@ bool Game::dismantle(int id) {
     return false;
 }
 void Game::attach() {
-    for (auto& p : work.pieces) {
-        if (p.root())
-            continue;
-        if (p.order.socket == Hull || p.site == site())
-            snap(p, work.find(p.order.parent), system);
-        if (p.order.socket == Hull)
-            p.p += pad() - pads[system];
-    }
+    poseRig(work.pieces, system, pad(), site());
     flight.cargo = work.payload();
 }
 void Game::collect() {

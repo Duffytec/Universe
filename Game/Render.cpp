@@ -1460,10 +1460,10 @@ void Render::draw(const Game& g, int width, int height) {
     glDrawArrays(GL_TRIANGLES, 0, 3);
     stats.calls += 2;
 }
-void Render::displayPart(const Game& g, int id, Order order, double angle, double tilt, double magnify, int x,
-                         int y, int w, int h) {
+void Render::displayPart(const Game& g, int id, Order order, const std::vector<Piece>& assembly, double angle,
+                         double tilt, double magnify, int x, int y, int w, int h) {
     Scene& stage = scenes[g.site()];
-    stage.exhibit(g, id, order);
+    stage.exhibit(g, id, order, assembly);
     glViewport(x, y, w, h);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);

@@ -15,7 +15,9 @@ void run(Game& g, double time, Control c = {}) {
     for (int i = 0; i < int(time / tick); ++i)
         g.step(c);
 }
-int main() {
+int main(int argc, char** argv) {
+    TEST(argc > 1);
+    loadLunarStates(argv[1]);
     Workshop w;
     for (int f = 0; f < int(Feed::End); ++f)
         TEST(std::abs(material(Feed(f), 2.3).mass() - 2.3 * feeds[f].density) < 1.e-8);
@@ -54,6 +56,8 @@ int main() {
     TEST(!g.dismantle(1));
     double sum = g.work.store.mass() + g.work.pieces[0].mass();
     TEST(std::abs(sum - total.mass()) < 1.e-7);
+    std::cout << "Sun altitude at port " << asin(g.localLight().y) * 180. / pi << " deg, panel flux "
+              << g.panelFlux(*g.work.find(2), g.localLight()) << "\n";
     g.charge = 40;
     run(g, 1.);
     TEST(g.charge > 41. && g.work.find(1)->load > 0.);

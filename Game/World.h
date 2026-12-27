@@ -161,10 +161,10 @@ struct Game {
         return stage < 5 && work.store.can(plans[stage].bill(upgrade));
     }
     const Piece* closestPart(bool rootsOnly = false, bool roversOnly = false, double distance = 5.) const;
-    const char* prepare(const Order&, Piece& out) const;
+    const char* prepare(const Order&, Piece& out, std::vector<Piece>* draft = nullptr) const;
     bool print(const Order&);
     bool dismantle(int piece);
-    bool relocate(int piece, Socket socket, int parent, double yaw);
+    bool relocate(int piece, const Order& order);
     void attach();
     void collect();
     std::vector<int> inspectable() const;
@@ -172,6 +172,8 @@ struct Game {
     bool reclaim(int id);
     void groundForces(const Control&, double dt);
     double waterAt(V p) const;
+    V localLight() const;
+    double panelFlux(const Piece&, V light) const;
     double immersed() const;
     void moveSurface(V& p, V diff, Mode type);
     Orbit flight;

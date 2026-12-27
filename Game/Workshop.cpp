@@ -93,7 +93,7 @@ const Plan plans[5] = {{"道路接管器", .32, .5},
 Matter Plan::bill(bool boost) const {
     return components(frame - (boost ? 10 : 0), electronics + (boost ? 15 : 0));
 }
-const char* const fittings[] = {"地面放置", "地面锚固", "飞船货架", "上方", "左侧", "右侧", "前端"};
+const char* const fittings[] = {"放置", "锚固", "货架", "顶面", "左侧", "右侧", "前端", "尾端", "底面"};
 bool Blueprint::valid() const {
     if (!mesh || !faces || name.empty() || name.size() > 128 || name.find('\0') != std::string::npos ||
         faces > 1000000 || mesh->indices.size() % 3 || mesh->indices.size() > 3 * maxFacets ||
@@ -195,13 +195,6 @@ bool Workshop::has(int parent, Socket s) const {
             return true;
     return false;
 }
-void Workshop::recount() {
-    for (auto& p : pieces)
-        p.load = 0.;
-    for (auto it = pieces.rbegin(); it != pieces.rend(); ++it)
-        if (auto* root = find(it->order.parent))
-            root->load += it->mass();
-}
 void Workshop::migrate(int metal, int cells, int stage) {
     store = components(metal * 700., cells * 90.);
     // Remaining ports in old saves had different yields. Preserve the
@@ -213,7 +206,7 @@ void Workshop::migrate(int metal, int cells, int stage) {
 // Binary only for bounded packed vertex/index blocks, never native object or
 // pointer representations. A complete save is portable with no OBJ path dependency.
 void Workshop::save(std::ostream& f) const {
-    f << "REFINERY " << next << " " << pilot << " " << stripped << " " << turbo << " " << library.size() << " "
+    f << "REFINERY2 " << next << " " << pilot << " " << stripped << " " << turbo << " " << library.size() << " "
       << pieces.size() << " " << mined.size() << "\n";
     for (auto x : store.kg)
         f << x << ' ';
@@ -233,7 +226,8 @@ void Workshop::save(std::ostream& f) const {
     for (auto& p : pieces) {
         auto& a = p.order;
         f << p.id << " " << p.site << " " << a.product << " " << int(a.feed) << " " << a.scale << " " << a.yaw
-          << " " << int(a.socket) << " " << a.parent << " ";
+          << " " << int(a.socket) << " " << a.parent << " " << a.face << " " << a.along << " " << a.across
+          << " ";
         f << p.p.x << " " << p.p.y << " " << p.p.z << " " << p.v.x << " " << p.v.y << " " << p.v.z << " "
           << p.yaw << " " << p.pitch << " " << p.bank << '\n';
     }
@@ -241,8 +235,9 @@ void Workshop::save(std::ostream& f) const {
 bool Workshop::load(std::istream& f) {
     std::string s;
     size_t n, m, b;
-    if (!(f >> s >> next >> pilot >> stripped >> turbo >> n >> m >> b) || s != "REFINERY" || next < 1 ||
-        next > 1000000000 || n > maxBlueprints || m > maxObjects || b > 65536)
+    if (!(f >> s >> next >> pilot >> stripped >> turbo >> n >> m >> b) ||
+        (s != "REFINERY" && s != "REFINERY2") || next < 1 || next > 1000000000 || n > maxBlueprints ||
+        m > maxObjects || b > 65536)
         return false;
     for (auto& k : store.kg)
         if (!(f >> k) || !(k >= 0 && k < 1.e10))
@@ -275,8 +270,9 @@ bool Workshop::load(std::istream& f) {
         Piece p;
         auto& a = p.order;
         int feed, socket;
-        if (!(f >> p.id >> p.site >> a.product >> feed >> a.scale >> a.yaw >> socket >> a.parent >> p.p.x >>
-              p.p.y >> p.p.z >> p.v.x >> p.v.y >> p.v.z >> p.yaw >> p.pitch >> p.bank) ||
+        if (!(f >> p.id >> p.site >> a.product >> feed >> a.scale >> a.yaw >> socket >> a.parent) ||
+            (s == "REFINERY2" && !(f >> a.face >> a.along >> a.across)) ||
+            !(f >> p.p.x >> p.p.y >> p.p.z >> p.v.x >> p.v.y >> p.v.z >> p.yaw >> p.pitch >> p.bank) ||
             p.id < 1 || p.id >= next || find(p.id) || p.site < 0 || p.site > 3 || feed < 0 ||
             feed >= printable || socket < 0 || socket >= Sockets || a.product < 0 || a.product >= count() ||
             !(length(p.p) < 1.e8 && length(p.v) < 200. && std::abs(a.yaw) <= 2 * pi &&
@@ -284,21 +280,16 @@ bool Workshop::load(std::istream& f) {
             return false;
         a.feed = Feed(feed);
         a.socket = Socket(socket);
-        if (socket >= Roof) {
-            auto* parent = find(a.parent);
-            if (!parent || !parent->root() || p.site != parent->site || has(a.parent, a.socket))
-                return false;
-        } else if (a.parent || (socket == Hull && has(0, Hull)))
-            return false;
         auto r = recipe(a);
         p.kg = r.bill.mass();
-        p.size = r.size;
+        p.size = mountSize(r.size, a.face);
         p.displaced = r.displacement;
         if (!(p.kg >= 1.e-7 && p.kg <= 500000. && length(p.size) <= 12.))
             return false;
         pieces.push_back(p);
     }
-    recount();
+    if (composeRig(pieces, s == "REFINERY2"))
+        return false;
     return !pilot || (find(pilot) && find(pilot)->rover() && find(pilot)->order.socket == Loose);
 }
 } // namespace tide

@@ -96,7 +96,7 @@ struct Scene {
     void scatter(const Landscape::Tile& tile, V eye, int quality);
     void console(const Game& g, int width, int height);
     void vehicleView(const Game&);
-    double exhibit(const Game&, int subject, Order);
+    double exhibit(const Game&, int subject, Order, const std::vector<Piece>& assembly);
 };
 struct Vertex {
     F p, n;

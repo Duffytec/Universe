@@ -147,8 +147,8 @@ struct Render {
     void installMesh(int index, const Geometry&);
     void loadFleet(const fs::path&);
     void design(int index, const Game&);
-    void displayPart(const Game&, int subject, Order, double azimuth, double tilt, double magnify, int x, int y,
-                     int w, int h);
+    void displayPart(const Game&, int subject, Order, const std::vector<Piece>& assembly, double azimuth,
+                     double tilt, double magnify, int x, int y, int w, int h);
     GLuint tex[6]{}, queries[8]{};
     bool pending[8]{};
     int current = 0, lastSystem = -1;

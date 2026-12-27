@@ -40,6 +40,36 @@ bool matterChoice(int product) {
     return product <= Plate || product >= Custom;
 }
 } // namespace
+void Printer::preview(const Game& g) const {
+    if (!dirty)
+        return;
+    dirty = false;
+    selected = {};
+    selected.id = std::max(subject, 0);
+    assembly.clear();
+    conflict = nullptr;
+    if (subject < 0)
+        return;
+    conflict = g.prepare(order, selected, &assembly);
+    if (assembly.empty())
+        return;
+    int key = subject ? subject : g.work.next;
+    auto it = std::find_if(assembly.begin(), assembly.end(), [&](auto& p) { return p.id == key; });
+    if (it == assembly.end() || it->base < -1) {
+        assembly.clear();
+        return;
+    }
+    int root = it->base;
+    selected = *it;
+    assembly.erase(
+        std::remove_if(assembly.begin(), assembly.end(), [&](const auto& p) { return p.base != root; }),
+        assembly.end());
+    for (auto& p : assembly) {
+        p.p = p.offset;
+        p.pitch = p.bank = 0.;
+        p.yaw = p.twist;
+    }
+}
 void Printer::begin(Game& g, int focus) {
     active = true;
     report.clear();
@@ -53,6 +83,9 @@ void Printer::begin(Game& g, int focus) {
 void Printer::select(const Game& g, int index, int item) {
     report.clear();
     subject = item;
+    dirty = true;
+    order.face = 0;
+    order.along = order.across = 0.;
     order.product = std::clamp(index, 0, g.work.count() - 1);
     order.socket = Loose;
     order.scale = 1.;
@@ -77,7 +110,7 @@ void Printer::destination(const Game& g, bool next) {
     int nearest = 0, first = 0, after = 0;
     double best = 10.;
     for (auto& p : g.work.pieces) {
-        if (!p.root() || p.site != g.site() || p.id == subject)
+        if (p.site != g.site() || g.work.contains(subject, p.id))
             continue;
         double d = length(p.p - g.body.pos);
         if (d >= 10.)
@@ -108,6 +141,7 @@ void Printer::imported(Game& g, Blueprint d) {
 }
 void Printer::action(Game& g, int k) {
     report.clear();
+    dirty = true;
     if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_I || k == GLFW_KEY_E) {
         active = false;
         return;
@@ -178,7 +212,7 @@ void Printer::action(Game& g, int k) {
     if (subject < 0)
         return;
     if (k == GLFW_KEY_ENTER) {
-        bool ok = subject ? g.relocate(subject, order.socket, order.parent, order.yaw) : g.print(order);
+        bool ok = subject ? g.relocate(subject, order) : g.print(order);
         if (ok) {
             active = false;
             subject = 0;
@@ -186,9 +220,25 @@ void Printer::action(Game& g, int k) {
             report = g.message;
         return;
     }
+    if (k == GLFW_KEY_F && orientable(order.product))
+        order.face = (order.face + 1) % faces;
+    if (k == GLFW_KEY_M)
+        interval = (interval + 1) % 4;
+    if (order.socket >= Hull) {
+        if (k == GLFW_KEY_Z)
+            order.along = order.across = 0.;
+        int dx = (k == GLFW_KEY_D) - (k == GLFW_KEY_A);
+        int dy = (k == GLFW_KEY_W) - (k == GLFW_KEY_S);
+        auto shift = [&](double v, int n) {
+            return std::clamp(round((v + n * increment()) * 1000.) / 1000., -6., 6.);
+        };
+        order.along = shift(order.along, dx);
+        order.across = shift(order.across, dy);
+    }
     if (k == GLFW_KEY_R || k == GLFW_KEY_Q)
         order.yaw = wrap(order.yaw + (k == GLFW_KEY_Q ? -1 : 1) * pi / 12.);
     if (k == GLFW_KEY_T || (k >= fitChoice && k < fitChoice + Sockets)) {
+        order.along = order.across = 0.;
         order.socket = Socket(k == GLFW_KEY_T ? (int(order.socket) + 1) % Sockets : k - fitChoice);
         destination(g);
     }
@@ -214,6 +264,7 @@ void Printer::action(Game& g, int k) {
 }
 void Hud::drawPrinter(const Game& g, const Display& ui) {
     auto& b = ui.printer;
+    b.preview(g);
     const auto& w = g.work;
     const auto& a = b.order;
     auto part = b.subject ? g.inspect(b.subject) : w.recipe(a);
@@ -245,7 +296,7 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
     flush();
     points.clear();
     int wpx = int(std::lround(width * scale)), hpx = int(std::lround(height * scale));
-    engine->displayPart(g, b.subject, a, b.spin + (a.socket < Roof ? a.yaw : 0.), b.tilt, b.magnify,
+    engine->displayPart(g, b.subject, a, b.assembly, b.spin + (a.socket < Hull ? a.yaw : 0.), b.tilt, b.magnify,
                         int((left + 6) * scale), int((height - base + 7) * scale), int((span - 12) * scale),
                         int((base - 69) * scale));
     glViewport(0, 0, wpx, hpx);
@@ -305,14 +356,39 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
     else
         text(b.subject ? str("ID  %03d", std::abs(b.subject)) : "3D", right - 23, 37, 14, soft, 1.);
     if (length(part.size) > 0) {
-        V d = part.size * 1000.;
+        V d = mountSize(part.size, a.face) * 1000.;
         text(str("%.1f  x  %.1f  x  %.1f  mm", d.x, d.y, d.z), left + 26, 67, 14, soft);
     }
-    text("拖动旋转    滚轮缩放", right - 23, base - 26, 13, soft, 1.);
+    if (!neutral && a.socket >= Hull) {
+        double x = left + 22, y = base - 47, dx = (span - 44.) / 8.;
+        button(x, y, dx - 2., 32, "A", GLFW_KEY_A);
+        text(str("%+.0f", a.along * 1000.), x + dx * 1.5, y + 16, 14, teal, .5);
+        button(x + dx * 2., y, dx - 2., 32, "D", GLFW_KEY_D);
+        button(x + dx * 3., y, dx - 2., 32, "S", GLFW_KEY_S);
+        text(str("%+.0f", a.across * 1000.), x + dx * 4.5, y + 16, 14, teal, .5);
+        button(x + dx * 5., y, dx - 2., 32, "W", GLFW_KEY_W);
+        button(x + dx * 6., y, dx * 2. - 2., 32, str("M  %.0f mm", 1000. * b.increment()), GLFW_KEY_M);
+        text("Z  居中", right - 24, 66, 13, soft, 1.);
+    } else
+        text("拖动旋转    滚轮缩放", right - 23, base - 26, 13, soft, 1.);
+    if (!neutral) {
+        if (orientable(a.product))
+            button(left + 23., 88, 99, 31, str("F   %s", orientations[a.face]), GLFW_KEY_F);
+        if (b.assembly.size() > 1 || a.socket == Hull) {
+            double kg = 0.;
+            for (auto& item : b.assembly)
+                kg += item.kg;
+            text(str("%s  %d   /   %s", b.selected.onboard() ? "货架" : "组合", int(b.assembly.size()),
+                     mass(kg).c_str()),
+                 right - 23, 104, 14, b.conflict ? gold : teal, 1.);
+        }
+        if (b.subject > 0 && b.conflict && b.report.empty())
+            text(b.conflict, left + 22, base - 74, 15, gold);
+    }
     if (!b.report.empty() || b.stage) {
         const char* labels[] = {"", "读取本地设计", "转换实体", "检查封闭性", "生成显示网格"};
         auto msg = b.stage ? std::string(labels[std::clamp(b.stage, 0, 4)]) + " ..." : b.report;
-        double x = left + 19, y = base - 63;
+        double x = left + 19, y = base - 74;
         tile(x, y - 17, measure(msg, 14) + 23, 34, tint(rail, .96));
         text(msg, x + 11, y, 14, gold);
     }
@@ -346,7 +422,7 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
         button(x + 151, base + 117, 42, 36, "R", GLFW_KEY_R);
         if (a.socket >= Roof)
             button(right - 216, base + 117, 194, 36,
-                   a.parent ? str("G   底座    %02d", a.parent) : "G   选择底座", GLFW_KEY_G);
+                   a.parent ? str("G   上级    %02d", a.parent) : "G   选择上级", GLFW_KEY_G);
         else
             text(a.socket == Hull    ? "变轨预算按总载荷更新"
                  : a.socket == Fixed ? "固定在当前地表"
@@ -385,8 +461,7 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
     text(mass(w.store.mass()), tx, 543, 17, pale, 1.);
     if (drawing) {
         int missing = w.store.shortOf(part.bill);
-        Piece p;
-        const auto* why = g.prepare(a, p);
+        const auto* why = b.conflict;
         text(why ? (missing >= 0 ? str("缺 %s    %s", symbol[missing],
                                        mass(part.bill.kg[missing] - w.store.kg[missing]).c_str())
                                  : why)
@@ -395,7 +470,7 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
         button(sx, height - 75, tx - sx, 49, "Enter    打印", GLFW_KEY_ENTER, !why);
     } else {
         if (!neutral)
-            button(sx, height - 122, tx - sx, 44, "Enter    重新装配", GLFW_KEY_ENTER, true);
+            button(sx, height - 122, tx - sx, 44, "Enter    重新装配", GLFW_KEY_ENTER, !b.conflict);
         button(sx, height - 70, tx - sx, 44, "X    拆解回收", GLFW_KEY_X, neutral);
     }
 }

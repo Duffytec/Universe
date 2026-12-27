@@ -22,6 +22,16 @@ struct Printer {
     double spin = -.62, tilt = .43, magnify = 1.;
     std::string report;
     Order order;
+    int interval = 2;
+    double increment() const {
+        constexpr double steps[] = {.001, .01, .05, .1};
+        return steps[interval];
+    }
+    mutable std::vector<Piece> assembly;
+    mutable const char* conflict = nullptr;
+    mutable Piece selected;
+    mutable bool dirty = true;
+    void preview(const Game&) const;
     void begin(Game&, int focus = 0);
     void select(const Game&, int design, int item = 0);
     void destination(const Game&, bool next = false);
