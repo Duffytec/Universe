@@ -86,8 +86,14 @@ struct Orbit {
     V velocity{}, omega{}, mouse{};
     Route plan;
     static constexpr double rates[6] = {1., 5., 25., 120., 600., 2400.};
-    static constexpr const char* modes[7] = {"自由姿态", "姿态保持", "顺行锁定", "逆行锁定",
-                                             "径向朝外", "轨道法向", "对准目标"};
+    static constexpr int countModes = 10;
+    static constexpr const char* modes[countModes] = {"自由姿态", "姿态保持", "顺行锁定", "逆行锁定",
+                                                      "径向朝外", "轨道法向", "对准目标", "径向朝内",
+                                                      "反法向",   "背向目标"};
+    // Shared tank, distinct engine operating points. Translation commands
+    // can fire one opposed pair on each axis at the same time.
+    static constexpr double jetSpeed = 3000., jetThrust = 3200.;
+    double jets = 0.;
     static double thrust(bool fast) { return fast ? 615000. : 408000.; }
     double flow(bool fast) const { return thrust(fast) / exhaust(fast); }
     Projection project(KeplerState p, int system, bool boost) const;

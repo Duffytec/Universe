@@ -385,6 +385,23 @@ Game scene(int n) {
             g.focus = 9;
         }
     }
+    if (n >= 253 && n <= 265) {
+        int id[] = {167, 167, 167, 156, 160, 165, 199, 204, 38, 191, 167, 167, 167};
+        g = scene(id[n - 253]);
+        g.lookDown = true;
+        g.external = false;
+        g.observe(false);
+        if (n == 254) {
+            g.flight.hold = 2;
+            g.flight.throttle = .62;
+        }
+        if (n == 263 || n == 264) {
+            g.flight.hold = n == 264 ? 3 : 4;
+            for (int j = 0; j < 528; j++)
+                g.step({});
+        }
+        g.toastTime = 0.;
+    }
     if (n >= 240 && n <= 252) {
         if (n <= 247) {
             g = scene(126);
@@ -702,10 +719,24 @@ struct Controller {
             }
         }
     }
+    bool pointer() const { return menu() || game.atPanel(); }
+    void seat(bool focus) {
+        ui.deck = {};
+        ui.actions.clear();
+        ui.drag = false;
+        game.lookDown = focus;
+        if (focus) {
+            ui.guided = false;
+            game.observe(false);
+            game.external = false;
+            game.flight.mouse = {};
+        }
+        cursor();
+    }
     void cursor() {
         if (menu())
             game.observe(false);
-        glfwSetInputMode(win, GLFW_CURSOR, menu() ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+        glfwSetInputMode(win, GLFW_CURSOR, pointer() ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
         first = true;
     }
     void store(bool manual) {
@@ -772,6 +803,20 @@ struct Controller {
         cursor();
     }
     void key(int k) {
+        if (game.atPanel() && !menu()) {
+            if (k >= lever && k < cruiseKey + 16) {
+                ui.deck.action(game, k, ui.pointerY * ui.canvasY, ui.canvasY);
+                return;
+            }
+            if (k == GLFW_KEY_TAB || k == GLFW_KEY_ESCAPE || k == GLFW_KEY_X) {
+                seat(false);
+                return;
+            }
+            if (k == GLFW_KEY_M || k == GLFW_KEY_O || k == GLFW_KEY_V || k == GLFW_KEY_F1 || k == GLFW_KEY_F6 ||
+                k == GLFW_KEY_F9 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 || k == GLFW_KEY_R ||
+                k == GLFW_KEY_J)
+                seat(false);
+        }
         if (ui.map && ui.search) {
             if (k == GLFW_KEY_ESCAPE) {
                 ui.search = false;
@@ -849,7 +894,7 @@ struct Controller {
                     game.phase = Phase::Space;
                     game.ship = {landing, 0, asin(unit(gate - landing).y)};
                     game.setParking();
-                    game.say("试飞   /   O 变轨    F 飞向虫洞    F6 返回");
+                    game.say("试飞   /   Tab 驾驶舱    O 变轨    F 飞向虫洞    F6 返回");
                     if (k == GLFW_KEY_F10) {
                         // Choose a trial departure near high tide, so waiting for the
                         // crest changes the local ocean clock by less than a second.
@@ -1185,7 +1230,9 @@ struct Controller {
             game.command(Command::Satellite);
             break;
         case GLFW_KEY_TAB:
-            if (game.phase == Phase::Ground) {
+            if (game.hasDeck())
+                seat(true);
+            else if (game.phase == Phase::Ground) {
                 game.thirdPerson = !game.thirdPerson;
                 game.panSurface = game.tiltSurface = 0.;
                 game.distanceFactor = 1.;
@@ -1219,7 +1266,7 @@ struct Controller {
             break;
         case GLFW_KEY_Z:
             if (game.phase == Phase::Space && !game.autoNav)
-                game.flight.hold = (game.flight.hold + 1) % 7;
+                game.flight.hold = (game.flight.hold + 1) % Orbit::countModes;
             break;
         case GLFW_KEY_COMMA:
         case GLFW_KEY_PERIOD:
@@ -1300,8 +1347,10 @@ struct Controller {
         }
     }
     void click(int action) {
-        if (!menu())
+        if (!pointer())
             return;
+        if (action == GLFW_RELEASE)
+            ui.deck.pressed = 0;
         if (action == GLFW_PRESS) {
             int hit = ui.hit();
             if (hit) {
@@ -1342,12 +1391,14 @@ struct Controller {
         }
     }
     void mouse(double x, double y) {
-        if (menu()) {
+        if (pointer()) {
             int w, h;
             glfwGetWindowSize(win, &w, &h);
             if (w > 0 && h > 0) {
                 ui.pointerX = x / w;
                 ui.pointerY = y / h;
+                if (game.atPanel() && !menu() && ui.deck.pressed == lever)
+                    ui.deck.action(game, lever, ui.pointerY * ui.canvasY, ui.canvasY);
                 if (ui.printer.active && ui.drag) {
                     auto& p = ui.printer;
                     p.spin = wrap(p.spin - (x - ui.dragX) / w * 7.1);
@@ -1401,12 +1452,16 @@ struct Controller {
         first = false;
     }
     void advance(const Control& in) {
+        bool hadPanel = game.lookDown;
+        auto phase = game.phase;
         if (ui.guided && (in.move || in.strafe || in.turn || in.tilt || in.lift))
             ui.guided = false;
         if (ui.guided)
             ui.guided = demo.tickDemo(game);
         else
             game.step(in);
+        if (hadPanel && (!game.atPanel() || phase != game.phase))
+            seat(false);
     }
     double down(int k) const { return glfwGetKey(win, k) == GLFW_PRESS ? 1 : 0; }
     Control input() const {
@@ -1421,6 +1476,8 @@ struct Controller {
         input.wait = down(GLFW_KEY_T);
         input.jump = down(GLFW_KEY_SPACE);
         input.lift = down(GLFW_KEY_SPACE) - down(GLFW_KEY_LEFT_CONTROL);
+        if (game.atPanel() && !menu())
+            ui.deck.input(input);
         return input;
     }
     void bind() {
@@ -1435,12 +1492,12 @@ struct Controller {
         glfwSetMouseButtonCallback(win, [](GLFWwindow* w, int key, int action, int) {
             if (key == GLFW_MOUSE_BUTTON_RIGHT) {
                 auto& app = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
-                if (!app.menu() && (app.game.deep() || app.game.phase == Phase::Space))
+                if (!app.pointer() && (app.game.deep() || app.game.phase == Phase::Space))
                     app.game.observe(action == GLFW_PRESS);
             }
             if (key == GLFW_MOUSE_BUTTON_LEFT) {
                 auto& app = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
-                if (app.menu()) {
+                if (app.pointer()) {
                     double x, y;
                     glfwGetCursorPos(w, &x, &y);
                     app.mouse(x, y);
@@ -1482,8 +1539,11 @@ struct Controller {
             auto& ctl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
             if (!focused) {
                 ctl.store(false);
-                if (!ctl.menu())
+                if (!ctl.menu()) {
+                    if (ctl.game.lookDown)
+                        ctl.seat(false);
                     ctl.ui.paused = true;
+                }
                 ctl.cursor();
             }
             ctl.first = true;
@@ -1975,6 +2035,10 @@ int main(int argc, char** argv) {
                     }
                     Display ui;
                     ui.hidden = clean;
+                    if (i == 255)
+                        ui.deck.bank = 1;
+                    if (i == 265)
+                        ui.deck.bank = 2;
                     ui.paused = i == 10;
                     ui.title = i == 66 || i == 67;
                     ui.hasSave = i == 67;

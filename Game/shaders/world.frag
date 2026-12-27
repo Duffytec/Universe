@@ -35,9 +35,9 @@ float edge(vec2 coord,float thickness){
 uniform vec3 cabinLight,dial;
 uniform float eclipse;
 vec3 panelColor(){
-    vec2 q=(P.xy-vec2(sign(P.x)*.8,-.436))/vec2(.083,.0445);
+    vec2 q=modelPos.xy;
     // Aspect compensation for a physical panel in cockpit coordinates.
-    vec2 st=vec2(q.x*3.22,q.y);
+    vec2 st=vec2(q.x*(mat.r<.03?1.88:3.22),q.y);
     float value=P.x<0.?dial.x:dial.y;
     vec3 teal=mix(vec3(.084,.78,.831),vec3(1.,.55,.166),dial.z);
     vec3 glass=vec3(.014,.054,.087);

@@ -27,7 +27,24 @@ struct Printer {
     void action(Game&, int key);
     void imported(Game&, Blueprint);
 };
+enum DeckKey {
+    lever = 5000,
+    engineCut,
+    navBank,
+    translationBank,
+    angleBank,
+    holdKey = 5020,
+    thrustKey = 5040,
+    stickKey = 5060,
+    cruiseKey = 5080
+};
+struct Console : DeckPlate {
+    int bank = 0, pressed = 0;
+    void action(Game&, int key, double y, double h);
+    void input(Control&) const;
+};
 struct Display {
+    Console deck;
     Printer printer;
     bool surveying = false, pointAway = false;
     double refusedAt = -100.;
@@ -185,6 +202,8 @@ struct Hud {
     void drawEntry(const Game&, const Display&);
     void drawLaunch(const Game&, const Display&);
     void drawPilot(const Game&, const View&, const Display&);
+    void drawConsole(const Game&, const Display&);
+    void drawAttitude(double x, double y, Quaternion q, V up, V velocity, V north, V aim, bool mark);
     void glowLine(V a, V b, double size, Color c);
     void drawAtlas(const Game&, const Catalog&, const Display&);
     void drawStars(const Game&, const Catalog&, const Display&, double, double, double);

@@ -158,8 +158,12 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     paint();
     clickAction(GLFW_KEY_F7);
     require(g.powered() && g.tracking() && !g.launch.running && app.ui.trial, "open staged launch");
-    press(GLFW_KEY_UP);
-    press(GLFW_KEY_RIGHT);
+    press(GLFW_KEY_TAB);
+    require(g.atPanel() && !app.menu() && app.pointer(), "live pad controls");
+    clickAction(GLFW_KEY_UP);
+    clickAction(GLFW_KEY_RIGHT);
+    clickAction(GLFW_KEY_V);
+    require(!g.atPanel() && g.tracking() && !app.pointer(), "pad remote");
     require(g.launch.heading == 105 && g.launch.target == 320, "launch configuration");
     press(GLFW_KEY_LEFT);
     press(GLFW_KEY_DOWN);
@@ -467,7 +471,73 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     press(GLFW_KEY_F6);
     require(g.orbit() && app.ui.trial, "trial");
     {
-        press(GLFW_KEY_O);
+        Game original = g;
+        press(GLFW_KEY_TAB);
+        require(g.atPanel() && !g.tracking() && !app.menu(), "onboard");
+        double clock = g.earth;
+        int ww, hh;
+        glfwGetWindowSize(w, &ww, &hh);
+        auto& d = app.ui;
+        auto aim = [&](double x, double y) {
+            app.mouse(((d.canvasX - Console::width) * .5 + x) * ww / d.canvasX,
+                      (Console::top(d.canvasY) + y) * hh / d.canvasY);
+        };
+        require(d.actions.size() > 14, "console keys");
+        for (const auto& action : d.actions)
+            require(action.x > 0. && action.y > 0. && action.x + action.w < d.canvasX &&
+                        action.y + action.h < d.canvasY,
+                    "console touch area");
+        clickAction(holdKey + 2);
+        require(g.flight.hold == 2, "velocity align");
+        advance(480);
+        V bore = g.flight.attitude.turn({0., 0., -1.});
+        require(bore.Dot(g.course()) > .999 && g.earth - clock > 3.9, "live attitude lock");
+        clickAction(holdKey + 1);
+        aim(49., 270.);
+        require(d.hit() == lever, "thrust grip");
+        app.click(GLFW_PRESS);
+        aim(48., 179.);
+        advance(30);
+        require(fabs(g.flight.throttle - .5) < .001, "drag lever");
+        aim(49., 45.);
+        app.click(GLFW_RELEASE);
+        aim(0., 340.);
+        require(g.flight.throttle == 1. && d.deck.pressed == 0, "retain throttle");
+        advance(30);
+        double fuel = g.flight.propellant;
+        require(fuel < 9585. && fuel > 9565., "motor flow");
+        clickAction(engineCut);
+        require(g.flight.throttle == 0., "click engine off");
+        clickAction(translationBank);
+        aim(955., 85.);
+        require(d.hit() == stickKey + 1, "RCS target");
+        app.click(GLFW_PRESS);
+        Control held = app.input();
+        require(held.rcs && held.lift == -1., "down command");
+        advance(30, held);
+        app.click(GLFW_RELEASE);
+        require(!app.input().rcs && g.flight.propellant < fuel && g.flight.propellant > fuel - 1.,
+                "release RCS");
+        clickAction(angleBank);
+        aim(763., 184.);
+        app.click(GLFW_PRESS);
+        advance(36, app.input());
+        app.click(GLFW_RELEASE);
+        require(g.flight.omega.z < -.5 && app.input().roll == 0., "roll");
+        clickAction(navBank);
+        clickAction(holdKey + 8);
+        advance(480);
+        require(g.flight.attitude.turn({0., 0., -1.}).Dot(rtn(g.orbitState()).normal) < -.999,
+                "negative normal");
+        clickAction(GLFW_KEY_TAB);
+        require(!g.atPanel() && !app.pointer(), "leave console");
+        g = original;
+        press(GLFW_KEY_TAB);
+        clickAction(GLFW_KEY_O);
+        require(!g.atPanel() && app.menu(), "console to editor");
+        log << "Active cockpit: lever and flow, SAS, translation, roll, negative normal, launch controls OK\n";
+    }
+    {
         require(app.ui.planning && app.ui.map && app.ui.layer(g) == 8, "open orbit design");
         clickAction(GLFW_KEY_1);
         require(g.flight.plan.count == 2 && g.flight.plan.cost() > 1000., "transfer preview");

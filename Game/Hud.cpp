@@ -877,7 +877,7 @@ void Hud::drawPause(const Display& ui) {
         {"遥控", "C 无人车    V 无人机    空格上升或刹车    Ctrl 下降"},
         {"地表地图", "M 打开    Tab 切换    G 世界地图    H 发射测绘卫星"},
         {"夜海", "Y 看大浪    测绘后 M 再按 G 看潮汐    R 紧急回收"},
-        {"近轨", "O 变轨   W/S 油门   空格切断   Z 姿态   , . 倍速   J 巡航"},
+        {"近轨", "Tab 驾驶舱    O 变轨    W/S 油门    空格切断    Z 姿态    J 巡航"},
         {"深空", "M 星图    G 地月系    F 领航    X 后视    T 快进    R 返航"},
         {"显示与存档", "F2 隐藏界面    F3 性能    F5 保存    F9 读取"},
     };
@@ -898,7 +898,7 @@ void Hud::drawMap(const Game& g, const Catalog& c, const Display& d) {
 void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Stats& stats, int w, int h) {
     panelState = &ui;
     ui.actions.clear();
-    if (ui.hidden && !ui.printer.active && !ui.title && !ui.paused && !ui.map && !g.factory)
+    if (ui.hidden && !g.atPanel() && !ui.printer.active && !ui.title && !ui.paused && !ui.map && !g.factory)
         return;
     scale = std::min(h / 720., w / 1160.);
     width = w / scale;
@@ -916,6 +916,8 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
         drawTitle(g, ui);
     else if (g.factory)
         drawFabricator(g);
+    else if (g.atPanel())
+        drawConsole(g, ui);
     else
         drawPlay(g, View(g, w, h), ui, stats);
     flush();

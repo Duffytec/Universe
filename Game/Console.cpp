@@ -1,0 +1,485 @@
+#include "Hud.h"
+#include <cstdio>
+
+namespace tide {
+namespace {
+using DialTint = Hud::Color;
+constexpr DialTint bright{.95, .973, .99, 1.}, muted{.575, .698, .765, 1.}, cyan{.223, .91, .935, 1.},
+    amber{1., .681, .233, 1.}, green{.55, .957, .414, 1.}, lilac{.831, .59, 1., 1.}, red{1., .399, .325, 1.},
+    dark{.008, .024, .043, .963}, grid{.26, .415, .491, .554};
+template <typename... T> std::string val(const char* format, T... a) {
+    char line[120];
+    std::snprintf(line, sizeof(line), format, a...);
+    return line;
+}
+} // namespace
+void Console::action(Game& g, int key, double y, double h) {
+    auto& drive = g.flight;
+    if (key >= navBank && key <= angleBank) {
+        pressed = 0;
+        bank = key - navBank;
+        return;
+    }
+    if (key >= cruiseKey && key < cruiseKey + 16) {
+        if (g.deep())
+            pressed = key;
+        return;
+    }
+    if (key >= stickKey && key < stickKey + 6) {
+        pressed = key;
+        return;
+    }
+    if (key == engineCut) {
+        if (g.powered()) {
+            if (g.launch.running) {
+                g.launch.guided = false;
+                g.launch.throttle = 0.;
+                g.launch.warp = 0;
+            }
+        } else if (g.phase == Phase::Space) {
+            if (g.autoNav)
+                g.setGuidance(false);
+            if (drive.plan.armed)
+                drive.plan.reset();
+            drive.throttle = 0.;
+            drive.warp = 0;
+            drive.hold = 1;
+            drive.mouse = {};
+        }
+        pressed = 0;
+        return;
+    }
+    if (g.phase == Phase::Space && (drive.plan.armed || g.autoNav))
+        return;
+    if (key >= holdKey && key < holdKey + Orbit::countModes && g.phase == Phase::Space) {
+        drive.mouse = {};
+        drive.hold = key - holdKey;
+        drive.warp = 0;
+        return;
+    }
+    if (key == lever || (key >= thrustKey && key <= thrustKey + 4)) {
+        double value = key == lever ? leverPower(y, h) : (key - thrustKey) * .25;
+        if (g.phase == Phase::Space) {
+            drive.throttle = drive.propellant > .0001 ? value : 0.;
+            drive.warp = 0;
+        } else if (g.powered() && !g.launch.guided && g.launch.running) {
+            g.launch.throttle = value;
+            g.launch.warp = 0;
+        } else
+            return;
+        if (key == lever)
+            pressed = lever;
+    }
+}
+void Console::input(Control& c) const {
+    if (pressed >= cruiseKey && pressed < cruiseKey + 4) {
+        if (pressed == cruiseKey)
+            c.move = 1.;
+        if (pressed == cruiseKey + 1)
+            c.move = -1.;
+        if (pressed == cruiseKey + 2)
+            c.jump = true;
+        if (pressed == cruiseKey + 3)
+            c.wait = true;
+        return;
+    }
+    if (pressed < stickKey || pressed >= stickKey + 6)
+        return;
+    int axis = (pressed - stickKey) / 2;
+    double value = (pressed - stickKey) % 2 == 0 ? 1. : -1.;
+    if (bank == 1) {
+        c.rcs = true;
+        c.lift = axis == 0 ? value : 0.;
+        c.strafe = axis == 1 ? value : 0.;
+        c.move = axis == 2 ? value : 0.;
+    } else {
+        if (!axis)
+            c.tilt = value;
+        if (axis == 1)
+            c.turn = value;
+        if (axis == 2)
+            c.roll = value;
+    }
+}
+
+void Hud::drawAttitude(double x, double y, Quaternion q, V up, V velocity, V pole, V aim, bool mark) {
+    constexpr double r = 104.;
+    V c(x, y, 0.), vertical = q.local(up);
+    double pitch = std::clamp(-vertical.z, -1., 1.);
+    V n = unit(V(vertical.x, -vertical.y, 0.));
+    if (length(n) < .9)
+        n = {0., -1., 0.};
+    V horiz(-n.y, n.x, 0.);
+    auto segment = [&](V a, V b, double size, DialTint tint) { line(a.x, a.y, b.x, b.y, size, tint); };
+    dot(x, y, r + 16., {.013, .031, .048, 1.}, 112);
+    // Orthographic sphere. At each chord the visible horizon is a
+    // projected great circle, not a flat pitch ladder.
+    // Span each side with a strip so tilted instruments have no scan-line gaps.
+    auto fill = [&](V a, V b, V c, V d, DialTint color) {
+        for (auto p : {a, b, c, a, c, d}) {
+            float glow = float(1.06 - .28 * saturate((p - V(x, y, 0.)).GetSquaredLength() / (r * r)));
+            points.emplace_back(float(p.x), float(p.y), -1, 0,
+                                DialTint{color.r * glow, color.g * glow, color.b * glow, 1.});
+        }
+    };
+    V low, mid, high;
+    for (int k = 0; k <= 96; ++k) {
+        double t = k * pi / 96.;
+        V p = c + horiz * (r * cos(t)), v = n * (r * sin(t)), a = p - v, b = p - v * pitch, d = p + v;
+        if (k) {
+            fill(low, mid, b, a, {.431, .208, .093, 1.});
+            fill(mid, high, d, b, {.037, .306, .46, 1.});
+        }
+        low = a;
+        mid = b;
+        high = d;
+    }
+    auto project = [&](V a) { return c + V(a.x, -a.y, 0.) * r; };
+    V east = unit(pole.Cross(up));
+    if (length(east) < .9)
+        east = unit((std::abs(up.y) < .87 ? V(0., 1., 0.) : V(0., 0., 1.)).Cross(up));
+    V north = unit(up.Cross(east));
+    V no = q.local(north), ea = q.local(east);
+    auto arc = [&](V a, V b, V center, double low, double high, int steps, DialTint tint, double weight) {
+        double d = (high - low) / steps;
+        V before = center + a * cos(low) + b * sin(low);
+        for (int i = 1; i <= steps; i++) {
+            double t = low + i * d;
+            V after = center + a * cos(t) + b * sin(t);
+            if (before.z < .001 && after.z < .001)
+                segment(project(before), project(after), weight, tint);
+            before = after;
+        }
+    };
+    for (int i = -5; i <= 5; i++) {
+        double a = i * pi / 12.;
+        arc(no * cos(a), ea * cos(a), vertical * sin(a), 0., 2. * pi, 52,
+            i ? DialTint{.712, .887, .96, .37} : bright, i ? .84 : 1.7);
+    }
+    for (int i = 0; i < 12; i++) {
+        double a = i * pi / 6.;
+        V along = no * cos(a) + ea * sin(a);
+        arc(along, vertical, {}, -pi * .5, pi * .5, 32, !i ? amber : DialTint{.807, .93, 1., .265},
+            !i ? 1.57 : .86);
+        if (along.z < -.38 && i % 3 == 0) {
+            V p = project(along * cos(.133) + vertical * sin(.133));
+            text(std::array{"N", "E", "S", "W"}[i / 3], p.x, p.y, 14., i ? bright : amber, .5);
+        }
+    }
+    circle(x, y, r + 1., grid, 2., 112);
+    for (int i = 0; i < 72; i++) {
+        V dir(cos(i * pi / 36.), sin(i * pi / 36.), 0.);
+        segment(c + dir * (r + 4.),
+                c + dir * (r + (i % 6 == 0 ? 14.
+                                : i % 3    ? 7.
+                                           : 10.)),
+                i % 6 ? 1. : 1.77, i % 6 ? muted : bright);
+    }
+    auto target = [&](V ray, int type, DialTint color) {
+        if (length(ray) < .0000001)
+            return;
+        V p = q.local(unit(ray));
+        if (p.z > 0.)
+            return;
+        auto at = project(p);
+        if (type == 2) {
+            diamond(at.x, at.y, 8., color);
+            dot(at.x, at.y, 2., color);
+        } else {
+            circle(at.x, at.y, 7., color, 2., 30);
+            for (int i = 0; i < 3; ++i) {
+                V dir(sin(i * 2. * pi / 3.), -cos(i * 2. * pi / 3.), 0.);
+                segment(at + dir * 7., at + dir * 14., 2., color);
+            }
+            if (type == 1) {
+                for (double d : {-1., 1.})
+                    segment(at - V(5., 5. * d, 0.), at + V(5., 5. * d, 0.), 1.8, color);
+            } else
+                dot(at.x, at.y, 1.67, color);
+        }
+    };
+    target(velocity, 0, green);
+    target(-velocity, 1, amber);
+    if (mark)
+        target(aim, 2, lilac);
+    for (double k : {-1., 1.}) {
+        segment(c + V(k * 33., 0., 0.), c + V(k * 12., 0., 0.), 3., amber);
+        segment(c + V(k * 12., 0., 0.), c + V(k * 7., 5., 0.), 2.6, amber);
+    }
+    circle(x, y, 3.4, bright, 1.42);
+}
+
+void Hud::drawConsole(const Game& g, const Display& ui) {
+    const double ox = (width - Console::width) * .5, oy = Console::top(height);
+    auto label = [&](double x, double y, const std::string& s, double size = 15., DialTint tint = bright,
+                     double align = 0.) { text(s, ox + x, oy + y, size, tint, align); };
+    auto rect = [&](double x, double y, double w, double h, DialTint color) {
+        tile(ox + x, oy + y, w, h, color);
+    };
+    auto keycap = [&](double x, double y, double w, double h, const std::string& s, int action,
+                      bool active = false, DialTint c = cyan) {
+        bool hover = action && hotspot(ox + x, oy + y, w, h, action);
+        if (action && ui.deck.pressed == action)
+            active = true;
+        DialTint back = !action ? DialTint{.073, .105, .13, .81}
+                        : hover ? DialTint{.158, .257, .327, 1.}
+                                : DialTint{.071, .123, .167, .978};
+        rect(x, y + 2, w, h, {.004, .013, .019, 1.});
+        rect(x, y, w, h, active ? DialTint{c.r * .165f, c.g * .174f, c.b * .194f, 1.} : back);
+        rect(x, y, w, 1.3, hover ? c : active ? c : grid);
+        if (active)
+            rect(x + 7, y + h * .5 - 4., 2., 8., c);
+        label(x + w * .5, y + h * .5, s, 15., !action ? muted : active || hover || c.r > .93f ? c : bright, .5);
+    };
+    auto& f = g.flight;
+    auto& route = f.plan;
+    auto& l = g.launch;
+    auto& a = g.descent;
+    auto state = g.orbitState();
+    bool orbit = g.phase == Phase::Space, pad = g.powered(), fall = g.entering(), deep = g.deep();
+    bool sequence = orbit && route.armed && route.count;
+    bool locked = sequence || (orbit && g.autoNav);
+    bool manual = orbit ? !locked : pad && !l.guided && l.running;
+    double power = g.engineSetting();
+    V pole = g.system ? V(-1., 0., 0.) : unit(groundSpin());
+    V up = deep ? V(0., 1., 0.) : unit(state.r);
+    V velocity = deep ? g.course() : pad || fall ? state.v - groundSpin().Cross(state.r) : state.v;
+    V aim = deep ? positionOf(g.focus, g.earth) - g.cruisePos : (g.toGate ? gate : landing) - g.ship.pos;
+    Quaternion facing = deep ? Quaternion::view(g.ship.yaw, g.ship.pitch) : f.attitude;
+    if (sequence) {
+        aim = route.continuous
+                  ? route.program[0].aim
+                  : rtn(kepler(state, route.burns[0].time, gravityKm(g.system))).vector(route.burns[0].dv);
+    }
+    V bore = facing.turn({0., 0., -1.});
+    double pitch = asin(std::clamp(up.Dot(bore), -1., 1.)) * 180. / pi;
+    V east = unit(pole.Cross(up));
+    if (deep) {
+        pole = {0., 0., -1.};
+        east = {1., 0., 0.};
+    }
+    double heading = std::abs(pitch) > 89.999
+                         ? (pad ? l.heading : 0.)
+                         : fmod(atan2(east.Dot(bore), up.Cross(east).Dot(bore)) * 180. / pi + 360., 360.);
+    double radius = bodies[home(g.system)].radiusKm;
+    // Exterior glass stays clear. The gauges sit below the window frame.
+    if (g.toastTime > 0. && !g.message.empty()) {
+        double w = measure(g.message, 15.) + 37.;
+        tile((width - w) * .5, 28., w, 33., dark);
+        text(g.message, width * .5, 44., 15., bright, .5);
+    }
+    rect(92., 0., 226., 364., dark);
+    rect(0., 0., 92., 65., dark);
+    rect(0., 293., 92., 71., dark);
+    rect(333., 0., 356., 364., dark);
+    rect(708., 0., 340., 364., dark);
+    for (double x : {0., 333., 708.})
+        rect(x + 12, 50, x == 0. ? 294. : x == 333. ? 332. : 316., 1., grid);
+    label(17, 25, deep ? "巡航" : fall ? "反推" : pad ? (l.level ? "二级" : "一级") : "主机", 15., muted);
+    label(299, 25, deep ? val("%.3f c", g.beta()) : val("%.1f %%", 100. * power), 23., cyan, 1.);
+    for (int i = 0; i < 21; i++) {
+        double y = 270. - 9.1 * i;
+        rect(85. - (i % 5 ? 4. : 8.), y, i % 5 ? 4. : 8., 1.36, i <= power * 20. ? amber : muted);
+    }
+    if (manual)
+        hotspot(ox + 10, oy + 66, 81., 226., lever);
+    auto pair = [&](double y, const std::string& name, const std::string& value, DialTint color = bright) {
+        label(102., y, name, 14., muted);
+        label(300., y, value, 16., color, 1.);
+    };
+    double fuel = pad ? l.fuel : f.propellant, mass = pad ? l.mass(f.mass()) : f.mass();
+    double pressure = pad ? atmosphere(std::max(0., l.altitude() * 1000.)).pressure : 0.;
+    double thrust =
+        power * (pad ? (l.level ? 1460. : 8400. - 600. * pressure / 101325.) : Orbit::thrust(g.boost) * .001);
+    if (deep) {
+        pair(77, "航速", val("%.0f km/s", g.velocity));
+        pair(113, "洛伦兹因子", val("%.4f", gammaOf(g.beta())), cyan);
+        pair(149, "前向频移", val("%.3f", doppler(g.beta(), bore.Dot(g.course()))), cyan);
+        pair(185, "背向频移", val("%.3f", doppler(g.beta(), -bore.Dot(g.course()))), amber);
+        pair(221, "目标", bodies[g.focus].name);
+        pair(257, "距离", val("%.0f km", length(aim)));
+        keycap(14, 298, 90, 47, "加速", cruiseKey);
+        keycap(112, 298, 90, 47, "减速", cruiseKey + 1);
+        keycap(210, 298, 94, 47, "制动", cruiseKey + 2, false, amber);
+    } else {
+        pair(77, "推力", val("%.1f kN", thrust), power > .01 ? amber : bright);
+        pair(112, "总质量", val("%.2f t", mass * .001));
+        pair(147, "推进剂", val("%.0f kg", fuel));
+        double fraction = saturate(fuel / (pad ? Ascent::tank[l.level] : 9600.));
+        rect(102, 167, 198., 4., grid);
+        rect(102, 167, 198. * fraction, 4., fraction > .125 ? cyan : red);
+        pair(194, "Δv", val("%.0f m/s", pad ? l.reserve(f.mass()) : f.budget(g.boost)), cyan);
+        if (fall || pad) {
+            pair(231, "动压", val("%.1f kPa", (pad ? l.q : a.pressure) * .001));
+            pair(266, "过载", val("%.2f g", pad ? l.acceleration : a.load), amber);
+        } else {
+            pair(231, "载荷", val("%.1f kg", f.cargo));
+            pair(266, "流量", val("%.2f kg/s", f.flow(g.boost) * power + f.jets));
+        }
+        if (fall) {
+            keycap(15, 298, 289, 47,
+                   a.canopy > 0. ? "伞降"
+                   : a.deploy    ? "减速伞待命"
+                                 : "展开减速伞",
+                   GLFW_KEY_SPACE, a.deploy, amber);
+        } else if (pad && !l.running) {
+            keycap(15, 298, 289, 47, "点火", GLFW_KEY_SPACE, false, amber);
+        } else {
+            keycap(15, 298, 95, 47, locked ? "中止" : "关机", engineCut, false, red);
+            if (manual)
+                for (int i = 0; i < 3; i++)
+                    keycap(118 + i * 64, 298, 58, 47,
+                           i == 0   ? "25%"
+                           : i == 1 ? "50%"
+                                    : "满推",
+                           thrustKey + (i == 2 ? 4 : i + 1),
+                           std::abs(power - (i == 2 ? 1. : (i + 1) * .25)) < .001, amber);
+            else
+                keycap(118, 298, 186, 47, pad ? "自动节流" : sequence ? "变轨程序" : "自动接驳", 0);
+        }
+    }
+
+    label(349., 25., deep ? "方位" : fall ? "离地" : pad ? "高度" : "轨道", 14., muted);
+    label(672., 25.,
+          deep                          ? val("%05.1f°", heading)
+          : fall && a.clearance < 1500. ? val("%.0f m", a.clearance)
+                                        : val("%.2f km", fall ? a.clearance * .001 : length(state.r) - radius),
+          18., bright, 1.);
+    drawAttitude(ox + 511., oy + 185., facing, up, velocity, pole, aim, orbit || deep);
+    label(348., 76., "HDG", 12., muted);
+    label(348., 98., val("%03.0f°", fmod(round(heading), 360.)), 16., bright);
+    label(674., 76., "PIT", 12., muted, 1.);
+    label(674., 98., val("%+.1f°", pitch), 16., bright, 1.);
+    rect(350., 315., 322., 1., grid);
+    label(349, 339, fall || pad ? "空速" : "速度", 14., muted);
+    label(674, 339,
+          deep          ? val("%.3f c", g.beta())
+          : fall || pad ? val("%.1f m/s", length(velocity) * 1000.)
+                        : val("%.3f km/s", length(state.v)),
+          19., cyan, 1.);
+
+    auto three = [&](int i, const std::string& s, int action, bool chosen) {
+        keycap(720. + i * 106., 11., 102., 31., s, action, chosen);
+    };
+    auto pairKeys = [&](int row, const std::string& left, const std::string& right, int plus, int minus,
+                        bool a = false, bool b = false) {
+        keycap(721., 64. + row * 53., 153., 44., left, plus, a);
+        keycap(881., 64. + row * 53., 153., 44., right, minus, b);
+    };
+    if (orbit) {
+        three(0, "姿态", navBank, ui.deck.bank == 0);
+        three(1, "平移", translationBank, ui.deck.bank == 1);
+        three(2, "转动", angleBank, ui.deck.bank == 2);
+        if (locked) {
+            label(878., 99., sequence ? "程序变轨" : "自动接驳", 22., cyan, .5);
+            if (sequence) {
+                auto& burn = route.program[0];
+                bool live = route.continuous && burn.wait <= 1.e-9;
+                label(878., 150.,
+                      live ? val("关机  %.1f s", burn.remaining)
+                           : val("点火  %.1f s", route.continuous ? burn.wait : route.burns[0].time),
+                      19., amber, .5);
+                label(878., 195., val("%.1f m/s", length(route.burns[0].dv)), 20., bright, .5);
+                if (route.continuous) {
+                    rect(735, 225, 286, 4, grid);
+                    rect(735, 225, 286 * saturate(1. - burn.remaining / std::max(.00001, burn.duration)), 4,
+                         amber);
+                }
+            } else {
+                label(878., 150., g.toGate ? "虫洞入口" : "着陆区", 17., bright, .5);
+                label(878., 198., val("%.0f km", length(aim) * orbitalScale(g.system)), 20., amber, .5);
+            }
+            keycap(721., 276., 313., 63., "切回手动", engineCut, false, amber);
+        } else if (ui.deck.bank == 0) {
+            int index[] = {2, 3, 4, 7, 5, 8, 6, 9, 1, 0};
+            const char* names[] = {"顺行",   "逆行",     "径向外",   "径向内",   "法向",
+                                   "反法向", "朝向目标", "背向目标", "姿态保持", "自由"};
+            for (int i = 0; i < 10; i++) {
+                int code = index[i];
+                keycap(721. + (i % 2) * 160., 64. + (i / 2) * 48., 153., 40., names[i], holdKey + code,
+                       f.hold == code,
+                       i == 0   ? green
+                       : i == 1 ? amber
+                       : i == 6 ? lilac
+                                : cyan);
+            }
+            keycap(721., 307., 153., 42., g.toGate ? "目标  虫洞" : "目标  着陆区", GLFW_KEY_G);
+            keycap(881., 307., 153., 42., "自动接驳", GLFW_KEY_F);
+        } else {
+            bool jets = ui.deck.bank == 1;
+            const char* translation[] = {"向上", "向下", "向右", "向左", "向前", "向后"};
+            const char* angular[] = {"抬头", "低头", "右偏", "左偏", "右滚", "左滚"};
+            auto names = jets ? translation : angular;
+            for (int i = 0; i < 3; i++)
+                pairKeys(i, names[i * 2], names[i * 2 + 1], stickKey + i * 2, stickKey + i * 2 + 1);
+            label(878., 247., jets ? "按住微推  3.2 kN    Shift  四倍推力" : "按住操纵姿态", 15., cyan, .5);
+            label(878., 279.,
+                  val("%.2f°/s   %.2f°/s   %.2f°/s", f.omega.x * 180. / pi, -f.omega.y * 180. / pi,
+                      -f.omega.z * 180. / pi),
+                  14., muted, .5);
+            keycap(721., 307., 313., 42., jets ? "保持姿态" : "停止转动", holdKey + 1, f.hold == 1);
+        }
+    } else if (pad || fall) {
+        bool guide = pad ? l.guided : a.guide;
+        label(723., 25., pad ? "发射制导" : "再入制导", 16., bright);
+        keycap(886., 10., 150., 32., guide ? "自动" : "手动", GLFW_KEY_F, guide);
+        if (pad && !l.running) {
+            pairKeys(0, "降低轨道", "升高轨道", GLFW_KEY_DOWN, GLFW_KEY_UP);
+            pairKeys(1, "方位  -15°", "方位  +15°", GLFW_KEY_LEFT, GLFW_KEY_RIGHT);
+            label(878., 203., val("高度  %.0f km    方位  %03.0f°", l.target, l.heading), 17., bright, .5);
+            label(878., 243., l.reachable ? val("预计余量  %.1f kg", l.predicted) : "推力或燃料不足", 15.,
+                  l.reachable ? cyan : red, .5);
+            keycap(721., 288., 313., 54., "返回泊位", GLFW_KEY_R);
+        } else {
+            if (!guide) {
+                pairKeys(0, fall ? "增大攻角" : "抬头", fall ? "减小攻角" : "低头", stickKey, stickKey + 1);
+                pairKeys(1, fall ? "右倾" : "右转", fall ? "左倾" : "左转", stickKey + 2, stickKey + 3);
+            } else {
+                label(878., 96.,
+                      fall ? val("攻角 %.1f°    倾侧 %+.1f°", a.attack, a.bank)
+                           : val("目标轨道   %.0f km", l.target),
+                      17., bright, .5);
+                label(878., 143.,
+                      fall ? val("热流  %.2f MW/m²", a.heat * 1.e-6) : val("发射方位   %03.1f°", l.heading),
+                      16., amber, .5);
+            }
+            label(878., 205., fall ? val("下降率  %.1f m/s", a.down) : val("高度  %.1f km", l.altitude()), 16.,
+                  cyan, .5);
+            label(878., 244., fall ? val("伞面   %.0f %%", a.canopy * 100.) : val("飞行时间   %.1f s", l.age),
+                  15., muted, .5);
+            keycap(721., 290., 313., 52.,
+                   fall      ? "中止再入"
+                   : guide   ? "关机"
+                   : l.level ? "释放飞船"
+                             : "一级分离",
+                   fall ? GLFW_KEY_R : GLFW_KEY_SPACE, false, amber);
+        }
+    } else {
+        label(722., 25., "巡航", 16., cyan);
+        label(1034., 25., bodies[g.focus].name, 16., bright, 1.);
+        pairKeys(0, "抬头", "低头", stickKey, stickKey + 1);
+        pairKeys(1, "右转", "左转", stickKey + 2, stickKey + 3);
+        keycap(721., 184., 313., 45., g.autoNav ? "取消领航" : "自动领航", GLFW_KEY_F, g.autoNav);
+        keycap(721., 243., 313., 45., "按住加速航程", cruiseKey + 3);
+        keycap(721., 302., 313., 45., "返回本地轨道", GLFW_KEY_J);
+    }
+    // A single, reachable row of bezel switches. No permanent heading bar.
+    double y = 399.;
+    if (orbit || deep) {
+        keycap(0., y, 150., 40., "星图    M", GLFW_KEY_M);
+        keycap(158., y, 160., 40., deep ? "返回    J" : "轨道    O", deep ? GLFW_KEY_J : GLFW_KEY_O);
+    } else {
+        label(14., y + 19., pad ? val("M+  %.1f s", l.age) : val("M+  %.1f s", a.age), 17., bright);
+    }
+    if (!deep) {
+        bool disabled = orbit && (locked || power > .0);
+        double rate = pad ? Ascent::rate[l.warp] : fall ? Entry::rates[a.warp] : Orbit::rates[f.warp];
+        keycap(333., y, 103., 40., "减速", disabled ? 0 : GLFW_KEY_COMMA);
+        keycap(586., y, 103., 40., "加速", disabled ? 0 : GLFW_KEY_PERIOD);
+        rect(441., y, 140., 40., dark);
+        label(511., y + 20., locked ? "自动" : val("%.0f ×", rate), 17., cyan, .5);
+    }
+    keycap(708., y, 144., 40., "舷外    V", GLFW_KEY_V);
+    keycap(860., y, 188., 40., "前视    Tab", GLFW_KEY_TAB);
+}
+} // namespace tide

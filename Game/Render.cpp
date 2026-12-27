@@ -252,6 +252,10 @@ View::View(const Game& g, int w, int h) {
         z = horizontal * cos(g.gazePitch) + y * sin(g.gazePitch);
         y = x.Cross(z);
     }
+    if (g.atPanel()) {
+        z = z * cos(DeckPlate::pitch) - y * sin(DeckPlate::pitch);
+        y = x.Cross(z);
+    }
     if (g.transit()) {
         double u = g.pathPhase(), e = g.vibration();
         double r = e * (.026 * sin(7 * pi * u) + .0021 * sin(g.proper * 39.));
@@ -760,13 +764,14 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                         illumination = smooth((b - bodies[home(g.system)].radiusKm + 33.) / 66.);
                 }
                 pr.set("eclipse", float(illumination));
-                double power = g.entering()  ? g.descent.throttle
-                               : g.powered() ? (g.launch.running ? g.launch.throttle : 0.)
-                               : g.deep()    ? g.beta()
-                                             : saturate(std::abs(g.velocity) / (g.boost ? 110. : 72.));
-                pr.set(
-                    "dial",
-                    V(power, g.transit() ? g.pathPhase() : std::clamp(.5 + g.ship.pitch / pi, 0., 1.), strain));
+                if (g.mode == Mode::Car) {
+                    pr.set("dial", V(saturate(std::abs(g.velocity) / 28.), .5 + g.wheelAngle * .91, 0.));
+                } else {
+                    double power = g.engineSetting();
+                    pr.set("dial",
+                           V(power, g.transit() ? g.pathPhase() : std::clamp(.5 + g.ship.pitch / pi, 0., 1.),
+                             strain));
+                }
             } else {
                 pr.frame("camera", v.x, v.y, v.z);
                 pr.set("eye", v.pos - shift);
@@ -1311,7 +1316,7 @@ void Render::draw(const Game& g, int width, int height) {
         if (g.tracking())
             scenes[g.site()].vehicleView(g);
         else
-            scenes[g.site()].console(g);
+            scenes[g.site()].console(g, width, height);
         geometry(g, v, 3);
         double power = g.entering()  ? g.descent.throttle
                        : g.powered() ? (g.launch.running ? g.launch.throttle : 0.)

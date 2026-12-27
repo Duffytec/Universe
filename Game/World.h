@@ -90,6 +90,13 @@ V surveySite(int index);
 struct Body {
     V center, half;
 };
+struct DeckPlate {
+    // Screen-space projection of the three instrument bays at the down stop.
+    static constexpr double width = 1048., height = 364., pitch = .451;
+    static double center(double h) { return h * .62; }
+    static double top(double h) { return center(h) - height * .5; }
+    static double leverPower(double y, double h) { return saturate((top(h) + 270. - y) / 182.); }
+};
 struct Control {
     double move = 0, strafe = 0, lift = 0, turn = 0, tilt = 0;
     bool sprint = false, jump = false, wait = false;
@@ -180,6 +187,28 @@ struct Game {
     void returnPad();
     bool powered() const { return phase == Phase::Ascent; }
     bool external = false;
+    // Focus is transient. The flight computer and simulation keep running.
+    bool lookDown = false;
+    bool hasDeck() const {
+        return mode == Mode::Ship && (powered() || entering() || phase == Phase::Space || deep());
+    }
+    bool atPanel() const { return lookDown && hasDeck() && !external && !freeLook; }
+    double engineSetting() const {
+        if (powered())
+            return launch.running ? launch.throttle : 0.;
+        if (entering())
+            return descent.throttle;
+        if (deep())
+            return beta() / .95;
+        if (transit())
+            return pathPhase();
+        if (phase == Phase::Space) {
+            auto& route = flight.plan;
+            bool firing = route.armed && route.continuous && route.program[0].wait <= 1.e-9;
+            return firing ? 1. : flight.throttle;
+        }
+        return saturate(std::abs(velocity) / (boost ? 110. : 72.));
+    }
     bool tracking() const {
         return external && !freeLook && (powered() || entering() || phase == Phase::Space || deep());
     }

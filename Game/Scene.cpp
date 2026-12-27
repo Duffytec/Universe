@@ -998,7 +998,7 @@ void Scene::vehicleView(const Game& g) {
     }
 }
 // Cockpit coordinates are camera-relative, with x/y scaled by the view frustum.
-void Scene::console(const Game& g) {
+void Scene::console(const Game& g, int width, int height) {
     moving.origin = {};
     for (auto& a : moving)
         a.clear();
@@ -1012,6 +1012,12 @@ void Scene::console(const Game& g) {
         m.u = adapt(X);
         m.v = adapt(Y);
         m.w = adapt(Z);
+    }
+    if (g.atPanel()) {
+        // Cockpit axes follow the same head pitch as the viewport above them.
+        double angle = atan(tan(DeckPlate::pitch) / tan(35. * pi / 180.));
+        m.v = V(0., cos(angle), sin(angle));
+        m.w = V(0., -sin(angle), cos(angle));
     }
     V trim = car ? blue : g.boost ? amber : pewter;
     m.gem({0, -1.08, -1.05}, {2.9, .36, .36}, black, Cabinet);
@@ -1058,10 +1064,7 @@ void Scene::console(const Game& g) {
     }
     if (!car) {
         // Recessed dashboard, keel line and individually lit thrust segments.
-        double power = g.powered()   ? (g.launch.running ? g.launch.throttle : 0.)
-                       : g.transit() ? g.pathPhase()
-                       : g.deep()    ? g.beta()
-                                     : saturate(std::abs(g.velocity) / (g.boost ? 110. : 72.));
+        double power = g.engineSetting();
         m.gem({0, -.782, -1.08}, {.608, .022, .149}, trimDark, Cabinet);
         m.box({0, -.769, -1.097}, {.537, .009, .061}, V(.011, .034, .049), Cabinet);
         for (int j = 0; j < 29; ++j) {
@@ -1103,9 +1106,7 @@ void Scene::console(const Game& g) {
             m.gem({s * .828, -.553, -1.072}, {.119, .068, .081}, steel, Cabinet);
             m.box({s * .80, -.448, -1.015}, {.319, .189, .164}, V(1.), Cabinet, FlightPanel);
             m.box({s * .80, -.436, -.943}, {.17, .093, .004}, V(.037, .123, .17), Instrument);
-            double handle = g.powered()               ? (g.launch.running ? g.launch.throttle : 0.)
-                            : g.phase == Phase::Space ? g.flight.throttle
-                                                      : saturate(std::abs(g.velocity) / 86.);
+            double handle = g.engineSetting();
             m.box({s * .506, -.798, -.985 - .072 * handle}, {.151, .179, .23}, V(.84), Cabinet, ThrustHandle);
             m.rod({s * .771, -.933, -.887}, {s * .627, -.756, -.989}, .062, black, Cabinet, Box);
             m.rod({s * .763, -.912, -.866}, {s * .625, -.721, -.98}, .007, steel, Cabinet, Box);
@@ -1117,6 +1118,50 @@ void Scene::console(const Game& g) {
             m.rod({s * 1.22, -.93, -1.16}, {s * .97, 1.21, -1.13}, .048, ink, Cabinet, Box);
             m.rod({s * 1.159, -.93, -1.16}, {s * .92, 1.21, -1.13}, .009, pewter, Cabinet, Box);
         }
+    }
+    if (g.atPanel()) {
+        double scale = std::min(height / 720., width / 1160.);
+        double w = width / scale, h = height / scale;
+        // Work in projected pixels at each depth so the handle and its
+        // click region agree even on a 4:3 or ultrawide display.
+        auto plate = [&](double x, double y, double z, double sx, double sy, double sz, V tint,
+                         Shape shape = Bevel, Material mat = Cabinet) {
+            V p((2. * x - DeckPlate::width) * z / w, (1. - 2. * (DeckPlate::top(h) + y) / h) * z, -z - sz * .5);
+            Model f(moving, p);
+            f.box({}, {2. * sx * z / w, 2. * sy * z / h, sz}, tint, mat, shape);
+        };
+        // The lower bezel encloses the switches and connects the three
+        // panels to the pedestal under both wide and narrow canopies.
+        plate(524., 555., .742, 958., 448., .22, black);
+        plate(524., 416., .632, 1102., 89., .13, ink);
+        plate(524., 417., .605, 1066., 59., .091, black);
+        for (double x : {-15., 1063.}) {
+            plate(x, 417., .595, 11., 35., .014, steel);
+            plate(x, 417., .588, 5., 14., .009, amber, Box, Light);
+        }
+        plate(524, 196, .651, 1160, 456, .133, trimDark);
+        plate(524, 182, .596, 1124, 415, .083, black);
+        for (double x : {159., 511., 878.}) {
+            double span = x == 159. ? 318. : x == 511. ? 356. : 340.;
+            plate(x, 182, .565, span + 16., 391., .054, steel);
+            plate(x, 182, .563, span + 11., 383., .037, ink);
+            plate(x, 182, .557, span, 364., .019, black, Box);
+            for (int side : {-1, 1})
+                for (double t : {-8., 372.}) {
+                    double at = x + side * (span * .5 - 14.);
+                    plate(at, t, .554, 8., 8., .012, pewter);
+                    plate(at, t, .552, 4., 1.6, .004, black, Box);
+                }
+            plate(x, -8., .553, 52., 2., .004, cyan, Box, Light);
+        }
+        plate(49., 179., .547, 39., 222., .019, trimDark);
+        plate(49., 179., .542, 14., 206., .019, black);
+        double handle = 270. - g.engineSetting() * 182.;
+        plate(49., handle, .491, 68., 36., .054, black);
+        plate(49., handle, .485, 60., 29., .039, steel);
+        plate(49., handle, .482, 56., 23., .006, ink);
+        for (int i = -2; i <= 2; i++)
+            plate(49., handle + i * 4., .48, 44., 1.5, .002, i ? pewter : amber, Box, i ? Cabinet : Light);
     }
 }
 std::array<std::vector<Vertex>, Count> meshes() {

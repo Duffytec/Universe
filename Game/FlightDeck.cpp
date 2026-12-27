@@ -829,8 +829,8 @@ void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
             text(number("%.1f / %.1f s", current.duration - current.remaining, current.duration), width - 39,
                  y + 100, 14., quiet, 1.);
     } else {
-        text(g.autoNav ? "F 取消接驳" : "W/S 油门    空格切断    Z 姿态    V 视角", rightX + 16, y + 66, 14.,
-             quiet);
+        text(g.autoNav ? "F 取消接驳" : "Tab 驾驶舱    W/S 油门    空格切断    V 视角", rightX + 16, y + 66,
+             14., quiet);
         text(g.autoNav ? "O 轨道    M 星图" : "O 轨道    F 接驳    G 目标    J 巡航    M 星图", rightX + 16,
              y + 101, 14., quiet);
     }

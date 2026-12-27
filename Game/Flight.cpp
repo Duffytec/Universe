@@ -109,7 +109,13 @@ bool Game::armPlan(bool continuous) {
     return true;
 }
 void Game::manualAttitude(const Control& in, double dt) {
-    flight.steer(in, dt, rtn(orbitState()), (toGate ? gate : landing) - ship.pos, freeLook);
+    auto state = orbitState();
+    auto guide = rtn(state);
+    // In an eccentric orbit the velocity vector includes radial motion.
+    // The manoeuvre editor intentionally keeps orthogonal tangential axes.
+    if (length(state.v) > .00001)
+        guide.along = unit(state.v);
+    flight.steer(in, dt, guide, (toGate ? gate : landing) - ship.pos, freeLook);
     syncAttitude();
 }
 double Game::orbitalDelta(const Control& in, double dt) {
@@ -204,19 +210,25 @@ void Game::coast(const Control& in, double dt) {
     // Split symmetric kicks around a Kepler drift. Main engine burns fuel at
     // constant mass flow; the velocity increment is the exact mass-ratio log.
     V kick{};
+    flight.jets = 0.;
     if (!autoNav && !flight.plan.armed && flight.propellant > 0.) {
         double ve = flight.exhaust(boost);
         double thrust = flight.throttle * Orbit::thrust(boost);
         V force(0., 0., -thrust);
-        if (in.rcs)
-            force += V(in.strafe, in.lift, -in.move) * 12800.;
-        double mag = length(force);
-        double consumed = std::min(flight.propellant, mag * dt / ve);
+        if (in.rcs) {
+            V jets = V(in.strafe, in.lift, -in.move) * Orbit::jetThrust * (in.sprint ? 4. : 1.);
+            force += jets;
+            flight.jets = (fabs(jets.x) + fabs(jets.y) + fabs(jets.z)) / Orbit::jetSpeed;
+        }
+        // Thrust adds as vectors, mass flow adds as nonnegative scalars.
+        // Integrate F/m(t) even if counter-thrust cancels all acceleration.
+        double flow = thrust / ve + flight.jets;
+        double consumed = std::min(flight.propellant, flow * dt);
         if (consumed > 0.) {
-            double dv = ve * std::log(flight.mass() / (flight.mass() - consumed));
+            double integral = -std::log1p(-consumed / flight.mass()) / flow;
             flight.propellant -= consumed;
-            kick = flight.attitude.turn(unit(force)) * (dv * .0005);
-            flight.burn = std::max(flight.burn, mag / 615000.);
+            kick = flight.attitude.turn(force) * (integral * .0005);
+            flight.burn = std::max(flight.burn, thrust / 615000.);
         }
     }
     auto& plan = flight.plan;

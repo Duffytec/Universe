@@ -94,7 +94,7 @@ struct Scene {
     void build(int systemId, const Game& g);
     void update(const Game& g, bool exterior = false);
     void scatter(const Landscape::Tile& tile, V eye, int quality);
-    void console(const Game& g);
+    void console(const Game& g, int width, int height);
     void vehicleView(const Game&);
     double exhibit(const Game&, int subject, Order);
 };

@@ -85,6 +85,53 @@ int main(int argc, char** argv) {
     EXPECT(std::abs(g.proper - startClock - planned) < 1.e-7);
     EXPECT(std::abs(end.high - target) < .0001 && end.eccentricity < 1.e-8);
     EXPECT(std::abs(8120. * std::log(initial / g.flight.mass()) - cost) < 1.e-7);
+    {
+        // Eccentric ascending leg: the nose must follow the actual flight-path
+        // angle. Applying the editor's purely transverse axis here would miss.
+        auto test = g;
+        auto axes = rtn(test.orbitState());
+        test.flight.velocity += axes.out * 1.2;
+        V along = unit(test.flight.velocity);
+        EXPECT(axes.along.Dot(along) < .99);
+        for (int mode : {2, 3, 4, 5, 7, 8, 6, 9}) {
+            test.flight.hold = mode;
+            V desired = mode == 2   ? along
+                        : mode == 3 ? -along
+                        : mode == 4 ? axes.out
+                        : mode == 7 ? -axes.out
+                        : mode == 5 ? axes.normal
+                        : mode == 8
+                            ? -axes.normal
+                            : unit((test.toGate ? gate : landing) - test.ship.pos) * (mode == 9 ? -1. : 1.);
+            for (int it = 0; it < 600; ++it)
+                test.manualAttitude({}, tick);
+            EXPECT(test.flight.attitude.turn({0., 0., -1.}).Dot(desired) > .999999);
+        }
+    }
+    {
+        Game test = g;
+        test.flight.throttle = Orbit::jetThrust / Orbit::thrust(test.boost);
+        test.flight.hold = 1;
+        test.flight.omega = {};
+        test.flight.mouse = {};
+        Control oppose;
+        oppose.rcs = true;
+        oppose.move = -1.;
+        double fuel = test.flight.propellant;
+        auto ball = kepler(test.orbitState(), 1., mu);
+        for (int i = 0; i < 120; ++i)
+            test.step(oppose);
+        EXPECT(length(test.flight.velocity - ball.v) < 1.e-8);
+        EXPECT(std::abs(fuel - test.flight.propellant -
+                        Orbit::jetThrust * (1. / Orbit::jetSpeed + 1. / test.flight.exhaust(test.boost))) <
+               1.e-8);
+        test.flight.throttle = 0.;
+        oppose.lift = 1.;
+        oppose.strafe = -1.;
+        oppose.sprint = true;
+        test.step(oppose);
+        EXPECT(fabs(test.flight.jets - 12. * Orbit::jetThrust / Orbit::jetSpeed) < 1.e-9);
+    }
     auto pre = g.flight.velocity;
     double fuel = g.flight.propellant;
     Control turn;

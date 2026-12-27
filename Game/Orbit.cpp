@@ -275,7 +275,10 @@ void Orbit::steer(const Control& in, double dt, const Axes& axes, V aim, bool lo
         V desired = hold == 2   ? axes.along
                     : hold == 3 ? -axes.along
                     : hold == 4 ? axes.out
+                    : hold == 7 ? -axes.out
                     : hold == 5 ? axes.normal
+                    : hold == 8 ? -axes.normal
+                    : hold == 9 ? -unit(aim)
                                 : unit(aim);
         V target = attitude.local(desired);
         double a = acos(std::clamp(-target.z, -1., 1.));
@@ -322,10 +325,10 @@ bool Orbit::load(std::istream& f) {
         key != "ORBIT" || !vec(attitude.v) || !vec(velocity) || !vec(omega) || !(f >> plan.count >> plan.armed))
         return false;
     auto between = [](double a, double hi) { return a >= 0 && a <= hi; };
-    if (!between(warp, 5) || !between(hold, 6) || !between(epoch, 1.e13) || !between(propellant, 9600.00001) ||
-        !between(cargo, 5.e5) || !between(throttle, 1.) || !between(burn, 10.) || !between(coastRate, 2.e5) ||
-        !between(plan.count, Route::limit) || !between(length(velocity), 201.) ||
-        !between(length(omega), 2.401) ||
+    if (!between(warp, 5) || !between(hold, countModes - 1) || !between(epoch, 1.e13) ||
+        !between(propellant, 9600.00001) || !between(cargo, 5.e5) || !between(throttle, 1.) ||
+        !between(burn, 10.) || !between(coastRate, 2.e5) || !between(plan.count, Route::limit) ||
+        !between(length(velocity), 201.) || !between(length(omega), 2.401) ||
         !(std::abs(attitude.w * attitude.w + attitude.v.Dot(attitude.v) - 1.) < 1.e-5))
         return false;
     for (int i = 0; i < plan.count; i++) {
