@@ -14,7 +14,7 @@ cmake --build build --target far_tide -j 6
 cmake --install build --prefix dist/FarTide --component FarTide
 ```
 
-Windows 双击 `dist/FarTide/far_tide.exe`，Linux 运行 `./dist/FarTide/far_tide`。按 F6 试飞，F 领航，出洞后再按 F 着陆，再按 F6 还原正式进度。按 F1 查看操作。
+Windows 双击 `dist/FarTide/far_tide.exe`，Linux 运行 `./dist/FarTide/far_tide`。按 F6 试飞，F 领航，出洞后再按 F 着陆，再按 F6 还原正式进度。按 F1 查看操作。Windows 还可双击同目录的 `Benchmark.cmd`，在本机记录七个视角的帧耗时。
 
 [玩法与存档](Game/PLAY.md) · [渲染、模拟与验证](docs/FarTide.md) · [数据来源](Game/data/NOTICE.md) · [本机性能记录](docs/Performance.md)
 

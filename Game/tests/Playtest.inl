@@ -10,10 +10,16 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             throw std::runtime_error(what);
     };
     auto& g = app.game;
-    int frames = 0;
+    int frames = 0, minTiles = Render::patches, maxTiles = 0;
     auto paint = [&]() {
         r.begin();
         r.draw(g, width, height);
+        if (g.orbit())
+            require(r.stats.total == 0 && r.stats.terrainPatches == 0, "ground submissions in orbit");
+        if (g.system == 2 && g.mode == Mode::Foot) {
+            minTiles = std::min(minTiles, r.stats.terrainPatches);
+            maxTiles = std::max(maxTiles, r.stats.terrainPatches);
+        }
         hud.render(g, cat, app.ui, r.stats, width, height);
         r.finish();
         checkGL("playtest");
@@ -64,6 +70,9 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     }
     press(GLFW_KEY_F6);
     require(g.orbit() && app.ui.trial, "trial");
+    double dx = 0, dy = 0;
+    require(View(g, width, height).project(gate, dx, dy) && std::abs(dx) < 1.e-6 && std::abs(dy) < 1.e-6,
+            "off-centre approach");
     press(GLFW_KEY_F);
     advance(680);
     require(g.system == 1, "trial transit");
@@ -137,6 +146,10 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     press(GLFW_KEY_F5);
     Game restored;
     require(restored.load(app.path) && restored.trips == 4 && restored.survey == 3, "final save");
+    require(minTiles > 0 && maxTiles > 0 && maxTiles < Render::patches, "terrain culling");
+    require(restored.scanned == g.scanned && restored.scanned > 556., "lost beacon record");
+    log << "Red Plain terrain " << minTiles << "-" << maxTiles << "/" << Render::patches
+        << " patches on foot, none in orbit\n";
     fs::remove(app.path);
     glFinish();
     checkGL("playtest end");

@@ -12,7 +12,7 @@ namespace fs = std::filesystem;
 struct Program {
     GLuint id = 0;
     std::unordered_map<std::string, GLint> uniforms;
-    void init(fs::path path, const char* vs, const char* ps);
+    void init(fs::path path, const char* vs, const char* ps, bool field = false);
     void use() const { glUseProgram(id); }
     GLint get(const char* name) const { return uniforms.at(name); }
     void set(const char* name, int v) const { glUniform1i(get(name), v); }
@@ -49,21 +49,20 @@ struct Stats {
     int terrainPatches = 0;
 };
 struct Render {
-    Program world, shadow, sky, post;
+    Program world, shadow, sky, post, terrainProgram, terrainShadow;
     TargetBuffer primary, reflection, shade;
     Scene scenes[3];
-    GLuint landMesh = 0, landIndex = 0, landVao = 0;
+    GLuint landMesh = 0, landIndex = 0, landVao = 0, landOrigins = 0, elevation = 0;
     // One 16-bit pattern, reused at the base vertex of each visible patch.
     static constexpr int side = 16, grid = (terrainN - 1) / side, patches = grid * grid;
-    static_assert((terrainN - 1) % side == 0 && side * (terrainN + 1) < 65536);
+    static_assert((terrainN - 1) % side == 0 && (side + 1) * (side + 1) < 65536 && terrainN <= 65536);
+    using GridPoint = std::array<GLushort, 2>;
     struct Patch {
         V center;
         double radius;
-        GLint base;
+        GridPoint base;
     };
     std::array<Patch, patches> terrainBounds;
-    std::array<GLsizei, patches> counts;
-    std::array<const void*, patches> offsets{};
     std::vector<Instance> batch[Count];
     GLuint mesh[Count]{}, instances[Count]{}, vao[Count]{}, blank = 0;
     int meshCount[Count]{};
