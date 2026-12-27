@@ -353,6 +353,10 @@ struct Game {
     double distanceFactor = 1., panSurface = 0., tiltSurface = 0., gait = 0., helm = 0., steering = 0.;
     double wheelAngle = 0., wheelSpin = 0., turnRate = 0., lateralG = 0., longG = 0., roadPitch = 0.,
            roadBank = 0.;
+    struct RoadMotion {
+        double drive = 0., lateral = 0., accel = 0., jerk = 0., heave = 0., heaveRate = 0., pitch = 0.,
+               pitchRate = 0., roll = 0., rollRate = 0., tireSlip = 0.;
+    } motion;
     void driveGround(Pilot&, const Control&, double wet, double power, double dt);
     bool following() const { return thirdPerson && phase == Phase::Ground; }
     Pilot observer() const;

@@ -615,12 +615,16 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             text(fmt("%.1f %s", std::abs(g.velocity) * (car ? 3.6 : 1), car ? "km/h" : "km/s"), 262, b + 19, 16,
                  aqua, 1);
             tile(40, b + 36, 222, 4, lineColor);
-            tile(40, b + 36, 222 * saturate(std::abs(g.velocity) / (car ? 28 : g.boost ? 110 : 72)), 4, aqua);
+            tile(40, b + 36,
+                 222 * saturate(std::abs(g.velocity) / (car       ? (g.work.pilot ? 18 : 34)
+                                                        : g.boost ? 110
+                                                                  : 72)),
+                 4, aqua);
         }
         if (g.mode != Mode::Ship) {
             if (car) {
-                text("Tab 视角    X 回正", 40, b + 61, 14, faint);
-                text(fmt("转向 %+.0f°", g.wheelAngle * 180. / pi), 262, b + 61, 14, aqua, 1);
+                text(fmt("a  %+.1f m/s²", g.motion.accel), 40, b + 61, 14, white);
+                text(fmt("j  %+.1f m/s³", g.motion.jerk), 262, b + 61, 14, aqua, 1);
             } else if (drone) {
                 text(fmt("Z  %s", Quad::label(g.quad.mode)), 40, b + 61, 15, aqua);
                 text(fmt("%.1f m/s", length(g.quad.velocity)), 262, b + 61, 16, white, 1.);
@@ -643,7 +647,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             next = space ? (g.toGate ? "穿越虫洞" : "降落到行星") : goal.name;
             tip = space ? "F 领航    G 换目标    J 巡航    M 星图" : "姿态控制已接管";
         } else if (car) {
-            next = g.work.pilot ? "驾驶勘探车" : "接管道路车辆";
+            next = fmt("转向 %+.0f°    侧偏 %.1f°", g.wheelAngle * 180. / pi, g.motion.tireSlip * 180. / pi);
             tip = "W/S 驱动   A/D 转向    空格 刹车    C 返回";
         } else if (drone) {
             next = fmt("离地高度   %.1f m",
@@ -681,7 +685,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         if (g.mode == Mode::Ship || car) {
             double yy = height * (car && !v.exterior ? .799 : .909);
             double speed = std::abs(g.velocity);
-            double maxSpeed = car ? 28. : g.boost ? 110. : 72.;
+            double maxSpeed = car ? (g.work.pilot ? 18. : 34.) : g.boost ? 110. : 72.;
             if (car) {
                 tile(x - 104., yy - 19., 208., 45., ink);
                 text(g.velocity < -.1 ? "R" : g.velocity > .1 ? "D" : "P", x - 86., yy, 17., gold, .5);

@@ -188,7 +188,9 @@ void courierEV(Model frame, const Game* g = nullptr, double advance = 0., double
         a.w = frame.axis(-f);
     };
     double brake = g ? g->longG : 0.;
-    align(body, pitch + .036 * brake, bank - (g ? g->lateralG * .051 : 0.));
+    align(body, pitch + (g ? g->motion.pitch : 0.), bank + (g ? g->motion.roll : 0.));
+    if (g)
+        body.p += frame.axis(Y * g->motion.heave);
     body.box({0., .9655, -.00225}, {2.165, 1.753, 4.6365}, shade, RoadCoat, CourierEV);
     body.box({0., .706, -2.304}, {.85, .016, .014}, cyan, Light);
     body.box({0., .897, 2.307}, {1.198, .013, .013}, red * (brake < -.1 ? 1. : .6), Light);

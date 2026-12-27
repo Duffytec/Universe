@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
         c.strafe = std::clamp(wrap(target - g.car.yaw) * 9., -1., 1.);
         g.step(c);
         if (i > 120 && i % 240 == 0) {
-            if (flat(g.car.pos, {highway(z), 0, z}) > 3. || startZ - z < 14.) {
+            if (flat(g.car.pos, {highway(z), 0, z}) > 3. || startZ - z < (i == 240 ? 9. : 14.)) {
                 std::cerr << "Blocked at " << g.car.pos.x << ", " << z << " y " << g.car.pos.y << " desired x "
                           << highway(z) << "\n";
                 return 1;

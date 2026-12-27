@@ -161,7 +161,7 @@ V Game::eye() const {
         return camera;
     }
     if (mode == Mode::Car)
-        return car.pos + V(0, 1.32, 0);
+        return car.pos + V(0, 1.32 + motion.heave, 0);
     if (mode == Mode::Drone)
         return drone.pos;
     return body.pos + V(0, 1.7 + .035 * sin(bob), 0);
@@ -170,7 +170,7 @@ Pilot Game::observer() const {
     const auto& a = active();
     if (!following() && mode == Mode::Car) {
         return {eye(), wrap(a.yaw + panSurface),
-                std::clamp(a.pitch + tiltSurface + roadPitch * .75 - .026 * longG, -1.28, 1.28)};
+                std::clamp(a.pitch + tiltSurface + roadPitch * .83 + motion.pitch * .89, -1.28, 1.28)};
     }
     if (!following())
         return {eye(), a.yaw, a.pitch};
@@ -564,32 +564,47 @@ void Game::command(Command c) {
     }
     if (c == Command::Car || c == Command::Drone) {
         const bool wantCar = c == Command::Car;
+        bool leaving = mode == (wantCar ? Mode::Car : Mode::Drone);
+        const Piece* rover = wantCar && !leaving ? closestPart(true, true, 45.) : nullptr;
+        if (!leaving) {
+            if (wantCar && (site() || work.stripped) && !rover) {
+                say("接管范围内没有车辆");
+                return;
+            }
+            if (!rover && stage < (wantCar ? 1 : 2)) {
+                say("请先在制造台解锁");
+                return;
+            }
+            if (!wantCar && droneCharge < 10) {
+                say("等待无人机充电");
+                return;
+            }
+        }
+        if (mode == Mode::Car) {
+            auto* piece = work.pilot ? work.find(work.pilot) : nullptr;
+            V& coast = piece ? piece->v : streetSpeed;
+            coast += forward(car.yaw) * velocity + right(car.yaw) * motion.lateral;
+        }
+        motion = {};
         steering = wheelAngle = turnRate = lateralG = longG = roadPitch = roadBank = 0.;
         panSurface = tiltSurface = 0.;
         if (work.pilot)
             car = roadCar;
         work.pilot = 0;
-        if (mode == (wantCar ? Mode::Car : Mode::Drone)) {
+        velocity = 0;
+        if (leaving) {
             mode = Mode::Foot;
-            velocity = 0;
             say("已断开遥控   /   返回本体");
             return;
         }
-        const Piece* rover = wantCar ? closestPart(true, true, 45.) : nullptr;
-        if (wantCar && (site() || work.stripped) && !rover) {
-            say("接管范围内没有车辆");
-            return;
-        }
-        if (!rover && stage < (wantCar ? 1 : 2)) {
-            say("请先在制造台解锁");
-            return;
-        }
-        if (!wantCar && droneCharge < 10) {
-            say("等待无人机充电");
-            return;
-        }
-        velocity = 0;
         mode = wantCar ? Mode::Car : Mode::Drone;
+        if (wantCar) {
+            V& coast = rover ? work.find(rover->id)->v : streetSpeed;
+            const auto yaw = rover ? rover->yaw : car.yaw;
+            velocity = std::clamp(coast.Dot(forward(yaw)), -19., 42.);
+            motion.lateral = std::clamp(coast.Dot(right(yaw)), -32., 32.);
+            coast -= forward(yaw) * velocity + right(yaw) * motion.lateral;
+        }
         if (rover) {
             roadCar = car;
             work.pilot = rover->id;

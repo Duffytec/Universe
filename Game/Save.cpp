@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 13\n"
+    f << std::setprecision(17) << "FARTIDE 14\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -46,6 +46,10 @@ bool Game::save(const fs::path& path) const {
       << "\n";
     f << "PRIMARY " << flight.lunar << " " << flight.transferWarp << " " << flight.returning << "\n";
     quad.save(f);
+    auto& d = motion;
+    f << "WHEELS " << d.drive << ' ' << d.lateral << ' ' << d.accel << ' ' << d.jerk << ' ' << d.heave << ' '
+      << d.heaveRate << ' ' << d.pitch << ' ' << d.pitchRate << ' ' << d.roll << ' ' << d.rollRate << ' '
+      << d.tireSlip << '\n';
     f << "END\n";
     f.close();
     if (!f)
@@ -66,7 +70,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 13))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 14))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -183,6 +187,17 @@ bool Game::load(const fs::path& path) {
     }
     if (v >= 13 && !g.quad.load(f))
         return false;
+    if (v >= 14) {
+        auto& d = g.motion;
+        if (!(f >> tag >> d.drive >> d.lateral >> d.accel >> d.jerk >> d.heave >> d.heaveRate >> d.pitch >>
+              d.pitchRate >> d.roll >> d.rollRate >> d.tireSlip) ||
+            tag != "WHEELS" ||
+            !(std::abs(d.drive) <= 12. && std::abs(d.lateral) <= 48. && std::abs(d.accel) <= 22. &&
+              std::abs(d.jerk) <= 15000. && std::abs(d.heave) < .4 && std::abs(d.heaveRate) < 8. &&
+              std::abs(d.pitch) < .5 && std::abs(d.pitchRate) < 8. && std::abs(d.roll) < .5 &&
+              std::abs(d.rollRate) < 8. && d.tireSlip >= 0. && d.tireSlip <= 3.2))
+            return false;
+    }
     if (!(f >> tag) || tag != "END")
         return false;
     g.mode = Mode(m);

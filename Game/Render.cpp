@@ -235,6 +235,12 @@ View::View(const Game& g, int w, int h) {
     x = right(p.yaw);
     z = forward(p.yaw, p.pitch);
     y = x.Cross(z);
+    if (g.mode == Mode::Car && !exterior) {
+        double bank = (g.roadBank * .68 + g.motion.roll * .9) * cos(g.panSurface);
+        V side = x * cos(bank) + y * sin(bank);
+        y = side.Cross(z);
+        x = side;
+    }
     if (g.mode == Mode::Drone && g.quad.live && !exterior) {
         auto& d = g.quad;
         auto q = d.q * Quaternion::axis({g.drone.pitch, 0, 0});
@@ -856,7 +862,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 }
                 pr.set("eclipse", float(illumination));
                 if (g.mode == Mode::Car) {
-                    pr.set("dial", V(saturate(std::abs(g.velocity) / 28.), .5 + g.wheelAngle * .91, 0.));
+                    pr.set("dial", V(saturate(std::abs(g.velocity) / (g.work.pilot ? 18. : 34.)),
+                                     .5 + g.wheelAngle * .91, 0.));
                 } else {
                     double power = g.engineSetting();
                     pr.set("dial",

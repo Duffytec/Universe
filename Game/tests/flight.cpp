@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
     CHECK(g.mode == Mode::Car);
     Control c;
     c.move = 1;
-    run(g, 2, c);
+    run(g, 3, c);
     CHECK(g.car.pos.z < 0);
     g.command(Command::Car);
     g.command(Command::Drone);

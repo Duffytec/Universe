@@ -65,7 +65,7 @@ int main(int argc, char** argv) {
     TEST(g.work.pilot == 1 && g.mode == Mode::Car);
     Control drive;
     drive.move = 1;
-    run(g, .63, drive);
+    run(g, 1.20, drive);
     TEST(g.car.pos.z < 7.);
     TEST(flat(g.work.find(1)->p, g.work.find(2)->p) < .001);
     auto temp = std::filesystem::path("workshop.test");

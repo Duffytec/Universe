@@ -94,6 +94,15 @@ void restOn(V& p, V& v, double floor, double dt, double grip = 6.) {
     v.x *= fade;
     v.z *= fade;
 }
+// Parking brake on remote link release. Keep the last momentum on water.
+void park(V& p, V& v, double floor, double dt, double brake) {
+    restOn(p, v, floor, dt, 0.);
+    if (p.y > floor + .0001)
+        return;
+    double decay = std::max(0., 1. - dt * brake / std::max(.0001, hypot(v.x, v.z)));
+    v.x *= decay;
+    v.z *= decay;
+}
 V safeUnit(V delta) {
     return length(delta) < 1.e-6 ? V(1, 0, 0) : unit(delta);
 }
@@ -185,7 +194,10 @@ void Game::groundForces(const Control& in, double dt) {
             integrate(streetSpeed, q, 1550, 1280, {1.92, 1.52, 4.52}, dt);
             moveSurface(ev.pos, {streetSpeed.x * dt, 0, streetSpeed.z * dt}, Mode::Car);
             ev.pos.y += streetSpeed.y * dt;
-            restOn(ev.pos, streetSpeed, floorAt(ev.pos), dt);
+            if (!driving || work.pilot)
+                park(ev.pos, streetSpeed, floorAt(ev.pos), dt, alpine ? 3.25 : 6.75);
+            else
+                restOn(ev.pos, streetSpeed, floorAt(ev.pos), dt);
             if (q.wet > .01)
                 water.add(eye(), ev.pos, 1.4, .9, (ev.pos - old) / dt - q.flow);
         }
