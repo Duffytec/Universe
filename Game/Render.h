@@ -53,6 +53,7 @@ struct TargetBuffer {
     ~TargetBuffer();
 };
 struct View {
+    bool exterior = false;
     V pos, x, y, z;
     double sx, sy, nx, ny;
     View(const Game& g, int width, int height);

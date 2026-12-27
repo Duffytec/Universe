@@ -229,8 +229,9 @@ TargetBuffer::~TargetBuffer() {
     glDeleteTextures(1, &tex);
 }
 View::View(const Game& g, int w, int h) {
-    auto& p = g.active();
-    pos = g.eye();
+    auto p = g.observer();
+    pos = p.pos;
+    exterior = g.following() && length(pos - g.eye()) > .45;
     x = right(p.yaw);
     z = forward(p.yaw, p.pitch);
     y = x.Cross(z);
@@ -1003,7 +1004,7 @@ void Render::draw(const Game& g, int width, int height) {
         mirrored = false;
     if (ground) {
         auto& s = scenes[g.site()];
-        s.update(g);
+        s.update(g, v.exterior);
         if (!g.site()) {
             streamLand(v);
             stats.tiles = int(land.active.size());
@@ -1262,7 +1263,7 @@ void Render::draw(const Game& g, int width, int height) {
             ++stats.calls;
         }
     }
-    if ((g.mode == Mode::Ship && !g.freeLook) || g.mode == Mode::Car) {
+    if ((g.mode == Mode::Ship && !g.freeLook) || (g.mode == Mode::Car && !v.exterior)) {
         glDepthMask(GL_TRUE);
         glDepthRange(0., .04);
         glEnable(GL_CULL_FACE);
@@ -1351,7 +1352,8 @@ void Render::draw(const Game& g, int width, int height) {
     post.set("flash", float(g.flash));
     post.set("glow", float(g.entering() && !g.tracking() ? smooth((g.descent.heat - 40000.) / 1.37e6) : 0.));
     post.set("immersion",
-             V(g.immersed(), g.mode == Mode::Foot ? g.swim.splash : 0., std::fmod(g.proper, 512.)));
+             V(g.following() ? smooth((g.waterAt(v.pos) - v.pos.y + .15) / .42) : g.immersed(),
+               g.mode == Mode::Foot && !g.following() ? g.swim.splash : 0., std::fmod(g.proper, 512.)));
     post.set("quality", stats.quality);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     stats.calls += 2;

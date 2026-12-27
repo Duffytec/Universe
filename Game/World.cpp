@@ -166,6 +166,57 @@ V Game::eye() const {
         return drone.pos;
     return body.pos + V(0, 1.7 + .035 * sin(bob), 0);
 }
+Pilot Game::observer() const {
+    const auto& a = active();
+    if (!following() && mode == Mode::Car) {
+        return {eye(), wrap(a.yaw + panSurface),
+                std::clamp(a.pitch + tiltSurface + roadPitch * .75 - .026 * longG, -1.28, 1.28)};
+    }
+    if (!following())
+        return {eye(), a.yaw, a.pitch};
+    const bool seat = mode == Mode::Car;
+    double yaw = wrap(a.yaw + panSurface);
+    double pitch = std::clamp(tiltSurface - (seat ? .269 : .212) + (seat ? 0. : a.pitch * .81), -1.32, .76);
+    V center = a.pos + V(0., seat ? 1.38 : mode == Mode::Foot ? 1.42 : .1, 0.);
+    double lengthM = (seat ? 7.85 : mode == Mode::Foot ? 3.96 : 2.27) * distanceFactor;
+    V end = center - forward(yaw, pitch) * lengthM;
+    if (mode == Mode::Foot)
+        end += right(yaw) * .36;
+    // Stop the boom before static walls and slopes. This changes the camera
+    // only. Interactions, the wake grid and oxygen stay with the physical body.
+    V pose = center;
+    int steps = std::min(48, std::max(6, int(ceil(lengthM / .36))));
+    for (int i = 1; i <= steps; ++i) {
+        V probe = mix(center, end, i / double(steps));
+        bool blocked = false;
+        if (!site()) {
+            if (cityObstacle(probe, .16) || fieldObstacle(probe, .14))
+                blocked = true;
+            for (const auto& b : blocks) {
+                if (inside(b, probe, .15) && probe.y < (b.half.x > 8. ? 90. : 4.)) {
+                    blocked = true;
+                    break;
+                }
+            }
+        }
+        if (!alpine && stage == 5 && inside({pad(), {2., 0., 3.19}}, probe, .15) && probe.y < pad().y + 3.02)
+            blocked = true;
+        if (blocked)
+            break;
+        double floor = floorAt(probe);
+        if (probe.y < floor + .19)
+            break;
+        pose = probe;
+    }
+    if (length(pose - center) < (seat ? 2.42 : mode == Mode::Drone ? .51 : .56))
+        return {eye(), a.yaw, a.pitch};
+    double surface = waterAt(pose);
+    if (surface > pose.y - .18 && waterAt(a.pos) < eye().y + .17) {
+        pose.y = surface + .2;
+        pitch = atan2(center.y - pose.y, flat(center, pose));
+    }
+    return {pose, yaw, pitch};
+}
 void Game::say(const char* s) {
     message = s;
     toastTime = 3.25;
@@ -502,6 +553,8 @@ void Game::command(Command c) {
     }
     if (c == Command::Car || c == Command::Drone) {
         const bool wantCar = c == Command::Car;
+        steering = wheelAngle = turnRate = lateralG = longG = roadPitch = roadBank = 0.;
+        panSurface = tiltSurface = 0.;
         if (work.pilot)
             car = roadCar;
         work.pilot = 0;
@@ -610,6 +663,11 @@ void Game::look(double dx, double dy) {
             flight.mouse.x = std::clamp(flight.mouse.x + dy * 12., -1.5, 1.5);
             flight.mouse.y = std::clamp(flight.mouse.y - dx * 12., -1.5, 1.5);
         }
+        return;
+    }
+    if (mode == Mode::Car) {
+        panSurface = following() ? wrap(panSurface + dx) : std::clamp(panSurface + dx, -1.37, 1.37);
+        tiltSurface = std::clamp(tiltSurface + dy, -1.02, .95);
         return;
     }
     auto& p = active();
@@ -849,7 +907,7 @@ void Game::step(const Control& in, double dt) {
     flash = std::max(0., flash - dt * .86);
     toastTime = std::max(0., toastTime - dt);
     if (phase != Phase::Space || freeLook)
-        look(in.turn * dt * 1.8, in.tilt * dt * 1.35);
+        look(mode == Mode::Car ? 0. : in.turn * dt * 1.8, in.tilt * dt * 1.35);
     if (mode == Mode::Ship) {
         fly(in, deep() ? elapsed * gammaOf(beta()) : phase == Phase::Space ? elapsed : dt);
         return;

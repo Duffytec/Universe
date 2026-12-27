@@ -243,6 +243,14 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(g.work.find(1)->load > 0., "panel mount");
     press(GLFW_KEY_C);
     require(g.work.pilot == 1 && g.mode == Mode::Car, "take wheel");
+    press(GLFW_KEY_TAB);
+    require(g.following() && View(g, width, height).exterior, "rover chase");
+    double heading = g.car.yaw;
+    g.look(.42, .19);
+    require(g.car.yaw == heading && g.observer().yaw != heading, "independent camera");
+    press(GLFW_KEY_X);
+    press(GLFW_KEY_TAB);
+    require(!g.following() && fabs(g.panSurface) < .0001, "rover cockpit");
     advance(24);
     press(GLFW_KEY_C);
     press(GLFW_KEY_I);

@@ -26,6 +26,7 @@ enum Shape {
     Stone,
     Fir,
     Gore,
+    Ball,
     Sedan,
     Suv,
     Van,
@@ -86,7 +87,7 @@ struct Scene {
     std::vector<Plant> plants;
     int system = 0;
     void build(int systemId, const Game& g);
-    void update(const Game& g);
+    void update(const Game& g, bool exterior = false);
     void scatter(const Landscape::Tile& tile, V eye, int quality);
     void console(const Game& g);
     void vehicleView(const Game&);

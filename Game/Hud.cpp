@@ -573,7 +573,10 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             tile(40, b + 36, 222 * saturate(std::abs(g.velocity) / (car ? 28 : g.boost ? 110 : 72)), 4, aqua);
         }
         if (g.mode != Mode::Ship) {
-            if (g.swim.wet > .2 && onFoot) {
+            if (car) {
+                text("Tab 视角    X 回正", 40, b + 61, 14, faint);
+                text(fmt("转向 %+.0f°", g.wheelAngle * 180. / pi), 262, b + 61, 14, aqua, 1);
+            } else if (g.swim.wet > .2 && onFoot) {
                 text(g.swim.depth > 1.69 ? "水下氧气" : "涉水", 40, b + 61, 14, faint);
                 text(fmt("%.1f s   %.1f m/s", g.swim.air, length(g.swim.v)), 262, b + 61, 14,
                      g.swim.air < 10 ? red : aqua, 1);
@@ -593,7 +596,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             tip = space ? "F 领航    G 换目标    J 巡航    M 星图" : "姿态控制已接管";
         } else if (car) {
             next = g.work.pilot ? "驾驶勘探车" : "接管道路车辆";
-            tip = "W/S 驱动   A/D 转向   C 返回";
+            tip = "W/S 驱动   A/D 转向    空格 刹车    C 返回";
         } else if (drone) {
             next = fmt("离地高度   %.1f m",
                        g.drone.pos.y - std::max(g.floorAt(g.drone.pos), g.waterAt(g.drone.pos)));
@@ -627,12 +630,15 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         text(next, rx + 18, b + 25, 18, white);
         text(tip, rx + 18, b + 59, 14, faint);
         if (g.mode == Mode::Ship || car) {
-            double yy = height * .909;
+            double yy = height * (car && !v.exterior ? .799 : .909);
             double speed = std::abs(g.velocity);
             double maxSpeed = car ? 28. : g.boost ? 110. : 72.;
-            if (car)
+            if (car) {
+                tile(x - 104., yy - 19., 208., 45., ink);
+                text(g.velocity < -.1 ? "R" : g.velocity > .1 ? "D" : "P", x - 86., yy, 17., gold, .5);
                 text(fmt("%03.0f  km/h", speed * 3.6), x, yy, 19, aqua, .5);
-            else if (space)
+                text(fmt("%.1f g", fabs(g.lateralG)), x + 96., yy, 13., white, 1.);
+            } else if (space)
                 text(fmt("%06.1f  km    /    %s", length(g.ship.pos - core) - radius,
                          g.boost ? "BOOST" : "CRUISE"),
                      x, yy, 15, aqua, .5);
@@ -866,7 +872,7 @@ void Hud::drawPause(const Display& ui) {
         const char *name, *commands;
     };
     const Hint guide[] = {
-        {"地面", "WASD 移动   Shift 冲刺   空格跳跃   P 雪岭   T 快进"},
+        {"地面", "WASD 移动   Shift 冲刺   空格跳跃   Tab 视角   P 雪岭"},
         {"制造", "I 打印与装配   E 拆解与交互    K 采集   X 回收   B 补能"},
         {"遥控", "C 无人车    V 无人机    空格上升或刹车    Ctrl 下降"},
         {"地表地图", "M 打开    Tab 切换    G 世界地图    H 发射测绘卫星"},

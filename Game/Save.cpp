@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 9\n"
+    f << std::setprecision(17) << "FARTIDE 10\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -41,6 +41,9 @@ bool Game::save(const fs::path& path) const {
     f << "\n";
     if (entering())
         descent.save(f);
+    f << "CHASSIS " << steering << " " << wheelAngle << " " << wheelSpin << " " << turnRate << " " << lateralG
+      << " " << longG << " " << roadPitch << " " << roadBank << " " << thirdPerson << " " << distanceFactor
+      << "\n";
     f << "END\n";
     f.close();
     if (!f)
@@ -61,7 +64,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 9))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 10))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -155,6 +158,15 @@ bool Game::load(const fs::path& path) {
             g.external = true;
             g.syncEntry();
         }
+    }
+    if (v >= 10) {
+        if (!(f >> tag >> g.steering >> g.wheelAngle >> g.wheelSpin >> g.turnRate >> g.lateralG >> g.longG >>
+              g.roadPitch >> g.roadBank >> g.thirdPerson >> g.distanceFactor) ||
+            tag != "CHASSIS" || fabs(g.steering) > 1.001 || fabs(g.wheelAngle) > .72 ||
+            fabs(g.wheelSpin) > 3.15 || fabs(g.turnRate) > 4. || fabs(g.lateralG) > 2. || fabs(g.longG) > 2. ||
+            fabs(g.roadPitch) > .92 || fabs(g.roadBank) > .92 ||
+            !(g.distanceFactor >= .53 && g.distanceFactor <= 2.71))
+            return false;
     }
     if (!(f >> tag) || tag != "END")
         return false;

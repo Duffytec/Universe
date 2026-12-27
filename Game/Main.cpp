@@ -384,6 +384,35 @@ Game scene(int n) {
             g.focus = 9;
         }
     }
+    if (n >= 227 && n <= 239) {
+        g = scene(n == 227   ? 0
+                  : n == 228 ? 127
+                  : n == 229 ? 126
+                  : n == 230 ? 115
+                  : n == 231 ? 114
+                  : n == 232 ? 142
+                  : n == 233 ? 223
+                  : n == 234 ? 116
+                  : n == 235 ? 119
+                  : n == 236 ? 122
+                  : n == 237 ? 7
+                  : n == 238 ? 22
+                             : 220);
+        g.thirdPerson = true;
+        if (n == 234 || n == 239)
+            g.mode = Mode::Foot;
+        if (n == 228)
+            g.distanceFactor = 2.;
+        if (n == 229 || n == 230)
+            g.panSurface = -.47;
+        if (n == 231 || n == 236 || n == 239)
+            g.panSurface = 2.65;
+        if (n == 233 || n == 235)
+            g.body.pitch = -.07;
+        if (n == 236)
+            g.distanceFactor = .68;
+        g.toastTime = 0.;
+    }
     if (n >= 219 && n <= 226) {
         g = scene(207);
         g.work.store = components(3840., 740.);
@@ -1127,6 +1156,14 @@ struct Controller {
         case GLFW_KEY_H:
             game.command(Command::Satellite);
             break;
+        case GLFW_KEY_TAB:
+            if (game.phase == Phase::Ground) {
+                game.thirdPerson = !game.thirdPerson;
+                game.panSurface = game.tiltSurface = 0.;
+                game.distanceFactor = 1.;
+                game.say(game.thirdPerson ? "跟随视角   /   滚轮调距离   Tab 返回" : "第一人称视角");
+            }
+            break;
         case GLFW_KEY_Y:
             game.command(Command::TideWait);
             break;
@@ -1145,7 +1182,9 @@ struct Controller {
             game.command(Command::Collect);
             break;
         case GLFW_KEY_X:
-            if (game.mode == Mode::Foot)
+            if (game.mode == Mode::Car)
+                game.panSurface = game.tiltSurface = 0.;
+            else if (game.mode == Mode::Foot)
                 game.command(Command::Reclaim);
             else if (game.deep() || game.phase == Phase::Space)
                 game.observe(!game.freeLook, true);
@@ -1394,7 +1433,10 @@ struct Controller {
         glfwSetScrollCallback(win, [](GLFWwindow* w, double, double y) {
             auto& ctl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
             auto& ui = ctl.ui;
-            if (!ctl.menu() && ctl.game.tracking()) {
+            if (!ctl.menu() && ctl.game.following()) {
+                auto& g = ctl.game;
+                g.distanceFactor = std::clamp(g.distanceFactor * exp(-y * .107), .54, 2.7);
+            } else if (!ctl.menu() && ctl.game.tracking()) {
                 auto& g = ctl.game;
                 g.zoomShip = std::clamp(g.zoomShip * exp(-y * .104), .52, 3.);
             } else if (ui.printer.active)

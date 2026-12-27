@@ -291,6 +291,13 @@ struct Game {
     double ratio() const;
     bool orbit() const { return phase == Phase::Space || deep() || transit(); }
     V eye() const;
+    bool thirdPerson = false;
+    double distanceFactor = 1., panSurface = 0., tiltSurface = 0., gait = 0., helm = 0., steering = 0.;
+    double wheelAngle = 0., wheelSpin = 0., turnRate = 0., lateralG = 0., longG = 0., roadPitch = 0.,
+           roadBank = 0.;
+    void driveGround(Pilot&, const Control&, double wet, double power, double dt);
+    bool following() const { return thirdPerson && phase == Phase::Ground; }
+    Pilot observer() const;
     bool save(const std::filesystem::path& path) const;
     bool load(const std::filesystem::path& path);
 };

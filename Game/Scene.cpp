@@ -189,7 +189,7 @@ void vehicle(Model& m, int id, bool near) {
         m.box({0, .725, 2.25}, {1.44, .089, .05}, red, Light);
     }
 }
-void part(Model& m, const Piece& p, double distance, double spin) {
+void part(Model& m, const Piece& p, double distance, double spin, double steering = 0.) {
     int id = p.order.product;
     auto size = p.size;
     V f = forward(p.yaw, p.pitch), u = right(p.yaw);
@@ -208,8 +208,10 @@ void part(Model& m, const Piece& p, double distance, double spin) {
         for (int s : {-1, 1})
             for (double z : {-1.23, 0., 1.23}) {
                 V c(s * .924, -.451, z);
-                m.put(c, X * .34, (Y * cos(spin) + Z * sin(spin)) * .716,
-                      (Z * cos(spin) - Y * sin(spin)) * .716, V(1.), Metal, Rim);
+                double a = -steering * z / 1.23;
+                V w = -forward(a);
+                m.put(c, right(a) * .34, (Y * cos(spin) - w * sin(spin)) * .716,
+                      (w * cos(spin) + Y * sin(spin)) * .716, V(1.), Metal, Rim);
             }
         m.box({0, -.118, -1.472}, {.55, .072, .02}, cyan, Light);
     } else if (id == Collector)
@@ -232,6 +234,97 @@ void part(Model& m, const Piece& p, double distance, double spin) {
     else if (id >= Custom)
         m.box({}, size, color, Metal,
               distance > std::min(190., 60. * length(size)) ? Box : designShape(id - Custom));
+}
+// The suit and its limbs share the production primitives. Articulation is
+// evaluated only for an observable avatar, with no per-frame skinned mesh.
+void explorer(Model& root, const Game& g) {
+    const auto& s = g.swim;
+    const double swim = smooth((s.wet - .32) / .40);
+    double stroke = g.helm, gait = g.gait * (1. - swim), step = g.bob;
+    double lean = -swim * (.31 + .54 * g.gait) - gait * .09;
+    const V fabric(.807, .843, .836), trim(.936, .38, .086), rubber(.06, .078, .093), shell(.956, .963, .936);
+    auto body = root;
+    V shoulder{0., 1.37 + .026 * gait * sin(2. * step) + .021 * swim * sin(stroke), 0.};
+    body.p += root.axis(shoulder);
+    body.v = root.axis(Y * cos(lean) + Z * sin(lean));
+    body.w = body.u.Cross(body.v);
+    auto sphere = [](Model& m, V p, V size, V col, Material mat = Metal) { m.box(p, size, col, mat, Ball); };
+    // Sealed suit, flotation collar, battery and oxygen pack.
+    body.gem({0., -.191, 0.}, {.481, .559, .322}, fabric);
+    body.gem({0., -.201, -.157}, {.386, .315, .121}, shell);
+    body.gem({0., -.424, 0.}, {.459, .096, .385}, rubber);
+    body.gem({0., -.557, 0.}, {.427, .238, .319}, pewter);
+    body.gem({0., -.137, .226}, {.413, .557, .236}, ink);
+    body.gem({0., -.122, .31}, {.377, .472, .119}, white);
+    body.gem({0., -.251, .363}, {.298, .163, .063}, rubber);
+    for (int k = 0; k < 4; ++k)
+        body.box({0., -.201 - .031 * k, .396}, {.233, .012, .012}, pewter);
+    body.box({0., -.04, .374}, {.192, .043, .016}, cyan, Light);
+    body.rod({0., .018, 0.}, {0., .092, 0.}, .223, rubber);
+    body.rod({0., .084, 0.}, {0., .108, 0.}, .216, trim);
+    body.rod({0., .102, 0.}, {0., .121, 0.}, .207, white);
+    if (swim > .1)
+        sphere(body, {0., .026, -.02}, {.566 + .1 * swim, .074 + .157 * swim, .491 + .143 * swim}, trim);
+    Model helmet = root;
+    helmet.p = body.p + body.v * .086 + root.v * .194;
+    sphere(helmet, {}, {.464, .467, .431}, shell);
+    sphere(helmet, {0., .008, -.094}, {.458, .373, .363}, ink);
+    sphere(helmet, {0., .008, -.119}, {.427, .322, .347}, V(.184, .345, .39), Glass);
+    for (int k : {-1, 1}) {
+        double side = k, beat = step + (k == 1 ? 0. : pi);
+        double cycle = stroke + (k == 1 ? 0. : pi);
+        helmet.rod({side * .189, .023, 0.}, {side * .242, .023, 0.}, .097, pewter);
+        helmet.rod({side * .24, .023, 0.}, {side * .25, .023, 0.}, .071, ink);
+        helmet.gem({side * .188, .145, -.041}, {.058, .052, .094}, white);
+        helmet.box({side * .188, .144, -.089}, {.046, .034, .008}, cyan, Light);
+        body.rod({side * .203, -.354, .26}, {side * .203, .063, .26}, .064, pewter);
+        body.rod({side * .203, -.159, .26}, {side * .203, -.072, .26}, .069, trim);
+        body.rod({side * .22, -.243, .33}, {side * .22, .192, .32}, .011, ink);
+        body.gem({side * .214, -.438, -.025}, {.086, .134, .192}, trim);
+        V hip{side * .131, -.561, 0.}, neck{side * .265, -.036, 0.};
+        double a = -.61 * gait * sin(beat) - .031 - .21 * swim + .16 * swim * sin(cycle);
+        double b = a + .084 + gait * (.21 + .65 * std::max(0., -cos(beat))) + swim * (.46 + .26 * cos(cycle));
+        V knee = hip + V(.018 * side, -cos(a), sin(a)) * .368;
+        V boot = knee + V(0., -cos(b), sin(b)) * .34;
+        body.rod(hip, knee, .107, fabric);
+        body.rod(mix(hip, knee, .18), mix(hip, knee, .29), .112, trim);
+        sphere(body, knee, {.207, .209, .214}, rubber);
+        body.gem(knee - Z * .07, {.164, .171, .085}, shell);
+        body.rod(knee, boot, .095, white);
+        body.rod(mix(knee, boot, .65), boot, .101, pewter);
+        body.gem(boot + V(0., -.015, -.035), {.208, .186, .322}, ink);
+        body.gem(boot + V(0., -.072, -.035), {.215, .093, .34}, rubber);
+        double swing = .57 * gait * sin(beat);
+        V elbow = neck + V(.068 * side, -.287 * cos(swing), .281 * sin(swing));
+        V hand = elbow + V(-.015 * side, -.263 * cos(swing - .41), .273 * sin(swing - .41));
+        V paddle = V(.43 * side, .21 + .17 * sin(cycle), .38 * cos(cycle));
+        elbow = mix(elbow, neck + unit(paddle) * .323, swim);
+        hand = mix(hand, elbow + unit(V(side * .16, .24 * sin(cycle + .64), -.22 + .24 * cos(cycle))) * .312,
+                   swim);
+        body.rod(neck, elbow, .086, fabric);
+        sphere(body, neck, {.215, .239, .243}, white);
+        body.rod(mix(neck, elbow, .27), mix(neck, elbow, .52), .096, trim);
+        sphere(body, elbow, {.18, .18, .18}, rubber);
+        body.rod(elbow, hand, .081, white);
+        body.rod(mix(elbow, hand, .77), hand, .084, ink);
+        sphere(body, hand, {.149, .192, .157}, pewter);
+    }
+}
+void droneView(Model& d, double t) {
+    d.gem({}, {.408, .174, .327}, pewter);
+    d.gem({0., .052, 0.}, {.354, .094, .314}, white);
+    d.gem({0., -.078, -.131}, {.163, .136, .148}, ink);
+    d.rod({0., -.064, -.187}, {0., -.064, -.233}, .048, cyan, Glass);
+    for (int s : {-1, 1})
+        for (int k : {-1, 1}) {
+            V tip(.326 * s, .028, .246 * k);
+            d.rod({}, tip, .029, ink, Metal, Box);
+            d.rod(tip - Y * .042, tip + Y * .041, .049, pewter);
+            d.rod(tip + Y * .031, tip + Y * .046, .048, k == 1 ? red : mint, Light);
+            d.rod(tip + Y * .04, tip + Y * .068, .023, black);
+            d.box(tip + Y * .065, {.378, .011, .034}, ink, Metal, Box, t * s * k * 86.);
+            d.gem(tip + Y * .074, {.049, .029, .049}, white);
+        }
 }
 void walker(Model& m, double t) {
     m.gem({0, .96, 0}, {.49, .56, .32}, white);
@@ -507,7 +600,7 @@ void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
                           stem.x / 32.f, 3.f});
     }
 }
-void Scene::update(const Game& g) {
+void Scene::update(const Game& g, bool exterior) {
     plants.clear();
     // Rebase before converting metres to GPU floats, including at sites
     // on the other side of the Earth.
@@ -568,7 +661,7 @@ void Scene::update(const Game& g) {
     }
     Model m(moving);
     double t = fmod(g.earth, 3600.);
-    if (!system && !g.work.stripped && (g.mode != Mode::Car || g.work.pilot)) {
+    if (!system && !g.work.stripped && (g.mode != Mode::Car || g.work.pilot || exterior)) {
         auto& ev = g.work.pilot ? g.roadCar : g.car;
         if (flat(ev.pos, eye) < 360.) {
             Model car(moving, ev.pos, ev.yaw);
@@ -656,18 +749,24 @@ void Scene::update(const Game& g) {
         }
     }
     for (auto& p : g.work.pieces) {
-        if ((g.mode == Mode::Ship && p.order.socket == Hull) || p.site != system || p.id == g.work.pilot ||
-            (g.work.pilot && p.order.parent == g.work.pilot))
+        if ((g.mode == Mode::Ship && p.order.socket == Hull) || p.site != system ||
+            (!exterior && (p.id == g.work.pilot || (g.work.pilot && p.order.parent == g.work.pilot))))
             continue;
         double d = length(p.p - g.eye());
         if (d > 228. || d > 300. * length(p.size))
             continue;
         Model obj(moving, p.p);
-        part(obj, p, d, -p.p.Dot(forward(p.yaw)) / .358);
+        part(obj, p, d, p.id == g.work.pilot ? g.wheelSpin : 0., p.id == g.work.pilot ? g.wheelAngle : 0.);
     }
-    if (g.mode == Mode::Drone || (g.mode == Mode::Car && flat(g.car.pos, g.body.pos) > 1.6)) {
+    if ((exterior && g.mode == Mode::Foot) || g.mode == Mode::Drone ||
+        (g.mode == Mode::Car && flat(g.car.pos, g.body.pos) > 1.6)) {
         Model person(moving, g.body.pos, g.body.yaw);
-        walker(person, 0);
+        if (length(g.body.pos - eye) < 86.)
+            explorer(person, g);
+    }
+    if (exterior && g.mode == Mode::Drone) {
+        Model flyer(moving, g.drone.pos, g.drone.yaw);
+        droneView(flyer, g.proper);
     }
 }
 double Scene::exhibit(const Game& g, int id, Order a) {
@@ -851,11 +950,57 @@ void Scene::console(const Game& g) {
     double exitView = g.phase == Phase::Descending ? smooth((g.duration - 5.01) / .86) : 0.;
     Model m(moving, {0, 0, exitView * 1.45});
     bool car = g.mode == Mode::Car;
+    if (car) {
+        V x = right(g.panSurface), z = forward(g.panSurface, g.tiltSurface);
+        V y = x.Cross(z);
+        auto adapt = [&](V a) { return V(a.Dot(x), a.Dot(y), -a.Dot(z)); };
+        m.u = adapt(X);
+        m.v = adapt(Y);
+        m.w = adapt(Z);
+    }
     V trim = car ? blue : g.boost ? amber : pewter;
     m.gem({0, -1.08, -1.05}, {2.9, .36, .36}, black, Cabinet);
     m.gem({0, -.968, -1.1}, {.77, .217, .24}, ink, Cabinet);
     m.gem({0, -.889, -1.04}, {.64, .175, .17}, black, Cabinet);
     V trimDark(.117, .162, .202), steel(.318, .383, .441);
+    if (car) {
+        // Road wheel position drives the yoke including its rate limit.
+        double angle = -g.wheelAngle * 2.65;
+        m.gem({0., -.816, -1.31}, {.661, .217, .327}, ink, Cabinet);
+        m.gem({0., -.763, -1.165}, {.523, .156, .079}, black, Cabinet);
+        for (int k : {-1, 1}) {
+            m.gem({k * .519, -.766, -1.132}, {.272, .296, .167}, trimDark, Cabinet);
+            m.box({k * .519, -.748, -1.045}, {.241, .222, .017}, V(.019, .087, .106), Instrument);
+            m.rod({k * .728, -.816, -1.113}, {k * 1.07, -.64, -1.04}, .055, steel, Cabinet, Box);
+            m.box({k * .512, -.682, -1.235}, {.31, .016, .018}, k > 0 ? cyan : amber, Light);
+            for (int i = 0; i < 3; ++i) {
+                auto p = V(k * (.706 + i * .051), -.736, -1.01);
+                m.gem(p, {.047, .062, .037}, black, Cabinet);
+                m.box(p + Z * .024, {.019, .009, .008}, cyan, Light);
+            }
+        }
+        Model yoke = m;
+        yoke.p = m.axis({0., -.61, -.687});
+        yoke.u = m.axis(V(.564 * cos(angle), sin(angle), 0.));
+        yoke.v = m.axis(V(-.564 * sin(angle), cos(angle), 0.));
+        yoke.gem({}, {.276, .131, .081}, trimDark, Cabinet);
+        yoke.gem({0., 0., .041}, {.218, .104, .039}, black, Cabinet);
+        yoke.box({0., .023, .061}, {.071, .008, .006}, cyan, Light);
+        for (int k : {-1, 1}) {
+            V root(k * .081, .0, .0), end(k * .241, .031, 0.);
+            yoke.rod(root, end, .036, steel, Cabinet, Box);
+            yoke.rod(root + Y * .021 + Z * .034, end + Y * .021 + Z * .034, .005, cyan, Light, Box);
+            for (int j = 0; j < 10; ++j) {
+                auto curve = [&](int i) {
+                    double a = -.937 + i * .167;
+                    return V(k * .256 * cos(a), .249 * sin(a), -.069 * sin(a));
+                };
+                yoke.rod(curve(j), curve(j + 1), .024, j == 8 ? amber : ink, Cabinet);
+            }
+            yoke.gem({k * .177, .011, .043}, {.078, .079, .041}, black, Cabinet);
+            yoke.rod({k * .174, .019, .066}, {k * .174, .019, .074}, .023, pewter, Cabinet);
+        }
+    }
     if (!car) {
         // Recessed dashboard, keel line and individually lit thrust segments.
         double power = g.powered()   ? (g.launch.running ? g.launch.throttle : 0.)
@@ -954,6 +1099,21 @@ std::array<std::vector<Vertex>, Count> meshes() {
                     for (double j : {-1., 1.})
                         for (double h : {-1., 1.})
                             tri({i * .5, j * b, h * b}, {i * b, j * .5, h * b}, {i * b, j * b, h * .5});
+        } else if (k == Ball) {
+            auto node = [](int i, int j) {
+                double angle = 2. * pi * i / 16., a = pi * (j / 10. - .5);
+                return (right(angle) * cos(a) + Y * sin(a)) * .5;
+            };
+            for (int i = 0; i < 16; ++i)
+                for (int j = 0; j < 10; ++j) {
+                    auto first = out[k].size();
+                    if (j > 0)
+                        tri(node(i, j), node(i + 1, j), node(i + 1, j + 1));
+                    if (j < 9)
+                        tri(node(i, j), node(i + 1, j + 1), node(i, j + 1));
+                    for (auto end = out[k].size(); first < end; ++first)
+                        out[k][first].n = out[k][first].p * 2.f;
+                }
         } else if (k == Gore) {
             // Open central vent, three subdivisions per gore and double-sided
             // fabric. No cloth simulation outside the visible descent view.

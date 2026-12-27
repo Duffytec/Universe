@@ -146,6 +146,8 @@ void Game::groundForces(const Control& in, double dt) {
     restOn(body.pos, s.v, floorAt(body.pos), dt);
     vertical = s.v.y;
     bob += flat(start, body.pos) * (2.1 - 1.8 * s.wet);
+    gait += (saturate(flat(start, body.pos) / (.01 + dt * 3.5)) - gait) * (1. - exp(-15. * dt));
+    helm += dt * (3.2 + 4.7 * gait);
     if (s.wet > .01) {
         if (s.depth < 2.26)
             water.add(eye(), body.pos, .36, std::min(1., s.splash + .18 * flat(start, body.pos) / dt + .05),
@@ -153,24 +155,13 @@ void Game::groundForces(const Control& in, double dt) {
         ++water.submerged;
     }
     nearby.add(-1, start + V(0, .88, 0), body.pos + V(0, .88, 0), {.33, .88, .33});
-    auto drive = [&](Pilot& pilot, double grip, double power) {
-        double target = in.move * (in.sprint ? 28. : 17.) * power;
-        velocity += (target - velocity) * (1. - exp(-dt * (in.jump ? 20. : 2.1) * grip));
-        if (in.jump)
-            velocity *= exp(-dt * 15.);
-        pilot.yaw = wrap(pilot.yaw + dt * in.strafe * (velocity < 0 ? -1. : 1.) * 1.55);
-        V old = pilot.pos;
-        moveGround(forward(pilot.yaw) * (velocity * dt * grip));
-        if (flat(old, pilot.pos) < .1 * std::abs(velocity * dt * grip))
-            velocity *= .92;
-    };
     if (!site() && !work.stripped) {
         Pilot& ev = work.pilot ? roadCar : car;
         V old = ev.pos;
         if ((driving && !work.pilot) || streetSpeed.Dot(streetSpeed) > .000001 || ev.pos.y < -.2) {
             Probe q = sample(sea, ev.pos + V(0, .76, 0), {1.92, 1.52, 4.52}, ev.yaw);
             if (driving && !work.pilot)
-                drive(ev, 1. - .92 * q.wet, 1.);
+                driveGround(ev, in, q.wet, 1., dt);
             integrate(streetSpeed, q, 1550, 1280, {1.92, 1.52, 4.52}, dt);
             moveSurface(ev.pos, {streetSpeed.x * dt, 0, streetSpeed.z * dt}, Mode::Car);
             ev.pos.y += streetSpeed.y * dt;
@@ -217,7 +208,7 @@ void Game::groundForces(const Control& in, double dt) {
         p.wet = q.wet;
         if (pilot) {
             car.pos = p.p - V(0., half, 0.);
-            drive(car, 1. - .91 * q.wet, .74 * sqrt(p.kg / p.mass()));
+            driveGround(car, in, q.wet, .74 * sqrt(p.kg / p.mass()), dt);
             p.yaw = car.yaw;
             p.p = car.pos + V(0., half, 0.);
         }
