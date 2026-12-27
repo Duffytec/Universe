@@ -37,6 +37,17 @@ void Game::startEntry(KeplerState p) {
     syncEntry();
     say("进入大气层   /   F 切换手动    T 快进");
 }
+// The vehicle visual and cockpit attitude use the moving tangent frame
+// during entry and the inertial frame during ascent.
+Game::AirAxes Game::airAxes() const {
+    auto& p = powered() ? launch.p : descent.p;
+    V wind = p.v - groundSpin().Cross(p.r), pole = unit(groundSpin());
+    if (powered())
+        return {unit(p.r), pole, wind};
+    auto current = earthFrame(earth, location(), gridNorth(ship.pos));
+    auto epoch = earthFrame(flight.epoch);
+    return {{0., 1., 0.}, current.local(epoch.global(pole)), current.local(epoch.global(wind))};
+}
 void Game::syncEntry() {
     auto& a = descent;
     auto& p = a.p;
@@ -242,7 +253,11 @@ void Game::returnPad() {
 void Game::stepEntry(const Control& in, double dt) {
     auto& a = descent;
     toastTime = std::max(0., toastTime - dt);
-    double elapsed = dt * (in.wait ? 35. : Entry::rates[a.warp]);
+    bool operating = !a.guide && (in.tilt || in.move || in.turn || in.strafe);
+    if (operating)
+        a.warp = 0;
+    a.activeWarp = in.wait && !operating ? 35. : Entry::rates[a.warp];
+    double elapsed = dt * a.activeWarp;
     int n = std::max(1, int(ceil(elapsed / tick - 1.e-8)));
     double step = elapsed / n;
     for (int j = 0; j < n; ++j) {

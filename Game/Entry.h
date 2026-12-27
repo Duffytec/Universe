@@ -11,6 +11,7 @@ struct Entry {
     double maximumPressure = 0.;
     int warp = 0;
     bool guide = true, deploy = false;
+    double activeWarp = 1.;
     static constexpr double rates[4] = {1., 5., 15., 40.};
     enum Result { Falling, Skip, Contact, Loss };
     void save(std::ostream&) const;

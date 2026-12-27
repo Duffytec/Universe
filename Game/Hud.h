@@ -278,6 +278,8 @@ struct Hud {
     bool hotspot(double x, double y, double w, double h, int code);
     void dot(double x, double y, double r, Color color, int steps = 20);
     void drawTransfer(const Game&, const Display&);
+    void atmosphericDeck(const Game&, const Display&);
+    void insertionRing(const Ascent&, const Apsides&, double x, double y);
     void drawEntry(const Game&, const Display&);
     void drawLaunch(const Game&, const Display&);
     void drawCurve(const Game&, const Display&);

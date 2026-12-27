@@ -199,6 +199,10 @@ struct Game {
     bool entering() const { return phase == Phase::Entry; }
     void planReturn();
     void startEntry(KeplerState);
+    struct AirAxes {
+        V up, pole, wind;
+    };
+    AirAxes airAxes() const;
     void syncEntry();
     void stepEntry(const Control&, double dt);
     void touchDown();

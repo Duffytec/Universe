@@ -110,6 +110,26 @@ double Ascent::cutoff() const {
     auto up = unit(p.r);
     return (sqrt(gravityKm(0) / length(p.r)) - length(p.v - up * p.v.Dot(up))) * 1000.;
 }
+// First-order time for the tangential speed deficit to vanish, derived
+// from d|h|/dt = r*a_t and d(sqrt(mu/r))/dt = -0.5*vc*v_r/r.
+// Advisory only near insertion. No guidance reads this estimate.
+double Ascent::cutoffSeconds(double orbiter) const {
+    if (!level || throttle <= 0. || fuel <= 0. || altitude() < 120.)
+        return -1.;
+    double r = length(p.r), vc = sqrt(gravityKm(0) / r);
+    V up = p.r / r;
+    double vr = up.Dot(p.v);
+    V horizontal = p.v - up * vr;
+    double vt = length(horizontal);
+    const auto& motor = stage();
+    double thrust = motor.thrust(0.) * throttle;
+    double closing =
+        thrust / mass(orbiter) * direction().Dot(unit(horizontal)) - (vt - .5 * vc) * vr * 1000. / r;
+    if (closing <= .01 || vt > vc)
+        return -1.;
+    double seconds = 1000. * (vc - vt) / closing;
+    return seconds * thrust > fuel * g0 * motor.isp(0.) ? -1. : seconds;
+}
 // Reference trajectory at full throttle and immediate staging. It is a
 // preview: it never applies a force, triggers separation or cuts the engine.
 Ascent::Trial Ascent::predictTurn(double m, const TurnProgram& law) const {

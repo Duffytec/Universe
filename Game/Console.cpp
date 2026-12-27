@@ -249,7 +249,13 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     double power = g.engineSetting();
     V pole = g.orbitPole();
     V up = deep ? V(0., 1., 0.) : unit(state.r);
-    V velocity = deep ? g.course() : pad || fall ? state.v - groundSpin().Cross(state.r) : state.v;
+    V velocity = deep ? g.course() : state.v;
+    if (pad || fall) {
+        auto axes = g.airAxes();
+        up = axes.up;
+        pole = axes.pole;
+        velocity = axes.wind;
+    }
     V aim = deep ? g.cruiseGoal() - g.cruisePos : g.aimingPoint() - g.ship.pos;
     Quaternion facing = f.attitude;
     if (sequence) {
@@ -367,7 +373,7 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     label(674., 76., "PIT", 12., muted, 1.);
     label(674., 98., val("%+.1f°", pitch), 16., bright, 1.);
     rect(350., 315., 322., 1., grid);
-    label(349, 339, fall || pad ? "空速" : "速度", 14., muted);
+    label(349, 339, pad && l.altitude() >= 120. ? "对地" : fall || pad ? "空速" : "速度", 14., muted);
     label(674, 339,
           deep          ? val("%.3f c", g.beta())
           : fall || pad ? val("%.1f m/s", length(velocity) * 1000.)
@@ -500,7 +506,9 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
             keycap(333. + i * 91., y, 85., 40., Drive::names[i], GLFW_KEY_1 + i, i == g.drive.gear);
     } else {
         bool disabled = orbit && (locked || power > .0);
-        double rate = pad ? Ascent::rate[l.warp] : fall ? Entry::rates[a.warp] : Orbit::rates[f.warp];
+        double rate = pad    ? (l.running ? l.activeWarp : Ascent::rate[l.warp])
+                      : fall ? a.activeWarp
+                             : Orbit::rates[f.warp];
         keycap(333., y, 103., 40., "减速", disabled ? 0 : GLFW_KEY_COMMA);
         keycap(586., y, 103., 40., "加速", disabled ? 0 : GLFW_KEY_PERIOD);
         rect(441., y, 140., 40., dark);

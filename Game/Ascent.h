@@ -49,6 +49,7 @@ struct Ascent {
     Trial predictTurn(double orbiter, const TurnProgram& law) const;
     void tune(double orbiter);
     double cutoff() const;
+    double cutoffSeconds(double orbiter) const;
     double activeWarp = 1.;
     double twr(double orbiter) const;
     void setPower(double value);

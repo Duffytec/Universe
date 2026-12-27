@@ -128,8 +128,14 @@ int main() {
         NEED(l.level == 1);
         l.setPower(1.);
         c.wait = true;
-        while (g.powered() && l.cutoff() > 0. && ticks++ < 22000)
+        double cutoffAge = -1.;
+        while (g.powered() && l.cutoff() > 0. && ticks++ < 22000) {
+            double left = l.cutoffSeconds(g.flight.mass());
+            if (left >= 0. && left < 2. && cutoffAge < 0.)
+                cutoffAge = l.age + left;
             g.step(c);
+        }
+        NEED(cutoffAge > 0. && fabs(cutoffAge - l.age) < .05);
         NEED(g.powered() && !l.guided && l.program && l.fuel > 3000.);
         l.setPower(0.);
         auto el = elements(l.p, gravityKm(0));

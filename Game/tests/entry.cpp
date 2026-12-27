@@ -85,6 +85,10 @@ int main(int argc, char** argv) {
                 V wind = a.p.v - groundSpin().Cross(a.p.r);
                 auto frame = earthFrame(g.earth, g.location(), gridNorth(g.ship.pos));
                 wind = unit(frame.local(earthFrame(g.flight.epoch).global(wind)));
+                auto axes = g.airAxes();
+                need(length(axes.up - V(0., 1., 0.)) < 1.e-5 && length(unit(axes.wind) - wind) < 1.e-5 &&
+                         fabs(axes.wind.y * 1000. + a.down) < .01,
+                     "entry artificial horizon and vertical airspeed");
                 auto local = g.flight.attitude.local(wind);
                 need(fabs(local.x) < 1.e-4 && fabs(local.y + sin(a.attack * pi / 180.)) < 1.e-4,
                      "wind frame follows bank and attack");
