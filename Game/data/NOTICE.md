@@ -60,3 +60,9 @@ Original repository graphics modules © Christian Alfons and contributors. The n
 - [Space Station Kit 1.0](https://kenney.nl/assets/space-station-kit) supplies the workstation and seat.
 
 `Game/tools/fleet.py` lists every mesh and verifies the input ZIP hashes. `Game/tools/build_models.py` builds the new Pathfinder rover and wheels, pilot controls and orbital tender in Blender. The four Saddle files are a single original printable part from `Game/tools/print_sample.py`. Neither Blender nor FreeCAD is redistributed in the game.
+
+## Earth elevations
+
+NOAA National Centers for Environmental Information. 2022. [ETOPO 2022 15 Arc-Second Global Relief Model](https://doi.org/10.25921/fd45-gt74). NOAA National Centers for Environmental Information. Accessed 2026-12-27, [60 arc-second surface elevation GeoTIFF](https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif). The model description and metadata are available from [NCEI](https://www.ncei.noaa.gov/products/etopo-global-relief-model).
+
+`Game/tools/relief.py` checks the source hash, averages each 5 × 5 block, then stores signed square-root encoded elevations in `relief.bin`. Grid spacing is five arc minutes, about 9.3 km at the equator. Heights at game scale include procedural detail. The harbour, its hinterland, the valley and its transport links are fictional. The global map artwork is independent of the elevation samples. The two coastlines can differ, especially on small islands. The game world is unsuitable for navigation.

@@ -1,5 +1,6 @@
 #pragma once
 #include "Basis.h"
+#include "Geography.h"
 #include "Orbit.h"
 #include "Relay.h"
 #include "Workshop.h"
@@ -51,6 +52,7 @@ struct EarthFrame {
     V global(V p) const { return x * p.x + y * p.y + z * p.z; }
     V geographic(V p) const { return {meridian.Dot(p), pole.Dot(p), -west.Dot(p)}; }
 };
+EarthFrame earthFrame(double elapsed, Geo place, double heading);
 EarthFrame earthFrame(double elapsed, bool alpine = false);
 V catalogueRay(V ecliptic);
 V moonOffset(double earth);
@@ -213,6 +215,12 @@ struct Game {
     void leaveCruise();
     void through(double dt);
     void enterPeaks();
+    Geo location() const {
+        return system   ? Geo{0., 0.}
+               : alpine ? valleyGeo
+                        : geography(phase == Phase::Ground ? active().pos : initial);
+    }
+    bool expedition(Geo site);
     int64_t lastDelivery = 0;
     int pendingCells() const { return int(std::clamp<int64_t>(int64_t(earth / 3600.) - lastDelivery, 0, 4)); }
     int system = 0, route = 1, survey = 0, stage = 0, trips = 0;

@@ -208,6 +208,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             return fmt("%.2f 万 km", dist / 10000.);
         return fmt("%.0f km", dist);
     };
+    const bool intoField = !g.site() && g.phase == Phase::Ground && flat(g.active().pos, initial) > 420.;
     auto goal = g.goal();
     auto near = g.interact();
     auto left = [&](double yy, double ww) { tile(24, yy, ww, 34, dark); };
@@ -222,6 +223,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                                      : "太阳系 / 轨道")
                     : (g.system == 2 ? "比邻星 b  /  赤原"
                        : g.system    ? "回声  /  夜海"
+                       : intoField   ? "地球  /  地表勘探"
                                      : "太阳系  /  昼岸"),
          39, 38, 16, white);
     text(g.system == 2 ? "PROX  b" : g.system ? "ECHO  09" : "SOL  03", 229, 38, 12, g.system ? gold : aqua, 1);
@@ -230,11 +232,15 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         text("试飞    /    F6 返回原进度", 39, 77, 14, gold);
     }
     if (!space && !g.system && !ui.trial) {
-        // Both locations in the same civil time zone. Two elapsed clocks stay visible.
-        int minutes = int(std::fmod(g.earth + 15.5 * 3600., 86400.) / 60.);
+        // Outside the authored region display local mean solar time.
+        // Civil time zones and daylight saving are not inferred from longitude.
+        bool solar = intoField && flat(g.active().pos, initial) > 25000.;
+        double offset = solar ? g.location().lon * (12. / pi) : 8.;
+        int minutes = int(std::fmod(g.earth + (31.5 + offset) * 3600., 86400.) / 60.);
         left(60, 208);
-        text(fmt("当地   %02d:%02d", minutes / 60, minutes % 60), 39, 77, 14, white);
-        text(g.mode == Mode::Foot ? "T   快进" : "UTC+8", 212, 77, 13, aqua, 1);
+        text(fmt(solar ? "平太阳时  %02d:%02d" : "当地   %02d:%02d", minutes / 60, minutes % 60), 39, 77, 14,
+             white);
+        text(g.mode == Mode::Foot ? "T   快进" : solar ? "LMT" : "UTC+8", 212, 77, 13, aqua, 1);
     }
     panel(width - 250, 22, 226, 76);
     text("地球时", width - 234, 42, 14, faint);
@@ -247,7 +253,8 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
     }
     if (space || drone || car) {
         panel(x - 161, 22, 322, 34);
-        double deg = (azimuth(v.z) - (!space && !g.system ? gridAngle : 0.)) * 180 / pi;
+        double deg =
+            (azimuth(v.z) - (!space && !g.system ? (intoField ? gridNorth(v.pos) : gridAngle) : 0.)) * 180 / pi;
         for (int k = -6; k <= 6; k++) {
             double dx = k * 5. - fmod(deg, 5.);
             if (std::abs(dx) < 21) {
@@ -445,7 +452,8 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             next = g.work.pilot ? "驾驶勘探车" : "接管道路车辆";
             tip = "W/S 驱动   A/D 转向   C 返回";
         } else if (drone) {
-            next = fmt("飞行高度   %.1f m", g.drone.pos.y);
+            next = fmt("离地高度   %.1f m",
+                       g.drone.pos.y - std::max(g.floorAt(g.drone.pos), g.waterAt(g.drone.pos)));
             tip = "空格上升   Ctrl 下降   V 返回";
         } else if (g.alpine) {
             next = "雪岭   /   山谷探索";
@@ -456,6 +464,11 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         } else if (g.system) {
             next = g.sampled ? "带着记录返回昼岸" : "在岩岸测定时差";
             tip = "Y 等待大浪    T 快进    E 交互";
+        } else if (intoField) {
+            Geo pos = g.location();
+            next = fmt("%.4f° %s    %.4f° %s", std::abs(pos.lat) * 180. / pi, pos.lat < 0. ? "S" : "N",
+                       std::abs(pos.lon) * 180. / pi, pos.lon < 0. ? "W" : "E");
+            tip = "K 取样   I 打印   M 选点   R 回收";
         } else if (g.returned) {
             next = "观测时差   +" + elapsed(g.scanned);
             tip = g.route == 2 ? "已锁定比邻星 b    E 登船" : "登船后按 M    选择比邻星 b";

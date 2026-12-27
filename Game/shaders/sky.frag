@@ -13,6 +13,7 @@ uniform vec3 solarAxis;
 vec3 moonDisc(vec3 d,vec3 background,float scale);
 uniform vec2 fov;
 uniform vec3 eye,sun,hole,mouth,planet;
+uniform float portDistance;
 uniform float time,rad,throat,alt;
 uniform int world,space,quality,other,site,inCruise;
 uniform sampler2D relief,earthRaster,spectrumTable;
@@ -237,6 +238,7 @@ vec3 mountain(vec3 sky,vec3 d){
         fog+=.34*smoothstep(.51,.758,layer)*(1.-smoothstep(.22,.356,slope));
     }
     if(world==0){
+        if(site==0)m.a*=.58*smoothstep(.014,.131,slope)*(1.-smoothstep(230.,640.,portDistance));
         float warmth=dusk(),day=solarDay();
         vec3 influence=mix(vec3(.148,.221,.341),vec3(1.),day);
         color*=influence+vec3(.842,.233,.046)*(warmth*(.31+.69*light));

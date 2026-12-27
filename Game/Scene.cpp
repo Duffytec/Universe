@@ -3,7 +3,6 @@
 #include <map>
 #include <tuple>
 namespace tide {
-using Lists = std::array<std::vector<Instance>, Count>;
 namespace {
 const V white(.86, .87, .84), pewter(.42, .49, .52), ink(.084, .117, .15), black(.028, .047, .067),
     glass(.08, .19, .24), amber(1, .40, .055), blue(.018, .51, .75), cyan(.13, .89, 1.), red(.99, .105, .025),
@@ -15,8 +14,8 @@ struct Model {
     Model(Lists& l, V pos = {}, double yaw = 0) : list(l), p(pos), u(right(yaw)), v(Y), w(-forward(yaw)) {}
     V axis(V a) { return u * a.x + v * a.y + w * a.z; }
     void put(V pos, V x, V y, V z, V col, Material mat, Shape shape) {
-        list[shape].push_back({floats(p + axis(pos)), floats(axis(x)), floats(axis(y)), floats(axis(z)),
-                               floats(col), shape >= Sedan ? -1.f - float(mat) : float(mat)});
+        list[shape].push_back({floats(p + axis(pos) - list.origin), floats(axis(x)), floats(axis(y)),
+                               floats(axis(z)), floats(col), shape >= Sedan ? -1.f - float(mat) : float(mat)});
     }
     void box(V pos, V size, V col, Material mat = Metal, Shape shape = Box, double angle = 0) {
         put(pos, right(angle) * size.x, Y * size.y, -forward(angle) * size.z, col, mat, shape);
@@ -313,20 +312,14 @@ void Scene::build(int id, const Game& game) {
         }
         for (int j = 0; j < 4; j++) {
             for (int i = -12; i < 11; i++) {
-                V c{i * 32. + rng.range(-3, 3), -3, -152 - j * 41 + rng.range(-5, 5)};
-                Model t(all, c);
-                double h = rng.range(14, 76) * (1 + j * .42);
-                if (j == 1 && i == -2) {
-                    spire(t, 137, 16);
+                auto lot = backLot(i, j);
+                if (!lot.size.x)
                     continue;
-                }
-                if (j == 0 && i == -4) {
-                    spire(t, 89, 14.3);
-                    continue;
-                }
-                // Evaluate the draws in a fixed order regardless of compiler ABI.
-                double width = rng.range(17, 30), depth = rng.range(21, 29);
-                tower(t, width, h, depth, rng, j > 1);
+                Model t(all, lot.centre);
+                if ((j == 1 && i == -2) || (j == 0 && i == -4))
+                    spire(t, lot.size.y, lot.size.x);
+                else
+                    tower(t, lot.size.x, lot.size.y, lot.size.z, rng, j > 1);
             }
         }
         for (int i = 0; i < 44; ++i) {
@@ -343,6 +336,8 @@ void Scene::build(int id, const Game& game) {
         m.box({-188, -1.94, 13}, {39, 3.4, 283}, pewter, Concrete);
         for (int j = 0; j < 20; j++) {
             double x = -162. + j * 11;
+            if (std::abs(x - 14.) < 10.)
+                continue;
             m.box({x, 1.62, -133}, {10.8, 4., 7.5}, glass, Glass);
             m.box({x, 3.71, -133}, {11.4, .34, 9.5}, white);
             m.box({x, 3.54, -129.23}, {10., .19, .22}, j % 4 ? cyan : amber, Light);
@@ -367,6 +362,27 @@ void Scene::build(int id, const Game& game) {
             for (int j = 0; j < 8; j++)
                 m.box({-6.23, .023, z + .5 * j - 2}, {.37, .035, .14}, amber, Paint, Box, .54);
             m.box({3.9, .02, z}, {.15, .02, 3.6}, amber, Paint);
+        }
+        for (int s : {-1, 1}) {
+            double end = s < 0 ? -110. : 90.;
+            for (int j = 0; j < 44; ++j) {
+                double z = end + s * (j + .5) * 6.;
+                if (j < 6) {
+                    m.box({14, -.24, z}, {12.9, .48, 6.}, pewter, Concrete);
+                    m.box({14, .016, z}, {10.66, .032, 6.}, V(.11, .132, .151), Asphalt);
+                    m.box({14, .039, z}, {.14, .016, 3.1}, amber, Paint);
+                }
+                for (double a : {-1., 1.}) {
+                    V p(14 + a * 5.56, 0, z);
+                    if (j < 6) {
+                        m.box(p + Y * .34, {.11, .68, .11}, ink);
+                        m.box(p + Y * .66, {.16, .24, 6.}, pewter);
+                    } else if (j % 3 == 0) {
+                        m.box(p + Y * .41, {.099, .86, .105}, white);
+                        m.box(p + Y * .76, {.10, .14, .116}, amber, Light);
+                    }
+                }
+            }
         }
         // A cable stayed automated rail link across the harbour.
         for (int s : {-1, 1})
@@ -454,14 +470,62 @@ void Scene::build(int id, const Game& game) {
         moving[i].reserve(i < Sedan ? 512 : 12);
 }
 
+void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
+    Model m(moving);
+    for (auto& item : tile.props) {
+        auto p = item.p;
+        double h = item.height, d = (p - eye).GetSquaredLength();
+        double limit = (quality == 2 ? 2.4 : quality == 1 ? 1.8 : 1.2) * (21. + h * 12.);
+        if (d > limit * limit)
+            continue;
+        double angle = item.angle;
+        if (item.type == Prop::Boulder) {
+            m.box(p - Y * (.09 * h), {1.59 * h, 1.1 * h, 1.23 * h},
+                  mix(V(.202, .213, .24), V(.45, .408, .34), item.tone), Rock, Stone, angle);
+        } else if (item.type == Prop::Shrub) {
+            m.box(p + Y * (.26 * h), {1.64 * h, 1.2 * h, 1.4 * h},
+                  mix(V(.16, .29, .094), V(.45, .42, .145), item.tone), Leaves, Stone, angle);
+        } else {
+            bool pine = item.type == Prop::Pine;
+            V col = pine ? mix(V(.042, .126, .094), V(.16, .302, .158), item.tone)
+                         : mix(V(.109, .245, .084), V(.44, .466, .171), item.tone);
+            if (d < 170. * 170.)
+                m.box(p + Y * (.29 * h), {h * .045, h * .75, h * .048}, V(.222, .16, .109), Bark, Box, angle);
+            if (pine) {
+                m.box(p + Y * (.636 * h), {.478 * h, .752 * h, .47 * h}, col, Leaves, Fir, angle);
+                if (d < 94. * 94.)
+                    m.box(p + Y * (.417 * h), {.59 * h, .543 * h, .58 * h}, col * .93, Leaves, Fir, angle + .7);
+            } else {
+                m.box(p + Y * (.689 * h), {h * .76, h * .64, h * .725}, col, Leaves, Stone, angle);
+                if (d < 69. * 69.)
+                    for (int i = 0; i < 3; ++i) {
+                        V q = p + right(angle + i * 2.09) * (.234 * h);
+                        m.box(q + Y * ((.57 + i * .073) * h), V(.46, .46, .407) * h, col * (.82 + .11 * i),
+                              Leaves, Stone, angle + i);
+                    }
+            }
+        }
+    }
+}
 void Scene::update(const Game& g) {
+    // Rebase before converting metres to GPU floats, including at sites
+    // on the other side of the Earth.
+    auto eye = g.eye();
+    moving.origin = system ? V{} : V(round(eye.x / 4096.) * 4096., 0., round(eye.z / 4096.) * 4096.);
     for (auto& l : moving)
         l.clear();
     if (g.phase != Phase::Ground && g.ship.pos.y > 240)
         return;
     Model m(moving);
     double t = fmod(g.earth, 3600.);
-    if (!system) {
+    if (!system && !g.work.stripped && (g.mode != Mode::Car || g.work.pilot)) {
+        auto& ev = g.work.pilot ? g.roadCar : g.car;
+        if (flat(ev.pos, eye) < 360.) {
+            Model car(moving, ev.pos, ev.yaw);
+            vehicle(car, 0, true);
+        }
+    }
+    if (!system && flat(eye, initial) < 600.) {
         for (int i = 0; i < int(nodes.size()); i++)
             if (!(g.taken >> i & 1)) {
                 Model donor(moving, nodes[i].pos, nodes[i].yaw);
@@ -480,11 +544,6 @@ void Scene::update(const Game& g) {
             for (int j : {-1, 1})
                 bot.tire({i * .33, .14, j * .21}, .14, .15, black);
         m.box({1.65 + .99 * courier.tx, .063, -8. - courier.tz}, {.66, .03, .66}, mint, Light);
-        if (!g.work.stripped && (g.mode != Mode::Car || g.work.pilot)) {
-            auto& ev = g.work.pilot ? g.roadCar : g.car;
-            Model car(moving, ev.pos, ev.yaw);
-            vehicle(car, 0, true);
-        }
         for (int i = 0; i < Traffic::count; i++) {
             Pilot car = g.traffic.pose(i);
             double d = length(car.pos - g.eye());
@@ -534,7 +593,7 @@ void Scene::update(const Game& g) {
         launch.gem(Y * .67, {.37, .47, .39}, ink);
         launch.rod(-Y * .65, -Y * (.9 + 1.1 * std::abs(sin(t * 37.))), .14, amber, Light);
     }
-    if (system != 3 && g.phase == Phase::Ground && g.stage >= 3) {
+    if (system != 3 && g.phase == Phase::Ground && g.stage >= 3 && flat(eye, pads[system]) < 500.) {
         Model hull(moving, pads[system]);
         if (g.stage < 5)
             craft(hull, g.stage, g.boost);
@@ -555,12 +614,13 @@ void Scene::update(const Game& g) {
         Model obj(moving, p.p);
         part(obj, p, d, -p.p.Dot(forward(p.yaw)) / .358);
     }
-    if (g.mode == Mode::Drone || g.mode == Mode::Car) {
+    if (g.mode == Mode::Drone || (g.mode == Mode::Car && flat(g.car.pos, g.body.pos) > 1.6)) {
         Model person(moving, g.body.pos, g.body.yaw);
         walker(person, 0);
     }
 }
 double Scene::exhibit(const Game& g, int id, Order a) {
+    moving.origin = {};
     for (auto& v : moving)
         v.clear();
     Model m(moving);
@@ -606,6 +666,7 @@ double Scene::exhibit(const Game& g, int id, Order a) {
 }
 // Cockpit coordinates are camera-relative, with x/y scaled by the view frustum.
 void Scene::console(const Game& g) {
+    moving.origin = {};
     for (auto& a : moving)
         a.clear();
     double exitView = g.phase == Phase::Descending ? smooth((g.duration - 5.01) / .86) : 0.;

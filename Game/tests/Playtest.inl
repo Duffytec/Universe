@@ -86,6 +86,8 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         const auto& ui = app.ui;
         auto i = std::find_if(ui.actions.rbegin(), ui.actions.rend(),
                               [&](const auto& a) { return a.action == key; });
+        if (i == ui.actions.rend())
+            log << "Missing action " << key << " frame " << frames << "\n";
         require(i != ui.actions.rend(), "missing button");
         int ww, hh;
         glfwGetWindowSize(w, &ww, &hh);
@@ -237,6 +239,59 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     press(GLFW_KEY_HOME);
     clickAction(GLFW_KEY_G);
     require(app.ui.layer(g) == 6, "Earth rectangular map");
+    {
+        Game old = g;
+        g.stage = 5;
+        // A global expedition uses the same location before and after
+        // zooming. No teleportation into deep water.
+        app.ui.angle = -142. * pi / 180.;
+        app.ui.incline = -10. * pi / 180.;
+        paint();
+        clickAction(GLFW_KEY_L);
+        require(app.ui.map && flat(g.body.pos, initial) < 1., "ocean landing guard");
+        press(GLFW_KEY_G);
+        Geo loc{-105.27 * pi / 180., 39.8 * pi / 180.};
+        app.ui.angle = loc.lon;
+        app.ui.incline = loc.lat;
+        app.ui.pointAway = true;
+        app.ui.zoomChart(g, 10.);
+        paint();
+        require(app.ui.layer(g) == 1 && flightDistance(app.ui.destination(g), loc) < .001,
+                "remote zoom retains selection");
+        clickAction(GLFW_KEY_L);
+        require(!app.menu() && flightDistance(g.location(), loc) < 122. && g.body.pos.y > 1000.,
+                "land in Rockies");
+        View view(g, width, height);
+        auto& target = r.primary;
+        int row = target.h / 7;
+        std::vector<float> pixels(target.w);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, target.fb);
+        glReadPixels(0, row, target.w, 1, GL_DEPTH_COMPONENT, GL_FLOAT, pixels.data());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        double worst = 0.;
+        int visible = 0;
+        for (int i = 0; i < 19; ++i) {
+            int col = target.w * (10 + i) / 38;
+            double z = pixels[col];
+            if (z <= 0. || z > .9999)
+                continue;
+            V ray = view.z + view.x * ((2. * (col + .5) / target.w - 1.) * view.sx) +
+                    view.y * ((2. * (row + .5) / target.h - 1.) * view.sy);
+            V hit = view.pos + ray * (.160006 / (2.00007273 - 2. * z));
+            double e = std::abs(hit.y - surfaceHeight(0, hit.x, hit.z));
+            if (e > .15)
+                continue; // rocks and foliage are separate geometry
+            ++visible;
+            worst = std::max(e, worst);
+        }
+        log << "Rockies terrain " << visible << " depths, maximum residual " << worst << " m, distance "
+            << flat(g.body.pos, initial) << " m\n";
+        require(visible >= 11 && worst < .012, "camera-relative terrain depth");
+        press(GLFW_KEY_R);
+        require(flat(g.body.pos, initial) < .01, "home recall");
+        g = old;
+        press(GLFW_KEY_M);
+    }
     clickAction(switchB);
     require(app.ui.layer(g) == 1, "local port map");
     press(GLFW_KEY_2);

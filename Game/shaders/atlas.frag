@@ -3,7 +3,7 @@ in vec2 uv;
 out vec4 pixel;
 uniform vec2 screen,centre,viewOrigin,flatCenter;
 uniform float pane,scale,time,seaLevel,survey;
-uniform vec2 localBlend;
+uniform vec2 localBlend,walkOrigin,biome;
 uniform mat3 basis;
 uniform int layer,site,systemId,selected;
 uniform vec4 place[9];
@@ -86,9 +86,32 @@ vec3 streets(vec2 p){
     float x=delta.x,z=delta.y;
     vec3 col;
     if(site==0){
-        float edges=max(max(abs(z+10.)-100.,abs(x-59.5)-66.5),-122.);
-        col=vec3(.039,.154,.214);
-        col+=vec3(.023,.054,.07)*fb(delta*.004);
+        vec2 ij=(delta*.25+128.5)/257.;
+        vec4 t=texture(elevation,ij);
+        float v=clamp(dot(normalize(t.yzw),normalize(vec3(-.63,.62,-.47))),-.36,1.);
+        float h=t.x;
+        float land=smoothstep(-2.38,-1.79,h);
+        vec3 water=mix(vec3(.023,.072,.124),vec3(.067,.284,.338),smoothstep(-21.,-1.,h));
+        water+=vec3(.017,.038,.054)*fb(delta*.004);
+        vec3 soil=mix(vec3(.134,.315,.276),vec3(.386,.387,.281),biome.y);
+        soil=mix(soil,vec3(.363,.367,.331),smoothstep(.1,.72,1.-t.z));
+        soil=mix(soil,vec3(.572,.718,.812),smoothstep(biome.x-13.,biome.x+38.,h));
+        float contour=hair(vec2((h+.05)/7.5,.5));
+        soil*=.65+.6*v;
+        soil+=.119*contour;
+        col=mix(water,soil,land)+vec3(.064,.228,.243)*exp(-abs(h+2.)*.9);
+        x+=walkOrigin.x;
+        z+=walkOrigin.y;
+        vec2 absolute=vec2(x,z);
+        float k=max(0.,abs(z)-385.);
+        float highway=14.+smoothstep(0.,260.,k)*(63.*sin(k*.00311)+21.*sin(k*.0074));
+        float d=abs(x-highway);
+        float laneD=1.-smoothstep(4.22,5.48,d);
+        col=mix(col,vec3(.343,.486,.53),laneD*(1.-smoothstep(15200.,15400.,abs(z))));
+        col+=.14*exp(-2.*abs(d-4.4))*step(abs(z),15300.);
+        if(abs(x)<403.&&abs(z)<310.){
+        delta=absolute;
+        float edges=max(abs(z+10.)-100.,abs(x-59.5)-66.5);
         col=mix(col,vec3(.119,.184,.198),1.-smoothstep(-.43,.43,edges));
         col+=vec3(.211,.408,.443)*exp(-abs(edges)*1.75);
         vec2 r=abs(delta-vec2(64.,-10.));
@@ -107,6 +130,8 @@ vec3 streets(vec2 p){
         col=mix(col,vec3(.576,.608,.592),rails);
         if(abs(z+81.)<.62&&x<6.)col*=.42;
         col+=.148*bar((delta-vec2(0.,-32.))*localScale,vec2(6.,6.)*localScale);
+        }
+        delta=(p-centre)/localScale+viewOrigin+mod(walkOrigin,50.);
     }else{
         vec2 ij=(delta*.5+128.5)/257.;
         if(any(lessThan(ij,vec2(0)))||any(greaterThan(ij,vec2(1))))return vec3(.023,.041,.061);

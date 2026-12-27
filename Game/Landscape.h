@@ -1,0 +1,78 @@
+#pragma once
+#include "Basis.h"
+#include <functional>
+#include <future>
+#include <memory>
+#include <unordered_map>
+
+namespace tide {
+double highway(double z);
+double earthKnot(double x, double z);
+bool portDeck(double x, double z);
+bool fieldObstacle(V p, double radius);
+struct CityLot {
+    V centre, size;
+};
+CityLot backLot(int i, int j);
+bool cityObstacle(V p, double radius);
+struct Prop {
+    V p{};
+    double height, angle;
+    enum Type : uint8_t { Pine, Aspen, Boulder, Shrub, None } type;
+    float tone;
+};
+Prop vegetation(int x, int z);
+
+// CPU-produced patches, uploaded into an atlas once on moving into a region.
+// A stationary observer touches no tile data, even while looking around.
+// All visible patches use one 17x17 index pattern regardless of scale.
+class Landscape {
+  public:
+    static constexpr int edge = 16, samples = edge + 1, rows = 24, capacity = rows * rows;
+    struct Height {
+        float y;
+        F normal;
+    };
+    using Pixels = std::array<Height, samples * samples>;
+    struct Key {
+        int x, z, step;
+        uint64_t tag() const {
+            return (uint64_t(uint32_t(x / 32) & 0x0fffffff) << 36) |
+                   (uint64_t(uint32_t(z / 32) & 0x0fffffff) << 8) | step;
+        }
+    };
+    struct Tile {
+        Key origin{};
+        V centre{};
+        double radius = 0.;
+        float top = 0;
+        unsigned last = 0;
+        std::vector<Prop> props;
+    };
+    using Upload = std::function<void(int, const Pixels&)>;
+    explicit Landscape();
+    void update(V eye, const Upload& upload);
+    V anchor{};
+    std::vector<Tile> cache;
+    std::vector<int> active;
+    int generated = 0, peak = 0;
+    static Pixels build(Tile& tile);
+    static std::vector<Key> cover(V centre);
+
+  private:
+    struct Page {
+        Tile tile;
+        Pixels surface;
+    };
+    struct Batch {
+        V centre;
+        std::vector<Key> keys;
+        std::vector<Page> pages;
+    };
+    unsigned generation = 0;
+    std::unordered_map<uint64_t, int> table;
+    std::future<Batch> job;
+    static Batch compute(Batch batch);
+    void commit(Batch data, const Upload& upload);
+};
+} // namespace tide

@@ -30,8 +30,14 @@ double mapScale(const Game& g, double zoom, double h) {
 }
 V mapOrigin(const Game& g, const Display& d) {
     V p = g.site() ? V{} : V(40, 0, -10);
-    if (d.layer(g) == 1 && d.zoom > 1.4)
-        p = mix(p, g.active().pos, smooth((d.zoom - 1.4) / 1.35));
+    if (!g.site() && d.pointAway)
+        p = groundPoint({d.angle, d.incline});
+    else {
+        double f = !g.site() ? smooth((flat(g.active().pos, p) - 61.) / 47.) : 0.;
+        if (d.layer(g) == 1)
+            f = std::max(f, smooth((d.zoom - 1.4) / 1.35));
+        p = mix(p, g.active().pos, f);
+    }
     return p + V(d.panX, 0, d.panZ);
 }
 struct Rectangle {
@@ -343,7 +349,25 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
                 text(f("%02d", i + 1), p.x + 12, p.y - 3, 14, paper);
             }
     }
+    for (auto& piece : g.work.pieces) {
+        if (piece.site != g.site() || !piece.root())
+            continue;
+        V q = pt(piece.p);
+        if (!valid(q))
+            continue;
+        diamond(q.x, q.y, 4.3, mint);
+    }
     auto a = pt(g.active().pos);
+    if (!g.site() && flat(origin, initial) > 198.) {
+        V towards = unit(V(initial.x - origin.x, initial.z - origin.z, 0.));
+        V c(cx, cy, 0.);
+        double reach = std::min((cx - 86.) / std::max(.01, std::abs(towards.x)),
+                                (cy - 121.) / std::max(.01, std::abs(towards.y)));
+        V mark = c + towards * reach;
+        tile(mark.x - 64., mark.y - 15., 128., 30., dark);
+        text(f("昼岸  %.1f km", flat(origin, initial) * .001), mark.x, mark.y, 13., paper, .5);
+        line(mark.x, mark.y + 16., mark.x + towards.x * 13., mark.y + 16. + towards.y * 13., 2., mint);
+    }
     if (valid(a)) {
         V d = forward(g.active().yaw), side = right(g.active().yaw);
         circle(a.x, a.y, 19, alpha(mint, .51), 1.5);
@@ -362,7 +386,7 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
         tile(x + k * metres * scale - 1, y - 4, 2, 8, paper);
     text(f("%.0f m", metres), x, y - 18, 14, paper);
     dot(pane - 50, 128, 25, navy);
-    double north = g.system ? 0. : gridAngle;
+    double north = g.system ? 0. : g.alpine ? gridAngle : gridNorth(origin);
     V base(pane - 50, 128, 0), toward(sin(north), -cos(north), 0), b(cos(north), sin(north), 0);
     V tag = base + toward * 14., tip = base + toward * 5., tail = base - toward * 15.;
     text("N", tag.x, tag.y, 13, mint, .5);
@@ -384,9 +408,9 @@ void Display::zoomChart(const Game& g, double steps) {
             zoom = std::min(9., .85 * newZoom / 2.85);
             actions.clear();
         } else {
-            if (newZoom > 1.25 && steps > 0.) {
-                double lon = (g.system ? 0 : g.alpine ? 100.18 : 122.) * pi / 180.;
-                double lat = (g.system ? 0 : g.alpine ? 27.26 : 31.) * pi / 180.;
+            if (newZoom > 1.25 && steps > 0. && (g.site() || !pointAway)) {
+                auto geo = g.location();
+                double lon = geo.lon, lat = geo.lat;
                 double f = smooth((newZoom - 1.25) / .55);
                 angle = wrap(angle + wrap(lon - angle) * f);
                 incline += (lat - incline) * f;
@@ -394,8 +418,15 @@ void Display::zoomChart(const Game& g, double steps) {
             zoom = std::max(.55, newZoom);
         }
     } else if (mode == 1 && newZoom < .85) {
+        Geo geo = destination(g);
+        bool away = !g.site() && (pointAway || std::abs(panX) + std::abs(panZ) > 1.);
         alternate = flatMap = false;
         resetView(g);
+        if (away) {
+            angle = geo.lon;
+            incline = geo.lat;
+            pointAway = true;
+        }
         zoom = std::clamp(newZoom * 2.85 / .85, .55, 2.849);
         actions.clear();
     } else {
@@ -518,7 +549,16 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     chart.set("systemId", chartId);
     chart.set("selected", focus);
     chart.set("time", float(std::fmod(g.proper + u.uiTime, 8192.)));
-    chart.set("viewOrigin", float(origin.x), float(origin.z));
+    bool earthDetail = !g.site() && (layer == 1 || (layer == 0 && morph > 0.));
+    if (earthDetail) {
+        engine->terrainMap(origin);
+        V rel = origin - engine->chartOrigin;
+        chart.set("viewOrigin", float(rel.x), float(rel.z));
+        chart.set("walkOrigin", float(engine->chartOrigin.x), float(engine->chartOrigin.z));
+        auto biome = regionAt(origin.x, origin.z);
+        chart.set("biome", float(biome.snow), float(biome.dryness));
+    } else
+        chart.set("viewOrigin", float(origin.x), float(origin.z));
     double detailRadius = globeRadius * (focus == 9 ? .58 : focus == 6 ? .70 : .85);
     double flatWidth = std::min(pane * .949, (height - 177.) * 2.) * u.zoom;
     chart.set("flatCenter", float(u.angle / (2 * pi) + .5), float(u.incline / pi + .5));
@@ -553,7 +593,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         sample(j, engine->tex[j]);
     sample(5, engine->tex[4]);
     sample(6, engine->tex[5]);
-    sample(7, engine->elevation[std::max(0, g.site() - 1)]);
+    sample(7, earthDetail ? engine->chartTerrain : engine->elevation[std::max(0, g.site() - 1)]);
     sample(8, engine->atlas);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
@@ -562,7 +602,11 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         text(name, x0, y, 14, muted);
         text(value, r, y, 15, c, 1.);
     };
-    auto surfaceName = g.alpine ? "雪岭" : g.system == 2 ? "赤原" : g.system ? "夜海" : "昼岸港";
+    auto surfaceName = g.alpine                               ? "雪岭"
+                       : g.system == 2                        ? "赤原"
+                       : g.system                             ? "夜海"
+                       : flat(g.active().pos, initial) > 420. ? "地表勘探"
+                                                              : "昼岸港";
     if (layer == 7) {
         const double fraction = u.fraction, delay = present.period * fraction;
         const double elapsedHours = delay / 3600., periodHours = present.period / 3600.;
@@ -654,19 +698,16 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
             drawTerrainMap(g, u, cx, cy, pane);
         if (layer == 0 && morph >= .46) {
             Display local;
+            local.pointAway = u.pointAway;
+            local.angle = u.angle;
+            local.incline = u.incline;
             local.alternate = true;
             local.zoom = u.surfaceZoom();
             drawTerrainMap(g, local, cx, cy, pane);
         }
         if ((layer == 0 && morph < .46 && !u.surveying) || layer == 6) {
-            double lon = (g.system   ? 0.
-                          : g.alpine ? 100.18
-                                     : 122.) *
-                         pi / 180.,
-                   lat = (g.system   ? 0.
-                          : g.alpine ? 27.26
-                                     : 31.) *
-                         pi / 180.;
+            auto here = g.location();
+            double lon = here.lon, lat = here.lat;
             V landingSite(cos(lon) * cos(lat), sin(lat), sin(lon) * cos(lat));
             V p(cx + globeRadius * landingSite.Dot(east), cy - globeRadius * landingSite.Dot(north), 0.);
             if (layer == 6) {
@@ -783,13 +824,25 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
             pair(276, "地形图", "已存入飞船");
             button(x0, 423, 269, 42, "返回轨道", switchA, true);
         } else {
-            pair(239, "地表测绘", g.system ? "卫星就绪" : "地球网络", mint);
-            pair(276, "所在区域", surfaceName);
-            pair(313, "本地高度", f("%+.1f m", g.active().pos.y));
-            pair(350, "相对起点",
-                 f("%.0f m", flat(g.active().pos, g.system   ? pads[g.system]
-                                                  : g.alpine ? V{}
-                                                             : initial)));
+            if (g.system) {
+                pair(239, "地表测绘", "卫星就绪", mint);
+                pair(276, "所在区域", surfaceName);
+                pair(313, "本地高度", f("%+.1f m", g.active().pos.y));
+                pair(350, "相对起点", f("%.0f m", flat(g.active().pos, pads[g.system])));
+            } else {
+                Geo centre = u.destination(g);
+                if (g.alpine && layer == 1)
+                    centre = g.location();
+                pair(239, "经度", f("%.4f° %s", std::abs(centre.lon) * 180 / pi, centre.lon < 0. ? "W" : "E"),
+                     mint);
+                pair(276, "纬度", f("%.4f° %s", std::abs(centre.lat) * 180 / pi, centre.lat < 0. ? "S" : "N"),
+                     mint);
+                double sea = relief(centre), metres = flightDistance(g.location(), centre);
+                bool local = layer == 1 || morph > .46;
+                pair(313, local ? "地形高度" : "区域高程",
+                     f("%+.0f m", local ? surfaceHeight(g.site(), origin.x, origin.z) + 2. : sea));
+                pair(350, "距当前位置", metres > 5000. ? f("%.1f km", metres * .001) : f("%.0f m", metres));
+            }
             rule(383);
             if (g.system == 1) {
                 auto t = g.ocean();
@@ -801,13 +854,25 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                 pair(421, "矿物光谱", f("%d / 3", g.survey), gold);
                 text("地形为推想，使用本地测绘数据。", x0, 466, 14, muted);
             } else {
-                pair(421, "目的地", g.alpine ? "昼岸港" : "雪岭");
-                pair(459, "列车时间", "7 分钟");
+                bool can = g.mode == Mode::Foot && g.stage >= 2 && (!g.alpine || layer != 1);
+                if (can && (layer == 6 || u.pointAway)) {
+                    for (double k : {-1., 1.}) {
+                        line(cx + 7. * k, cy, cx + 19. * k, cy, 1.6, paper);
+                        line(cx, cy + 7. * k, cx, cy + 19. * k, 1.6, paper);
+                    }
+                    circle(cx, cy, 10., mint, 1.5);
+                }
+                if (can) {
+                    button(x0, 401, 269, 42, "L    接驳舱前往准星", GLFW_KEY_L, true);
+                    if (u.uiTime - u.refusedAt < 3.)
+                        text("水域或陡坡，请移动准星", x0, 467, 14, gold);
+                    else
+                        text("拖动地图选点，滚轮查看地表", x0, 467, 14, muted);
+                } else
+                    text(g.stage < 2 ? "解锁无人机后可在全球选点" : "断开遥控后可以乘车", x0, 434, 14, muted);
                 if (g.mode == Mode::Foot)
-                    button(x0, 500, 269, 44, g.alpine ? "P    返回昼岸港" : "P    乘列车到雪岭", GLFW_KEY_P,
-                           true);
-                else
-                    text("断开遥控后可以乘车", x0, 520, 14, muted);
+                    button(x0, 497, 269, 44, g.alpine ? "P    乘列车返回昼岸港" : "P    乘列车到雪岭",
+                           GLFW_KEY_P, !can);
             }
             button(x0, height - 126, 269, 40, "Home    重新居中", GLFW_KEY_HOME);
         }

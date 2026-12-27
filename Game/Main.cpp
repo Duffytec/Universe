@@ -171,6 +171,49 @@ Game scene(int n) {
         if (n == 57)
             g.cruisePos = g.cruisePos * 4.;
     }
+    if (n >= 142 && n <= 155) {
+        g.stage = 5;
+        const Geo locales[] = {{-105.27, 39.8}, {20.3, 24.1}, {86.925, 27.989},
+                               {-61., -6.},     {123., -24.}, {24., -80.}};
+        const auto p = locales[(n - 142) % 6];
+        if (n < 154 && !g.expedition({p.lon * pi / 180., p.lat * pi / 180.}))
+            throw std::runtime_error("Expedition failure");
+        if (n < 154) {
+            g.earth = g.proper = std::fmod(86400. + (4.5 - p.lon / 15.) * 3600., 86400.);
+            g.body.pitch = -.14;
+            if (n < 148) {
+                g.command(Command::Drone);
+                g.drone.pos.y += 92.;
+                g.drone.pitch = -.41;
+            }
+        }
+        g.toastTime = 0.;
+    }
+    if (n >= 124 && n <= 141) {
+        g.stage = 5;
+        const double distances[] = {-105., -315., -520.,  -717.,  -1130., -2340.,  -4000., 358.,   800.,
+                                    1774., 3831., 16282., -1839., -924.,  -12300., 2580.,  -2260., -1666.};
+        double z = distances[n - 124];
+        double x = highway(z);
+        V p(x, 0., z);
+        p.y = g.floorAt(p);
+        double heading = azimuth(V(highway(z - 15.) - x, 0., -15.));
+        g.body = {p, heading, -.025};
+        if (n == 127 || n == 130 || n == 132 || n == 133 || n == 135 || n == 137 || n == 138 || n == 139) {
+            g.mode = Mode::Drone;
+            g.drone = {p + V(43, 52, 32), -.54, -.47};
+        }
+        if (n == 126 || n == 131 || n == 134) {
+            g.mode = Mode::Car;
+            g.car = g.body;
+        }
+        if (n == 136) {
+            g.body.pos.x -= 86;
+            g.body.pos.y = g.floorAt(g.body.pos);
+        }
+        if (n == 128 || n == 133)
+            g.earth = g.proper = 4237.;
+    }
     if (n >= 108 && n <= 123) {
         g.stage = 5;
         g.boost = true;
@@ -777,6 +820,14 @@ struct Controller {
                 }
                 return;
             }
+            if (k == GLFW_KEY_L && !game.system && !game.orbit() && game.mode == Mode::Foot &&
+                game.stage >= 2) {
+                if (game.expedition(ui.destination(game)))
+                    closeMap();
+                else
+                    ui.refusedAt = ui.uiTime;
+                return;
+            }
             if (k == GLFW_KEY_P && !game.system && !game.orbit() && game.mode == Mode::Foot) {
                 game.command(Command::Peaks);
                 closeMap();
@@ -1088,6 +1139,8 @@ struct Controller {
                             std::clamp(ui.panX - dx * span * ui.canvasX / ui.canvasY / ui.zoom, -span, span);
                         ui.panZ = std::clamp(ui.panZ - dy * span / ui.zoom, -span, span);
                     } else {
+                        if (!game.site() && !game.orbit() && (std::abs(dx) + std::abs(dy) > 1.e-6))
+                            ui.pointAway = true;
                         if (ui.layer(game) == 6) {
                             double px = std::min((ui.canvasX - 318) * .949, (ui.canvasY - 177.) * 2.) * ui.zoom;
                             ui.angle = wrap(ui.angle - dx * ui.canvasX * 2 * pi / px);
@@ -1098,8 +1151,11 @@ struct Controller {
                             lastY = y;
                             return;
                         }
-                        ui.angle = wrap(ui.angle - dx * 4.3 / ui.zoom);
-                        ui.incline = std::clamp(ui.incline + dy * 3.1 / ui.zoom, -1.54, 1.54);
+                        double speed = ui.zoom;
+                        if (!game.site() && !game.orbit() && ui.layer(game) == 0)
+                            speed *= std::exp(5.3 * smooth((ui.zoom - 1.39) / 1.04));
+                        ui.angle = wrap(ui.angle - dx * 4.3 / speed);
+                        ui.incline = std::clamp(ui.incline + dy * 3.1 / speed, -1.569, 1.569);
                     }
                     ui.dragX = x;
                     ui.dragY = y;
@@ -1632,6 +1688,16 @@ int main(int argc, char** argv) {
                     ui.lunar = i == 68 || i == 69;
                     ui.resetView(g);
                     ui.alternate = i == 40 || i == 42 || i == 43 || i == 46 || i == 47;
+                    if (i == 140 || i == 141 || i == 154 || i == 155) {
+                        ui.map = true;
+                        ui.alternate = i == 141 || i == 155;
+                        ui.resetView(g);
+                        if (i >= 154) {
+                            ui.pointAway = true;
+                            ui.angle = 86.925 * pi / 180.;
+                            ui.incline = 27.989 * pi / 180.;
+                        }
+                    }
                     ui.detail = (i >= 48 && i <= 51) || i == 69 || (i >= 71 && i <= 78);
                     if (ui.detail)
                         ui.resetView(g);

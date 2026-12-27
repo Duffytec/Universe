@@ -28,7 +28,15 @@ struct Printer {
 };
 struct Display {
     Printer printer;
-    bool surveying = false;
+    bool surveying = false, pointAway = false;
+    double refusedAt = -100.;
+    Geo destination(const Game& g) const {
+        if (layer(g) == 1 && !g.site()) {
+            V p = pointAway ? groundPoint({angle, incline}) : g.active().pos;
+            return geography(p + V(panX, 0., panZ));
+        }
+        return {angle, incline};
+    }
     double blend() const { return smooth((zoom - 1.65) / 1.20); }
     double surfaceZoom() const { return .37 + .48 * saturate((zoom - 1.65) / 1.2); }
     void zoomChart(const Game&, double);
@@ -92,8 +100,11 @@ struct Display {
         query.clear();
         star = -1;
         starMatch = -1;
-        angle = g.orbit() ? .37 : (g.system ? 0. : g.alpine ? 100.18 : 122.) * pi / 180.;
-        incline = g.orbit() ? .74 : (g.system ? 0. : g.alpine ? 27.26 : 31.) * pi / 180.;
+        pointAway = false;
+        refusedAt = -100.;
+        Geo place = g.location();
+        angle = g.orbit() ? .37 : place.lon;
+        incline = g.orbit() ? .74 : place.lat;
         if (layer(g) == 6) {
             angle = .38;
             incline = 0.;

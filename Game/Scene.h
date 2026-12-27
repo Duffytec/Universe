@@ -1,5 +1,6 @@
 #pragma once
 #include "World.h"
+#include "Landscape.h"
 namespace tide {
 enum Material {
     Metal,
@@ -68,14 +69,18 @@ struct Chunk {
     int first, count;
     Shape shape;
 };
+struct Lists : std::array<std::vector<Instance>, Count> {
+    V origin{};
+};
 struct Scene {
     std::vector<Instance> staticObjects;
     std::vector<Chunk> chunks;
     std::vector<Bounds> bounds;
-    std::array<std::vector<Instance>, Count> moving;
+    Lists moving;
     int system = 0;
     void build(int systemId, const Game& g);
     void update(const Game& g);
+    void scatter(const Landscape::Tile& tile, V eye, int quality);
     void console(const Game& g);
     double exhibit(const Game&, int subject, Order);
 };

@@ -3,6 +3,7 @@
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
 #include "Scene.h"
+#include "Landscape.h"
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -61,7 +62,7 @@ struct View {
 struct Stats {
     double gpu = 0, cpu = 0, fps = 0, scale = 1;
     int visible = 0, total = 0, calls = 0, quality = 2;
-    int terrainPatches = 0, celestialBodies = 0;
+    int terrainPatches = 0, celestialBodies = 0, tiles = 0, uploaded = 0;
 };
 struct Render {
     Program world, shadow, sky, post, terrainProgram, terrainShadow, swell, mist;
@@ -70,6 +71,12 @@ struct Render {
     TargetBuffer primary, reflection, shade;
     PlanetMaps planets;
     Scene scenes[4];
+    Landscape land;
+    GLuint landAtlas = 0, chartTerrain = 0;
+    V chartOrigin{1.e10, 0., 0.};
+    void streamLand(const View&);
+    void terrainMap(V centre);
+    void drawLand(const Game&, const View&, int pass, V lx, V ly);
     GLuint landMesh = 0, landIndex = 0, landVao = 0, landOrigins = 0, elevation[3]{};
     GLuint snow = 0, landscape = 0, atlas = 0, spectrum = 0;
     // One 16-bit pattern, reused at the base vertex of each visible patch.

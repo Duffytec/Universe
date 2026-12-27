@@ -1,0 +1,25 @@
+#pragma once
+#include "Basis.h"
+
+namespace tide {
+// Radians, positive east and north. The local terrain plane uses an
+// azimuthal equidistant projection centred on the starting harbour.
+struct Geo {
+    double lon, lat;
+    V normal() const { return {cos(lon) * cos(lat), sin(lat), sin(lon) * cos(lat)}; }
+};
+constexpr double sphereM = 6371008.8;
+constexpr Geo harbour{122. * pi / 180., 31. * pi / 180.};
+constexpr Geo valleyGeo{100.18 * pi / 180., 27.26 * pi / 180.};
+Geo geography(V local);
+V groundPoint(Geo place);
+double gridNorth(V local);
+double flightDistance(Geo a, Geo b);
+void loadRelief(const std::filesystem::path& directory);
+double relief(Geo place);
+struct Region {
+    double mean, roughness, snow, dryness;
+};
+Region regionAt(double x, double z);
+double frontier(double x, double z);
+} // namespace tide

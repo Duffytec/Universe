@@ -1,4 +1,5 @@
 #include "Scenery.h"
+#include "Landscape.h"
 namespace tide {
 namespace {
 double hash(int x, int z) {
@@ -15,7 +16,7 @@ double noise(double x, double z) {
 }
 double knot(int site, double x, double z) {
     if (site == 0)
-        return 0.;
+        return earthKnot(x, z);
     double d = hypot(x, z);
     if (site == 1) {
         // A sheltered basalt ridge tapering into the ocean. No port infrastructure.
@@ -57,7 +58,7 @@ double cycle() {
 }
 } // namespace
 double surfaceHeight(int site, double x, double z) {
-    if (!site)
+    if (!site && portDeck(x, z))
         return 0.;
     double a = spacing * floor(x / spacing), b = spacing * floor(z / spacing);
     double u = (x - a) / spacing, v = (z - b) / spacing;
@@ -182,8 +183,11 @@ const Scenery& siteScenery(int site) {
     return coast;
 }
 double Game::floorAt(V p) const {
-    if (!site())
-        return 0.;
+    if (!site()) {
+        if (p.y >= 6.5 && p.x >= -199.5 && p.x <= 5.5 && std::abs(p.z + 81.) < 3.)
+            return 8.68;
+        return surfaceHeight(0, p.x, p.z);
+    }
     return siteScenery(site()).support(p.x, p.z, surfaceHeight(site(), p.x, p.z));
 }
 
@@ -250,6 +254,42 @@ void Game::stepSatellites(double dt) {
                 say("测绘完成   /   M 查看星球地表");
         }
     }
+}
+bool Game::expedition(Geo destination) {
+    if (system || phase != Phase::Ground || mode != Mode::Foot || factory || stage < 2 ||
+        std::abs(destination.lat) > pi * .5 || !std::isfinite(destination.lon + destination.lat))
+        return false;
+    V p = groundPoint(destination);
+    // Dispatch from the surviving transport network. Search a bounded
+    // area for clear, walkable footing, never deliver into open water.
+    for (int i = 0; i < 72; ++i) {
+        auto trial = p + forward(2.3999632297 * i) * (1.67 * i);
+        if (flat(trial, initial) < 427.)
+            trial = initial;
+        trial.y = surfaceHeight(0, trial.x, trial.z);
+        if (trial.y < -.7 || fieldObstacle(trial, .89))
+            continue;
+        double variation = 0.;
+        for (int k = 0; k < 4; ++k) {
+            V point = trial + forward(k * pi * .5) * 1.25;
+            variation = std::max(variation, std::abs(surfaceHeight(0, point.x, point.z) - trial.y));
+        }
+        if (variation > .87)
+            continue;
+        double trip = 134. + flightDistance(location(), geography(trial)) / 1650.;
+        body = {trial, gridNorth(trial), .013};
+        swim = {};
+        water = {};
+        alpine = false;
+        vertical = velocity = 0.;
+        charge = 100.;
+        proper += trip;
+        earth += trip;
+        stepSatellites(trip);
+        say("接驳舱着陆    /    R 返回昼岸港");
+        return true;
+    }
+    return false;
 }
 void Game::enterPeaks() {
     if (system || phase != Phase::Ground || mode != Mode::Foot || factory)

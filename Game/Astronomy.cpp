@@ -65,18 +65,21 @@ V catalogueRay(V ray) {
     return V(ray.x, ray.Dot(eqNorth), ray.Dot(eqY));
 }
 EarthFrame earthFrame(double elapsed, bool alpine) {
+    return earthFrame(elapsed, alpine ? valleyGeo : harbour, gridAngle);
+}
+EarthFrame earthFrame(double elapsed, Geo place, double heading) {
     // Approximate mean sidereal angle. UTC/UT1 vs TDB, precession, polar
     // motion and refraction are intentionally below this scene's fidelity.
     double days = 14610. + (elapsed + epochOffset) / day;
     double gmst = std::remainder(18.697375 + 24.065709824279 * days, 24.) * (pi / 12.);
-    double phi = deg * (alpine ? 27.26 : 31.), lon = deg * (alpine ? 100.18 : 122.);
+    double phi = place.lat, lon = place.lon;
     V X(1, 0, 0);
     V prime = X * cos(gmst) + eqY * sin(gmst), west = X * sin(gmst) - eqY * cos(gmst);
     V mid = prime * cos(lon) - west * sin(lon), east = mid.Cross(eqNorth) * -1.;
     V up = mid * cos(phi) + eqNorth * sin(phi), north = eqNorth * cos(phi) - mid * sin(phi);
-    return {east * cos(gridAngle) + north * sin(gridAngle),
+    return {east * cos(heading) + north * sin(heading),
             up,
-            east * sin(gridAngle) - north * cos(gridAngle),
+            east * sin(heading) - north * cos(heading),
             prime,
             eqNorth,
             west};

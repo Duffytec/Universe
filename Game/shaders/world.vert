@@ -1,7 +1,9 @@
 #version 330 core
 #ifdef HEIGHTFIELD
 layout(location=0) in vec2 gridPoint;
-layout(location=1) in vec2 patchOrigin;
+layout(location=1) in vec4 patchOrigin;
+uniform int streamed;
+uniform vec2 terrainCentre;
 uniform sampler2D elevation;
 uniform float spacing;
 #else
@@ -23,9 +25,27 @@ out vec3 P,N,shadowPos;
 flat out vec4 mat;
 void main(){
 #ifdef HEIGHTFIELD
-    ivec2 coord=ivec2(gridPoint+patchOrigin);
-    vec4 terrain=texelFetch(elevation,coord,0);
-    vec2 xz=vec2(coord-textureSize(elevation,0)/2)*spacing;
+    vec2 xz;
+    vec4 terrain;
+    if(streamed!=0){
+        int slot=int(patchOrigin.w+.5);
+        ivec2 coord=ivec2(gridPoint)+ivec2(slot%24,slot/24)*17;
+        terrain=texelFetch(elevation,coord,0);
+        xz=patchOrigin.xy+gridPoint*patchOrigin.z;
+        // Collapse odd edge vertices onto the next coarser triangle before
+        // the quadtree merges. Both sides converge to the same boundary.
+        vec2 delta=abs(xz-terrainCentre);
+        float radius=max(delta.x,delta.y)/(16.*patchOrigin.z);
+        if(radius>2.64 && patchOrigin.z<64.){
+            ivec2 offset=(ivec2(gridPoint)&ivec2(1))*ivec2(1,-1);
+            vec4 coarse=(texelFetch(elevation,coord+offset,0)+texelFetch(elevation,coord-offset,0))*.5;
+            terrain=mix(terrain,coarse,smoothstep(2.64,3.2,radius));
+        }
+    }else{
+        ivec2 coord=ivec2(gridPoint+patchOrigin.xy);
+        terrain=texelFetch(elevation,coord,0);
+        xz=vec2(coord-textureSize(elevation,0)/2)*spacing;
+    }
     P=vec3(xz.x,terrain.x,xz.y);
 #else
     mat3 basis=mat3(ax,ay,az);

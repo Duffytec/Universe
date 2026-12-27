@@ -1,0 +1,149 @@
+#include "Landscape.h"
+#include "World.h"
+#include <iostream>
+#include <unordered_set>
+#include <chrono>
+using namespace tide;
+#define TEST(q)                                                                                                \
+    do {                                                                                                       \
+        if (!(q)) {                                                                                            \
+            std::cerr << __LINE__ << " failed: " << #q << "\n";                                                \
+            return 1;                                                                                          \
+        }                                                                                                      \
+    } while (0)
+int main(int argc, char** argv) {
+    loadRelief(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("Game/data"));
+    Random rng{9328501};
+    double err = 0.;
+    for (int j = 0; j < 12000; ++j) {
+        Geo start{rng.range(-pi, pi), rng.range(-1.57, 1.57)};
+        auto dest = groundPoint(start);
+        double back = flightDistance(start, geography(dest));
+        err = std::max(err, back);
+        TEST(back < .001 && std::isfinite(gridNorth(dest)));
+    }
+    TEST(relief({-pi, .25}) == relief({pi, .25}));
+    Geo himalaya{86.925 * pi / 180., 27.988 * pi / 180.}, pacific{-142. * pi / 180., -10. * pi / 180.};
+    TEST(relief(himalaya) > 5000. && relief(pacific) < -2500.);
+    std::cout << "Geo roundtrip maximum " << err << " m, Himalaya " << relief(himalaya) << " m, Pacific "
+              << relief(pacific) << " m\n";
+    size_t peak = 0, checks = 0;
+    for (int test = 0; test < 340; ++test) {
+        V player(round(rng.range(-420000., 420000.) / 8) * 8, 0., round(rng.range(-420000., 420000.) / 8) * 8.);
+        auto tiles = Landscape::cover(player);
+        TEST(tiles.size() < Landscape::capacity);
+        peak = std::max(peak, tiles.size());
+        std::unordered_set<uint64_t> set;
+        for (auto k : tiles)
+            TEST(set.insert(k.tag()).second);
+        for (int j = 0; j < 70; ++j) {
+            V p = player + V(rng.range(-2140., 2140.), 0., rng.range(-2140., 2140.));
+            int overlap = 0;
+            for (auto k : tiles) {
+                int width = k.step * Landscape::edge;
+                if (p.x >= k.x && p.z >= k.z && p.x < k.x + width && p.z < k.z + width)
+                    ++overlap;
+            }
+            TEST(overlap == 1);
+            ++checks;
+        }
+    }
+    Landscape f;
+    int generated = 0;
+    auto upload = [&](int slot, const Landscape::Pixels& image) { ++generated; };
+    auto start = std::chrono::steady_clock::now();
+    f.update(initial, upload);
+    auto initialTime =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    int warm = generated;
+    for (int i = 0; i < 1200; ++i)
+        f.update(initial, upload);
+    TEST(generated == warm);
+    for (int i = 0; i < 42; ++i) {
+        V o{-971. + i * 120., 0., -1402. + i * 86.};
+        f.update(o, upload);
+        TEST(f.active.size() <= Landscape::capacity && f.cache.size() == Landscape::capacity);
+    }
+    std::cout << checks << " world probes, peak " << peak << "/" << Landscape::capacity << " patches, " << warm
+              << " warmup in " << initialTime << " ms, zero uploads on 1200 stationary updates\n";
+    Game g;
+    g.stage = 5;
+    g.command(Command::Car);
+    Control c;
+    c.move = 1.;
+    c.sprint = true;
+    double peakY = 0., startZ = g.car.pos.z;
+    for (int i = 0; i < 120 * 440; ++i) {
+        double z = g.car.pos.z;
+        double target = azimuth(V(highway(z - 12.) - g.car.pos.x, 0., -12.));
+        c.strafe = std::clamp(wrap(target - g.car.yaw) * 9., -1., 1.);
+        g.step(c);
+        if (i > 120 && i % 240 == 0) {
+            if (flat(g.car.pos, {highway(z), 0, z}) > 3. || startZ - z < 14.) {
+                std::cerr << "Blocked at " << g.car.pos.x << ", " << z << " y " << g.car.pos.y << " desired x "
+                          << highway(z) << "\n";
+                return 1;
+            }
+            startZ = z;
+        }
+        TEST(std::isfinite(g.car.pos.y) && g.car.pos.y >= g.floorAt(g.car.pos) - .00001);
+        peakY = std::max(peakY, g.car.pos.y);
+    }
+    std::cout << "Driven " << -g.car.pos.z << " m from port, road elevation up to " << peakY << " m\n";
+    TEST(g.car.pos.z < -11000. && peakY > 17.);
+    auto file = std::filesystem::path("open-terrain.sav");
+    Game back;
+    TEST(g.save(file) && back.load(file));
+    std::filesystem::remove(file);
+    TEST(length(back.car.pos - g.car.pos) < 1.e-7);
+    g.command(Command::Car);
+    g.command(Command::Drone);
+    Control rise;
+    rise.lift = 1.;
+    for (int i = 0; i < 120 * 17; ++i)
+        g.step(rise);
+    c.strafe = 0.;
+    for (int i = 0; i < 120 * 42; ++i)
+        g.step(c);
+    TEST(g.drone.pos.z < -830. && g.drone.pos.y > g.floorAt(g.drone.pos));
+    Game foot;
+    foot.body = {{14., 0., -82.}, 0.};
+    c.strafe = 0.;
+    for (int i = 0; i < 120 * 77; ++i)
+        foot.step(c);
+    TEST(foot.body.pos.z < -400.);
+    Geo interior[] = {{-105.27, 39.8}, {20.3, 24.1}, {86.925, 27.989}, {-61., -6.}, {123., -24.}, {24., -80.}};
+    Game explorer;
+    TEST(!explorer.expedition(himalaya));
+    explorer.stage = 5;
+    TEST(!explorer.expedition(pacific));
+    int reached = 0;
+    for (auto deg : interior) {
+        Geo loc{deg.lon * pi / 180., deg.lat * pi / 180.};
+        TEST(explorer.expedition(loc));
+        double d = flightDistance(loc, explorer.location());
+        TEST(d < 122.);
+        std::cout << "Arrival " << deg.lon << "," << deg.lat << " ground " << explorer.body.pos.y
+                  << " m, adjustment " << d << " m\n";
+        auto pos = explorer.body.pos;
+        TEST(length(pos) > 1.e6 && pos.y == explorer.floorAt(pos));
+        f.update(pos, upload);
+        for (int i = 0; i < 120; ++i)
+            explorer.step({});
+        TEST(explorer.save(file) && back.load(file));
+        std::filesystem::remove(file);
+        TEST(length(explorer.body.pos - back.body.pos) < .000001);
+        TEST(std::isfinite(explorer.body.pos.y) && std::abs(pos.y - explorer.body.pos.y) < .1);
+        explorer.command(Command::Drone);
+        TEST(explorer.mode == Mode::Drone);
+        for (int i = 0; i < 240; ++i)
+            explorer.step(rise);
+        TEST(explorer.drone.pos.y > pos.y + 16.);
+        explorer.command(Command::Drone);
+        TEST(explorer.mode == Mode::Foot);
+        ++reached;
+    }
+    explorer.command(Command::Recall);
+    TEST(explorer.body.pos == initial && reached == 6);
+    return 0;
+}

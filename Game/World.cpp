@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Landscape.h"
 #include <cctype>
 #include <cstdio>
 #include <string_view>
@@ -70,6 +71,7 @@ int Catalog::lookup(std::string query) const {
 void Catalog::read(const std::filesystem::path& data) {
     names.clear();
     loadLunarStates(data);
+    loadRelief(data);
     auto bin = data / "hyg41.bin";
     const auto bytes = std::filesystem::file_size(bin);
     if (bytes == 0 || bytes % sizeof(Star) || bytes > 4000000)
@@ -181,6 +183,8 @@ Goal Game::goal() const {
     }
     if (phase != Phase::Ground)
         return {Target::None, {}, phase == Phase::Climbing ? "爬升中" : "着陆中"};
+    if (!system && flat(active().pos, initial) > 420.)
+        return {Target::None, {}, "地表勘探"};
     if (system == 2 && survey < 3)
         return {Target::Survey, surveySite(survey), "矿物露头", survey};
     if (system == 1 && !sampled)
@@ -561,6 +565,9 @@ void Game::moveSurface(V& p, V diff, Mode mode) {
                 return true;
             return (mode == Mode::Drone && v.y > 4.) || !inside({pads[system], {2, 0, 3.2}}, v, .4);
         }
+        double clearance = mode == Mode::Car ? 1.15 : .32;
+        if (cityObstacle(v, clearance) || fieldObstacle(v, clearance))
+            return false;
         if (mode != Mode::Drone && floorAt(v) > v.y + (mode == Mode::Car ? .57 : .32))
             return false;
         if (mode == Mode::Foot) {
@@ -753,11 +760,11 @@ void Game::step(const Control& in, double dt) {
         }
         return;
     }
-    if (!site())
+    if (!site() && (flat(active().pos, initial) < 650. || flat(body.pos, initial) < 650.))
         traffic.update(dt, body.pos, work.stripped ? V(1.e6) : work.pilot ? roadCar.pos : car.pos);
     if (!site() && flat(active().pos, {3, 0, -12}) < 55.)
         relay.step(dt);
-    charge -= dt * (system ? .28 : .12) * (in.sprint ? 2. : 1.);
+    charge -= dt * (system ? .28 : .12) * (mode == Mode::Foot && in.sprint ? 2. : 1.);
     if (charge <= 0) {
         command(Command::Recall);
         say("生命维持耗尽   /   已紧急回收");

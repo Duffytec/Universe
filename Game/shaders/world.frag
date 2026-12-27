@@ -4,6 +4,7 @@ flat in vec4 mat;
 uniform sampler2DShadow shadow;
 uniform sampler2D noiseMap,snowMap;
 uniform float seaLevel;
+uniform vec2 climate,geoShift;
 uniform vec3 eye,sun;
 uniform int pass,world;
 out vec4 pixel;
@@ -140,6 +141,44 @@ void main(){
         }
         spec=kind==4?.14:.055;
         shine=18.;
+    }else if(kind==15){
+        vec2 t=P.xz+P.y*vec2(.32,.12);
+        vec3 fine=texture(noiseMap,t*.143).rgb-.5;
+        vec3 coarse=texture(noiseMap,t*.0113).rgb-.5;
+        float field=texture(noiseMap,t*.00139).g;
+        float grain=.24*fine.r+.31*fine.g+.39*coarse.r;
+        float soil=smoothstep(.68,.9,n.y+grain*.19);
+        vec3 meadow=mix(vec3(.159,.266,.123),vec3(.584,.552,.294),smoothstep(.11,.86,field+coarse.g*.66));
+        meadow=mix(meadow,vec3(.648,.438,.257)+.19*coarse.rgb,climate.y);
+        vec3 stone=mix(vec3(.131,.162,.17),vec3(.55,.498,.389),.53+.56*coarse.g);
+        float bands=.09*cos(P.y*4.1+.5*P.x+.33*P.z+coarse.b*4.7);
+        base=mix(stone*(.93+bands),meadow,soil);
+        float sand=1.-smoothstep(.64,3.9,P.y+grain*1.27);
+        base=mix(base,vec3(.664,.583,.423),sand*soil);
+        base*=.96+.68*grain;
+        base*=.64+.36*smoothstep(-1.96,-.45,P.y+.36*grain);
+        float snow=smoothstep(climate.x-5.,climate.x+45.,P.y+coarse.r*59.+fine.g*13.)*smoothstep(.53,.87,n.y+grain*.39);
+        if(snow>0.){
+            vec4 ice=texture(snowMap,t*.128);
+            base=mix(base,vec3(.833,.912,.992)*(.145+.705*ice.b),snow);
+            fine.rg+=ice.rg-.5;
+        }
+        vec2 geo=P.xz+geoShift;
+        float k=max(0.,abs(geo.y)-385.);
+        float highway=14.+smoothstep(0.,260.,k)*(63.*sin(k*.00311)+21.*sin(k*.0074));
+        float d=abs(geo.x-highway);
+        float road=(1.-smoothstep(5.31,5.84,d))*(1.-smoothstep(15200.,15400.,abs(geo.y)));
+        float edgeLine=1.-smoothstep(.045,.145+fwidth(d)*.54,abs(d-4.91));
+        float dashed=(1.-smoothstep(.058,.112+fwidth(d)*.63,d))*step(.43,fract(geo.y/9.));
+        float wheel=.04*exp(-abs(abs(d-2.51)-.96)*3.);
+        vec3 asphalt=vec3(.142,.161,.173)+grain*.191-wheel;
+        asphalt=mix(asphalt,vec3(.81,.87,.88),edgeLine);
+        asphalt=mix(asphalt,vec3(1.,.741,.203),dashed);
+        base=mix(base,asphalt,road);
+        if(geo.y< -120.&&geo.y> -300.&&abs(geo.x)<401.&&road<.1&&P.y<0.)base=vec3(.26,.296,.289)+grain*.18;
+        n=normalize(n+vec3(fine.r,0.,fine.g)*(.39-.28*road)*(1.-smoothstep(43.,168.,dist)));
+        ndl=max(0.,dot(n,sun));ref=reflect(ray,n);
+        spec=.043+.08*road;
     }else if(kind==12){
         vec2 uv=P.xz+P.y*.13;
         vec3 s=texture(noiseMap,uv*.092).rgb;
@@ -228,10 +267,13 @@ void main(){
             light+=base*local*(1.-day)*smoothstep(-.23,.45,P.y+1.2)*(.72+.28*n.y);
         }
     }
+    if(world==0&&kind==15)result*=.935-.103*smoothstep(.73,1.,max(result.r,result.g));
     result+=light+vis*key*spec*pow(max(0.,dot(sun,ref)),shine)*(terra?smoothstep(.0,.18,sun.y):1.);
     if(kind==1)result=mat.rgb*1.21+.12;
     float h=max(0.,P.y);
-    float fog=1.-exp(-dist*(world==0?.00365:.0024)*exp(-.0045*h));
+    float inland=world==0?smoothstep(210.,451.,max(abs(eye.x),abs(eye.z))):0.;
+    float fog=1.-exp(-dist*(world==0?mix(.00365,.00151,inland):.0024)*exp(-.0031*h));
+    if(world==0)fog=max(max(fog,smoothstep(1510.,2170.,dist)),1.-exp(-dist*.00044));
     vec3 haze=world==2?vec3(.755,.39,.24):world==0?vec3(.738,.829,.865):vec3(.258,.304,.38);
     haze+=key*pow(max(0.,dot(ray,sun)),6.)*(world==0?.24:.13);
     if(world==3){haze=vec3(.682,.794,.904);fog=1.-exp(-dist*.00165);}

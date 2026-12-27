@@ -410,6 +410,10 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         elevation[site - 1] =
             texture(GL_RGBA32F, GL_FLOAT, GL_RGBA, terrainN, terrainN, terrain.data(), false, false);
     }
+    constexpr int page = Landscape::samples * Landscape::rows;
+    landAtlas = texture(GL_RGBA32F, GL_FLOAT, GL_RGBA, page, page, nullptr, false, false);
+    chartTerrain = texture(GL_RGBA32F, GL_FLOAT, GL_RGBA, terrainN, terrainN, nullptr, false, false);
+    streamLand(View(seed, 1280, 720));
     glGenVertexArrays(1, &landVao);
     glBindVertexArray(landVao);
     glGenBuffers(1, &landMesh);
@@ -574,12 +578,13 @@ void Render::finish() {
 }
 void Render::geometry(const Game& g, const View& v, int pass) {
     const auto& s = scenes[g.site()];
+    V shift = s.moving.origin;
     V light = groundLight;
     V ly = unit(light.Cross(V(1, 0, 0))), lx = ly.Cross(light);
     auto bindPass = [&](const Program& pr) {
         pr.use();
         pr.frame("lightFrame", lx, ly, -light);
-        pr.set("lightCenter", lightCenter);
+        pr.set("lightCenter", lightCenter - shift);
         pr.set("seaLevel", float(waterline));
         // The shadow-only link may optimize away all non-depth uniforms.
         if (pr.uniforms.count("pass"))
@@ -600,7 +605,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                     V(power, g.transit() ? g.pathPhase() : std::clamp(.5 + g.ship.pitch / pi, 0., 1.), strain));
             } else {
                 pr.frame("camera", v.x, v.y, v.z);
-                pr.set("eye", v.pos);
+                pr.set("eye", v.pos - shift);
                 pr.set("fov", float(v.sx), float(v.sy));
             }
         }
@@ -647,6 +652,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                         continue;
                 }
                 b.push_back(s.staticObjects[i]);
+                b.back().center -= floats(shift);
             }
         }
     if (pass < 2 && g.site() < 2 && (pass == 1 || v.pos.y > waterline))
@@ -655,7 +661,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     for (int k = 0; k < Count; k++) {
         auto& b = batch[k];
         for (auto& obj : s.moving[k]) {
-            V c(obj.center.x, obj.center.y, obj.center.z);
+            V c = V(obj.center.x, obj.center.y, obj.center.z) + shift;
             if (pass == 1)
                 c.y = 2. * waterline - c.y;
             if (pass < 2) {
@@ -682,6 +688,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             stats.visible += int(b.size());
         stats.calls++;
     }
+    if (g.site() == 0 && pass != 3) {
+        bindPass(pass == 2 ? terrainShadow : terrainProgram);
+        drawLand(g, v, pass, lx, ly);
+    }
     if (g.site() != 0 && pass != 3) {
         std::array<GridPoint, patches> base;
         int count = 0;
@@ -701,10 +711,12 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             stats.terrainPatches = count;
         if (count) {
             bindPass(pass == 2 ? terrainShadow : terrainProgram);
+            (pass == 2 ? terrainShadow : terrainProgram).set("streamed", 0);
             sample(2, elevation[g.site() - 1]);
             glBindVertexArray(landVao);
             glVertexAttrib4f(6, .62f, .34f, .206f, float(Dust));
             glBindBuffer(GL_ARRAY_BUFFER, landOrigins);
+            glVertexAttribPointer(1, 2, GL_UNSIGNED_SHORT, GL_FALSE, sizeof(GridPoint), nullptr);
             glBufferData(GL_ARRAY_BUFFER, count * sizeof(GridPoint), base.data(), GL_STREAM_DRAW);
             glDrawElementsInstanced(GL_TRIANGLES, side * side * 6, GL_UNSIGNED_SHORT, nullptr, count);
             stats.calls++;
@@ -712,6 +724,78 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     }
     glFrontFace(GL_CCW);
     glDisable(GL_CLIP_DISTANCE0);
+}
+void Render::terrainMap(V centre) {
+    V o{128. * std::round(centre.x / 128.), 0., 128. * std::round(centre.z / 128.)};
+    if (o == chartOrigin)
+        return;
+    chartOrigin = o;
+    constexpr int width = terrainN + 2;
+    std::vector<float> heights(width * width);
+    for (int j = 0; j < width; ++j)
+        for (int i = 0; i < width; ++i)
+            heights[j * width + i] = float(earthKnot(o.x + 4 * (i - width / 2), o.z + 4 * (j - width / 2)));
+    std::vector<Landscape::Height> tile(terrainN * terrainN);
+    for (int j = 0; j < terrainN; ++j)
+        for (int i = 0; i < terrainN; ++i) {
+            auto p = &heights[(j + 1) * width + i + 1];
+            tile[j * terrainN + i] = {*p, floats(unit({p[-1] - p[1], 8., p[-width] - p[width]}))};
+        }
+    sample(7, chartTerrain);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, terrainN, terrainN, GL_RGBA, GL_FLOAT, tile.data());
+}
+void Render::streamLand(const View& v) {
+    sample(2, landAtlas);
+    constexpr int d = Landscape::samples;
+    land.update(v.pos, [&](int slot, const Landscape::Pixels& tile) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, (slot % Landscape::rows) * d, (slot / Landscape::rows) * d, d, d,
+                        GL_RGBA, GL_FLOAT, tile.data());
+    });
+}
+void Render::drawLand(const Game&, const View& v, int pass, V lx, V ly) {
+    using Address = std::array<float, 4>;
+    std::array<Address, Landscape::capacity> patches;
+    int count = 0;
+    for (int slot : land.active) {
+        auto& tile = land.cache[slot];
+        auto p = tile.centre;
+        if (tile.top < waterline - .24 && v.pos.y >= waterline)
+            continue;
+        if (pass == 2) {
+            V delta = p - lightCenter;
+            if (std::abs(delta.Dot(lx)) > 73 + tile.radius || std::abs(delta.Dot(ly)) > 73 + tile.radius ||
+                length(delta) > 209 + tile.radius)
+                continue;
+        } else {
+            if (pass == 1)
+                p.y = 2. * waterline - p.y;
+            if (!v.visible(p, tile.radius) || length(v.pos - p) > (pass == 1 ? 680. : 2220.) + tile.radius)
+                continue;
+        }
+        auto [x, z, step] = tile.origin;
+        const auto origin = scenes[0].moving.origin;
+        patches[count++] = {float(x - origin.x), float(z - origin.z), float(step), float(slot)};
+    }
+    if (!pass)
+        stats.terrainPatches = count;
+    if (count == 0)
+        return;
+    auto& pr = pass == 2 ? terrainShadow : terrainProgram;
+    pr.set("streamed", 1);
+    V relative = land.anchor - scenes[0].moving.origin;
+    pr.set("terrainCentre", float(relative.x), float(relative.z));
+    auto region = regionAt(v.pos.x, v.pos.z);
+    pr.set("climate", float(region.snow), float(region.dryness));
+    auto shift = scenes[0].moving.origin;
+    pr.set("geoShift", float(shift.x), float(shift.z));
+    sample(2, landAtlas);
+    glBindVertexArray(landVao);
+    glVertexAttrib4f(6, .5f, .48f, .3f, 15.f);
+    glBindBuffer(GL_ARRAY_BUFFER, landOrigins);
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(Address), nullptr);
+    glBufferData(GL_ARRAY_BUFFER, count * sizeof(Address), patches.data(), GL_STREAM_DRAW);
+    glDrawElementsInstanced(GL_TRIANGLES, side * side * 6, GL_UNSIGNED_SHORT, nullptr, count);
+    ++stats.calls;
 }
 void Render::draw(const Game& g, int width, int height) {
     View v(g, width, height);
@@ -723,6 +807,7 @@ void Render::draw(const Game& g, int width, int height) {
         lastSystem = -1;
     }
     double level = (!g.orbit() && g.mode == Mode::Ship) ? smooth((v.pos.y - 160) / 4800.) : 0;
+    stats.tiles = stats.uploaded = 0;
     stats.calls = stats.visible = stats.total = stats.terrainPatches = 0;
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -733,6 +818,8 @@ void Render::draw(const Game& g, int width, int height) {
     bool ground = !g.orbit() && level < .999;
     const bool earthView = !g.system || g.mode == Mode::Ship;
     EarthFrame earth = earthView ? earthFrame(g.earth, g.alpine) : EarthFrame{};
+    if (!g.site() && g.phase == Phase::Ground)
+        earth = earthFrame(g.earth, g.location(), gridNorth(v.pos));
     if (earthView && !g.system && g.phase == Phase::Space && g.flight.valid) {
         auto inertial = earthFrame(g.parkingEpoch());
         earth.x = inertial.x;
@@ -751,6 +838,18 @@ void Render::draw(const Game& g, int width, int height) {
     if (ground) {
         auto& s = scenes[g.site()];
         s.update(g);
+        if (!g.site()) {
+            streamLand(v);
+            stats.tiles = int(land.active.size());
+            stats.uploaded = land.generated;
+            for (int slot : land.active) {
+                auto& tile = land.cache[slot];
+                if (!tile.props.empty() && length(tile.centre - v.pos) < tile.radius + 470. &&
+                    (v.visible(tile.centre, tile.radius + 16.) ||
+                     length(tile.centre - v.pos) < tile.radius + 119.))
+                    s.scatter(tile, v.pos, stats.quality);
+            }
+        }
         stats.total = int(s.staticObjects.size());
         for (auto& a : s.moving)
             stats.total += int(a.size());
@@ -791,9 +890,11 @@ void Render::draw(const Game& g, int width, int height) {
     sample(7, landscape);
     sample(8, atlas);
     sample(9, spectrum);
+    const auto shift = ground ? scenes[g.site()].moving.origin : V{};
     auto viewSky = [&](const Program& prog) {
         prog.use();
-        prog.set("eye", v.pos);
+        prog.set("eye", v.pos - shift);
+        prog.set("portDistance", float(flat(v.pos, initial)));
         prog.frame("camera", v.x, v.y, v.z);
         prog.set("fov", float(v.sx), float(v.sy));
         prog.set("time", float(fmod(g.proper, 8192.)));
@@ -813,8 +914,8 @@ void Render::draw(const Game& g, int width, int height) {
             GLfloat foam[32], velocities[16];
             for (int j = 0; j < n; ++j) {
                 auto& a = g.water.wakes[j];
-                foam[j * 4] = float(a.p.x);
-                foam[j * 4 + 1] = float(a.p.z);
+                foam[j * 4] = float(a.p.x - shift.x);
+                foam[j * 4 + 1] = float(a.p.z - shift.z);
                 foam[j * 4 + 2] = float(a.width);
                 foam[j * 4 + 3] = float(a.level);
                 velocities[j * 2] = float(a.speed.x);
@@ -985,6 +1086,8 @@ void Render::displayPart(const Game& g, int id, Order order, double angle, doubl
     glDisable(GL_CULL_FACE);
 }
 Render::~Render() {
+    glDeleteTextures(1, &landAtlas);
+    glDeleteTextures(1, &chartTerrain);
     glDeleteTextures(3, elevation);
     glDeleteTextures(1, &snow);
     glDeleteTextures(1, &landscape);
