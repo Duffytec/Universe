@@ -81,5 +81,16 @@ int main(int argc, char** argv) {
     for (auto s : block)
         if (std::abs(s) > 2)
             return 7;
+    auto quiet = m, full = m;
+    int16_t q[200], f[200];
+    for (int i = 0; i < 100; i++) {
+        quiet.fill(q, 200, g, false, .3);
+        full.fill(f, 200, g, false, 1.);
+    }
+    if (std::abs(quiet.volume - .3) > .00001 || std::abs(full.volume - 1.) > .00001)
+        return 8;
+    for (int j = 0; j < 200; j++)
+        if (std::abs(q[j] - .3 * f[j]) > 1.5)
+            return 9;
     return 0;
 }

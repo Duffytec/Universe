@@ -1,10 +1,10 @@
-#include "Hud.h"
+#include "Palette.h"
 #include <cstdio>
 namespace tide {
 namespace {
 using CurveColor = Hud::Color;
-constexpr CurveColor paper{.89, .94, .97, 1}, calm{.571, .68, .749, 1}, signal{.324, .917, .835, 1},
-    gold{1., .691, .305, 1.}, dark{.018, .035, .054, .965};
+constexpr CurveColor paper = palette::white, calm = palette::muted, signal = palette::ice,
+                     gold = palette::amber, dark = palette::panel;
 template <typename... A> std::string str(const char* f, A... a) {
     char b[128];
     snprintf(b, sizeof(b), f, a...);

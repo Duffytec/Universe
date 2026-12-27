@@ -1,4 +1,4 @@
-#include "Hud.h"
+#include "Palette.h"
 #include <fstream>
 #include <cstdio>
 #include <stdexcept>
@@ -6,9 +6,9 @@
 namespace tide {
 namespace {
 using Color = Hud::Color;
-constexpr Color white{.956f, .98f, 1, 1}, faint{.675f, .775f, .817f, 1}, gold{1, .694f, .282f, 1},
-    aqua{.339f, .931f, .935f, 1}, red{1, .33f, .2f, 1}, ink{.016f, .046f, .068f, .85f},
-    solid{.008f, .034f, .051f, .966f}, lineColor{.65f, .85f, .93f, .31f}, dark{.014f, .052f, .083f, .74f};
+constexpr Color white = palette::white, faint = palette::muted, gold = palette::amber, aqua = palette::ice,
+                red = palette::alarm, ink = palette::glass, solid = palette::night, lineColor = palette::rule,
+                dark = palette::glass;
 Color fade(Color c, float a) {
     c.a *= a;
     return c;
@@ -812,6 +812,9 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             next = fmt("%.4f° %s    %.4f° %s", std::abs(pos.lat) * 180. / pi, pos.lat < 0. ? "S" : "N",
                        std::abs(pos.lon) * 180. / pi, pos.lon < 0. ? "W" : "E");
             tip = "K 取样   I 打印   M 选点   R 回收";
+        } else if (ui.trial && g.returned && g.scanned == 0.) {
+            next = "自由探索";
+            tip = "E 交互   K 采集   G 发射   U 装配";
         } else if (g.returned) {
             next = "观测时差   +" + elapsed(g.scanned);
             tip = g.route == 2 ? "已锁定比邻星 b    E 登船" : "登船后按 M    选择比邻星 b";
@@ -976,118 +979,6 @@ void Hud::drawFabricator(const Game& g) {
         text("每地球时补充 1 枚电芯，最多储存 4 枚。", x + 287, y + 480, 14, faint);
     button(x + 761, y + 459, 158, 42, "E    离开", GLFW_KEY_E);
 }
-void Hud::drawTitle(const Game& g, const Display& ui) {
-    // Fade one edge of the live shoreline instead of loading a menu background.
-    double fadeWidth = std::min(780., width * .68);
-    auto tint = [&](int i, bool top) {
-        double v = i / 24.;
-        double a = 1. - smooth((v - .21) / .79);
-        return Point(float(fadeWidth * v), top ? 0.f : float(height), -1, 0, fade(solid, float(.978 * a)));
-    };
-    for (int i = 0; i < 24; ++i) {
-        Point p = tint(i, true), q = tint(i + 1, true), r = tint(i + 1, false), s = tint(i, false);
-        points.insert(points.end(), {p, q, r, r, s, p});
-    }
-    double x = std::clamp(width * .072, 52., 140.);
-    double y = height * .5 - 279.;
-    tile(x, y, 3, 18, gold);
-    text("U N I V E R S E", x + 16, y + 8, 15, white);
-    tile(x - 7., y + 32., 196., 95., white, 0., 1. - dv * 3.6f, du * 7.4f, dv * 3.6f);
-    text("F A R    T I D E", x + 2, y + 149, 18, aqua);
-    auto row = [&](int i, const char* caption, const char* key, int code) {
-        double yy = y + 186 + i * 50.;
-        bool over = hotspot(x - 3, yy, 310, 46, code);
-        if (over || i == 0) {
-            tile(x - 3, yy, 310, 46, over ? Color{.062, .325, .346, .965} : Color{.063, .227, .25, .91});
-            tile(x - 3, yy, 3, 46, aqua);
-        } else {
-            tile(x - 3, yy, 310, 46, fade(solid, .24));
-            tile(x - 3, yy + 45, 310, 1, fade(lineColor, .74));
-        }
-        text(caption, x + 16, yy + 22, 17, i == 0 || over ? aqua : white);
-        text(key, x + 286, yy + 22, 14, over || i == 0 ? aqua : faint, 1.);
-    };
-    row(0, ui.hasSave ? "继续航程" : "在昼岸醒来", "Enter", GLFW_KEY_ENTER);
-    row(1, "分级发射", "F7", GLFW_KEY_F7);
-    row(2, "轨道试飞", "F6", GLFW_KEY_F6);
-    row(3, "打印与装配", "F12", GLFW_KEY_F12);
-    row(4, "虫洞与潮汐", "F10", GLFW_KEY_F10);
-    row(5, "操作与设置", "F1", GLFW_KEY_F1);
-    row(6, "退出游戏", "Q", GLFW_KEY_Q);
-    if (ui.hasSave) {
-        const char* place = g.entering()    ? "大气再入"
-                            : g.powered()   ? "分级发射"
-                            : g.transit()   ? "虫洞内部"
-                            : g.deep()      ? "深空"
-                            : g.orbit()     ? "近轨"
-                            : g.system == 1 ? "夜海"
-                            : g.system == 2 ? "赤原"
-                            : g.alpine      ? "雪岭"
-                                            : "昼岸港";
-        text(std::string("上次停留   ") + place + "     /     " + elapsed(g.proper), x, y + 554, 14, faint);
-    } else
-        text("试验、试飞和演示均独立运行", x, y + 554, 14, faint);
-    tile(width - 253, height - 66, 222, 32, ink);
-    text("卡冈图雅    /    夜海  01", width - 50, height - 50, 14, white, 1.);
-}
-void Hud::drawPause(const Display& ui) {
-    double x = width * .5 - 489, y = height * .5 - 301;
-    tile(0, 0, width, height, fade(solid, .65));
-    tile(x, y, 978, 602, solid);
-    tile(x + 27, y + 29, 3, 41, aqua);
-    text("远 潮", x + 46, y + 46, 32, white);
-    text("UNIVERSE     /     FAR TIDE", x + 171, y + 50, 14, aqua);
-    text(ui.trial ? "试飞暂停   /   不写入进度" : "游戏暂停", x + 944, y + 50, 15, gold, 1.);
-    tile(x + 27, y + 97, 924, 1, lineColor);
-    tile(x + 314, y + 122, 1, 446, lineColor);
-    if (ui.reset) {
-        text("开始新游戏", x + 342, y + 225, 26, white);
-        text("当前存档将备份，随后从昼岸港重新开始。", x + 342, y + 280, 18, faint);
-        button(x + 342, y + 369, 218, 48, "Esc    取消", GLFW_KEY_ESCAPE, true);
-        button(x + 570, y + 369, 218, 48, "N    确认新游戏", GLFW_KEY_N);
-        return;
-    }
-    auto menu = [&](int i, const std::string& choice, int k) {
-        button(x + 27, y + 124 + 53 * i, 260, 45, choice, k, i == 0);
-    };
-    menu(0, ui.title ? "Esc     返回主菜单" : "Esc     继续", GLFW_KEY_ESCAPE);
-    menu(1, ui.trial ? "F6     返回原进度" : "F6     轨道试飞", GLFW_KEY_F6);
-    menu(2,
-         "F4     画质    " + std::string(ui.automatic      ? "自动"
-                                         : ui.quality == 2 ? "高"
-                                         : ui.quality == 1 ? "均衡"
-                                                           : "节能"),
-         GLFW_KEY_F4);
-    menu(3, ui.muted ? "F8     音效    关" : "F8     音效    开", GLFW_KEY_F8);
-    menu(4, "F11     切换全屏", GLFW_KEY_F11);
-    if (!ui.trial)
-        menu(5, "F10     虫洞与潮汐演示", GLFW_KEY_F10);
-    if (!ui.trial)
-        menu(6, "N     新游戏", GLFW_KEY_N);
-    menu(7, ui.trial || ui.title ? "Q     退出游戏" : "Q     保存并退出", GLFW_KEY_Q);
-    text("走出昼岸港", x + 343, y + 137, 22, white);
-    text("人类消失后，港区仍在运转。造一艘船，带回虫洞另一端的时间记录。", x + 343, y + 178, 15, faint);
-    struct Hint {
-        const char *name, *commands;
-    };
-    const Hint guide[] = {
-        {"地面", "WASD 移动   Shift 冲刺   空格跳跃   Tab 视角   P 雪岭"},
-        {"制造", "I 打印与装配   E 拆解与交互    K 采集   X 回收   B 补能"},
-        {"遥控", "C 无人车    V 无人机    空格上升或刹车    Ctrl 下降"},
-        {"地表地图", "M 打开    Tab 切换    G 世界地图    H 发射测绘卫星"},
-        {"夜海", "Y 看大浪    测绘后 M 再按 G 看潮汐    R 紧急回收"},
-        {"近轨", "Tab 驾驶舱    O 变轨    W/S 油门    空格切断    Z 姿态    J 巡航"},
-        {"深空", "M 星图    G 地月系    F 领航    X 后视    T 快进    R 返航"},
-        {"显示与存档", "F2 隐藏界面    F3 性能    F5 保存    F9 读取"},
-    };
-    for (int i = 0; i < 8; ++i) {
-        double yy = y + 225 + i * 38;
-        text(guide[i].name, x + 343, yy, 15, aqua);
-        text(guide[i].commands, x + 461, yy, 15, white);
-    }
-    tile(x + 343, y + 523, 604, 1, lineColor);
-    text("L 训练港区机器人     F7 导出梯度     仅在本机运行，默认关闭", x + 343, y + 552, 14, faint);
-}
 void Hud::drawMap(const Game& g, const Catalog& c, const Display& d) {
     if (d.planning)
         drawTransfer(g, d);
@@ -1124,60 +1015,6 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
         drawConsole(g, ui);
     else
         drawPlay(g, View(g, w, h), ui, stats);
-    flush();
-}
-void Hud::drawStartup(int w, int h, int stage, double now) {
-    scale = std::min(h / 720., w / 1160.);
-    width = w / scale;
-    height = h / scale;
-    points.clear();
-    double x = width * .5, y = height * .49;
-    tile(0., 0., width, height, Color{.013, .035, .061, 1.});
-    Random seed{807413};
-    for (int i = 0; i < 240; ++i) {
-        double px = seed.next() * width, py = seed.next() * height;
-        double glow = seed.next();
-        if (std::abs(px - x) < 315 && std::abs(py - y) < 231)
-            continue;
-        double q = 2. + glow * 3.9;
-        tile(px, py, q, q, fade(faint, .22 + .45 * glow), -.9f, 0, .8f, 1.);
-    }
-    tile(x - 286, y - 171, 572, 1, lineColor);
-    tile(x - 286, y - 171, 54, 2, aqua);
-    text("UNIVERSE", x - 286, y - 201, 15, faint);
-    text("SOL   /   03", x + 286, y - 201, 14, faint, 1.);
-    // Four orbits all share one focus. The changing dot positions also
-    // make pending driver compilation distinguishable from a frozen window.
-    double cx = x - 132., cy = y - 19.;
-    for (int k = 0; k < 4; ++k) {
-        double r = 54. + k * 29.;
-        auto path = [=](double theta) {
-            double u = std::cos(theta) * r, v = std::sin(theta) * r * .54;
-            return V(cx + .913 * u + .408 * v, cy - .408 * u + .913 * v, 0.);
-        };
-        auto p = path(0);
-        for (int i = 1; i <= 112; ++i) {
-            V q = path(i * pi / 56.);
-            line(p.x, p.y, q.x, q.y, 1, fade(aqua, .21 + .11 * k));
-            p = q;
-        }
-        auto q = path((now * .75 + 2.93 * k) / (1. + k * .3));
-        dot(q.x, q.y, 3. + k * .85, k == 2 ? gold : white, 18);
-    }
-    for (int i = 9; i >= 1; --i)
-        dot(cx, cy, i * 4., fade(gold, .064), 44);
-    dot(cx, cy, 15, gold, 42);
-    text("远 潮", x + 57, y - 47, 50, white);
-    text("F A R     T I D E", x + 59, y + 17, 17, aqua);
-    static const char* status[] = {
-        "连接地面终端",       "读取恒星目录",         "生成山脉和海岸", "载入地球与雪地材质",
-        "计算星光与引力透镜", "编译天空和海面着色器", "准备轨道地图",   "导航就绪"};
-    text(status[std::clamp(stage, 0, 7)], x - 285, y + 144, 15, faint);
-    text(fmt("%02d   /   08", stage + 1), x + 285, y + 144, 14, aqua, 1.);
-    for (int i = 0; i < 8; ++i)
-        tile(x - 286 + 72. * i, y + 173., 68, 3, i <= stage ? aqua : lineColor);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, w, h);
     flush();
 }
 void Hud::flush() {

@@ -8,7 +8,7 @@ struct Mixer {
     int previous = -1;
     double inTunnel = 0, motor = 0, phase = 0, low = 0, mid = 0, wash = 0, steps = 0, impact = 0, rush = 0,
            volume = 0, clock = 0;
-    void fill(int16_t* samples, int count, const Game& game, bool silent);
+    void fill(int16_t* samples, int count, const Game& game, bool silent, double level = 1.);
 };
 class Sound {
     struct Output;
@@ -17,7 +17,7 @@ class Sound {
   public:
     Sound();
     ~Sound();
-    void update(const Game& game, bool silent);
+    void update(const Game& game, bool silent, double level = 1.);
     bool available() const { return bool(device); }
 };
 } // namespace tide

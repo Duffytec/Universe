@@ -278,8 +278,22 @@ void main(){
             float wet=1.-smoothstep(seaLevel-.1,seaLevel+3.7,P.y+1.2*fine);
             base=mix(vec3(.095,.104,.125),vec3(.337,.31,.296),bands*.52+fine*.46);
             base*=.77+.23*smoothstep(.05,.78,n.y)+.053*sin(19.*P.y+bands*11.);
-            base*=1.-.51*wet;
-            spec=.10+.43*wet;shine=44.;
+            // Fine basalt striations. Use the same resident rock sample as
+            // the terrestrial cliffs, without allocating a planetary copy.
+            if(dist<91.){
+                vec2 uv=(coord*mat2(.67,.74,-.74,.67)+vec2(P.y*.45,-P.y*.26))*.226;
+                vec3 fleck=texture(soilColor,vec3(uv,2.)).rgb;
+                vec2 slope=texture(soilSlope,vec3(uv,2.)).rg-.5;
+                vec2 s2=texture(soilSlope,vec3(coord*.053,2.)).gr-.5;
+                float close=1.-smoothstep(33.,90.,dist);
+                vec2 bump=(slope*1.63+s2*.84)*close;
+                n=normalize(n+vec3(bump.x,.0,bump.y));
+                ndl=max(dot(n,sun),0.); ref=reflect(ray,n);
+                base*=mix(vec3(1.),.262+2.17*fleck,close);
+                wet=max(wet,.34*close*smoothstep(.18,.716,fine+.41*bands));
+            }
+            base*=1.-.47*wet;
+            spec=.19+.41*wet;shine=36.;
         }else{
             float cap=world==3?1.:smoothstep(18.,39.,P.y+18.*(bands-.5)+6.*(fine-.5));
             float settle=smoothstep(.45,.742,n.y+.364*(bands-.5)+.166*(fine-.5));
@@ -375,6 +389,22 @@ void main(){
             ao=max(ao,c.w*lift*(1.-smoothstep(.06,1.30,dot(q,q))));
         }
         result*=1.-ao*(1.-smoothstep(29.,42.,dist));
+    }
+    if(world==1 && dist<91.){
+        float ring=exp(-6.1*abs(dot(ref,normalize(vec3(.095,1.,-.53)))));
+        float back=smoothstep(.0,.81,dot(sun,ray));
+        float edge=pow(1.-clamp(abs(dot(n,ray)),0.,1.),2.);
+        // The extended source covers much more than the central key light.
+        vec3 orange=vec3(1.,.589,.246);
+        vec3 bath=vec3(.231,.418,.595)*(.262+.44*max(0.,n.y));
+        if(kind==0||kind==9||kind==2||kind>=16){
+            result+=base*(bath+.064*orange);
+            result+=mix(vec3(.31,.535,.773),orange,smoothstep(-.21,.42,ref.y))*edge*(.39+.63*back);
+            result+=orange*(.23*ring+.29*edge)*back;
+        }else if(kind==12||kind==7){
+            result+=orange*ring*(.16+.48*edge)*back*spec;
+            result+=vec3(.009,.011,.023)*max(.0,n.y);
+        }
     }
     if(kind==1)result=mat.rgb*1.21+.12;
     float h=max(0.,P.y);

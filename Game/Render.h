@@ -57,7 +57,7 @@ struct View {
     bool exterior = false;
     V pos, x, y, z;
     double sx, sy, nx, ny;
-    View(const Game& g, int width, int height);
+    View(const Game& g, int width, int height, const Pilot* camera = nullptr);
     bool visible(V c, double radius) const;
     bool project(V p, double& x, double& y) const;
 };
@@ -163,7 +163,7 @@ struct Render {
     void init(const fs::path& assets, const Catalog& catalog, const std::function<void(int)>& progress);
     void begin();
     void finish();
-    void draw(const Game& g, int width, int height);
+    void draw(const Game& g, int width, int height, const Pilot* camera = nullptr);
     void geometry(const Game& g, const View& v, int pass);
     ~Render();
 };

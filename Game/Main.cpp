@@ -25,6 +25,27 @@ void capture(const std::string& name, int w, int h) {
     if (!out)
         throw std::runtime_error("Cannot write screenshot");
 }
+// Frame the actual shoreline, moving water, local optics and the same
+// articulated suit as play. The presentation has no access to the save.
+Pilot shoreView(Game& g, double seconds, double aspect) {
+    double t = seconds;
+    g.stage = 1;
+    g.proper = 40.6 + t * .37;
+    g.earth = g.proper * g.ratio();
+    g.thirdPerson = true;
+    g.body.pos = {6., 0., -7.};
+    g.body.pos.y = g.floorAt(g.body.pos);
+    g.body.yaw = pi + .36 + .021 * sin(t * .335);
+    double yaw = pi - .252 + .032 * sin(t * .051);
+    double pitch = .336 + .013 * cos(.089 * t);
+    V z = forward(yaw, pitch), x = right(yaw), y = x.Cross(z);
+    // Hold the figure below and slightly to one side of the ring, across
+    // 4:3 and ultrawide windows. The optical axis stays above the horizon.
+    double distance = 5.25 + .47 * sin(t * .079);
+    double offset = std::clamp(.242 * aspect, .406, .581);
+    V eye = g.body.pos + V(0., .99, 0.) - (z + x * offset - y * .405) * distance;
+    return {eye, yaw, pitch};
+}
 Game scene(int n) {
     Game g;
     g.proper = 23;
@@ -1140,6 +1161,7 @@ struct Controller {
     }
     void toggleFullscreen() {
         fullscreen = !fullscreen;
+        ui.screenFull = fullscreen;
         if (fullscreen) {
             glfwGetWindowPos(win, &wx, &wy);
             glfwGetWindowSize(win, &ww, &wh);
@@ -1243,6 +1265,18 @@ struct Controller {
                 cursor();
             return;
         }
+        if (ui.title && !ui.paused) {
+            int n = int(ui.startKeys.size());
+            if (k == GLFW_KEY_UP || k == GLFW_KEY_W || k == GLFW_KEY_DOWN || k == GLFW_KEY_S) {
+                ui.titleItem = (ui.titleItem + n + ((k == GLFW_KEY_UP || k == GLFW_KEY_W) ? -1 : 1)) % n;
+                ui.keyFocus = true;
+                return;
+            }
+            if (k == GLFW_KEY_ENTER && ui.keyFocus)
+                k = ui.startKeys[ui.titleItem];
+        }
+        if (ui.paused && ui.reset && k != GLFW_KEY_N && k != GLFW_KEY_ESCAPE && k != GLFW_KEY_F1)
+            return;
         if (k == GLFW_KEY_F10 && suspended) {
             if (ui.guided) {
                 ui.guided = false;
@@ -1250,7 +1284,8 @@ struct Controller {
             }
             return;
         }
-        if (k == GLFW_KEY_F6 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 || (ui.title && k == GLFW_KEY_F7)) {
+        if (k == GLFW_KEY_F6 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 ||
+            (ui.title && !ui.paused && (k == GLFW_KEY_F7 || k == GLFW_KEY_E))) {
             ui.printer = Printer{};
             ui.actions.clear();
             ui.guided = false;
@@ -1264,7 +1299,11 @@ struct Controller {
                 game.boost = game.work.turbo = true;
                 game.taken = 31;
                 game.work.store = components(5400., 1200.);
-                if (k == GLFW_KEY_F7) {
+                if (k == GLFW_KEY_E) {
+                    game.returned = true;
+                    game.sampled = true;
+                    game.say("自由探索    C 车辆   V 无人机   P 雪岭   I 打印   F6 返回");
+                } else if (k == GLFW_KEY_F7) {
                     game.startLaunch();
                 } else if (k == GLFW_KEY_F12) {
                     game.body = {{.4, 0., 21.}, 0., -.16};
@@ -1290,6 +1329,8 @@ struct Controller {
                 game = std::move(*suspended);
                 suspended.reset();
                 ui.title = fromTitle;
+                ui.titleItem = 0;
+                ui.keyFocus = false;
                 game.say("已恢复原进度");
             }
             ui.surveying = false;
@@ -1308,6 +1349,7 @@ struct Controller {
                 ui.quality = 2;
             } else
                 ui.quality--;
+            ui.preferencesDirty = true;
             game.say(ui.automatic      ? "自动画质"
                      : ui.quality == 2 ? "高画质"
                      : ui.quality == 1 ? "均衡画质"
@@ -1322,6 +1364,7 @@ struct Controller {
             if (k == GLFW_KEY_Q)
                 glfwSetWindowShouldClose(win, GLFW_TRUE);
             if (k == GLFW_KEY_F1 || k == GLFW_KEY_ESCAPE) {
+                ui.guide = 0;
                 ui.paused = true;
                 cursor();
             }
@@ -1546,8 +1589,41 @@ struct Controller {
             return;
         }
         if (ui.paused) {
-            if (k == GLFW_KEY_F8) {
-                ui.muted = !ui.muted;
+            if (k >= GLFW_KEY_1 && k <= GLFW_KEY_6) {
+                ui.guide = k - GLFW_KEY_1;
+                return;
+            }
+            if (k == GLFW_KEY_LEFT || k == GLFW_KEY_TAB || k == GLFW_KEY_RIGHT) {
+                ui.guide = (ui.guide + (k == GLFW_KEY_LEFT ? 5 : 1)) % 6;
+                return;
+            }
+            if (k == GLFW_KEY_HOME && !ui.title && !suspended) {
+                if (readOnly || !game.save(path)) {
+                    ui.paused = false;
+                    game.say("保存失败，已保留当前航程");
+                } else {
+                    ui.hasSave = ui.title = true;
+                    ui.paused = ui.map = ui.keyFocus = false;
+                    ui.titleItem = 0;
+                    ui.actions.clear();
+                }
+                cursor();
+                return;
+            }
+            if (k == GLFW_KEY_J || k == GLFW_KEY_K || k == GLFW_KEY_MINUS || k == GLFW_KEY_EQUAL ||
+                k == GLFW_KEY_F8 || k == GLFW_KEY_T) {
+                ui.preferencesDirty = true;
+                if (k == GLFW_KEY_F8) {
+                    ui.muted = !ui.muted;
+                    if (!ui.muted && ui.soundLevel == 0)
+                        ui.soundLevel = 8;
+                } else if (k == GLFW_KEY_T)
+                    ui.menuStill = !ui.menuStill;
+                else if (k == GLFW_KEY_MINUS || k == GLFW_KEY_EQUAL) {
+                    ui.soundLevel = std::clamp(ui.soundLevel + (k == GLFW_KEY_EQUAL ? 1 : -1), 0, 10);
+                    ui.muted = ui.soundLevel == 0;
+                } else
+                    ui.sensitivity = std::clamp(ui.sensitivity + (k == GLFW_KEY_K ? 1 : -1), 2, 25);
                 return;
             }
             if (k == GLFW_KEY_N && !suspended) {
@@ -1665,6 +1741,7 @@ struct Controller {
         switch (k) {
         case GLFW_KEY_ESCAPE:
         case GLFW_KEY_F1:
+            ui.guide = ui.guideFor(game);
             ui.paused = true;
             cursor();
             break;
@@ -1804,7 +1881,10 @@ struct Controller {
             ui.perf = !ui.perf;
             break;
         case GLFW_KEY_F8:
+            ui.preferencesDirty = true;
             ui.muted = !ui.muted;
+            if (!ui.muted && ui.soundLevel == 0)
+                ui.soundLevel = 8;
             game.say(ui.muted ? "音效已关闭" : "音效开启");
             break;
         case GLFW_KEY_F5:
@@ -1829,6 +1909,8 @@ struct Controller {
         if (action == GLFW_PRESS) {
             int hit = ui.hit();
             if (hit) {
+                if (ui.title)
+                    ui.keyFocus = false;
                 ui.dragX = lastX;
                 ui.dragY = lastY;
                 if (ui.search && (hit == GLFW_KEY_M || hit == switchA || hit == switchB || hit == GLFW_KEY_G))
@@ -1872,6 +1954,14 @@ struct Controller {
             if (w > 0 && h > 0) {
                 ui.pointerX = x / w;
                 ui.pointerY = y / h;
+                if (ui.title && !ui.paused) {
+                    int hit = ui.hit();
+                    auto it = std::find(ui.startKeys.begin(), ui.startKeys.end(), hit);
+                    if (it != ui.startKeys.end()) {
+                        ui.titleItem = int(it - ui.startKeys.begin());
+                        ui.keyFocus = false;
+                    }
+                }
                 if (game.atPanel() && !menu() && ui.deck.pressed == lever)
                     ui.deck.action(game, lever, ui.pointerY * ui.canvasY, ui.canvasY);
                 if (ui.curve.active && ui.curve.held)
@@ -1923,11 +2013,12 @@ struct Controller {
                 }
             }
         } else if (!menu() && !first && !ui.guided) {
+            double factor = .1 * ui.sensitivity;
             if (game.tracking()) {
-                game.panShip = wrap(game.panShip - (x - lastX) * .0033);
-                game.tiltShip = std::clamp(game.tiltShip + (lastY - y) * .0033, -1.33, 1.65);
+                game.panShip = wrap(game.panShip - (x - lastX) * .0033 * factor);
+                game.tiltShip = std::clamp(game.tiltShip + (lastY - y) * .0033 * factor, -1.33, 1.65);
             } else
-                game.look((x - lastX) * .00255, (lastY - y) * .00255);
+                game.look((x - lastX) * .00255 * factor, (lastY - y) * .00255 * factor);
         }
         lastX = x;
         lastY = y;
@@ -2040,6 +2131,7 @@ struct Controller {
                 if (!ctl.menu()) {
                     if (ctl.game.lookDown)
                         ctl.seat(false);
+                    ctl.ui.guide = ctl.ui.guideFor(ctl.game);
                     ctl.ui.paused = true;
                 }
                 ctl.cursor();
@@ -2087,6 +2179,8 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         app.game.say("已导入初版进度   /   旧档单独保留");
     app.ui.hasSave = !app.readOnly && (fs::exists(app.path) || app.game.proper > 0.);
     app.ui.title = true;
+    const fs::path options = folder / "options-v3.ini";
+    app.ui.readOptions(options);
     Game backdrop = scene(7);
     app.bind();
     if (directDemo)
@@ -2097,8 +2191,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
     double last = glfwGetTime(), counter = last, saveTime = last, acc = 0;
     int frames = 0;
     Sound sound;
-    if (!sound.available())
-        app.ui.muted = true;
+    app.ui.soundAvailable = sound.available();
     Adaptive scale;
     while (!glfwWindowShouldClose(w)) {
         if (!glfwGetWindowAttrib(w, GLFW_FOCUSED) || glfwGetWindowAttrib(w, GLFW_ICONIFIED)) {
@@ -2149,17 +2242,18 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             app.game.stepSatellites(dt);
         }
         app.ui.uiTime += dt;
-        sound.update(app.game, app.ui.muted || app.menu());
+        sound.update(app.game, app.ui.muted || app.menu(), app.ui.soundLevel * .1);
+        if (app.ui.preferencesDirty && !app.ui.paused) {
+            if (!app.ui.saveOptions(options))
+                std::cerr << "Could not save preferences\n";
+            app.ui.preferencesDirty = false;
+        }
         if (!app.menu() || !app.ui.automatic)
             scale.update(r.stats, app.ui);
         r.begin();
         if (app.ui.title) {
-            // Loop a live viewing position. The title screen never advances a save.
-            backdrop.proper = 40. + app.ui.uiTime;
-            backdrop.earth = backdrop.proper * backdrop.ratio();
-            backdrop.body.yaw = pi - .206 + .024 * sin(app.ui.uiTime * .085);
-            backdrop.body.pitch = .227 + .029 * sin(app.ui.uiTime * .069);
-            r.draw(backdrop, width, height);
+            auto opening = shoreView(backdrop, app.ui.menuStill ? 0. : app.ui.uiTime, double(width) / height);
+            r.draw(backdrop, width, height, &opening);
         } else if (!app.ui.map && !app.ui.printer.active && !app.ui.hangar.active)
             r.draw(app.game, width, height);
         else {
@@ -2180,6 +2274,8 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         }
     }
     app.store(false);
+    if (app.ui.preferencesDirty && !app.ui.saveOptions(options))
+        std::cerr << "Could not save preferences\n";
 }
 } // namespace
 namespace {
@@ -2439,6 +2535,7 @@ struct StartupClosed {};
 int main(int argc, char** argv) {
     bool directDemo = false, recordFlight = false, timings = false;
     int onlyScene = -1;
+    std::vector<int> captureList;
     bool shots = false, bench = false, clean = false, selftest = false, noSwap = false;
     int width = 1366, height = 768, frames = 360, quality = 2, firstShot = 0, lastShot = 92;
     for (int i = 1; i < argc; i++) {
@@ -2455,6 +2552,18 @@ int main(int argc, char** argv) {
             recordFlight = true;
         if (arg == "--capture")
             shots = true;
+        if (arg == "--shots" && i + 1 < argc) {
+            shots = true;
+            char* cur = argv[++i];
+            while (*cur) {
+                char* end = nullptr;
+                long id = std::strtol(cur, &end, 10);
+                if (cur == end || id < 0 || id > 640 || (*end && *end != ','))
+                    return 2;
+                captureList.push_back(int(id));
+                cur = end + int(*end != 0);
+            }
+        }
         if (arg == "--offscreen")
             noSwap = true;
         if (arg == "--verify")
@@ -2464,9 +2573,9 @@ int main(int argc, char** argv) {
         if (arg == "--benchmark")
             bench = true;
         if (arg == "--from" && i + 1 < argc)
-            firstShot = std::clamp(atoi(argv[++i]), 0, 420);
+            firstShot = std::clamp(atoi(argv[++i]), 0, 640);
         if (arg == "--to" && i + 1 < argc)
-            lastShot = std::clamp(atoi(argv[++i]), 0, 420);
+            lastShot = std::clamp(atoi(argv[++i]), 0, 640);
         if (arg == "--frames" && i + 1 < argc)
             frames = std::clamp(atoi(argv[++i]), 60, 10000);
         if (arg == "--width" && i + 1 < argc)
@@ -2564,28 +2673,39 @@ int main(int argc, char** argv) {
             else if (selftest)
                 verify(window, r, hud, cat, width, height, log, base);
             else if (shots) {
-                for (int i = firstShot; i <= lastShot; i++) {
+                if (captureList.empty())
+                    for (int i = firstShot; i <= lastShot; ++i)
+                        captureList.push_back(i);
+                for (int i : captureList) {
                     if (i == 59) {
                         hud.drawStartup(width, height, 4, 3.8);
                         checkGL("startup");
                         capture("shot59", width, height);
                         continue;
                     }
-                    auto g = scene(i == 66 || i == 67 ? 7 : i);
-                    if (i == 66 || i == 67) {
-                        g.body.yaw = pi - .206;
-                        g.body.pitch = .227;
-                        g.proper = i == 66 ? 41. : 48.6;
-                        g.earth = g.proper * g.ratio();
-                    }
+                    bool home = i == 66 || i == 67 || (i >= 367 && i <= 375);
+                    auto g = scene(home ? 7 : i);
                     Display ui;
+                    Pilot opening;
+                    if (home) {
+                        ui.uiTime = i == 66 ? 0. : i == 67 ? 19.2 : (i - 367) * 16.85;
+                        opening = shoreView(g, ui.uiTime, double(width) / height);
+                        if (i >= 367) {
+                            ui.titleItem = (i - 367) % 8;
+                            ui.keyFocus = true;
+                        }
+                    }
                     ui.hidden = clean;
                     if (i == 255)
                         ui.deck.bank = 1;
                     if (i == 265)
                         ui.deck.bank = 2;
-                    ui.paused = i == 10;
-                    ui.title = i == 66 || i == 67;
+                    ui.paused = i == 10 || (i >= 376 && i <= 382);
+                    if (i >= 376 && i <= 382) {
+                        ui.guide = std::min(5, i - 376);
+                        ui.reset = i == 382;
+                    }
+                    ui.title = home;
                     ui.hasSave = i == 67;
                     ui.map = i == 11 || (i >= 39 && i <= 55) || (i >= 68 && i <= 80 && i != 70) ||
                              (i >= 89 && i <= 92);
@@ -2721,7 +2841,7 @@ int main(int argc, char** argv) {
                     r.begin();
                     if (g.flight.lunar || i == 269)
                         r.lunarTiles.update(true, true);
-                    r.draw(g, width, height);
+                    r.draw(g, width, height, home ? &opening : nullptr);
                     hud.synchronous = true;
                     hud.render(g, cat, ui, r.stats, width, height);
                     r.finish();

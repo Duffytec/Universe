@@ -1,0 +1,369 @@
+#include "Palette.h"
+#include <cstdio>
+#include <fstream>
+
+namespace tide {
+namespace {
+using palette::amber;
+using palette::fade;
+using palette::ice;
+using palette::muted;
+using palette::night;
+using palette::rule;
+using palette::white;
+using Color = Hud::Color;
+
+std::string lastPlace(const Game& g) {
+    const char* location = g.entering()     ? "大气再入"
+                           : g.powered()    ? "发射场"
+                           : g.transit()    ? "虫洞内部"
+                           : g.deep()       ? "深空"
+                           : g.flight.lunar ? "月球轨道"
+                           : g.orbit()      ? "近轨"
+                           : g.system == 1  ? "夜海"
+                           : g.system == 2  ? "赤原"
+                           : g.alpine       ? "雪岭"
+                                            : "昼岸港";
+    long long t = static_cast<long long>(g.proper);
+    char buf[100];
+    std::snprintf(buf, sizeof(buf), "%s      %02lld:%02lld:%02lld", location, t / 3600, t / 60 % 60, t % 60);
+    return buf;
+}
+} // namespace
+void Hud::shadeEdge(double x, double y, double w, double h, Color left, Color right, bool vertical) {
+    Point a{float(x), float(y), -1, 0, left};
+    Point b{float(x + w), float(y), -1, 0, vertical ? left : right};
+    Point c{float(x + w), float(y + h), -1, 0, right};
+    Point d{float(x), float(y + h), -1, 0, vertical ? right : left};
+    points.insert(points.end(), {a, b, c, c, d, a});
+}
+void Hud::marker(double x, double y, double r, Color tint) {
+    // An open ring with a short, inclined approach. Used for focus on the
+    // menu and the active course, never in place of a manoeuvre arrow.
+    double a = -.52;
+    for (int i = 0; i < 26; i++) {
+        double p = a + .43 + i * 5.42 / 26., q = p + 5.42 / 26.;
+        line(x + cos(p) * r, y + sin(p) * r, x + cos(q) * r, y + sin(q) * r, 1.41, tint);
+    }
+    dot(x, y, r * .295, tint, 12);
+    line(x + r * .68, y - r * .387, x + r * 1.62, y - r * .929, 1.36, tint);
+}
+void Hud::wordmark(double x, double y, double s, double phase) {
+    // The two parts of a single, projected orbital arc pass behind and
+    // underneath the two characters. One high-resolution glyph strip.
+    auto mark = [=](double angle) {
+        double u = cos(angle) * 151., v = sin(angle) * 39.;
+        return V(x + s * (133. + u + .27 * v), y + s * (71. + v - .279 * u), 0);
+    };
+    auto arc = [&](double a, double b, double opacity) {
+        auto p = mark(a);
+        for (int j = 1; j <= 72; j++) {
+            double t = j / 72.;
+            auto q = mark(a + (b - a) * t);
+            line(p.x, p.y, q.x, q.y, s * (.69 + .8 * t), fade(ice, opacity * (.18 + .82 * t)));
+            p = q;
+        }
+    };
+    arc(pi - .12, pi + .94, .6);
+    arc(4.71, 6.65, .79);
+    tile(x - 7 * s, y - 8 * s, 296 * s, 144 * s, white, 0., 1. - dv * 3.6f, du * 7.4f, dv * 3.6f);
+    arc(.88, 2.96, .61);
+    auto p = mark(5.975 + .107 * sin(phase * .27));
+    double z = s * (1. + .09 * sin(phase * 1.45));
+    tile(p.x - 14 * z, p.y - 14 * z, 28 * z, 28 * z, fade(ice, .42), -.9f, 0, .8f, 1.);
+    dot(p.x, p.y, 3.2 * z, white);
+    // Letter spacing independent of the rasterized alphabet's side bearings.
+    const char* name = "FARTIDE";
+    double x0 = x + 22 * s;
+    for (int i = 0; i < 7; i++) {
+        if (i == 3)
+            x0 += 20 * s;
+        text(std::string_view(name + i, 1), x0, y + 160 * s, 19 * s, white, .5);
+        x0 += 34 * s;
+    }
+}
+void Hud::drawTitle(const Game& g, const Display& u) {
+    double t = u.menuStill ? 0. : u.uiTime;
+    double left = std::clamp(width * .078, 78., 150.), start = height * .5 - 278.;
+    const Color shadow{.013, .039, .070, 1};
+    double w = std::min(width * .59, left + 534.);
+    shadeEdge(0, 0, w * .47, height, fade(shadow, .94), fade(shadow, .832));
+    shadeEdge(w * .47, 0, w * .53, height, fade(shadow, .832), fade(shadow, 0));
+    shadeEdge(0, height - 144, width, 144, fade(shadow, 0), fade(shadow, .74), true);
+    wordmark(left - 1, start - 16, .82, t);
+    const char* labels[] = {u.hasSave ? "继续航程" : "开始生存",
+                            "自由探索",
+                            "手动发射",
+                            "轨道试飞",
+                            "打印与装配",
+                            "虫洞远航",
+                            "操作与设置",
+                            "退出"};
+    const char* keys[] = {"Enter", "E", "F7", "F6", "F12", "F10", "F1", "Q"};
+    const char* hints[] = {"从昼岸港出发，带回虫洞彼端的时间记录。",
+                           "驾驶汽车、放飞无人机，或去雪岭滑雪。",
+                           "组装多级火箭，控制油门与俯仰入轨。",
+                           "安排变轨，前往月球或进入深空。",
+                           "拖入自己的模型，打印、装配和试车。",
+                           "从地球飞往土星虫洞，可随时接管。",
+                           "查看按键、画质与声音。",
+                           ""};
+    double top = start + 174;
+    double row = 44.;
+    double base = top + 6 * row + 41;
+    int active = u.keyFocus ? u.titleItem : 0;
+    for (int i = 0; i < 8; i++) {
+        double x = left + (i == 7 ? 164 : 0), y = i < 6 ? top + i * row : base;
+        if (hotspot(x - 19, y - row * .48,
+                    i < 6    ? 303.
+                    : i == 7 ? 105
+                             : 152.,
+                    row * .96, u.startKeys[i]) &&
+            !u.keyFocus)
+            active = i;
+    }
+    for (int i = 0; i < 8; i++) {
+        double x = left + (i == 7 ? 164 : 0), y = i < 6 ? top + i * row : base;
+        bool focus = i == active;
+        double size = i < 6 ? focus ? 22. : 19. : 16.;
+        auto c = focus ? white : i < 6 ? fade(white, .854) : muted;
+        double lab = x + (focus ? 28 : 0);
+        if (focus) {
+            if (i < 6)
+                shadeEdge(x - 16, y - row * .47, 298, row * .94, fade(ice, .153), fade(ice, 0));
+            marker(x + 4, y, 7.4, ice);
+        }
+        text(labels[i], lab, y - .5, size, c);
+        text(keys[i], x + (i < 6 ? 253. : i == 7 ? 84. : 123.), y, 14, focus ? ice : muted, 1.);
+    }
+    shadeEdge(left, base - 29, 285, 1, rule, fade(rule, 0.));
+    std::string info = active == 0 && u.hasSave ? lastPlace(g) : hints[active];
+    if (!info.empty())
+        text(info, left, height - 43, 14, muted);
+    if (active >= 1 && active <= 5)
+        text("独立试玩    F6 返回", left, height - 68, 13, amber);
+    // The small mark at the shoreline gives the actual rate between the
+    // two clocks. No simulated time is taken from the player's voyage.
+    double right = width - 46;
+    text("夜海", right, height - 62, 18, white, 1.);
+    char readout[72];
+    std::snprintf(readout, sizeof(readout), "地球时    %.3f x", 1. / sqrt(1. - 3. / orbitM));
+    text(readout, right, height - 36, 13, muted, 1.);
+    line(right + 15, height - 68, right + 15, height - 31, 1.34, amber);
+}
+void Hud::drawStartup(int w, int h, int stage, double now) {
+    scale = std::min(h / 720., w / 1160.);
+    width = w / scale;
+    height = h / scale;
+    points.clear();
+    double x = width * .5, y = height * .49;
+    tile(0., 0., width, height, Color{.009, .019, .037, 1});
+    Random rng{78431};
+    for (int j = 0; j < 365; j++) {
+        double u = rng.next() * width, v = rng.next() * height, q = rng.next();
+        if (std::abs(x - u) < 236 && std::abs(y - v) < 174)
+            continue;
+        double r = 1.14 + q * q * 2.64;
+        tile(u - r, v - r, r * 2., r * 2., fade(q > .91 ? amber : ice, .064 + .48 * q), -.9f, 0, .8f, 1.);
+    }
+    wordmark(x - 144, y - 95, 1.068, now);
+    static const char* loading[] = {"地面终端",       "恒星目录",   "山脉与海岸", "地表材质",
+                                    "星光与引力透镜", "天空与海面", "轨道导航",   "就绪"};
+    double by = height - 68;
+    double a = -(now * .64);
+    marker(x - 102, by, 6.3, ice);
+    text(loading[std::clamp(stage, 0, 7)], x, by, 15, muted, .5);
+    for (int k = 0; k < 3; k++)
+        dot(x + 92 + 8 * k, by, 1.75, fade(white, .57 + .41 * cos(a * 7. + k * 1.7)));
+    shadeEdge(0, height - 3, width, 3, fade(ice, .09), fade(ice, .27));
+    shadeEdge(0, height - 3, width * std::clamp((stage + 1.) / 8., 0., 1.), 3, fade(ice, .22), ice);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, w, h);
+    flush();
+}
+} // namespace tide
+
+namespace tide {
+bool Display::readOptions(const std::filesystem::path& file) {
+    std::ifstream in(file);
+    int a = 0, q = 0, m = 0, s = 0, level = 0, mouse = 0;
+    std::string header;
+    if (!(in >> header >> a >> q >> m >> s >> level >> mouse) || header != "FarTide1")
+        return false;
+    auto flag = [](int v) { return v == 0 || v == 1; };
+    if (!flag(a) || !flag(m) || !flag(s) || q < 0 || q > 2 || level < 0 || level > 10 || mouse < 2 ||
+        mouse > 25)
+        return false;
+    automatic = a != 0;
+    quality = q;
+    muted = m != 0 || !level;
+    menuStill = s != 0;
+    soundLevel = level;
+    sensitivity = mouse;
+    return true;
+}
+bool Display::saveOptions(const std::filesystem::path& file) {
+    auto tmp = file;
+    tmp += ".tmp";
+    std::ofstream out(tmp, std::ios::trunc);
+    out << "FarTide1\n"
+        << int(automatic) << ' ' << quality << ' ' << int(muted) << ' ' << int(menuStill) << ' ' << soundLevel
+        << ' ' << sensitivity << "\n";
+    out.close();
+    if (!out)
+        return false;
+    std::error_code ec;
+    std::filesystem::rename(tmp, file, ec);
+    return !ec;
+}
+void Hud::drawPause(const Display& u) {
+    // Left hand: commands with immediate feedback. Right hand: one
+    // contextual control sheet. No scrolling or tiny-print legend.
+    double x = width * .5 - 515., y = height * .5 - 295.;
+    tile(0, 0, width, height, fade(night, .69));
+    if (u.reset) {
+        double l = width * .5 - 281, t = height * .5 - 126;
+        tile(l, t, 562, 252, palette::panel);
+        marker(l + 37, t + 42, 10, amber);
+        text("重新开始", l + 65, t + 43, 24, white);
+        text("当前存档会单独备份，之后从昼岸港开始新航程。", l + 31, t + 105, 17, muted);
+        button(l + 31, t + 167, 240, 48, "Esc    取消", GLFW_KEY_ESCAPE, true);
+        button(l + 291, t + 167, 240, 48, "N    建立新存档", GLFW_KEY_N);
+        return;
+    }
+    tile(x, y, 1030, 590, fade(night, .934));
+    shadeEdge(x, y, 313., 590, fade(palette::key, .74), fade(palette::key, .17));
+    marker(x + 37, y + 42, 9.8, ice);
+    text(u.title ? "设置" : u.trial ? "试玩暂停" : "暂停", x + 64, y + 43, 25, white);
+    if (u.trial)
+        text("不写入航程", x + 292, y + 45, 13, amber, 1.);
+    auto command = [&](int row, int code, const char* label, const char* keyLabel, std::string value = "",
+                       bool hot = false) {
+        double left = x + 18, top = y + 76 + row * 44., mid = top + 20;
+        bool hover = hotspot(left, top, 278, 40, code);
+        if (hover || hot)
+            shadeEdge(left, top, 278, 40, fade(ice, hover ? .25 : .119), fade(ice, .01));
+        if (hover)
+            tile(left, top, 2, 40, ice);
+        text(keyLabel, left + 14, mid, 13., hot || hover ? ice : muted);
+        text(label, left + 76, mid, 16., hot || hover ? ice : white);
+        if (!value.empty())
+            text(value, left + 260, mid, 14., muted, 1.);
+    };
+    command(0, GLFW_KEY_ESCAPE, u.title ? "返回主菜单" : "继续", "Esc", "", true);
+    command(1, GLFW_KEY_F4, "画质", "F4",
+            u.automatic      ? "自动"
+            : u.quality == 2 ? "高"
+            : u.quality == 1 ? "均衡"
+                             : "节能");
+    command(2, GLFW_KEY_F11, "显示", "F11", u.screenFull ? "全屏" : "窗口");
+    command(3, GLFW_KEY_F8, "音效", "F8", !u.soundAvailable ? "无设备" : u.muted ? "关" : "开");
+    auto adjust = [&](int row, const char* label, int low, int high, int value) {
+        double yy = y + 96 + row * 44.;
+        text(low == GLFW_KEY_J ? "J  K" : "-  +", x + 32, yy, 13, muted);
+        text(label, x + 94, yy, 16, white);
+        text(std::to_string(value * 10) + "%", x + 233, yy, 14, ice, .5);
+        for (int side : {-1, 1}) {
+            double cx = x + 233 + side * 42;
+            bool over = hotspot(cx - 17, yy - 17, 34, 34, side < 0 ? low : high);
+            auto c = over ? white : ice;
+            line(cx - 6, yy, cx + 6, yy, 1.55, c);
+            if (side > 0)
+                line(cx, yy - 6, cx, yy + 6, 1.55, c);
+            if (over)
+                circle(cx, yy, 14, c);
+        }
+    };
+    adjust(4, "音量", GLFW_KEY_MINUS, GLFW_KEY_EQUAL, u.soundLevel);
+    adjust(5, "灵敏度", GLFW_KEY_J, GLFW_KEY_K, u.sensitivity);
+    command(6, GLFW_KEY_T, "主菜单镜头", "T", u.menuStill ? "静止" : "动态");
+    shadeEdge(x + 33, y + 391, 245, 1, rule, fade(rule, 0.));
+    if (!u.title && !u.trial)
+        command(8, GLFW_KEY_HOME, "保存并返回主菜单", "Home");
+    else if (u.trial)
+        command(8, GLFW_KEY_F6, "退出本次试玩", "F6");
+    else
+        command(8, GLFW_KEY_F6, "轨道试飞", "F6");
+    if (!u.trial)
+        command(9, GLFW_KEY_N, "新游戏", "N");
+    command(10, GLFW_KEY_Q, u.title || u.trial ? "退出游戏" : "保存并退出", "Q");
+    double l = x + 351, w = 640, top = y + 37;
+    constexpr const char* groups[] = {"探索", "载具", "制造", "发射", "轨道", "深空"};
+    for (int j = 0; j < 6; j++) {
+        double px = l + w * j / 6;
+        int active = u.guide == j;
+        bool over = hotspot(px - 2, top - 18, w / 6 - 3, 45, GLFW_KEY_1 + j);
+        auto c = active || over ? ice : muted;
+        text(std::to_string(j + 1), px + 5, top + 3, 12, fade(c, .79));
+        text(groups[j], px + 25, top + 2, 17, active ? white : c);
+        tile(px, top + 28, w / 6 - 4, active ? 2 : 1, active ? ice : rule);
+    }
+    struct Lesson {
+        const char* key;
+        const char* action;
+    };
+    static constexpr Lesson lessons[][8] = {{{"WASD   Shift   空格", "移动、冲刺、跳跃"},
+                                             {"Tab   滚轮", "第一人称与跟随视角，调节距离"},
+                                             {"E   K   I", "交互或拆解、收集矿物、打开打印机"},
+                                             {"空格   Ctrl", "游泳时上浮或下潜，浪头会推着你移动"},
+                                             {"P   Y   G", "进入雪岭、乘缆车上山、穿脱雪板"},
+                                             {"W   A/D   S   Shift", "撑杖、压刃转向、制动、收身减阻"},
+                                             {"M   G   滚轮", "地球仪与平面图，连续放大到地形"},
+                                             {"H   Y   R", "发射测绘卫星、在夜海等浪、紧急回收"}},
+                                            {{"C   V", "接入或退出汽车、无人机"},
+                                             {"W/S   A/D   空格", "开车驱动或倒车、转向、制动"},
+                                             {"Tab   鼠标   X", "切换视角、环顾、车内回正"},
+                                             {"W/S   A/D", "无人机俯仰、横滚"},
+                                             {"Q/E   鼠标", "控制航向，调整相机俯角"},
+                                             {"Z   X", "切换定高、自稳、角速率模式，X 恢复定高"},
+                                             {"空格   Ctrl", "定高时升降，其他模式直接增减油门"},
+                                             {"B", "消耗材料补充电芯"}},
+                                            {{"I   拖入文件", "打印机支持 OBJ、STL、BLEND、STEP"},
+                                             {"上 / 下   左 / 右", "选择蓝图和材料"},
+                                             {"- / +   [ / ]   0", "微调、减半或加倍、恢复尺寸"},
+                                             {"Q   R   F", "旋转或翻转蓝图"},
+                                             {"G   T", "指定父件、切换安装面"},
+                                             {"WASD   M   Z", "移动装配点、改变步长、回到中心"},
+                                             {"Enter   Tab   X", "打印或装配、选已有部件、在场景回收"},
+                                             {"U", "靠近地球飞船或点火前更换模块"}},
+                                            {{"G   E", "港区登船时选分级发射或快速起飞"},
+                                             {"方向键   O", "发射前设置目标高度和方位，编辑俯仰曲线"},
+                                             {"空格   W/S", "准备点火、增减油门，推力足够后离架"},
+                                             {"Z   X   空格", "满推、切断、分级或释放飞船"},
+                                             {"上 / 下   左 / 右", "飞行中手动调整俯仰和航向"},
+                                             {"G   F", "高度俯仰程序、完整制导可分别选择"},
+                                             {"逗号 / 句号   T", "切换倍率、按住临时加速"},
+                                             {"V   Tab", "外部视角、交互驾驶舱"}},
+                                            {{"W/S   空格", "调整发动机推力、切断或中止计划"},
+                                             {"方向键   Q/E   Z", "转向、滚转、切换姿态保持模式"},
+                                             {"Alt + WASD", "用姿控喷口平移"},
+                                             {"O   Enter", "编辑机动节点，确认后执行点火"},
+                                             {"5   6", "在轨道图规划地月转移、捕获或返回"},
+                                             {"逗号 / 句号   T", "时间倍率、按住加速"},
+                                             {"F   G   J", "领航、切换目标、手动进入深空"},
+                                             {"再入   空格", "在允许的速度下展开减速伞"}},
+                                            {{"1 / 2 / 3 / 4", "前进挡位，切低挡仍需减速"},
+                                             {"W/S   空格   Q/E", "调整速度、制动、滚转"},
+                                             {"M   K   J / F", "星图选土星虫洞，手动出发或领航"},
+                                             {"X   [ / ]   滚轮", "独立舷窗、选择天区、变焦"},
+                                             {"M   Tab   /", "在星图搜索恒星，选中后按 X 观测"},
+                                             {"W/S   A/D", "虫洞内推进或反推、横向修正"},
+                                             {"空格   Ctrl   F", "虫洞内上移、下移、切换稳定辅助"},
+                                             {"T   R", "巡航时加速时间、返回近轨"}}};
+    int group = std::clamp(u.guide, 0, 5);
+    for (int j = 0; j < 8; j++) {
+        auto& a = lessons[group][j];
+        double yy = y + 107 + j * 47.;
+        text(a.key, l + 5, yy, 15., ice);
+        text(a.action, l + 195, yy, 16., white);
+        if (j != 7)
+            tile(l + 5, yy + 23, w - 15, 1, fade(rule, .43));
+    }
+    shadeEdge(l, y + 482, w, 1, rule, fade(rule, .1));
+    text("F2    隐藏界面       F3    性能       F5    保存       F9    读档", l + 5, y + 516, 14, muted);
+    text(group == 1   ? "L    本机训练配送机器人        F7    导出梯度        默认关闭，不上传"
+         : group == 2 ? "BLEND 需要本机 Blender，STEP 需要 FreeCAD。"
+                      : "Tab   或   方向键    切换操作页",
+         l + 5, y + 552, 14, muted);
+}
+} // namespace tide

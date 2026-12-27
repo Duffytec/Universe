@@ -10,7 +10,7 @@
 #include <pulse/simple.h>
 #endif
 namespace tide {
-void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent) {
+void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent, double level) {
     const int stamp = int(g.mode) * 100000 + g.stage * 10000 + int(g.taken) * 10 + int(g.phase) +
                       g.survey * 1000 + int(g.sampled) * 4000;
     if (previous >= 0 && stamp != previous && g.mode != Mode::Ship) {
@@ -64,7 +64,7 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent) {
         phase += 2 * pi * motor / 24000.;
         if (phase > 2 * pi)
             phase -= 2 * pi;
-        volume += .002 * ((silent ? 0. : 1.) - volume);
+        volume += .002 * ((silent ? 0. : std::clamp(level, 0., 1.)) - volume);
         rush += .0008 * (strain - rush);
         inTunnel += .00104 * ((g.transit() ? 1. : 0.) - inTunnel);
         double surf = air * (.30 + .13 * sin(clock * 1.17) + .1 * sin(clock * .63)) * (low * .38 + mid * .12);
@@ -177,7 +177,7 @@ Sound::Sound() {
 #endif
 }
 Sound::~Sound() = default;
-void Sound::update(const Game& g, bool silent) {
+void Sound::update(const Game& g, bool silent, double level) {
 #ifdef _WIN32
     if (!device)
         return;
@@ -188,7 +188,7 @@ void Sound::update(const Game& g, bool silent) {
         auto& h = d.header[d.next];
         if (h.dwFlags & WHDR_INQUEUE)
             break;
-        d.mix.fill(d.data[d.next], Output::size, g, silent);
+        d.mix.fill(d.data[d.next], Output::size, g, silent, level);
         if (waveOutWrite(d.out, &h, sizeof(h)) != MMSYSERR_NOERROR) {
             device.reset();
             return;
@@ -209,7 +209,7 @@ void Sound::update(const Game& g, bool silent) {
     }
     while (d.queued < d.ring.size()) {
         auto& b = d.ring[(d.front + d.queued) % d.ring.size()];
-        d.mix.fill(b.data(), int(b.size()), g, silent);
+        d.mix.fill(b.data(), int(b.size()), g, silent, level);
         ++d.queued;
     }
     guard.unlock();
@@ -217,6 +217,7 @@ void Sound::update(const Game& g, bool silent) {
 #else
     (void)g;
     (void)silent;
+    (void)level;
 #endif
 }
 } // namespace tide

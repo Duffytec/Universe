@@ -4,27 +4,36 @@ vec3 stars(vec3 d,int side){
     // The diffuse Gaia + galaxy field is already in these three maps.
     return s+vec3(.0052,.0095,.0197);
 }
-vec3 disk(float r,vec3 p,vec3 tangent,vec3 axis){
-    float az=atan(p.z,p.x);
-    // Two phase-shifted patterns crossfade to keep shear bounded at long play times.
-    float phase=fract(time/48.);
-    float omega=.74*pow(6./r,1.5);
-    float speed=(phase-.5)*48.*omega;
-    vec2 uv1=vec2(r*.49,(az-speed)/6.283);
-    float turbulence=fb(uv1*vec2(.29,1.)+vec2(.03*fb(uv1),.0));
-    float wisps=fb(uv1*vec2(1.23,2.)+vec2(turbulence*.05,.0));
-    vec2 uv2=vec2(uv1.x,(az-(fract(phase+.5)-.5)*48.*omega)/6.283);
-    float blend=smoothstep(.22,.48,abs(phase-.5));
-    turbulence=mix(turbulence,fb(uv2*vec2(.29,1.)+vec2(.03*fb(uv2),.0)),blend);
-    wisps=mix(wisps,fb(uv2*vec2(1.23,2.)+vec2(turbulence*.05,.0)),blend);
-    float ripples=sin(r*39.+turbulence*15.+2.*az-time*1.2);
-    float striation=.35+.69*turbulence+.48*wisps+.093*ripples+.10*sin(r*91.+turbulence*9.);
-    float approach=dot(normalize(cross(axis,p)),tangent);
-    float beaming=1./(1.+.35*approach);
-    float temp=pow(6./r,2.38)*beaming;
-    vec3 tint=mix(vec3(.97,.226,.046),vec3(1.,.81,.5),saturate(temp*1.16));
-    tint=mix(tint,vec3(1.,.976,.945),smoothstep(.81,1.36,temp));
-    return tint*(.42+temp)*striation*beaming;
+uniform float diskPhase; // (coordinate seconds / 65536) modulo one
+// Differential rotation in Schwarzschild coordinate time. Use overlapping
+// intervals to keep the turbulent pattern continuous at the time wrap.
+float stream(float r,float phi,float speed,float detail){
+    vec2 p=vec2(r,(phi-speed)/6.283185307);
+    float knots=fb(p*vec2(.093,1.));
+    float stripes=fb(p*vec2(.347,1.)+vec2(.043*knots,.012*knots));
+    float curl=fb(p*vec2(1.259,2.)+vec2(.091*stripes,.017*knots));
+    float lace=fb(p*vec2(3.24,4.)+vec2(.127*stripes,.009*curl));
+    return .512*knots+.36*stripes+.18*curl-.024+detail*(.32*lace-.16);
+}
+vec3 disk(float r,vec3 p,vec3 axis,float angularMomentum,float detail){
+    vec3 east=normalize(cross(axis,abs(axis.y)<.98?vec3(0,1,0):vec3(1,0,0)));
+    float az=atan(dot(p,cross(axis,east)),dot(p,east));
+    float omega=inversesqrt(r*r*r);
+    float theta=(65536./492.54909476)*omega;
+    float a=stream(r,az,(diskPhase-.5)*theta,detail);
+    float b=stream(r,az,(fract(diskPhase+.5)-.5)*theta,detail);
+    float density=mix(a,b,smoothstep(.22,.48,abs(diskPhase-.5)));
+    // Ratio of photon energies at the circular emitter and a stationary
+    // observer at 12 M. Leave the final colour in the display's range.
+    float g=sqrt((1.-3./r)*1.2)/max(.32,1.-omega*angularMomentum);
+    float flow=mix(.54,density,.79);
+    float flux=pow(6./r,2.48)*pow(g,2.29)*(.44+2.17*flow);
+    float T=smoothstep(.20,1.17,flux+.147*(flow-.5));
+    vec3 warm=mix(vec3(1.,.354,.138),vec3(1.,.737,.466),T);
+    warm=mix(warm,vec3(1.,.974,.873),smoothstep(.91,2.23,flux));
+    float corona=exp(-abs(r-6.21)*4.84);
+    float heat=1.-exp(-max(0.,flux)*1.87);
+    return warm*heat*(.592+.762*flow)+vec3(1.,.719,.383)*(.195*corona+.087*heat);
 }
 // Each column of the optical LUT is a ray in its own orbital plane.
 // Rows 0..511 hold GM/(rc²) along that ray; row 512 holds its escape angle.
@@ -38,22 +47,31 @@ vec3 lensModel(vec3 d,vec3 axis){
     vec3 result=vec3(.001,.002,.005);
     if(exitAngle>0.)result=stars(radial*cos(exitAngle)+t*sin(exitAngle),1);
     float foreground=0.;
+    float impact=sqrt(max(0.,1.-forwardDot*forwardDot))*(12./sqrt(5./6.));
+    float angularMomentum=impact*dot(cross(t,radial),axis);
+    vec3 halo=vec3(0.);
     float angle=mod(atan(-dot(radial,axis),dot(t,axis)),PI);
     for(int i=1;i>=0;i--){
         float phi=angle+float(i)*PI;
         float u=textureLod(bending,vec2(x,(phi*(511./(2.*PI))+.5)/513.),0.).r;
+        // Model stray light around the two distorted images locally.
+        if(u>.074 && u<.201){
+            float falloff=max(0.,abs(u-.126)-.036);
+            halo+=vec3(1.,.524,.238)*exp2(-falloff*142.)*(i==0?.069:.091);
+        }
         if(u>.087 && u<.167){
             float r=1./u;
             vec3 p=radial*cos(phi)+t*sin(phi);
-            float opacity=smoothstep(6.,6.24,r)*(1.-smoothstep(9.6,11.48,r));
+            float opacity=smoothstep(6.,6.54,r)*(1.-smoothstep(9.26,11.48,r));
             if(i==0)foreground=opacity;
-            vec3 radiance=disk(r,p,t,axis);
+            vec3 radiance=disk(r,p,axis,angularMomentum,i==0?1.:.13);
             result=mix(result,radiance,opacity*.95);
         }
     }
     float edge=abs(alpha-.40638);
-    float rim=.9*exp(-edge*665.)+.174*exp(-edge*56.);
-    float bleed=exp(-abs(dot(axis,d)) * 10.) * smoothstep(.25,.46,alpha)*.24;
+    float rim=.82*exp(-edge*569.)+.19*exp(-edge*64.);
+    float bleed=exp(-abs(dot(axis,d)) * 10.) * smoothstep(.25,.46,alpha)*.16;
+    result+=halo;
     result+=vec3(1.,.609,.277)*(rim*(1.-foreground*.88)+bleed);
     return result;
 }

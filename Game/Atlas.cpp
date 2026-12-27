@@ -1,4 +1,4 @@
-#include "Hud.h"
+#include "Palette.h"
 #include "Survey.h"
 #include <cstdio>
 #include <array>
@@ -7,9 +7,8 @@
 namespace tide {
 namespace {
 using Color = Hud::Color;
-constexpr Color paper{.935f, .972f, 1, 1}, muted{.615f, .741f, .793f, 1}, mint{.21f, .924f, .866f, 1},
-    gold{1, .707f, .29f, 1}, navy{.022f, .05f, .079f, .956f}, divider{.355f, .627f, .713f, .31f},
-    grid{.322f, .528f, .613f, .34f}, dark{.013f, .033f, .055f, .887f};
+constexpr Color paper = palette::white, muted = palette::muted, mint = palette::ice, gold = palette::amber,
+                navy = palette::panel, divider = palette::rule, grid = palette::grid, dark = palette::glass;
 Color alpha(Color a, double opacity) {
     a.a = float(opacity);
     return a;
@@ -58,13 +57,18 @@ bool Hud::hotspot(double x, double y, double w, double h, int code) {
 }
 void Hud::button(double x, double y, double w, double h, const std::string& label, int code, bool selected) {
     bool over = hotspot(x, y, w, h, code);
-    Color fill = selected ? Color{.063, .256, .273, .965} : Color{.069, .117, .158, .956};
-    if (over)
-        fill = Color{.102, .308, .327, 1.};
-    tile(x, y, w, h, fill);
-    if (over || selected)
-        tile(x, y + h - 2, w, 2, mint);
-    text(label, x + w * .5, y + h * .485, 15, selected || over ? mint : paper, .5);
+    Color fill = over ? mint : selected ? palette::selected : palette::key;
+    Color glyph = over ? palette::night : selected ? mint : paper;
+    double cut = (std::min({w, h, 40.}) * .168);
+    // One clipped corner keeps compact clusters legible as controls.
+    Point a{float(x), float(y), -1, 0, fill}, b{float(x + w), float(y), -1, 0, fill},
+        c{float(x + w), float(y + h - cut), -1, 0, fill}, d{float(x + w - cut), float(y + h), -1, 0, fill},
+        e{float(x), float(y + h), -1, 0, fill};
+    points.insert(points.end(), {a, b, c, a, c, d, a, d, e});
+    if (selected && !over)
+        tile(x, y, 2.3, h, mint);
+    double size = std::min(15., (w - 10.) * 15. / std::max(1., measure(label, 15.)));
+    text(label, x + w * .5, y + h * .48, size, glyph, .5);
 }
 void Hud::dot(double x, double y, double r, Color color, int steps) {
     if (r < 1.4) {
@@ -622,6 +626,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     chart.set("systemId", chartId);
     chart.set("selected", focus);
     chart.set("time", float(std::fmod(g.proper + u.uiTime, 8192.)));
+    chart.set("diskPhase", float(fmod(g.earth / 65536., 1.)));
     bool earthDetail = !g.system && groundChart && span < 880000.;
     if ((layer == 0 || layer == 1 || layer == 6) && !g.system)
         engine->topo.prepareDEM();

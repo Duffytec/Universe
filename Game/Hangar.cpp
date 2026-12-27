@@ -1,11 +1,10 @@
-#include "Hud.h"
+#include "Palette.h"
 #include <cstdio>
 namespace tide {
 namespace {
 using Tint = Hud::Color;
-constexpr Tint ice{.898, .949, .984, 1}, muted{.537, .657, .727, 1}, mint{.363, .923, .842, 1},
-    warm{1., .669, .283, 1.}, horizon{.135, .217, .281, .67}, field{.016, .028, .049, 1.},
-    fog{.057, .139, .163, 1.};
+constexpr Tint ice = palette::white, muted = palette::muted, mint = palette::ice, warm = palette::amber,
+               horizon = palette::rule, field = palette::night, fog = palette::selected;
 template <typename... Args> std::string num(const char* f, Args... args) {
     char out[144];
     snprintf(out, sizeof(out), f, args...);

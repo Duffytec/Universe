@@ -228,8 +228,8 @@ TargetBuffer::~TargetBuffer() {
         glDeleteRenderbuffers(1, &depth);
     glDeleteTextures(1, &tex);
 }
-View::View(const Game& g, int w, int h) {
-    auto p = g.observer();
+View::View(const Game& g, int w, int h, const Pilot* camera) {
+    auto p = camera ? *camera : g.observer();
     pos = p.pos;
     exterior = g.following() && length(pos - g.eye()) > .45;
     x = right(p.yaw);
@@ -1113,8 +1113,8 @@ void Render::drawLand(const Game&, const View& v, int pass, V lx, V ly) {
     glDrawElementsInstanced(GL_TRIANGLES, side * side * 6, GL_UNSIGNED_SHORT, nullptr, count);
     ++stats.calls;
 }
-void Render::draw(const Game& g, int width, int height) {
-    View v(g, width, height);
+void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
+    View v(g, width, height, camera);
     int w = std::max(1, int(width * stats.scale)), h = std::max(1, int(height * stats.scale));
     int dim = stats.quality == 2 ? 2048 : stats.quality ? 1024 : 512;
     primary.resize(w, h, false, true);
@@ -1249,6 +1249,7 @@ void Render::draw(const Game& g, int width, int height) {
         prog.frame("camera", v.x, v.y, v.z);
         prog.set("fov", float(v.sx), float(v.sy));
         prog.set("time", float(fmod(g.proper, 8192.)));
+        prog.set("diskPhase", float(fmod(g.earth / 65536., 1.)));
         prog.set("world", g.system);
         prog.set("other", g.destination());
         prog.set("space", int(g.orbit()));

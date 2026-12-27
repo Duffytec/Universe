@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw, ImageFont
 root = Path(__file__).resolve().parents[1]
 file = Path(sys.argv[1])
 font = ImageFont.truetype(str(file), 32)
-font.set_variation_by_axes([520])
+font.set_variation_by_axes([475])
 text = "".join(chr(n) for n in range(32,127))
 for path in [*root.glob("*.cpp"),*root.glob("*.h"),root/"data/hyg41.txt"]:
     text += path.read_text(encoding="utf8")
@@ -23,7 +23,7 @@ for i,c in enumerate(chars):
     pen.text((x+3,y+30),c,font=font,fill=255,anchor="ls")
     data += struct.pack("<If",ord(c),font.getlength(c))
 title = ImageFont.truetype(str(file), 116)
-title.set_variation_by_axes([625])
+title.set_variation_by_axes([378])
 for i, c in enumerate("远潮"):
     pen.text((8+i*148,atlas.height-31),c,font=title,fill=255,anchor="ls")
 data += atlas.tobytes()

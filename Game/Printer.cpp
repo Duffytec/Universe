@@ -1,10 +1,10 @@
-#include "Hud.h"
+#include "Palette.h"
 #include <cstdio>
 namespace tide {
 namespace {
 using Color = Hud::Color;
-constexpr Color pale{.91, .96, 1., 1}, soft{.56, .68, .74, 1.}, teal{.33, .93, .922, 1}, gold{1., .708, .32, 1},
-    low{.075, .14, .176, 1.}, field{.009, .028, .043, 1.}, rail{.017, .047, .069, 1.};
+constexpr Color pale = palette::white, soft = palette::muted, teal = palette::ice, gold = palette::amber,
+                low = palette::key, field = palette::night, rail = palette::panel;
 Color tint(Color c, float a) {
     c.a = a;
     return c;

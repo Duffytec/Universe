@@ -122,6 +122,24 @@ struct Display {
     }
 
     bool title = false, hasSave = false, guided = false;
+    static constexpr std::array<int, 8> startKeys = {GLFW_KEY_ENTER, GLFW_KEY_E,   GLFW_KEY_F7, GLFW_KEY_F6,
+                                                     GLFW_KEY_F12,   GLFW_KEY_F10, GLFW_KEY_F1, GLFW_KEY_Q};
+    int titleItem = 0;
+    bool keyFocus = false;
+    int guide = 0;
+    int soundLevel = 8, sensitivity = 10;
+    bool preferencesDirty = false;
+    bool screenFull = false, soundAvailable = true;
+    int guideFor(const Game& g) const {
+        return g.powered() || g.entering() ? 3
+               : g.deep() || g.transit()   ? 5
+               : g.orbit()                 ? 4
+               : g.mode == Mode::Foot      ? 0
+                                           : 1;
+    }
+    bool saveOptions(const std::filesystem::path& file);
+    bool readOptions(const std::filesystem::path& file);
+    bool menuStill = false;
     bool trial = false, muted = false, hidden = false, paused = false, map = false, perf = false,
          automatic = true, reset = false;
     double angle = .28, incline = .38, zoom = 1, pointerX = .5, pointerY = .5;
@@ -274,6 +292,9 @@ struct Hud {
     void drawPrinter(const Game&, const Display&);
     void drawPause(const Display& ui);
     void drawTitle(const Game&, const Display&);
+    void wordmark(double x, double y, double s, double phase);
+    void shadeEdge(double x, double y, double w, double h, Color left, Color right, bool vertical = false);
+    void marker(double x, double y, double r, Color c);
     void line(double x, double y, double x2, double y2, double size, Color c);
     void tile(double x, double y, double w, double h, Color c, float u = -1, float v = 0, float su = 0,
               float sv = 0);

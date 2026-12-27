@@ -1,12 +1,12 @@
-#include "Hud.h"
+#include "Palette.h"
 #include <cstdio>
 
 namespace tide {
 namespace {
 using DialTint = Hud::Color;
-constexpr DialTint bright{.95, .973, .99, 1.}, muted{.575, .698, .765, 1.}, cyan{.223, .91, .935, 1.},
-    amber{1., .681, .233, 1.}, green{.55, .957, .414, 1.}, lilac{.831, .59, 1., 1.}, red{1., .399, .325, 1.},
-    dark{.008, .024, .043, .963}, grid{.26, .415, .491, .554};
+constexpr DialTint bright = palette::white, muted = palette::muted, cyan = palette::ice, amber = palette::amber,
+                   green{.55, .957, .414, 1.}, lilac = palette::violet, red = palette::alarm,
+                   dark = palette::panel, grid = palette::grid;
 template <typename... T> std::string val(const char* format, T... a) {
     char line[120];
     std::snprintf(line, sizeof(line), format, a...);

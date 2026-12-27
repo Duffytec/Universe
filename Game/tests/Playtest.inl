@@ -161,6 +161,14 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     app.assets = base;
     app.ui.title = true;
     paint();
+    press(GLFW_KEY_DOWN);
+    press(GLFW_KEY_ENTER);
+    require(!app.ui.title && app.ui.trial && g.stage == 5 && g.mode == Mode::Foot && g.returned,
+            "keyboard free exploration");
+    press(GLFW_KEY_P);
+    require(g.alpine, "free exploration ski start");
+    press(GLFW_KEY_F6);
+    require(app.ui.title && !app.ui.trial && !fs::exists(app.path), "free exploration isolation");
     clickAction(GLFW_KEY_F7);
     require(g.powered() && g.tracking() && !g.launch.running && app.ui.trial, "open staged launch");
     press(GLFW_KEY_U);
@@ -325,6 +333,27 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     log << "Rover, solar roof, controls, local CAD worker, x8 volume, disassembly and ledger OK\n";
     clickAction(GLFW_KEY_F1);
     require(app.ui.paused, "main settings");
+    clickAction(GLFW_KEY_4);
+    require(app.ui.guide == 3, "launch guide");
+    press(GLFW_KEY_RIGHT);
+    require(app.ui.guide == 4, "orbit guide");
+    clickAction(GLFW_KEY_K);
+    clickAction(GLFW_KEY_MINUS);
+    press(GLFW_KEY_T);
+    require(app.ui.menuStill && app.ui.sensitivity == 11 && app.ui.soundLevel == 7, "comfort settings");
+    auto prefs = app.path;
+    prefs += ".ini";
+    Display loaded;
+    require(app.ui.saveOptions(prefs) && loaded.readOptions(prefs) && loaded.sensitivity == 11 &&
+                loaded.soundLevel == 7 && loaded.menuStill,
+            "pilot settings persist");
+    clickAction(GLFW_KEY_J);
+    clickAction(GLFW_KEY_EQUAL);
+    press(GLFW_KEY_T);
+    require(app.ui.saveOptions(prefs) && loaded.readOptions(prefs) && loaded.sensitivity == 10 &&
+                loaded.soundLevel == 8 && !loaded.menuStill,
+            "restore pilot settings");
+    fs::remove(prefs);
     clickAction(GLFW_KEY_ESCAPE);
     require(app.ui.title && !app.ui.paused, "home");
     clickAction(GLFW_KEY_F10);
@@ -1058,6 +1087,18 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(restored.scanned == g.scanned && restored.scanned > 556., "lost clock survey");
     log << "Red Plain terrain " << minTiles << "-" << maxTiles << "/" << Render::patches
         << " patches on foot, none in orbit\n";
+    auto clockBefore = g.earth;
+    press(GLFW_KEY_ESCAPE);
+    clickAction(GLFW_KEY_HOME);
+    require(app.ui.title && app.ui.hasSave && !app.ui.paused && restored.load(app.path) && restored.trips == 4,
+            "dock at main menu with intact save");
+    clickAction(GLFW_KEY_E);
+    require(app.ui.trial && !app.ui.title && g.earth != clockBefore, "free exploration from existing game");
+    press(GLFW_KEY_F6);
+    clickAction(GLFW_KEY_ENTER);
+    require(!app.ui.trial && !app.ui.title && g.earth == clockBefore && g.trips == 4,
+            "continue after temporary scenario");
+    log << "Settings and main menu restore OK\n";
     fs::remove(app.path);
     glFinish();
     checkGL("playtest end");

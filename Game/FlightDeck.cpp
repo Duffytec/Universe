@@ -1,12 +1,11 @@
-#include "Hud.h"
+#include "Palette.h"
 #include <cstdio>
 
 namespace tide {
 namespace {
 using Color = Hud::Color;
-constexpr Color link{.28, .92, .92, 1}, amber{1., .705, .295, 1.}, ivory{.94, .98, 1., 1.},
-    quiet{.6, .718, .793, 1.}, grid{.34, .56, .67, .32}, slate{.018, .048, .072, .91}, danger{1., .36, .27, 1.},
-    violet{.76, .61, 1, 1};
+constexpr Color link = palette::ice, amber = palette::amber, ivory = palette::white, quiet = palette::muted,
+                grid = palette::grid, slate = palette::panel, danger = palette::alarm, violet = palette::violet;
 Color tint(Color c, double gain) {
     c.a *= float(gain);
     return c;
@@ -400,6 +399,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
         chart.set("flatCenter", float(.5 + u.trackLon / (2 * pi)), float(.5 + u.trackLat / pi));
     }
     chart.set("time", float(std::fmod(g.proper + u.uiTime, 8192.)));
+    chart.set("diskPhase", float(fmod(g.earth / 65536., 1.)));
     chart.set("selected", home(g.attractor()));
     chart.set("site", g.attractor());
     if (nearMoon) {

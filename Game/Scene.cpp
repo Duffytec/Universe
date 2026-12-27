@@ -337,9 +337,27 @@ void explorer(Model& root, const Game& g) {
     body.rod({0., .102, 0.}, {0., .121, 0.}, .207, white);
     if (swim > .1)
         sphere(body, {0., .026, -.02}, {.566 + .1 * swim, .074 + .157 * swim, .491 + .143 * swim}, trim);
+    // Shoulder-mounted radio, thermal cover, rear locator and tether.
+    body.gem({-.147, .065, .265}, {.079, .159, .151}, pewter);
+    body.rod({-.16, .106, .26}, {-.192, .317, .303}, .008, ink);
+    body.gem({-.192, .319, .303}, {.018, .025, .016}, trim, Light);
+    for (int k : {-1, 1}) {
+        body.gem({k * .151, -.198, .366}, {.036, .288, .029}, pewter);
+        body.gem({k * .145, -.095, .374}, {.036, .069, .021}, trim);
+        body.gem({k * .273, .01, -.016}, {.164, .119, .228}, shell);
+        body.rod({k * .193, -.29, .245}, {k * .207, -.375, .24}, .053, ink);
+        body.rod({k * .189, -.40, .154}, {k * .233, -.34, .24}, .017, trim);
+    }
+    body.gem({0., -.126, .376}, {.23, .095, .021}, fabric);
+    body.box({-.064, -.127, .389}, {.06, .052, .008}, trim);
+    body.box({.054, -.127, .389}, {.092, .022, .008}, ink);
     Model helmet = root;
     helmet.p = body.p + body.v * .086 + root.v * .194;
     sphere(helmet, {}, {.464, .467, .431}, shell);
+    helmet.gem({0., .016, .188}, {.241, .109, .049}, rubber);
+    helmet.gem({0., .016, .213}, {.192, .036, .011}, pewter);
+    helmet.box({0., .016, .223}, {.112, .015, .006}, cyan, Light);
+    helmet.rod({0., -.144, .012}, {0., -.123, .01}, .195, pewter);
     sphere(helmet, {0., .008, -.094}, {.458, .373, .363}, ink);
     sphere(helmet, {0., .008, -.119}, {.427, .322, .347}, V(.184, .345, .39), Glass);
     for (int k : {-1, 1}) {
@@ -358,6 +376,11 @@ void explorer(Model& root, const Game& g) {
         double b = a + .084 + gait * (.21 + .65 * std::max(0., -cos(beat))) + swim * (.46 + .26 * cos(cycle));
         V knee = hip + V(.018 * side, -cos(a), sin(a)) * .368;
         V boot = knee + V(0., -cos(b), sin(b)) * .34;
+        if (!carving && swim < .01) {
+            double idle = saturate(1. - gait * 1.5);
+            knee += V(.027 * side, .003, -.047 + .028 * side) * idle;
+            boot += V(.071 * side, .013, .052 * side) * idle;
+        }
         if (carving) {
             // Bent tip, metal edge, toe binding, heel release, graphics.
             Model blade(root.list, root.p + root.u * (side * .193), g.body.yaw - side * sk.brake * .249);
@@ -386,6 +409,9 @@ void explorer(Model& root, const Game& g) {
         sphere(body, knee, {.207, .209, .214}, rubber);
         body.gem(knee - Z * .07, {.164, .171, .085}, shell);
         body.rod(knee, boot, .095, white);
+        body.rod(mix(knee, boot, .09), mix(knee, boot, .18), .101, pewter);
+        body.rod(mix(knee, boot, .3), mix(knee, boot, .366), .101, trim);
+        body.gem(mix(hip, knee, .53) + X * (side * .091), {.078, .148, .178}, pewter);
         body.rod(mix(knee, boot, .65), boot, .101, pewter);
         body.gem(boot + V(0., -.015, -.035), {.208, .186, .322}, ink);
         body.gem(boot + V(0., -.072, -.035), {.215, .093, .34}, rubber);
