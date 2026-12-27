@@ -1,83 +1,44 @@
 #version 330 core
+#ifdef TIDAL_GRID
+in vec3 wavePos,waveNormal;
+in vec2 breaker;
+#else
 in vec2 uv;
+#endif
 out vec4 pixel;
-uniform mat3 camera;
+uniform mat3 camera,starBasis,earthBasis,toGeo;
+uniform vec4 groundMoon,weather;
+uniform float fogDrift;
+uniform vec3 solarAxis;
+vec3 moonDisc(vec3 d,vec3 background,float scale);
 uniform vec2 fov;
 uniform vec3 eye,sun,hole,mouth,planet;
 uniform float time,rad,throat,alt;
-uniform int world,space,quality,other;
+uniform int world,space,quality,other,site,inCruise;
+uniform sampler2D relief,earthRaster,spectrumTable;
+uniform vec3 boostVelocity,exitAxis,tide,localObserver;
+uniform float inThroat,seaLevel;
+uniform vec2 resolution;
+uniform vec4 systemBody[10];
+uniform mat3 lunarBasis;
+uniform int bodyCount;
+uniform vec4 bodySun[10];
 uniform sampler2D noiseMap,skyA,skyB,skyC,coast,bending,mirrorMap;
 const float PI=3.14159265;
 float saturate(float v){return clamp(v,0.,1.);}
 vec2 sphereUV(vec3 d){return vec2(atan(d.z,d.x)*(.5/PI)+.5,asin(clamp(d.y,-1.,1.))/PI+.5);}
 float fb(vec2 p){return textureLod(noiseMap,p,0.).g;}
-vec3 stars(vec3 d,int side){
-    vec2 q=sphereUV(d);
-    vec3 s=side==0?textureLod(skyA,q,0.).rgb:side==2?textureLod(skyC,q,0.).rgb:textureLod(skyB,q,0.).rgb;
-    vec3 n=normalize(vec3(.32,.76,.57));
-    vec2 cell=vec2(atan(dot(d,vec3(.9,0,-.5)),dot(d,vec3(-.26,.68,-.65)))/PI,dot(d,n));
-    float nebula=fb(cell*.51+fb(cell*.9)*.052);
-    float band=exp(-pow(abs(cell.y+nebula*.075)*3.9,1.33));
-    vec3 dust=mix(vec3(.103,.15,.245),vec3(.29,.186,.124),smoothstep(.45,.75,nebula));
-    return vec3(.014,.027,.059)+s+band*dust*pow(max(.0,nebula*1.53),2.6);
-}
-vec3 disk(float r,vec3 p,vec3 tangent,vec3 axis){
-    float az=atan(p.z,p.x);
-    // Two phase-shifted patterns crossfade to keep shear bounded at long play times.
-    float phase=fract(time/48.);
-    float omega=.74*pow(6./r,1.5);
-    float speed=(phase-.5)*48.*omega;
-    vec2 uv1=vec2(r*.49,(az-speed)/6.283);
-    float turbulence=fb(uv1*vec2(.29,1.)+vec2(.03*fb(uv1),.0));
-    float wisps=fb(uv1*vec2(1.23,2.)+vec2(turbulence*.05,.0));
-    vec2 uv2=vec2(uv1.x,(az-(fract(phase+.5)-.5)*48.*omega)/6.283);
-    float blend=smoothstep(.22,.48,abs(phase-.5));
-    turbulence=mix(turbulence,fb(uv2*vec2(.29,1.)+vec2(.03*fb(uv2),.0)),blend);
-    wisps=mix(wisps,fb(uv2*vec2(1.23,2.)+vec2(turbulence*.05,.0)),blend);
-    float ripples=sin(r*39.+turbulence*15.+2.*az-time*1.2);
-    float striation=.35+.69*turbulence+.48*wisps+.093*ripples+.10*sin(r*91.+turbulence*9.);
-    float approach=dot(normalize(cross(axis,p)),tangent);
-    float beaming=1./(1.+.35*approach);
-    float temp=pow(6./r,2.38)*beaming;
-    vec3 tint=mix(vec3(.97,.226,.046),vec3(1.,.81,.5),saturate(temp*1.16));
-    tint=mix(tint,vec3(1.,.976,.945),smoothstep(.81,1.36,temp));
-    return tint*(.42+temp)*striation*beaming;
-}
-// Each column of the optical LUT is a ray in its own orbital plane.
-// Rows 0..511 hold GM/(rc²) along that ray; row 512 holds its escape angle.
-vec3 lens(vec3 d){
-    float forwardDot=dot(d,hole);
-    float alpha=acos(clamp(forwardDot,-1.,1.));
-    vec3 t=normalize(d-hole*forwardDot+vec3(1.e-8));
-    vec3 axis=normalize(vec3(.095,1.,-.53));
-    vec3 radial=-hole;
-    float x=alpha/PI;
-    float exitAngle=textureLod(bending,vec2(x,512.5/513.),0.).r;
-    vec3 result=vec3(.001,.002,.005);
-    if(exitAngle>0.)result=stars(radial*cos(exitAngle)+t*sin(exitAngle),1);
-    float foreground=0.;
-    float angle=mod(atan(-dot(radial,axis),dot(t,axis)),PI);
-    for(int i=1;i>=0;i--){
-        float phi=angle+float(i)*PI;
-        float u=textureLod(bending,vec2(x,(phi*(511./(2.*PI))+.5)/513.),0.).r;
-        if(u>.087 && u<.167){
-            float r=1./u;
-            vec3 p=radial*cos(phi)+t*sin(phi);
-            float opacity=smoothstep(6.,6.24,r)*(1.-smoothstep(9.6,11.48,r));
-            if(i==0)foreground=opacity;
-            vec3 radiance=disk(r,p,t,axis);
-            result=mix(result,radiance,opacity*.95);
-        }
-    }
-    float edge=abs(alpha-.40638);
-    float rim=.9*exp(-edge*665.)+.174*exp(-edge*56.);
-    float bleed=exp(-abs(dot(axis,d)) * 10.) * smoothstep(.25,.46,alpha)*.24;
-    result+=vec3(1.,.609,.277)*(rim*(1.-foreground*.88)+bleed);
-    return result;
-}
+#include "stellar.glsl"
+#include "optics.glsl"
 vec3 solar(vec3 d){
-    float a=max(0.,dot(d,normalize(vec3(-.52,.55,.39))));
-    return stars(d,0)+vec3(1.,.83,.58)*(.045*pow(a,6.)+.21*pow(a,270.)+smoothstep(.99987,.99996,a));
+    float a=max(0.,dot(d,solarAxis));
+    vec3 c=stars(starBasis*d,0)+vec3(1.,.84,.6)*(.026*pow(a,6.)+.16*pow(a,390.));
+    if(a>.998){
+        vec3 x=normalize(cross(solarAxis,vec3(0,1,0)));
+        vec2 p=vec2(dot(x,d),dot(cross(x,solarAxis),d))/.00465;
+        c+=stellarDisc(p,false,x,cross(x,solarAxis),solarAxis);
+    }
+    return world==0?moonDisc(d,c,1.):c;
 }
 vec3 redSky(vec3 d){
     float a=max(.0,dot(normalize(vec3(.21,.14,1.)),d));
@@ -93,7 +54,7 @@ vec3 globe(vec3 d,vec3 p,int side,vec3 ro){
     vec3 rel=p-ro;
     float t=dot(rel,d);
     float b=length(rel-t*d);
-    vec3 ld=side==1?hole:side==2?normalize(vec3(.21,.14,1.)):normalize(vec3(-.52,.55,.39));
+    vec3 ld=side==1?hole:side==2?normalize(vec3(.21,.14,1.)):solarAxis;
     vec3 haze=side==2?vec3(.825,.328,.142):side==1?vec3(.55,.261,.097):vec3(.154,.53,.95);
     if(t<=0. || b>rad){
         vec3 bg=cosmos(d,side);
@@ -102,8 +63,9 @@ vec3 globe(vec3 d,vec3 p,int side,vec3 ro){
     }
     vec3 n=(d*(t-sqrt(max(0.,rad*rad-b*b)))-rel)/rad;
     vec3 loc=vec3(n.y*.857167+n.z*.515038,n.y*.515038-n.z*.857167,n.x);
+    if(side==0)loc=toGeo*n;
     vec2 q=sphereUV(loc);
-    q+=vec2(.338889,0.);
+    if(side!=0)q+=vec2(.338889,0.);
     vec2 warp=textureLod(noiseMap,q*1.4,0.).rg;
     float a=fb(q*1.09+.039*warp)*.68+.2*fb(q*3.1)+.12*fb(q*9.4);
     vec2 wind=q*vec2(3.,5.)+vec2(time*.00043,0.)+warp*.044;
@@ -118,7 +80,9 @@ vec3 globe(vec3 d,vec3 p,int side,vec3 ro){
         float mask=textureLod(coast,q,0.).r;
         vec3 earth=mix(vec3(.113,.234,.104),vec3(.672,.542,.327),saturate(dry*.8+a-.34));
         earth*=.69+.62*fb(q*11.);
-        rgb=mix(ocean*(.74+.26*a),earth,mask);
+        earth=mix(earth,clamp((textureLod(earthRaster,q,0.).rgb-.386)*1.83,vec3(.1,.16,.08),vec3(.93,.883,.809)),.78);
+        rgb=mix(mix(ocean*(.74+.26*a),earth,mask),mapColor(2,q,0.),.74);
+        cloud=.42*cloud+.58*(.38+.33*cloudMask(q,0.));
         rgb=mix(rgb,vec3(.857,.91,.974),smoothstep(.879,.996,abs(loc.y)+.088*a));
     }else rgb=mix(rgb,vec3(.887,.91,.94),smoothstep(.57,.67,a+abs(loc.y)*.09));
     rgb=mix(rgb,vec3(.93),smoothstep(.49,.652,cloud)*(side==0?.88:.4));
@@ -136,55 +100,98 @@ float elliptic(float k){
 }
 vec3 flight(vec3 ray,vec3 ro){
     vec3 a=mouth-ro;
-    float separation=length(a);
+    float separation=max(.0001,length(a));
     vec3 axis=a/separation;
     float co=dot(ray,axis);
-    float b=length(ray-axis*co)*separation/throat;
+    vec3 tangent=ray-axis*co;
+    float b=length(tangent)*separation/throat;
     vec3 body=planet-ro;
     float along=dot(body,ray),gap=rad*rad-dot(body,body)+along*along;
-    if(along>0. && gap>0. && along-sqrt(gap)<separation*co-throat)
-        return globe(ray,planet,world,ro);
-    if(co<=0. || b>5.)return globe(ray,planet,world,ro);
-    vec3 t=normalize(ray-axis*co+vec3(1.e-8));
-    float alpha=acos(clamp(co,-1.,1.));
-    vec3 c;
-    if(b<1.){
-        // Transport the horizontal basis to the opposed mouth. Blend to the
-        // actual exit camera in the last throat radius to avoid a mirrored cut.
-        float farWeight=smoothstep(1.,1.85,separation/throat);
-        float theta=mix(alpha,2.*b*elliptic(b)-alpha,farWeight);
-        vec3 side=normalize(cross(axis,abs(axis.y)<.995?vec3(0,1,0):vec3(0,0,1)));
-        vec3 transported=t-2.*dot(t,side)*side;
-        vec3 exitRay=transported*sin(theta)-axis*cos(theta);
-        c=globe(exitRay,planet,other,mouth-axis*(throat+.2));
-    }else{
-        float theta=alpha-(2.*elliptic(1./b)-PI)*(1.-smoothstep(2.,5.,b));
-        c=globe(axis*cos(theta)+t*sin(theta),planet,world,ro);
+    bool occulted=along>0. && gap>0. && along-sqrt(max(0.,gap))<separation*co-throat;
+    int source=world;
+    vec3 path=ray,observer=ro;
+    float rim=0.;
+    if(co>0. && b<=5. && !occulted){
+        vec3 t=normalize(tangent+vec3(1.e-8));
+        float alpha=acos(clamp(co,-1.,1.));
+        if(b<1.){
+            float farWeight=smoothstep(1.,1.85,separation/throat);
+            float theta=mix(alpha,2.*b*elliptic(b)-alpha,farWeight);
+            vec3 side=normalize(cross(axis,abs(axis.y)<.995?vec3(0,1,0):vec3(0,0,1)));
+            vec3 transported=t-2.*dot(t,side)*side;
+            path=transported*sin(theta)-axis*cos(theta);
+            observer=mouth-axis*(throat+.2);
+            source=other;
+        }else{
+            float theta=alpha-(2.*elliptic(1./b)-PI)*(1.-smoothstep(2.,5.,b));
+            path=axis*cos(theta)+t*sin(theta);
+        }
+        float ring=abs(b-1.);
+        rim=.16*exp(-ring*26.)+.86*exp(-ring*265.);
     }
-    float ring=abs(b-1.);
-    c+=vec3(.61,.84,1.)*(.16*exp(-ring*26.)+.86*exp(-ring*265.));
-    return c;
+    // One evaluation of the resolved sky regardless of which path was selected.
+    return globe(path,planet,source,observer)+vec3(.61,.84,1.)*rim;
+}
+float solarDay(){return smoothstep(-.151,.207,sun.y);}
+float dusk(){return smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y));}
+// The disk is sub-ten pixels at desktop FOV. Resolve its phase, photographic
+// albedo and a soft limb with one texture lookup in its tiny angular cone.
+vec3 moonDisc(vec3 d,vec3 background,float scale){
+    float a=dot(d,groundMoon.xyz);
+    if(a<.99979)return background;
+    vec3 tangent=(d-groundMoon.xyz*a)/max(.0001,groundMoon.w);
+    float r2=dot(tangent,tangent);
+    float px=clamp(2.*fov.y/(max(.0001,groundMoon.w)*resolution.y),.04,.97);
+    if(r2>1.+2.*px)return background;
+    float z=sqrt(max(0.,1.-r2));
+    vec3 n=tangent-groundMoon.xyz*z;
+    vec3 x=normalize(cross(groundMoon.xyz,abs(groundMoon.y)>.99?vec3(0,0,1):vec3(0,1,0)));
+    vec3 local=vec3(z,dot(n,cross(x,groundMoon.xyz)),dot(n,x));
+    vec2 st=sphereUV(local);
+    vec3 rock=mapColor(8,vec2(1.-st.x,st.y),log2(244.46*px));
+    float lit=smoothstep(-.025,.104,dot(n,solarAxis));
+    vec3 surface=(rock*1.34+.22)*mix(vec3(.023,.056,.112),vec3(.948,.986,1.08),lit);
+    return mix(background,surface,scale*(1.-smoothstep(1.-px,1.+px,r2)));
 }
 vec3 daylight(vec3 d){
     float up=saturate(d.y);
     float mu=clamp(dot(sun,d),0.,1.);
+    float day=solarDay(),warm=dusk();
+    float horizonBand=exp(-6.1*up);
     vec3 zenith=vec3(.115,.389,.671);
     vec3 horizon=vec3(.829,.897,.913);
     vec3 sky=mix(horizon,zenith,pow(up,.43));
     sky+=vec3(1.,.73,.47)*(.38*pow(mu,9.)+.48*pow(mu,79.));
+    vec3 dark=vec3(.013,.034,.087)+vec3(.076,.105,.149)*horizonBand;
+    if(day<.986&&up>.015){
+        float through=smoothstep(.017,.293,up)*(1.-smoothstep(-.174,.015,sun.y));
+        dark+=stars(starBasis*d,0)*through*(site==3?.92:.55);
+    }
+    sky=mix(dark,sky,day);
+    float arc=pow(mu,5.);
+    vec3 sunset=mix(vec3(.199,.241,.429),vec3(.975,.408,.151),clamp(horizonBand*1.24+.33*arc,0.,1.));
+    sunset+=vec3(.6,.387,.164)*(1.35*horizonBand+.126)*arc;
+    sky=mix(sky,sunset,warm*(.64+.35*arc));
+    float moonDot=max(dot(groundMoon.xyz,d),0.);
+    sky+=vec3(.235,.32,.44)*(.17*pow(moonDot,221.)+.37*pow(moonDot,4231.))*(1.-day)*up;
+    sky=moonDisc(d,sky,(1.-day*.91)*smoothstep(.008,.124,up));
     if(up>.008){
-        vec2 q=d.xz/(up+.031)*.086+vec2(time*.00086,.037);
-        float w=fb(q*.56+vec2(.0,time*.00033));
+        vec2 local=d.xz/(up+.031)*.086+vec2(0.,.037);
+        vec2 q=local+vec2(weather.x,0.);
+        float w=fb(local*.56+weather.yz);
         float v=fb(q+w*.12);
-        float m=.74*v+.26*fb(q*2.51+.025*w);
+        float m=.74*v+.26*fb(local*2.51+vec2(weather.w,0.)+.025*w);
         float cover=smoothstep(.469,.65,m)*smoothstep(.008,.085,up);
         float shade=fb(q+w*.12+sun.xz*.008);
         float rim=saturate((v-shade)*4.);
         vec3 cloud=mix(vec3(.63,.72,.813),vec3(1.,.993,.936),saturate(.48+rim-m*.31+mu*.4));
+        cloud*=mix(vec3(.087,.143,.229),vec3(1.),day);
+        cloud=mix(cloud,vec3(.44,.31,.445)*(.87-w*.58)+vec3(.873,.382,.14)*(.29*mu+rim+.12)*(.27+.73*arc),warm);
         sky=mix(sky,cloud,cover*.84);
-        sky+=.18*vec3(1.,.88,.71)*rim*cover;
+        sky+=.18*vec3(1.,.88,.71)*rim*cover*day;
     }
-    sky+=vec3(1.,.85,.63)*(.85*pow(mu,1250.)+1.5*smoothstep(.99982,.999953,mu));
+    vec3 disc=mix(vec3(1.,.394,.128),vec3(1.,.86,.63),smoothstep(.014,.213,sun.y));
+    sky+=disc*(.82*pow(mu,1250.)+1.6*smoothstep(.99998,.999995,mu))*smoothstep(-.031,.035,sun.y);
     return sky;
 }
 vec3 air(vec3 d){
@@ -197,13 +204,228 @@ vec3 air(vec3 d){
     vec3 dusk=lens(d);
     return mix(dusk,vec3(.435,.31,.249),.29*exp(-max(d.y,0.)*13.));
 }
+vec3 mountain(vec3 sky,vec3 d){
+    float slope=d.y/max(.01,length(d.xz));
+    float scale=site==3?.94:world==0?.39:world==2?.83:.23;
+    if(world==1)scale*=.23+.76*smoothstep(.24,.96,abs(d.x));
+    float pitch=(slope/scale+.19+.00031*max(0.,eye.y))/.99;
+    if(pitch>1. || pitch<.01 || eye.y>910.)return sky;
+    float heading=site==3?.504:site==2?.773:.31+.23*float(site);
+    vec2 st=vec2(sphereUV(d).x+heading,pitch);
+    // A cylindrical horizon at a few kilometres with limited parallax.
+    st.x+=dot(eye.xz,vec2(-d.z,d.x))*.000027;
+    vec4 m=textureLod(relief,st,clamp(log2(2060./resolution.x),0.,1.7));
+    if(m.a<.001)return sky;
+    vec3 t=m.rgb/max(m.a,.04);
+    float light=t.r;
+    vec3 stone=vec3(.139,.166,.228)+vec3(.538,.50,.39)*light;
+    vec3 snowC=vec3(.273,.389,.588)+vec3(.686,.555,.418)*light;
+    vec3 tint=world==2?vec3(.756,.296,.152):world==1?vec3(.428,.32,.284):vec3(.791,.87,.974);
+    if(world==1){stone=vec3(.054,.069,.103)+vec3(.229,.11,.05)*light;snowC=vec3(.167,.235,.346)+vec3(.842,.545,.28)*light;}
+    if(world==2){stone=vec3(.29,.119,.064)+vec3(.57,.32,.185)*light;snowC=vec3(.414,.346,.386)+vec3(.65,.567,.551)*light;}
+    float ribs=(fb(st*vec2(28.,5.))-.5)*.26;
+    float cap=world==2?smoothstep(.073,.212,slope/scale+.126*ribs):1.;
+    vec3 color=mix(stone,snowC,saturate(t.g*1.13+ribs)*cap)*(1.+ribs*.38);
+    float fog=clamp((.12+.29*t.b+.23*(1.-smoothstep(.06,.44,slope/scale)))*(site==3?.69:1.),0.,.69);
+    if(world==2)fog*=.56;
+    if(site==3){
+        fog=clamp(.059+.42*t.b+.31*(1.-smoothstep(-.065,.37,slope)),.0,.75);
+        float layer=fb(vec2(st.x*7.43,st.y*.85)+vec2(-fogDrift,.25));
+        fog+=.34*smoothstep(.51,.758,layer)*(1.-smoothstep(.22,.356,slope));
+    }
+    if(world==0){
+        float warmth=dusk(),day=solarDay();
+        vec3 influence=mix(vec3(.148,.221,.341),vec3(1.),day);
+        color*=influence+vec3(.842,.233,.046)*(warmth*(.31+.69*light));
+        tint=mix(vec3(.069,.103,.197),tint,day);
+        tint+=vec3(.613,.275,.131)*warmth;
+    }
+    return mix(sky,mix(color,tint,min(.89,fog)),m.a*(1.-smoothstep(250.,910.,eye.y)));
+}
+vec3 openSky(vec3 d){
+    return mountain(air(d),d);
+}
+// Inverse aberration takes an observed camera ray to the local stationary chart.
+vec3 restDirection(vec3 d,out float factor) {
+    float b2=dot(boostVelocity,boostVelocity);
+    if(b2<1.e-12){factor=1.;return d;}
+    float g=inversesqrt(1.-b2),p=dot(d,boostVelocity);
+    factor=1./(g*(1.-p));
+    return normalize(d+boostVelocity*((g-1.)*p/b2-g));
+}
+vec4 thermal(float octave){
+    return textureLod(spectrumTable,vec2(((octave/9.+.5)*512.+.5)/513.,.5),0.);
+}
+vec3 shifted(vec3 rgb,float D,float temp){
+    // For blackbody light D^3 B(nu/D,T) = B(nu,D*T). The other objects
+    // have only three stored channels, so use a fitted colour temperature.
+    if(abs(D-1.)<.0001)return rgb;
+    float shift=log2(D);
+    float peak=max(rgb.g,max(rgb.b,rgb.r));
+    if(peak<.0001)return rgb;
+    vec3 tint=rgb/peak;
+    float rest=temp>0.?log2(temp/5772.):clamp((tint.b-tint.r)*1.06,-1.,1.2);
+    vec4 light=thermal(rest+shift);
+    float exposure=temp>0.?light.a-thermal(rest).a:3.*shift;
+    float blend=smoothstep(.0,.84,abs(shift))*(temp>0.?.985:.722);
+    vec3 color=mix(tint,light.rgb,blend);
+    // The cockpit display has limited range. Retain contrast on a luminous
+    // disk and compress extreme exposures before the 8-bit framebuffer.
+    float gain=exp2(clamp(exposure,-14.,14.)*mix(.27,.13,smoothstep(.19,.48,peak)));
+    float outPeak=peak*gain/(1.+max(0.,gain-1.)*(.37+.62*peak));
+    if(temp>0.){
+        float lum=dot(rgb,vec3(.24,.65,.11));
+        float value=.23*peak+.77*lum;
+        float response=exposure<0.?gain:1.+.19*(1.-1./gain);
+        outPeak=mix(outPeak,.985*(1.-exp(-value*1.62))*response,smoothstep(.0,.91,abs(shift)));
+    }
+    return color*outPeak;
+}
+vec3 deepFlight(vec3 d,out float temperature) {
+    temperature=0.;
+    vec3 col=stars(world==0?vec3(d.x,.917482*d.y-.397777*d.z,-.397777*d.y-.917482*d.z):d,world);
+    if(world==1){
+        // Rotate the optical chart into the current observer frame.
+        vec3 src=systemBody[0].xyz;
+        vec3 y=normalize(cross(src,vec3(0.,1.,0.)));
+        vec3 x=normalize(cross(hole,vec3(0.,1.,0.)));
+        vec3 ray=mat3(x,cross(x,hole),hole)*transpose(mat3(y,cross(y,src),src))*d;
+        col=lens(ray);
+    }
+    for(int i=0;i<bodyCount;i++) {
+        if(world==1 && i==0)continue;
+        vec4 body=systemBody[i];
+        float mu=dot(d,body.xyz);
+        if(mu<=0.)continue;
+        float r=body.w;
+        int planetID=int(bodySun[i].w+.5);
+        bool star=planetID==0||planetID==11;
+        vec3 t=d-mu*body.xyz;
+        float spread=length(t);
+        float cutoff=star?5.5:planetID==6?2.4:1.03;
+        float px=resolution.y*.5/fov.y;
+        if(spread>max(3./px,cutoff*r))continue;
+        if(r*px<.76 && !star) {
+            col+=vec3(.956,.872,.724)*exp(-spread*spread*px*px*.53)*clamp(r*px,.25,1.);
+            continue;
+        }
+        vec3 x=normalize(cross(body.xyz,abs(body.y)<.99?vec3(0.,1.,0.):vec3(1.,0.,0.)));
+        vec3 y=cross(x,body.xyz);
+        vec2 p=vec2(dot(t,x),dot(t,y))/max(1.e-9,r);
+        vec3 light=bodySun[i].xyz,northern=body.xyz;
+        if(planetID==13||planetID==3){
+            mat3 f=transpose(planetID==3?earthBasis:lunarBasis);
+            x=f*x;y=f*y;light=f*light;northern=f*northern;
+        }
+        vec4 c=bodyDisc(planetID,p,light,x,y,northern,r*px);
+        if(star&&length(p)<1.47)temperature=world==0?5772.:3040.;
+        else if(c.a>.5)temperature=0.;
+        col=col*(1.-c.a)+c.rgb;
+    }
+    return col;
+}
+vec3 throatPass(vec3 ray,float s){
+    // Two celestial spheres, connected through a changing angular field.
+    // The transported screen basis keeps the last frame aligned with the exit.
+    vec3 local=transpose(camera)*ray;
+    vec3 ex=normalize(cross(exitAxis,abs(exitAxis.y)>.999?vec3(0,0,1):vec3(0,1,0)));
+    vec3 ey=cross(ex,exitAxis);
+    float phi=atan(local.y,local.x);
+    float a=atan(length(local.xy),local.z);
+    float swing=sin(PI*s);
+    float edge=1.56-.95*swing*swing;
+    float rim=a-edge;
+    float frac=clamp(a/edge,0.,1.);
+    // A continuous central bundle connects the two mouths. Its angular
+    // size varies along the longitudinal proper-distance coordinate.
+    float twist=swing*swing*(.57+.64*sin(2.*PI*s)+.37*sin(4.*a-8.*s));
+    phi+=twist+.068*swing*sin(6.*a+3.*phi-12.*s);
+    float beta=a+swing*swing*(1.32*a+.89*pow(frac,7.));
+    vec3 tangent=ex*cos(phi)+ey*sin(phi);
+    vec3 bent=exitAxis*cos(beta)+tangent*sin(beta);
+    vec3 mid;
+    if(rim<0.)mid=globe(bent,planet,other,mouth+exitAxis*(throat+.2));
+    else {
+        float deflection=beta+2.5*sqrt(abs(rim))+.28*sin(31.*rim-11.*s);
+        mid=stars(-exitAxis*cos(deflection)+tangent*sin(deflection),world);
+    }
+    // Arc-length sampling keeps highly lensed stars legible along the rim.
+    vec3 traces=vec3(0.);
+    for(int j=0;j<5;j++){
+        float k=float(j)-2.;
+        float q=beta+(.007+.054*exp(-abs(rim)*7.))*k;
+        traces+=stars(exitAxis*cos(q)+tangent*sin(q),other);
+    }
+    float grain=fb(vec2(.31*cos(phi),.31*sin(phi))+.24*beta);
+    vec3 rimTint=mix(vec3(.247,.626,.986),vec3(1.,.698,.39),s);
+    mid+=traces*pow(swing,2.)*(.046+.39*exp(-abs(rim)*5.))*smoothstep(.32,.93,frac);
+    mid+=rimTint*(.54*exp(-abs(rim)*167.)+.078*exp(-abs(rim)*18.))*(.42+grain);
+    return mid;
+}
+
+#ifdef TIDAL_GRID
+void main() {
+    vec3 ray=wavePos-eye;
+    float dist=length(ray);
+    ray/=dist;
+    vec2 p=wavePos.xz;
+    vec2 wind=time*vec2(.026,.016);
+    float nearField=1.-smoothstep(25.,291.,dist);
+    vec2 flow=texture(noiseMap,p*.0027+wind*.041).gb-.5;
+    vec2 local=p+flow*1.25;
+    vec2 swell=texture(noiseMap,local*.0052+wind*.143).ba-.5;
+    vec2 small=texture(noiseMap,local*.016+wind*.241).ba-.5;
+    small+=.63*(texture(noiseMap,local*.061-wind*.39).ba-.5)*nearField;
+    // Crossed wave packets with spatially varying phase. The short ripples
+    // vanish with distance so grazing highlights don't become a moire pattern.
+    float phase=dot(local,vec2(.63,.27))-time*2.61+2.3*flow.x;
+    float phaseB=dot(local,vec2(-.49,1.62))-time*4.09+1.7*swell.y;
+    float phaseC=dot(local,vec2(1.27,-.57))-time*3.72+2.7*flow.y;
+    vec2 travelling=.044*vec2(.63,.27)*cos(phase)+.028*vec2(-.49,1.62)*cos(phaseB)
+                    +.031*vec2(1.27,-.57)*cos(phaseC);
+    vec2 ripple=small*(.106+.18*nearField)+.164*swell-travelling*(.19+.81*nearField);
+    ripple+=vec2(.028*cos(dot(p,vec2(.22,-.18))-time*1.76),
+                 .025*sin(dot(p,vec2(.15,.26))-time*1.68));
+    vec3 n=normalize(waveNormal+vec3(ripple.x,0.,ripple.y));
+    vec3 reflected=reflect(ray,n);
+    reflected.y=abs(reflected.y);
+    vec3 sky=openSky(reflected);
+    if(quality>0 && breaker.y<.19){
+        vec4 above=texture(mirrorMap,clamp(gl_FragCoord.xy/resolution+ripple*vec2(.076,.29),.001,.999));
+        sky=mix(sky,above.rgb,above.a*(1.-smoothstep(.014,.19,breaker.y)));
+    }
+    float fres=.044+.941*pow(1.-saturate(-dot(ray,n)),2.68);
+    vec3 deep=mix(vec3(.009,.066,.089),vec3(.042,.216,.24),saturate(breaker.y*.96+.15));
+    vec3 color=mix(deep*(.92+.28*small.y),sky,fres);
+    float scatter=pow(saturate(dot(ray,sun)),5.)*breaker.y;
+    float lightLeak=smoothstep(.27,.86,breaker.y)*(.59+.34*flow.x+.25*swell.y);
+    color+=vec3(.028,.275,.281)*lightLeak;
+    color+=vec3(.387,.206,.078)*scatter*lightLeak;
+    vec2 st=vec2(p.x*.035,p.y*.026+time*.21+wavePos.y*.029);
+    float swash=fb(st*.33+small*.06)*.45+.55*fb(st+small*.079);
+    float fil=fb(p*.12+wind*.28+swash*.092);
+    float crest=smoothstep(.49,.91,breaker.x*.72+.48*swash+.23*fil-.10);
+    float curling=fb(vec2(p.x*.052+.024*swash,wavePos.y*.012-time*.093)+.021*small);
+    float bubbles=fb(st*2.84+vec2(.097*swash,-.035*time)+swell*.09);
+    float streak=smoothstep(.62,.87,curling*.75+bubbles*.3+fil*.19)*
+                    smoothstep(.44,.82,breaker.y)*smoothstep(7.,29.,tide.y);
+    float spray=smoothstep(.72,.98,breaker.y*.46+.38*swash+.36*fil+.072*small.r)*smoothstep(3.,30.,tide.y);
+    float froth=saturate(crest*(.32+.66*fil)+spray*.73+.58*streak);
+    color=mix(color,vec3(.882,.904,.875)*(.54+.48*swash)+vec3(.32,.156,.03)*scatter,froth);
+    color+=vec3(1.,.86,.691)*.32*pow(saturate(dot(reflected,sun)),327.);
+    color=mix(color,vec3(.205,.237,.265),smoothstep(520.,1930.,dist));
+    if(alt>0.)color=mix(color,air(ray),smoothstep(0.,.29,alt));
+    pixel=vec4(color,1.);
+}
+#else
 vec3 water(vec3 d){
-    float t=(-2.-eye.y)/min(-.0001,d.y);
+    float t=(seaLevel-eye.y)/min(-.0001,d.y);
     vec2 p=(eye+d*t).xz;
     // Refine the planar hit with two travelling gravity waves, then add
     // shorter filtered ripples. Avoid long shallow-ray corrections at the horizon.
-    float phase1=dot(p,vec2(.64,.32))-2.65*time;
-    float phase2=dot(p,vec2(-.43,1.43))-3.82*time;
+    vec2 shape=texture(noiseMap,p*.00243+vec2(time*.00163,.123)).gb-.5;
+    float phase1=dot(p,vec2(.64,.32))-2.65*time+3.1*shape.r;
+    float phase2=dot(p,vec2(-.43,1.43))-3.82*time+3.11*shape.g;
     float elevation=.073*sin(phase1)+.043*sin(phase2);
     p+=d.xz*elevation/min(-.085,d.y);
     vec2 wind=time*vec2(.034,.016);
@@ -212,36 +434,57 @@ vec3 water(vec3 d){
     sw+=.56*(texture(noiseMap,p*.058-wind*.66).ba-.5);
     if(quality>0)sw+=.26*falloff*(texture(noiseMap,p*.146+wind*1.2).ba-.5);
     sw+=vec2(.103*sin(p.x*1.35+p.y*.77+time*1.18),.148*sin(p.y*2.32+p.x*.6+time*1.63));
-    sw*=.24*(.36+.64*falloff);
-    sw-=(.073*cos(phase1)*vec2(.64,.32)+.043*cos(phase2)*vec2(-.43,1.43))*(.45+.55*falloff);
+    sw*=.29*(.46+.54*falloff);
+    sw+=.135*(texture(noiseMap,p*.0046+wind*.145).ba-.5);
+    sw-=(.053*cos(phase1)*vec2(.64,.32)+.035*cos(phase2)*vec2(-.43,1.43))*(.45+.55*falloff);
     vec3 n=normalize(vec3(sw.x,1.,sw.y));
     vec3 reflected=reflect(d,n);
     reflected.y=abs(reflected.y);
-    vec3 sky=air(reflected);
+    vec3 sky=openSky(reflected);
     if(quality>0){
         vec4 above=texture(mirrorMap,clamp(uv+sw*vec2(.09,.34),.001,.999));
         sky=sky*(1.-above.a)+above.rgb;
     }
     vec3 deep=world==0?vec3(.016,.261,.30):vec3(.013,.057,.092);
+    float strength=world==0?mix(.245,1.,solarDay()):1.;
+    deep*=strength;
     float f=.105+.875*pow(1.-saturate(-dot(d,n)),world==1?1.7:3.6);
     vec3 waterColor=mix(deep*(1.+.31*sw.y),sky,f);
     float glint=pow(max(0.,dot(reflected,sun)),465.);
-    waterColor+=vec3(1.,.832,.587)*glint*(world==0?.87:.17);
-    if(world==0)waterColor+=vec3(.015,.083,.088)*falloff*fb(p*.044+wind);
+    waterColor+=vec3(1.,.832,.587)*glint*(world==0?.87*smoothstep(-.005,.11,sun.y):.17);
+    if(world==0){
+        waterColor+=vec3(.015,.083,.088)*strength*falloff*fb(p*.044+wind);
+        float lunar=.5*(1.-dot(solarAxis,groundMoon.xyz));
+        float shine=pow(max(0.,dot(reflected,groundMoon.xyz)),820.);
+        waterColor+=vec3(.52,.679,.925)*shine*lunar*(1.-solarDay())*smoothstep(-.03,.12,groundMoon.y);
+    }
     float edge=world==0?abs(p.x+7.):max(abs(p.x)-8.,abs(p.y)-22.);
     if(edge<1.43 && t<90.){
         float foam=smoothstep(.52,.77,fb(p*.16+wind)+elevation)*exp(-max(.0,edge)*2.8);
-        waterColor+=foam*(world==0?vec3(.58,.66,.69):vec3(.24,.18,.11));
+        waterColor+=strength*foam*(world==0?vec3(.58,.66,.69):vec3(.24,.18,.11));
     }
-    return mix(waterColor,world==0?vec3(.80,.87,.89):vec3(.246,.238,.27),smoothstep(550.,2800.,t));
+    vec3 haze=world==0?mix(vec3(.081,.122,.218),vec3(.80,.87,.89),solarDay())+dusk()*vec3(.512,.194,.078):vec3(.246,.238,.27);
+    return mix(waterColor,haze,smoothstep(550.,2800.,t));
 }
 void main(){
     vec3 ray=normalize(camera*vec3((uv*2.-1.)*fov,1.));
-    vec3 c;
-    if(space!=0)c=flight(ray,eye);
-    else{
-        c=world!=2 && ray.y<0.?water(ray):air(ray);
-        if(alt>.001)c=mix(c,flight(ray,vec3(0,alt*6.,0)),alt);
+    vec3 base=vec3(0.);
+    float weight=1.,D=1.,temperature=0.;
+    vec3 direction=ray,origin=eye;
+    if(inThroat>=0.){
+        base=throatPass(ray,inThroat);
+        weight=1.-smoothstep(0.,.18,inThroat);
+    }else if(space!=0){
+        direction=restDirection(ray,D);
+        if(inCruise!=0){
+            base=deepFlight(direction,temperature);
+            weight=0.;
+        }
+    }else{
+        base=site<2&&ray.y<0.?water(ray):openSky(ray);
+        weight=alt;origin=localObserver;
     }
-    pixel=vec4(c,1.);
+    if(weight>.001)base=mix(base,flight(direction,origin),weight);
+    pixel=vec4(space!=0?shifted(base,D,temperature):base,1.);
 }
+#endif

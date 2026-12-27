@@ -4,17 +4,26 @@
 #include <GLFW/glfw3.h>
 #include "Scene.h"
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <unordered_map>
 
 namespace tide {
 namespace fs = std::filesystem;
 struct Program {
+    double initTime = 0.;
+    std::string context;
+    void submit(const fs::path&, const char*, const char*, bool field = false, bool probeWater = false);
+    void link();
+    bool pending() const;
     GLuint id = 0;
     std::unordered_map<std::string, GLint> uniforms;
     void init(fs::path path, const char* vs, const char* ps, bool field = false);
     void use() const { glUseProgram(id); }
-    GLint get(const char* name) const { return uniforms.at(name); }
+    GLint get(const char* name) const {
+        auto it = uniforms.find(name);
+        return it == uniforms.end() ? -1 : it->second;
+    }
     void set(const char* name, int v) const { glUniform1i(get(name), v); }
     void set(const char* name, float v) const { glUniform1f(get(name), v); }
     void set(const char* name, V v) const { glUniform3f(get(name), float(v.x), float(v.y), float(v.z)); }
@@ -24,6 +33,12 @@ struct Program {
         if (id)
             glDeleteProgram(id);
     }
+};
+struct PlanetMaps {
+    GLuint resources[3]{};
+    void init(const fs::path& data);
+    static void assign(const Program& program);
+    ~PlanetMaps() { glDeleteTextures(3, resources); }
 };
 struct TargetBuffer {
     GLuint fb = 0, tex = 0, depth = 0;
@@ -46,13 +61,17 @@ struct View {
 struct Stats {
     double gpu = 0, cpu = 0, fps = 0, scale = 1;
     int visible = 0, total = 0, calls = 0, quality = 2;
-    int terrainPatches = 0;
+    int terrainPatches = 0, celestialBodies = 0;
 };
 struct Render {
-    Program world, shadow, sky, post, terrainProgram, terrainShadow;
+    Program world, shadow, sky, post, terrainProgram, terrainShadow, swell, mist;
+    GLuint oceanVAO = 0, oceanIndex = 0;
+    int oceanIndices = 0;
     TargetBuffer primary, reflection, shade;
-    Scene scenes[3];
-    GLuint landMesh = 0, landIndex = 0, landVao = 0, landOrigins = 0, elevation = 0;
+    PlanetMaps planets;
+    Scene scenes[4];
+    GLuint landMesh = 0, landIndex = 0, landVao = 0, landOrigins = 0, elevation[3]{};
+    GLuint snow = 0, landscape = 0, atlas = 0, spectrum = 0;
     // One 16-bit pattern, reused at the base vertex of each visible patch.
     static constexpr int side = 16, grid = (terrainN - 1) / side, patches = grid * grid;
     static_assert((terrainN - 1) % side == 0 && (side + 1) * (side + 1) < 65536 && terrainN <= 65536);
@@ -62,18 +81,18 @@ struct Render {
         double radius;
         GridPoint base;
     };
-    std::array<Patch, patches> terrainBounds;
+    std::array<Patch, patches> terrainBounds[3];
     std::vector<Instance> batch[Count];
     GLuint mesh[Count]{}, instances[Count]{}, vao[Count]{}, blank = 0;
     int meshCount[Count]{};
     GLuint tex[6]{}, queries[8]{};
     bool pending[8]{};
     int current = 0, lastSystem = -1;
-    V lightCenter;
-    double lastShadow = -100;
+    V lightCenter, groundLight;
+    double lastShadow = -100, waterline = -2.;
     bool drawQuery = false;
     Stats stats;
-    void init(const fs::path& assets, const Catalog& catalog);
+    void init(const fs::path& assets, const Catalog& catalog, const std::function<void(int)>& progress);
     void begin();
     void finish();
     void draw(const Game& g, int width, int height);

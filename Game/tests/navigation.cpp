@@ -35,7 +35,7 @@ int main() {
             continue;
         auto start = g.ship.pos;
         bool targetGate = g.toGate;
-        for (int i = 0; i < 120 * 125 && g.autoNav; i++) {
+        for (int i = 0; i < 120 * 145 && (g.autoNav || g.transit()); i++) {
             g.step({});
             if (g.orbit())
                 VERIFY(length(g.ship.pos - core) >= radius + 1.99);

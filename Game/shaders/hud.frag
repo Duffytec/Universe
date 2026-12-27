@@ -4,6 +4,12 @@ in vec4 col;
 uniform sampler2D atlas;
 out vec4 pixel;
 void main(){
-    float coverage=uv.x<0.?1.:texture(atlas,uv).r;
+    float coverage=1.;
+    if(uv.x>=0.)coverage=texture(atlas,uv).r;
+    else if(uv.x>-.964){
+        vec2 q=vec2((uv.x+.5)*2.5,uv.y*2.-1.);
+        float d=dot(q,q);
+        coverage=exp(-d*6.7)+.16*(1.-smoothstep(.0,1.,d));
+    }
     pixel=vec4(col.rgb,col.a*coverage);
 }

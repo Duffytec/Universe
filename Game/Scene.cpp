@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "Scenery.h"
 #include <map>
 #include <tuple>
 namespace tide {
@@ -268,7 +269,7 @@ void Scene::build(int id, const Game& game) {
         }
         for (int j = 0; j < 4; j++) {
             for (int i = -12; i < 11; i++) {
-                V c(i * 32. + rng.range(-3, 3), -3, -152 - j * 41 + rng.range(-5, 5));
+                V c{i * 32. + rng.range(-3, 3), -3, -152 - j * 41 + rng.range(-5, 5)};
                 Model t(all, c);
                 double h = rng.range(14, 76) * (1 + j * .42);
                 if (j == 1 && i == -2) {
@@ -279,7 +280,9 @@ void Scene::build(int id, const Game& game) {
                     spire(t, 89, 14.3);
                     continue;
                 }
-                tower(t, rng.range(17, 30), h, rng.range(21, 29), rng, j > 1);
+                // Evaluate the draws in a fixed order regardless of compiler ABI.
+                double width = rng.range(17, 30), depth = rng.range(21, 29);
+                tower(t, width, h, depth, rng, j > 1);
             }
         }
         for (int i = 0; i < 44; ++i) {
@@ -360,72 +363,21 @@ void Scene::build(int id, const Game& game) {
         for (int i = 0; i < 2; i++) {
             m.box({-5.3, .04, -38 - i * 4.6}, {1.7, .08, 3.6}, ink, Panel);
         }
-    } else if (system == 2) {
-        Model base(all, pads[2]);
-        pad(base);
-        m.box(pads[2] - Y * .12, {12, .27, 12}, ink, Panel);
-        for (int j = 0; j < 3; j++) {
-            Model b(all, surveySite(j));
-            b.rod(-Y * .63, Y * .43, .79, black);
-            b.rod(Y * .43, Y * 1.87, .24, white);
-            b.rod(Y * 1.87, Y * 2.23, .36, amber);
-            b.rod(Y * 2.23, Y * 3.74, .046, ink);
-            b.box(Y * 3.74, {.3, .16, .3}, cyan, Light);
-            for (int side : {-1, 1}) {
-                b.box(Y * 1.48 + X * 1.15 * side, {1.8, .08, 1.4}, blue, Panel);
-                b.rod(Y * .65, X * side * 1.35 - Y * .38, .06, white);
+    } else {
+        const auto& scenery = siteScenery(system);
+        for (auto& b : scenery.rock)
+            m.box(b.p, b.size, b.color, Rock, Stone, b.angle);
+        for (auto& t : scenery.fir) {
+            Model tree(all, t.p);
+            double h = t.height;
+            tree.rod(-Y * .7, Y * h * .87, h * .021, ink, Bark);
+            for (int level = 0; level < 8; ++level) {
+                double radius = t.widths[level];
+                V root = Y * h * (.274 + level * .092);
+                tree.box(root, {radius * 2., h * (.313 - .012 * level), 1.93 * radius}, V(.036, .13, .136),
+                         Leaves, Fir, t.angle + level * 2.43);
             }
         }
-        for (int i = 0; i < 1170; i++) {
-            double a = rng.next() * 2 * pi, d = rng.range(19, 220);
-            V p = right(a) * d;
-            double r = .12 + pow(rng.next(), 3.) * (d < 114 ? .53 : 7.8);
-            p.y = groundHeight(p.x, p.z) - .2 * r;
-            m.box(p, {r * 1.8, r * 1.51, r * 1.22}, mix(V(.29, .148, .098), V(.63, .377, .27), rng.next()),
-                  Rock, Stone, a);
-        }
-        for (int j = 0; j < 61; j++) {
-            double a = rng.next() * 2 * pi;
-            double d = rng.range(120, 193);
-            V p = right(a) * d;
-            p.y = groundHeight(p.x, p.z) - 4.;
-            double h = rng.range(6, 48);
-            for (int i = 0; i < 7; i++)
-                m.box(p + Y * (h * .107 * i), {h * (.92 - .092 * i), h * .59, h * (.74 - .07 * i)},
-                      V(.42, .228, .136) * rng.range(.61, 1.1), Rock, Stone, a + i * .03);
-        }
-    } else {
-        m.box({0, -1, 0}, {16, 2, 44}, V(.27, .29, .31), Concrete);
-        for (int s : {-1, 1}) {
-            Model r(all, {7.8 * s, 0, -22});
-            rail(r, 11);
-            for (int j = 0; j < 11; j++)
-                m.box({s * 6.6, .028, -20. + 4 * j}, {.046, .032, 3.94}, amber, Light);
-        }
-        Model base(all, pads[1]);
-        pad(base);
-        Model b(all, beacon);
-        b.rod({}, Y * .44, 1, ink);
-        b.rod(Y * .44, Y * 2.82, .5, white);
-        for (int i = 0; i < 4; i++)
-            b.rod(Y * (2.2 + i * .17), Y * (2.28 + i * .17), .529, amber, Light);
-        b.rod(Y * 2.82, Y * 4.5, .046, white);
-        b.box(Y * 4.5, {.12, .18, .12}, red, Light);
-        for (int i = 0; i < 195; i++) {
-            double a = rng.next() * 2 * pi;
-            double d = rng.range(35, 430);
-            double h = (2 + std::pow(rng.next(), 3.) * 29) * (.22 + std::abs(cos(a))) * std::min(d / 185., 1.);
-            if (std::abs(cos(a)) < .45)
-                h *= .38;
-            m.box(right(a) * d - Y * 3, V(h * 1.82, h * 2, h * 1.36), mix(ink, pewter, rng.next() * .5), Rock,
-                  Stone, a);
-        }
-    }
-    for (int i = 0; i < 256; i++) {
-        double a = rng.next() * 2 * pi;
-        double d = rng.range(560, 1450);
-        double h = rng.range(20, 127) * (.98 + .64 * sin(a * 6.)) * (system ? .44 : 1.);
-        m.box(right(a) * d - Y * (system ? 8. : 18.), {h * 2.7, h * 2, h * 2.2}, pewter * .56, Rock, Stone, a);
     }
     // One spatial index per immutable scene. Small features disappear before whole blocks.
     using Key = std::tuple<int, int, int, int>;
@@ -529,11 +481,15 @@ void Scene::update(const Game& g) {
             m.box(p + Z * 1.55 - Y * .61, {10., .12, .15}, blue);
         }
     }
-    if (system == 2)
-        for (int i = 0; i < 3; ++i) {
-            m.rod(surveySite(i) + Y * 2.1, surveySite(i) + Y * 2.22, .384, i < g.survey ? mint : amber, Light);
-        }
-    if (g.phase == Phase::Ground && g.stage >= 3) {
+    if ((system == 1 || system == 2) && g.satellites[system] >= 0. && g.satellites[system] < 8.) {
+        double age = g.satellites[system];
+        V p = pads[system] + V(.6 * age * age, 2.76 + age * age * 3.8, -age * .84);
+        Model launch(moving, p);
+        launch.rod(-Y * .62, Y * .62, .24, white);
+        launch.gem(Y * .67, {.37, .47, .39}, ink);
+        launch.rod(-Y * .65, -Y * (.9 + 1.1 * std::abs(sin(t * 37.))), .14, amber, Light);
+    }
+    if (system != 3 && g.phase == Phase::Ground && g.stage >= 3) {
         Model hull(moving, pads[system]);
         craft(hull, g.stage, g.boost);
     }
@@ -546,12 +502,27 @@ void Scene::update(const Game& g) {
 void Scene::console(const Game& g) {
     for (auto& a : moving)
         a.clear();
-    Model m(moving);
+    double exitView = g.phase == Phase::Descending ? smooth((g.duration - 5.01) / .86) : 0.;
+    Model m(moving, {0, 0, exitView * 1.45});
     bool car = g.mode == Mode::Car;
     V trim = car ? blue : g.boost ? amber : pewter;
     m.gem({0, -1.08, -1.05}, {2.9, .36, .36}, black, Cabinet);
     m.gem({0, -.968, -1.1}, {.77, .217, .24}, ink, Cabinet);
     m.gem({0, -.889, -1.04}, {.64, .175, .17}, black, Cabinet);
+    V trimDark(.117, .162, .202), steel(.318, .383, .441);
+    if (!car) {
+        // Recessed dashboard, keel line and individually lit thrust segments.
+        double power = g.transit() ? g.pathPhase()
+                       : g.deep()  ? g.beta()
+                                   : saturate(std::abs(g.velocity) / (g.boost ? 110. : 72.));
+        m.gem({0, -.782, -1.08}, {.608, .022, .149}, trimDark, Cabinet);
+        m.box({0, -.769, -1.097}, {.537, .009, .061}, V(.011, .034, .049), Cabinet);
+        for (int j = 0; j < 29; ++j) {
+            auto c = j < 1 + power * 28 ? (j > 24 ? amber : cyan) : V(.062, .173, .201);
+            m.box({(j - 14) * .0179, -.763, -1.097}, {.012, .002, .018}, c, Light);
+        }
+        m.box({0, -.923, -.944}, {.397, .003, .008}, mint * .61, Light);
+    }
     for (int s : {-1, 1}) {
         V a(s * .71, -.99, -1.09), b(s * .428, -.835, -1.06);
         m.rod(a, b, .093, pewter, Cabinet, Box);
@@ -566,8 +537,34 @@ void Scene::console(const Game& g) {
             m.rod(y, z, .073, ink, Cabinet, Box);
             m.rod(x - X * (s * .093), y - X * (s * .093), .012, trim, Cabinet, Box);
             m.rod(y - X * (s * .093), z - X * (s * .093), .011, pewter, Cabinet, Box);
-            m.gem({s * .881, -.733, -1.034}, {.18, .289, .19}, black, Cabinet);
-            m.gem({s * .881, -.614, -1.02}, {.162, .032, .13}, trim, Cabinet);
+            // Retainers and inset indicator strips move with the pressure hull.
+            for (int j = 0; j < 2; ++j) {
+                V p = (j ? y : x) - X * (s * .066), q = (j ? z : y) - X * (s * .066);
+                m.rod(p, q, .008, steel, Cabinet, Box);
+                for (double u : {.13, .38, .64, .88}) {
+                    V c = mix(p, q, u);
+                    m.gem(c, {.039, .042, .056}, trimDark, Cabinet);
+                    m.box(c + Z * .030, {.015, .014, .002}, steel, Cabinet);
+                }
+                double phase = j ? .63 : .26;
+                m.rod(mix(p, q, phase) + Z * .013, mix(p, q, phase + .119) + Z * .013, .0029, cyan * .81, Light,
+                      Box);
+            }
+            m.gem({s * .808, -.692, -1.034}, {.257, .352, .19}, ink, Cabinet);
+            m.gem({s * .808, -.526, -1.04}, {.216, .013, .143}, steel, Cabinet);
+            m.gem({s * .80, -.586, -.94}, {.201, .115, .032}, black, Cabinet);
+            m.box({s * .80, -.586, -.922}, {.166, .089, .008}, V(.037, .123, .17), Instrument);
+            for (int j = 0; j < 5; ++j) {
+                V p(s * (.729 + .035 * j), -.667, -.935);
+                m.gem(p, {.028, .031, .024}, trimDark, Cabinet);
+                m.box(p + Z * .013, {.017, .006, .002}, j < 2 ? mint * .65 : j == 3 ? amber * .74 : ink, Light);
+            }
+            m.rod({s * .771, -.933, -.887}, {s * .627, -.756, -.989}, .062, black, Cabinet, Box);
+            m.rod({s * .763, -.912, -.866}, {s * .625, -.721, -.98}, .007, steel, Cabinet, Box);
+            for (int j = 0; j < 9; ++j) {
+                V p(s * (.407 + .027 * j), -.826 - .009 * j, -1.143);
+                m.box(p, {.012, .012, .112}, trimDark, Cabinet);
+            }
         } else {
             m.rod({s * 1.22, -.93, -1.16}, {s * .97, 1.21, -1.13}, .048, ink, Cabinet, Box);
             m.rod({s * 1.159, -.93, -1.16}, {s * .92, 1.21, -1.13}, .009, pewter, Cabinet, Box);
@@ -609,6 +606,19 @@ std::array<std::vector<Vertex>, Count> meshes() {
                     for (double j : {-1., 1.})
                         for (double h : {-1., 1.})
                             tri({i * .5, j * b, h * b}, {i * b, j * .5, h * b}, {i * b, j * b, h * .5});
+        } else if (k == Fir) {
+            // Low-poly sprays: stagger long and short branch tips around each
+            // whorl. Snow settles on the top-facing triangles only.
+            auto tip = [](int i) {
+                i %= 24;
+                double w = i % 2 ? .27 + .019 * sin(3. * i) : .455 + .041 * sin(13. * i);
+                return right(i * pi / 12.) * w - Y * (.18 + .046 * cos(i * 9.) + (i % 2 ? 0. : .094));
+            };
+            for (int j = 0; j < 24; ++j) {
+                V a = tip(j), b = tip(j + 1);
+                tri(a, b, Y * .49);
+                tri(b, a, -Y * .42);
+            }
         } else {
             for (int j = 0; j < 10; j++) {
                 V a = right(j * pi / 5) * .5, b = right((j + 1) * pi / 5) * .5;

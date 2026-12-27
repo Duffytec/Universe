@@ -1,0 +1,80 @@
+#include "Sound.h"
+#include <fstream>
+#include <iostream>
+#include <iomanip>
+#include <thread>
+using namespace tide;
+int main(int argc, char** argv) {
+    Game g;
+    g.stage = 5;
+    g.boost = true;
+    g.board();
+    g.phase = Phase::Space;
+    g.ship = {landing, 0, asin(unit(gate - landing).y)};
+    g.command(Command::Pilot);
+    Mixer m;
+    std::ofstream raw;
+    if (argc > 1 && std::string(argv[1]) == "--pcm")
+        raw.open("passage.pcm", std::ios::binary);
+    if (argc > 1 && std::string(argv[1]) == "--silent-device") {
+        Sound output;
+        if (!output.available())
+            return 2;
+        for (int i = 0; i < 15; ++i) {
+            output.update(g, true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        return 0;
+    }
+    int16_t block[200];
+    int current = 0, slow = 0, cycles = 0;
+    double previous = 0;
+    struct Stats {
+        double power = 0, peak = 0, step = 0, engine = 0;
+        int size = 0;
+    };
+    Stats levels[3];
+    for (int k = 0; k < 2100; ++k) {
+        g.step({});
+        int where = g.transit() ? 1 : g.trips ? 2 : 0;
+        if (where != current) {
+            current = where;
+            ++cycles;
+        }
+        if (where == 1)
+            ++slow;
+        m.fill(block, 200, g, false);
+        if (raw.is_open())
+            raw.write(reinterpret_cast<char*>(block), sizeof(block));
+        Stats& s = levels[where];
+        for (int16_t q : block) {
+            double x = q / 32768.;
+            s.step = std::max(s.step, std::abs(x - previous));
+            previous = x;
+            s.peak = std::max(s.peak, std::abs(x));
+            s.power += x * x;
+            ++s.size;
+        }
+        if (where == 1 && g.duration > .4 && m.inTunnel < .999)
+            return 3;
+    }
+    if (cycles != 2 || std::abs(slow * tick - transitTime) > .02)
+        return 4;
+    std::cout << std::fixed << std::setprecision(2);
+    auto db = [](double x) { return 20. * std::log10(std::max(x, 1.e-12)); };
+    for (auto& s : levels) {
+        auto rms = sqrt(s.power / s.size);
+        std::cout << s.size / 24000. << " s   peak " << db(s.peak) << " dBFS   RMS " << db(rms)
+                  << " dBFS   max sample step " << s.step << "\n";
+        if (s.peak > .13 || s.step > .065 || rms < .002)
+            return 5;
+    }
+    if (levels[1].power / levels[1].size > levels[0].power / levels[0].size)
+        return 6;
+    for (int j = 0; j < 20; ++j)
+        m.fill(block, 200, g, true);
+    for (auto s : block)
+        if (std::abs(s) > 2)
+            return 7;
+    return 0;
+}

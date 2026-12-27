@@ -15,9 +15,10 @@ enum Material {
     Bark,
     Leaves,
     Dust,
-    Cabinet
+    Cabinet,
+    Instrument
 };
-enum Shape { Box, Bevel, Tube, Stone, Count };
+enum Shape { Box, Bevel, Tube, Stone, Fir, Count };
 struct Instance {
     F center, x, y, z, color;
     float mat;

@@ -2,35 +2,145 @@
 #include "Render.h"
 #include <string_view>
 namespace tide {
+struct HotArea {
+    double x, y, w, h;
+    int action;
+    bool has(double u, double v) const { return u >= x && v >= y && u <= x + w && v <= y + h; }
+};
+constexpr int pickBody = 1100, pickStar = 2000, switchA = 1060, switchB = 1061;
+inline double localSpan(const Game& g) {
+    return g.site() == 1 ? 112. : g.site() ? 440. : 263.;
+}
 struct Display {
+    bool title = false, hasSave = false, guided = false;
     bool trial = false, muted = false, hidden = false, paused = false, map = false, perf = false,
          automatic = true, reset = false;
     double angle = .28, incline = .38, zoom = 1, pointerX = .5, pointerY = .5;
     int quality = 2;
+    bool flatMap = false, alternate = false, detail = false, drag = false, search = false, lunar = false;
+    bool forecast = false;
+    int orbitScale = 0; // 0 compact overview, 1 inner 2 AU, 2 full 31 AU
+    bool solarChart(const Game& g) const { return g.orbit() && !g.system && !lunar && layer(g) == 2; }
+    double fraction = 0.;
+    void pickTime() { fraction = saturate((pointerX * canvasX - 76.) / (canvasX - 318. - 152.)); }
+    int shownBody(const Game& g) const {
+        if (g.system)
+            return inSystem(g.system, g.focus) ? g.focus : central(g.system);
+        if (lunar)
+            return g.focus == 3 ? 3 : moonId;
+        return g.focus >= 0 && g.focus <= 8 ? g.focus : 3;
+    }
+    int star = -1;
+    double panX = 0, panZ = 0, dragX = 0, dragY = 0, uiTime = 0;
+    std::string query;
+    mutable std::vector<HotArea> actions;
+    mutable double canvasX = 1280., canvasY = 720.;
+    mutable int starMatch = -1;
+    int layer(const Game& g) const {
+        if (!g.orbit())
+            return !g.mapped()                 ? 5
+                   : forecast && g.system == 1 ? 7
+                   : alternate                 ? 1
+                   : flatMap && !g.system      ? 6
+                                               : 0;
+        return alternate ? 3 : detail ? 4 : 2;
+    }
+    void resetView(const Game& g) {
+        zoom = 1.;
+        panX = panZ = fraction = 0;
+        drag = false;
+        search = false;
+        query.clear();
+        star = -1;
+        starMatch = -1;
+        angle = g.orbit() ? .37 : (g.system ? 0. : g.alpine ? 100.18 : 122.) * pi / 180.;
+        incline = g.orbit() ? .74 : (g.system ? 0. : g.alpine ? 27.26 : 31.) * pi / 180.;
+        if (layer(g) == 6) {
+            angle = .38;
+            incline = 0.;
+        }
+        if (lunar) {
+            angle = .18;
+            incline = 1.06;
+        }
+        if (layer(g) == 4) {
+            int id = shownBody(g);
+            incline = id == 3 ? .45 : id == 6 ? .293 : .22;
+            if (id == moonId) {
+                angle = 0.;
+                incline = .023;
+            }
+        }
+    }
+    int hit() const {
+        for (auto i = actions.rbegin(); i != actions.rend(); ++i)
+            if (i->has(pointerX * canvasX, pointerY * canvasY))
+                return i->action;
+        return 0;
+    }
 };
 struct Hud {
     struct Color {
         float r, g, b, a;
     };
     struct Point {
-        float x, y, u, v;
-        Color col;
+        float x, y;
+        int16_t u, v;
+        uint8_t r, g, b, a;
+        static uint8_t byte(float c) { return uint8_t(std::clamp(c, 0.f, 1.f) * 255.f + .5f); }
+        Point(float px, float py, float s, float t, Color c)
+            : x(px), y(py), u(int16_t(s * 32766.f)), v(int16_t(t * 32766.f)), r(byte(c.r)), g(byte(c.g)),
+              b(byte(c.b)), a(byte(c.a)) {}
     };
+    static_assert(sizeof(Point) == 16);
+    // The map freezes the ephemeris. Only the observer basis changes while dragging.
+    static constexpr int pathSteps = 180;
+    struct EphemerisCache {
+        double epoch = -1.;
+        int system = -1, scale = -1;
+        std::array<std::array<V, pathSteps + 1>, 8> path;
+        std::array<V, 9> points;
+    };
+    EphemerisCache tracks;
+    struct StarCandidate {
+        V offset;
+        Color color;
+        double radius;
+        int index;
+    };
+    struct StarCache {
+        int selected = -2, system = -1;
+        double radius = -1.;
+        std::vector<StarCandidate> points;
+    } skyCache;
     struct Glyph {
         float u, v, advance;
     };
     std::unordered_map<uint32_t, Glyph> glyph;
     std::vector<Point> points;
-    Program program;
+    Program program, chart;
+    const Render* engine = nullptr;
+    const Display* panelState = nullptr;
+    void button(double x, double y, double w, double h, const std::string& label, int code,
+                bool chosen = false);
+    bool hotspot(double x, double y, double w, double h, int code);
+    void dot(double x, double y, double r, Color color, int steps = 20);
+    void drawAtlas(const Game&, const Catalog&, const Display&);
+    void drawStars(const Game&, const Catalog&, const Display&, double, double, double);
+    void drawTerrainMap(const Game&, const Display&, double, double, double);
     GLuint vao = 0, buffer = 0, atlas = 0;
     double width = 0, height = 0, scale = 1;
     float du = 0, dv = 0;
-    void init(const fs::path& assets);
+    void init(const fs::path& assets, const Render& render);
+    void linkChart();
+    void drawStartup(int w, int h, int stage, double now);
+    void flush();
     void render(const Game& g, const Catalog& stars, const Display& ui, const Stats& stats, int w, int h);
     void drawMap(const Game& g, const Catalog& stars, const Display& ui);
     void drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats);
     void drawFabricator(const Game& g);
     void drawPause(const Display& ui);
+    void drawTitle(const Game&, const Display&);
     void line(double x, double y, double x2, double y2, double size, Color c);
     void tile(double x, double y, double w, double h, Color c, float u = -1, float v = 0, float su = 0,
               float sv = 0);

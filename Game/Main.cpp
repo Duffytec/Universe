@@ -50,6 +50,7 @@ Game scene(int n) {
         g.toastTime = 0;
         if (n == 6) {
             g.cross(gate + unit(landing - gate) * throat, unit(gate - landing));
+            g.through(transitTime);
             g.flash = 0;
             g.toastTime = 0;
         }
@@ -123,6 +124,133 @@ Game scene(int n) {
         if (n == 8)
             g.body = {{6.7, 0, 15}, pi - .02, .23};
     }
+    if (n == 22 || n == 23) {
+        g.enterPeaks();
+        g.toastTime = 0;
+        if (n == 23) {
+            g.stage = 5;
+            g.command(Command::Drone);
+            g.drone = {{-7, 84, 144}, -.15, -.26};
+            g.toastTime = 0;
+        }
+    }
+    if (n >= 24 && n <= 27) {
+        g.system = 1;
+        g.stage = 5;
+        g.focus = 9;
+        g.dock();
+        g.toastTime = 0;
+        double local[] = {37., 44.8, 48., tideAt(0).period * .5};
+        g.proper = local[n - 24];
+        g.earth = g.proper * g.ratio();
+        g.body = {{2, 0, 8}, pi - .1, .18};
+        g.body.pos.y = g.floorAt(g.body.pos);
+    }
+    if (n >= 28 && n <= 32) {
+        g = scene(4);
+        g.cross(gate + unit(landing - gate) * throat, unit(gate - landing));
+        g.through(transitTime * (.11 + .195 * (n - 28)));
+        g.toastTime = 0;
+    }
+    if ((n >= 33 && n <= 38) || n == 56 || n == 57 || n == 58) {
+        g = scene(4);
+        int target = n == 34 ? 5 : n == 35 ? 6 : n == 36 ? 3 : 0;
+        g.focus = target;
+        g.startCruise();
+        V p = positionOf(target, g.earth);
+        V normal = target == 0 ? V(0, 0, 1) : unit(unit(-p) + V(-.1, .25, .32));
+        g.cruisePos = p + normal * (bodies[target].radiusKm * (target == 6 ? 4.1 : target == 0 ? 2.82 : 2.42));
+        g.ship.yaw = azimuth(-normal);
+        g.ship.pitch = asin(-normal.y);
+        g.velocity = n == 37 ? .62 * lightSpeed : n == 38 ? .91 * lightSpeed : 0.;
+        g.toastTime = 0;
+    }
+    if (n == 56 || n == 57 || n == 58) {
+        g.ship.yaw = pi;
+        g.observe(true, true);
+        g.velocity = (n == 56 ? .62 : n == 57 ? .91 : 0.) * lightSpeed;
+        if (n == 57)
+            g.cruisePos = g.cruisePos * 4.;
+    }
+    if (n >= 89 && n <= 92) {
+        g = scene(4);
+        g.focus = n == 89 ? 4 : n == 90 ? 6 : n == 91 ? 5 : 0;
+        if (n == 92) {
+            g.startCruise();
+            g.cruisePos = positionOf(3, g.earth) * .57;
+            g.toastTime = 0.;
+        }
+    }
+    if (n >= 81 && n <= 88) {
+        int spot[] = {0, 1, 0, 3, 22, 23, 1, 0};
+        double hour[] = {1.33, 1.54, 5.13, 7.4, 8., 2.86, 15.32, 20.37};
+        g = scene(spot[n - 81]);
+        g.earth = g.proper = hour[n - 81] * 3600.;
+    }
+    if (n == 79 || n == 80) {
+        g = scene(26);
+        g.satellites[1] = scanTime;
+    }
+    if (n >= 68 && n <= 78) {
+        g = scene(4);
+        int ids[] = {moonId, moonId, moonId, 1, 2, 4, 7, 8, 9, 6, 0};
+        g.focus = ids[n - 68];
+        if (n == 70) {
+            g.startCruise();
+            V axis = unit(-moonOffset(g.earth));
+            g.cruisePos = positionOf(moonId, g.earth) + axis * (bodies[moonId].radiusKm * 2.55);
+            g.ship.yaw = azimuth(-axis);
+            g.ship.pitch = asin(-axis.y);
+            g.toastTime = 0.;
+        } else if (n == 76) {
+            g.system = 1;
+            g.trips = 1;
+        }
+    }
+    if (n >= 60 && n <= 64) {
+        g = scene(n == 64 ? 7 : 26);
+        g.proper = n == 60 ? 47.38 : n == 61 ? 49.24 : n == 62 ? 50.54 : n == 63 ? 53.9 : 48.5;
+        g.earth = g.proper * g.ratio();
+        g.toastTime = 0;
+        g.body.pitch = .295;
+    }
+    if (n == 65) {
+        g = scene(7);
+        g.satellites[1] = 1.55;
+        g.body = {{6.2, .2, 9.5}, -.28, .316};
+        g.body.pos.y = g.floorAt(g.body.pos);
+    }
+    if (n == 55) {
+        g = scene(42);
+    }
+    if (n == 54) {
+        g = scene(44);
+        g.satellites[1] = 12.;
+    }
+    if (n == 39 || n == 40 || n == 43 || n == 53) {
+        g = scene(n == 43 ? 22 : 0);
+        g.toastTime = 0.;
+    }
+    if (n == 41 || n == 42 || n == 44 || n == 45 || n == 46 || n == 47 || n == 48 || n == 49 || n == 50 ||
+        n == 51 || n == 52) {
+        g = scene(n == 44 || n == 45 || n == 46 ? 7 : n == 47 ? 14 : 4);
+        if (n == 44 || n == 45 || n == 46)
+            g.focus = 9;
+        if (n == 47)
+            g.focus = 11;
+        if (n == 45 || n == 46 || n == 47)
+            g.satellites[g.system] = scanTime;
+        if (n == 48 || n == 49 || n == 50 || n == 51) {
+            g.focus = n == 48 ? 0 : n == 49 ? 3 : n == 50 ? 5 : 6;
+            g.returned = true;
+            g.sampled = true;
+        }
+        if (n == 52) {
+            g.system = 1;
+            g.trips = 1;
+            g.focus = 9;
+        }
+    }
     return g;
 }
 } // namespace
@@ -150,22 +278,95 @@ fs::path executable(char* arg) {
 #endif
     return fs::absolute(arg).parent_path();
 }
+// A hands-off flight through the normal physics, clock and input paths.
+// It issues the same F and Y commands available to the pilot, in a trial slot.
+struct FlightDemo {
+    enum Stage { None, Ready, Outbound, Orbit, Descent, Ground, Tide };
+    Stage stage = None;
+    double delay = 0.;
+    void start() {
+        stage = Ready;
+        delay = 1.35;
+    }
+    bool tickDemo(Game& game) {
+        delay -= tick;
+        if (delay <= 0.)
+            switch (stage) {
+            case Ready:
+                game.command(Command::Pilot);
+                stage = Outbound;
+                break;
+            case Outbound:
+                if (game.phase == Phase::Space && game.system == 1) {
+                    stage = Orbit;
+                    delay = 2.2;
+                }
+                break;
+            case Orbit:
+                game.command(Command::Pilot);
+                stage = Descent;
+                break;
+            case Descent:
+                if (game.phase == Phase::Ground) {
+                    stage = Ground;
+                    delay = 2.;
+                }
+                break;
+            case Ground:
+                game.command(Command::TideWait);
+                stage = Tide;
+                delay = 21.;
+                break;
+            case Tide:
+                game.say("演示结束   /   已交还控制   F6 返回");
+                stage = None;
+                return false;
+            default:
+                return false;
+            }
+        game.step({});
+        return true;
+    }
+};
 struct Controller {
     GLFWwindow* win;
     fs::path path;
     Display ui;
     Game game;
     std::unique_ptr<Game> suspended;
+    FlightDemo demo;
+    bool fromTitle = false;
     bool fullscreen = false, first = true, readOnly = false;
     int wx = 0, wy = 0, ww = 0, wh = 0;
     double lastX = 0, lastY = 0;
-    Controller(GLFWwindow* w, fs::path file) : win(w), path(std::move(file)) {}
-    bool menu() const { return ui.map || ui.paused || game.factory; }
+    const Catalog& catalog;
+    Controller(GLFWwindow* w, fs::path file, const Catalog& cat)
+        : win(w), path(std::move(file)), catalog(cat) {}
+    void character(unsigned code) {
+        if (!ui.map || !ui.search || code < 32 || code == 127 || code == '/' || code > 0xffff ||
+            (code >= 0xd800 && code <= 0xdfff) || ui.query.size() >= 30)
+            return;
+        if (code < 128)
+            ui.query += char(code);
+        else {
+            if (code >= 2048) {
+                ui.query += char(0xe0 | (code >> 12));
+                ui.query += char(0x80 | ((code >> 6) & 63));
+            } else
+                ui.query += char(0xc0 | (code >> 6));
+            ui.query += char(0x80 | (code & 63));
+        }
+    }
+    bool menu() const { return ui.title || ui.map || ui.paused || game.factory; }
     void cursor() {
+        if (menu())
+            game.observe(false);
         glfwSetInputMode(win, GLFW_CURSOR, menu() ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
         first = true;
     }
     void store(bool manual) {
+        if (ui.title)
+            return;
         if (suspended) {
             if (manual)
                 game.say("试飞不写入存档   /   F6 返回");
@@ -210,14 +411,59 @@ struct Controller {
         glfwSwapInterval(1);
         first = true;
     }
+    void refreshMap(bool secondary = false) {
+        ui.alternate = secondary;
+        ui.detail = ui.flatMap = ui.lunar = ui.forecast = false;
+        ui.orbitScale = 0;
+        ui.resetView(game);
+        ui.actions.clear();
+    }
+    void closeMap() {
+        ui.map = ui.search = ui.drag = false;
+        ui.actions.clear();
+        cursor();
+    }
     void key(int k) {
+        if (ui.map && ui.search) {
+            if (k == GLFW_KEY_ESCAPE) {
+                ui.search = false;
+                ui.query.clear();
+            } else if (k == GLFW_KEY_BACKSPACE && !ui.query.empty()) {
+                size_t i = ui.query.size() - 1;
+                while (i && (uint8_t(ui.query[i]) & 0xc0) == 0x80)
+                    --i;
+                ui.query.resize(i);
+            } else if (k == GLFW_KEY_ENTER) {
+                // A commit and Enter can arrive in a single poll interval.
+                int result = catalog.lookup(ui.query);
+                if (result >= 0) {
+                    ui.star = result;
+                    ui.search = false;
+                    ui.zoom = 1.32;
+                }
+            } else if (k >= pickStar) {
+                ui.star = k - pickStar;
+                ui.search = false;
+            }
+            return;
+        }
         if (k == GLFW_KEY_F11) {
             toggleFullscreen();
             return;
         }
-        if (k == GLFW_KEY_F6) {
+        if (k == GLFW_KEY_F10 && suspended) {
+            if (ui.guided) {
+                ui.guided = false;
+                game.say("已接管   /   F6 返回");
+            }
+            return;
+        }
+        if (k == GLFW_KEY_F6 || k == GLFW_KEY_F10) {
+            ui.guided = false;
             if (!suspended) {
                 store(false);
+                fromTitle = ui.title;
+                ui.title = false;
                 suspended = std::make_unique<Game>(std::move(game));
                 game = Game();
                 game.stage = 5;
@@ -226,10 +472,18 @@ struct Controller {
                 game.board();
                 game.phase = Phase::Space;
                 game.ship = {landing, 0, asin(unit(gate - landing).y)};
-                game.say("试飞   /   F 穿越虫洞，到达后再按 F 着陆");
+                game.say("试飞   /   F 飞向虫洞    M 选航线    F6 返回");
+                if (k == GLFW_KEY_F10) {
+                    // Choose a trial departure near high tide, so waiting for the
+                    // crest changes the local ocean clock by less than a second.
+                    game.earth = game.proper = 10.1;
+                    demo.start();
+                    ui.guided = true;
+                }
             } else {
                 game = std::move(*suspended);
                 suspended.reset();
+                ui.title = fromTitle;
                 game.say("已恢复原进度");
             }
             ui.trial = bool(suspended);
@@ -252,18 +506,163 @@ struct Controller {
                                        : "节能画质");
             return;
         }
-        if (ui.map) {
-            if ((k == GLFW_KEY_1 || k == GLFW_KEY_2) && game.selectRoute(k == GLFW_KEY_1 ? 1 : 2)) {
-                ui.map = false;
+        if (ui.title && !ui.paused) {
+            if (k == GLFW_KEY_ENTER) {
+                ui.title = false;
                 cursor();
             }
-            if (k == GLFW_KEY_M || k == GLFW_KEY_ESCAPE) {
-                ui.map = false;
+            if (k == GLFW_KEY_Q)
+                glfwSetWindowShouldClose(win, GLFW_TRUE);
+            if (k == GLFW_KEY_F1 || k == GLFW_KEY_ESCAPE) {
+                ui.paused = true;
                 cursor();
             }
             return;
         }
+        if (ui.guided) {
+            if (k == GLFW_KEY_ENTER) {
+                ui.guided = false;
+                game.say("已接管   /   F6 返回");
+                return;
+            }
+            if (k == GLFW_KEY_M || k == GLFW_KEY_F || k == GLFW_KEY_R || k == GLFW_KEY_G || k == GLFW_KEY_J ||
+                k == GLFW_KEY_P || k == GLFW_KEY_C || k == GLFW_KEY_E || k == GLFW_KEY_V || k == GLFW_KEY_H ||
+                k == GLFW_KEY_Y)
+                ui.guided = false;
+        }
+        if (ui.map) {
+            int layer = ui.layer(game);
+            if (k == GLFW_KEY_M || (k == GLFW_KEY_ESCAPE && !ui.detail)) {
+                closeMap();
+                return;
+            }
+            if (k == GLFW_KEY_ESCAPE && ui.detail) {
+                ui.detail = false;
+                ui.resetView(game);
+                ui.actions.clear();
+                return;
+            }
+            if (k == GLFW_KEY_HOME) {
+                ui.orbitScale = 0;
+                ui.resetView(game);
+                return;
+            }
+            if (k == GLFW_KEY_Z && ui.solarChart(game)) {
+                ui.orbitScale = (ui.orbitScale + 1) % 3;
+                ui.zoom = 1.;
+                ui.drag = false;
+                return;
+            }
+            if (!game.orbit() && game.system == 1 && game.mapped() && k == GLFW_KEY_G) {
+                bool toggle = !ui.forecast;
+                refreshMap();
+                ui.forecast = toggle;
+                ui.fraction = .0;
+                return;
+            }
+            if (layer == 7 && k == GLFW_KEY_ENTER && game.mode == Mode::Foot && ui.fraction > 0.) {
+                game.waitOnShore(game.ocean().period * ui.fraction);
+                closeMap();
+                return;
+            }
+            if (game.orbit() && !game.system && k == GLFW_KEY_G) {
+                bool toggle = !ui.lunar;
+                refreshMap();
+                ui.lunar = toggle;
+                ui.resetView(game);
+                return;
+            }
+            if (!game.orbit() && !game.system && k == GLFW_KEY_G) {
+                bool toggle = !ui.flatMap;
+                refreshMap();
+                ui.flatMap = toggle;
+                ui.resetView(game);
+                return;
+            }
+            if (k == GLFW_KEY_TAB || k == switchA || k == switchB) {
+                if (layer != 5)
+                    refreshMap(k == switchB || (k == GLFW_KEY_TAB && !ui.alternate));
+                return;
+            }
+            if (k == GLFW_KEY_H && game.system && !game.deep()) {
+                game.command(Command::Satellite);
+                return;
+            }
+            if (k == GLFW_KEY_P && !game.system && !game.orbit() && game.mode == Mode::Foot) {
+                game.command(Command::Peaks);
+                closeMap();
+                return;
+            }
+            if (k == GLFW_KEY_Y && game.system == 1 && !game.orbit() && game.mode == Mode::Foot) {
+                game.command(Command::TideWait);
+                closeMap();
+                return;
+            }
+            if (game.deep() && (k == GLFW_KEY_J || k == GLFW_KEY_R)) {
+                closeMap();
+                game.command(Command::Recall);
+                return;
+            }
+            if (game.phase == Phase::Space && (k == GLFW_KEY_1 || k == GLFW_KEY_2) &&
+                game.selectRoute(k == GLFW_KEY_1 ? 1 : 2, ui.trial)) {
+                closeMap();
+                return;
+            }
+            if (layer == 3) {
+                if (k >= pickStar)
+                    ui.star = k - pickStar;
+                else if (k == GLFW_KEY_SLASH) {
+                    ui.search = true;
+                    ui.query.clear();
+                    ui.starMatch = -1;
+                }
+                return;
+            }
+            if (layer != 2 && layer != 4)
+                return;
+            if (k == GLFW_KEY_ENTER) {
+                ui.detail = !ui.detail;
+                ui.resetView(game);
+                return;
+            }
+            if (k == GLFW_KEY_F) {
+                if (game.focus != ui.shownBody(game))
+                    game.targetBody(ui.shownBody(game));
+                closeMap();
+                if (!game.deep())
+                    game.command(Command::Drive);
+                if (game.deep() && !game.autoNav)
+                    game.command(Command::Pilot);
+                return;
+            }
+            if (k >= pickBody && k <= pickBody + moonId) {
+                if (k - pickBody == ui.shownBody(game)) {
+                    ui.detail = true;
+                    ui.resetView(game);
+                }
+                game.targetBody(k - pickBody);
+                if (ui.orbitScale == 1 && game.focus > 4)
+                    ui.orbitScale = 2;
+            }
+            if (k == GLFW_KEY_LEFT_BRACKET || k == GLFW_KEY_RIGHT_BRACKET) {
+                int start = central(game.system), n = game.system ? 2 : 9;
+                int id = ui.shownBody(game);
+                if (ui.lunar)
+                    game.targetBody(id == 3 ? moonId : 3);
+                else
+                    game.targetBody(start + (id - start + (k == GLFW_KEY_LEFT_BRACKET ? n - 1 : 1)) % n);
+                if (ui.orbitScale == 1 && game.focus > 4)
+                    ui.orbitScale = 2;
+                if (ui.detail)
+                    ui.resetView(game);
+            }
+            return;
+        }
         if (ui.paused) {
+            if (k == GLFW_KEY_F8) {
+                ui.muted = !ui.muted;
+                return;
+            }
             if (k == GLFW_KEY_N && !suspended) {
                 if (ui.reset) {
                     std::error_code ec;
@@ -282,6 +681,7 @@ struct Controller {
                         }
                     }
                     game = Game();
+                    ui.title = ui.hasSave = false;
                     readOnly = false;
                     ui.paused = false;
                     ui.reset = false;
@@ -318,8 +718,33 @@ struct Controller {
             cursor();
             break;
         case GLFW_KEY_M:
+            if (game.transit() || (game.mode == Mode::Ship && !game.orbit())) {
+                game.say("航行转换中   /   请稍候");
+                break;
+            }
             ui.map = true;
+            refreshMap();
+            if (game.orbit() && !game.system && game.focus == moonId) {
+                ui.lunar = true;
+                ui.resetView(game);
+            }
             cursor();
+            break;
+        case GLFW_KEY_H:
+            game.command(Command::Satellite);
+            break;
+        case GLFW_KEY_Y:
+            game.command(Command::TideWait);
+            break;
+        case GLFW_KEY_P:
+            game.command(Command::Peaks);
+            break;
+        case GLFW_KEY_X:
+            if (game.deep())
+                game.observe(!game.freeLook, true);
+            break;
+        case GLFW_KEY_J:
+            game.command(Command::Drive);
             break;
         case GLFW_KEY_E:
             game.command(Command::Use);
@@ -378,19 +803,79 @@ struct Controller {
             break;
         }
     }
+    void click(int action) {
+        if (!menu())
+            return;
+        if (action == GLFW_PRESS) {
+            int hit = ui.hit();
+            if (hit) {
+                if (ui.search && (hit == GLFW_KEY_M || hit == switchA || hit == switchB || hit == GLFW_KEY_G))
+                    ui.search = false;
+                key(hit);
+                return;
+            }
+            if (ui.map) {
+                if (ui.layer(game) == 7) {
+                    double y = ui.pointerY * ui.canvasY;
+                    if (y < ui.canvasY - 297 || y > ui.canvasY - 78 ||
+                        ui.pointerX * ui.canvasX > ui.canvasX - 318.)
+                        return;
+                    ui.pickTime();
+                }
+                ui.drag = true;
+                ui.dragX = lastX;
+                ui.dragY = lastY;
+            }
+        } else
+            ui.drag = false;
+    }
     void mouse(double x, double y) {
-        if (ui.map) {
+        if (menu()) {
             int w, h;
             glfwGetWindowSize(win, &w, &h);
-            if (w && h) {
+            if (w > 0 && h > 0) {
                 ui.pointerX = x / w;
                 ui.pointerY = y / h;
+                if (ui.map && ui.drag) {
+                    double dx = (x - ui.dragX) / w, dy = (y - ui.dragY) / h;
+                    if (ui.layer(game) == 7)
+                        ui.pickTime();
+                    else if (ui.layer(game) == 1) {
+                        double span = localSpan(game);
+                        ui.panX =
+                            std::clamp(ui.panX - dx * span * ui.canvasX / ui.canvasY / ui.zoom, -span, span);
+                        ui.panZ = std::clamp(ui.panZ - dy * span / ui.zoom, -span, span);
+                    } else {
+                        if (ui.layer(game) == 6) {
+                            double px = std::min((ui.canvasX - 318) * .949, (ui.canvasY - 177.) * 2.) * ui.zoom;
+                            ui.angle = wrap(ui.angle - dx * ui.canvasX * 2 * pi / px);
+                            ui.incline = std::clamp(ui.incline + dy * ui.canvasY * 2 * pi / px, -1.54, 1.54);
+                            ui.dragX = x;
+                            ui.dragY = y;
+                            lastX = x;
+                            lastY = y;
+                            return;
+                        }
+                        ui.angle = wrap(ui.angle - dx * 4.3 / ui.zoom);
+                        ui.incline = std::clamp(ui.incline + dy * 3.1 / ui.zoom, -1.54, 1.54);
+                    }
+                    ui.dragX = x;
+                    ui.dragY = y;
+                }
             }
-        } else if (!menu() && !first)
+        } else if (!menu() && !first && !ui.guided)
             game.look((x - lastX) * .00255, (lastY - y) * .00255);
         lastX = x;
         lastY = y;
         first = false;
+    }
+    void advance(const Control& in) {
+        if (ui.guided && (in.move || in.strafe || in.turn || in.tilt || in.lift))
+            ui.guided = false;
+        if (ui.guided)
+            ui.guided = demo.tickDemo(game);
+        else
+            game.step(in);
     }
     double down(int k) const { return glfwGetKey(win, k) == GLFW_PRESS ? 1 : 0; }
     Control input() const {
@@ -414,10 +899,34 @@ struct Controller {
         glfwSetCursorPosCallback(win, [](GLFWwindow* w, double x, double y) {
             static_cast<Controller*>(glfwGetWindowUserPointer(w))->mouse(x, y);
         });
+        glfwSetMouseButtonCallback(win, [](GLFWwindow* w, int key, int action, int) {
+            if (key == GLFW_MOUSE_BUTTON_RIGHT) {
+                auto& app = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
+                if (!app.menu() && app.game.deep())
+                    app.game.observe(action == GLFW_PRESS);
+            }
+            if (key == GLFW_MOUSE_BUTTON_LEFT) {
+                auto& app = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
+                if (app.menu()) {
+                    double x, y;
+                    glfwGetCursorPos(w, &x, &y);
+                    app.mouse(x, y);
+                    app.click(action);
+                }
+            }
+        });
+        glfwSetCharCallback(win, [](GLFWwindow* w, unsigned int code) {
+            static_cast<Controller*>(glfwGetWindowUserPointer(w))->character(code);
+        });
         glfwSetScrollCallback(win, [](GLFWwindow* w, double, double y) {
             auto& ui = static_cast<Controller*>(glfwGetWindowUserPointer(w))->ui;
-            if (ui.map)
-                ui.zoom = std::clamp(ui.zoom * exp(y * .13), .42, 2.25);
+            if (ui.map && ui.forecast)
+                ui.fraction = saturate(ui.fraction + y / 192.);
+            else if (ui.map) {
+                auto& g = static_cast<Controller*>(glfwGetWindowUserPointer(w))->game;
+                double maxZoom = ui.solarChart(g) && ui.orbitScale == 2 ? 33. : ui.layer(g) == 1 ? 7. : 3.8;
+                ui.zoom = std::clamp(ui.zoom * exp(y * .126), .55, maxZoom);
+            }
         });
         glfwSetWindowFocusCallback(win, [](GLFWwindow* w, int focused) {
             auto& ctl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
@@ -442,10 +951,10 @@ struct Adaptive {
             ms = 0;
             return;
         }
-        if (stats.gpu <= 0 || stats.gpu > 200)
+        if (stats.gpu <= 0 || !std::isfinite(stats.gpu))
             return;
         ++frames;
-        ms += stats.gpu;
+        ms += std::min(66., stats.gpu);
         if (frames < 48)
             return;
         double avg = ms / frames;
@@ -458,11 +967,18 @@ struct Adaptive {
         stats.quality = stats.scale > .86 ? 2 : stats.scale > .62 ? 1 : 0;
     }
 };
-void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Catalog& cat) {
-    Controller app(w, folder / "voyage.sav");
+void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Catalog& cat, bool directDemo) {
+    Controller app(w, folder / "voyage-v2.sav", cat);
     if (fs::exists(app.path))
         app.resume();
+    else if (fs::exists(folder / "voyage.sav") && app.game.load(folder / "voyage.sav"))
+        app.game.say("已导入初版进度   /   旧档单独保留");
+    app.ui.hasSave = !app.readOnly && (fs::exists(app.path) || app.game.proper > 0.);
+    app.ui.title = true;
+    Game backdrop = scene(7);
     app.bind();
+    if (directDemo)
+        app.key(GLFW_KEY_F10);
     glfwShowWindow(w);
     glfwSwapInterval(1);
     app.cursor();
@@ -479,7 +995,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             continue;
         }
         if (app.menu())
-            glfwWaitEventsTimeout(app.ui.map ? .03 : .15);
+            glfwWaitEventsTimeout(app.ui.map || app.ui.title ? .029 : .085);
         else
             glfwPollEvents();
         int width, height;
@@ -492,7 +1008,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         if (!app.menu()) {
             acc += dt;
             while (acc >= tick) {
-                app.game.step(in);
+                app.advance(in);
                 acc -= tick;
             }
             if (t - saveTime > 20) {
@@ -500,14 +1016,32 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
                 saveTime = t;
             }
         } else if (app.ui.map) {
-            app.ui.angle += dt * in.turn;
-            app.ui.incline = std::clamp(app.ui.incline + dt * in.tilt, -1.5, 1.5);
+            if (!app.ui.search) {
+                if (app.ui.layer(app.game) == 7)
+                    app.ui.fraction = saturate(app.ui.fraction + dt * in.turn * .23);
+                else if (app.ui.layer(app.game) == 1) {
+                    app.ui.panX = std::clamp(app.ui.panX + dt * in.turn * 151. / app.ui.zoom, -400., 400.);
+                    app.ui.panZ = std::clamp(app.ui.panZ - dt * in.tilt * 151. / app.ui.zoom, -400., 400.);
+                } else {
+                    app.ui.angle = wrap(app.ui.angle + dt * in.turn);
+                    app.ui.incline = std::clamp(app.ui.incline + dt * in.tilt, -1.54, 1.54);
+                }
+            }
+            app.game.stepSatellites(dt);
         }
+        app.ui.uiTime += dt;
         sound.update(app.game, app.ui.muted || app.menu());
         if (!app.menu() || !app.ui.automatic)
             scale.update(r.stats, app.ui);
         r.begin();
-        if (!app.ui.map)
+        if (app.ui.title) {
+            // Loop a live viewing position. The title screen never advances a save.
+            backdrop.proper = 40. + app.ui.uiTime;
+            backdrop.earth = backdrop.proper * backdrop.ratio();
+            backdrop.body.yaw = pi - .206 + .024 * sin(app.ui.uiTime * .085);
+            backdrop.body.pitch = .227 + .029 * sin(app.ui.uiTime * .069);
+            r.draw(backdrop, width, height);
+        } else if (!app.ui.map)
             r.draw(app.game, width, height);
         else {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -531,6 +1065,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
 } // namespace
 namespace {
 #include "tests/Playtest.inl"
+#include "tests/Trace.inl"
 double pct(std::vector<double> samples, double p) {
     if (samples.empty())
         return 0;
@@ -538,19 +1073,40 @@ double pct(std::vector<double> samples, double p) {
     return samples[size_t((samples.size() - 1) * p)];
 }
 void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int w, int h, int frames,
-               int quality, bool noSwap, std::ostream& out) {
+               int quality, bool noSwap, std::ostream& out, int onlyScene, bool timings) {
     Display ui;
+    std::ofstream trace;
+    if (timings) {
+        trace.open("frames.csv", std::ios::trunc);
+        if (!trace)
+            throw std::runtime_error("Cannot open frames.csv");
+        trace << "scene,frame,wall_ms,cpu_ms,gpu_ms,present_ms\n" << std::fixed << std::setprecision(5);
+    }
+    bool measured = false;
     ui.automatic = false;
     ui.quality = quality;
     Adaptive{}.update(r.stats, ui);
     out << std::fixed << std::setprecision(3) << w << "x" << h << " quality " << quality << " scale "
         << r.stats.scale << " frames " << frames << (noSwap ? " finish" : " swap") << "\n";
     out << "scene,fps,wall50_ms,wall95_ms,wall99_ms,cpu50_ms,cpu95_ms,gpu50_ms,gpu95_ms,calls,visible,total,"
-           "working_set_MiB,peak_MiB,present95_ms,present99_ms,frames_over_16_67ms\n";
-    for (int n : {0, 1, 3, 5, 7, 8, 14}) {
+           "working_set_MiB,peak_MiB,present95_ms,present99_ms,frames_over_16_67ms,terrain_patches,celestial_"
+           "bodies,cpu99_ms,gpu99_ms,gpu_samples,wall_max_ms\n";
+    for (int n : {0, 1, 3, 5, 7, 8, 14, 22, 26, 30, 33, 35, 38, 39, 41, 42, 48, 68, 70, 83, 85}) {
+        if (onlyScene != -1 && n != onlyScene)
+            continue;
+        measured = true;
         auto g = scene(n);
         g.message.clear();
-        std::vector<double> times, cpu, gpu, present;
+        ui.map = n >= 39 && n <= 68;
+        ui.lunar = n == 68;
+        ui.alternate = n == 42;
+        ui.detail = n == 48;
+        ui.resetView(g);
+        std::vector<double> times, cpu, gpu, present, perFrameGpu(frames, -1.);
+        // Associate each delayed timer result with its actual measured frame.
+        // Incomplete queries can occupy a slot for more than one ring cycle.
+        std::array<int, 8> tag;
+        tag.fill(-1);
         present.reserve(frames);
         times.reserve(frames);
         cpu.reserve(frames);
@@ -563,11 +1119,46 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 start = last = glfwGetTime();
             }
             double t = glfwGetTime();
-            g.active().yaw = angle + sin(i * .019) * .38;
-            g.step({});
-            g.step({});
+            double unitTime = double(std::max(0, i)) / frames;
+            if (ui.map) {
+                ui.angle = unitTime * 2. * pi;
+                ui.uiTime = i / 60.;
+            } else if (n == 30) {
+                g.duration = transitTime * unitTime * .99;
+                g.proper = 23. + g.duration;
+                g.through(0.);
+            } else {
+                g.active().yaw = angle + sin(i * .019) * .38;
+                if (n == 26) {
+                    g.proper = 43. + unitTime * 9.;
+                    g.earth = g.proper * g.ratio();
+                }
+                if (n == 38) {
+                    // Hold distance for an optical sweep at the same beta.
+                    g.proper += 1. / 60.;
+                    g.earth += g.ratio() / 60.;
+                } else {
+                    g.step({});
+                    g.step({});
+                }
+            }
+            int slot = r.current;
+            bool previous = r.pending[slot];
             r.begin();
-            r.draw(g, w, h);
+            if (r.drawQuery) {
+                if (previous && tag[slot] >= 0)
+                    perFrameGpu[tag[slot]] = r.stats.gpu;
+                tag[slot] = i;
+            }
+            if (!ui.map)
+                r.draw(g, w, h);
+            else {
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                glViewport(0, 0, w, h);
+                r.stats.calls = 1;
+                r.stats.total = r.stats.visible = 0;
+                r.stats.celestialBodies = r.stats.terrainPatches = 0;
+            }
             hud.render(g, cat, ui, r.stats, w, h);
             r.finish();
             double submitted = glfwGetTime();
@@ -582,12 +1173,29 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 times.push_back(1000 * (now - last));
                 last = now;
                 cpu.push_back(1000 * (submitted - t));
-                if (r.stats.gpu > 0)
-                    gpu.push_back(r.stats.gpu);
             }
         }
         glFinish();
         double wall = glfwGetTime() - start;
+        // Drain only after the timed section, never block for a GPU sample mid-frame.
+        for (size_t slot = 0; slot < tag.size(); ++slot)
+            if (r.pending[slot]) {
+                GLuint64 ns = 0;
+                glGetQueryObjectui64v(r.queries[slot], GL_QUERY_RESULT, &ns);
+                if (tag[slot] >= 0)
+                    perFrameGpu[tag[slot]] = double(ns) * 1.e-6;
+                r.pending[slot] = false;
+            }
+        for (int i = 0; i < frames; ++i) {
+            if (perFrameGpu[i] >= 0.)
+                gpu.push_back(perFrameGpu[i]);
+            if (timings) {
+                trace << n << ',' << i << ',' << times[i] << ',' << cpu[i] << ',';
+                if (perFrameGpu[i] >= 0.)
+                    trace << perFrameGpu[i];
+                trace << ',' << present[i] << '\n';
+            }
+        }
         checkGL("benchmark");
         double mem = 0, peak = 0;
 #ifdef _WIN32
@@ -601,15 +1209,35 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             << pct(times, .99) << ',' << pct(cpu, .5) << ',' << pct(cpu, .95) << ',' << pct(gpu, .5) << ','
             << pct(gpu, .95) << ',' << r.stats.calls + 1 << ',' << r.stats.visible << ',' << r.stats.total
             << ',' << mem << ',' << peak << ',' << pct(present, .95) << ',' << pct(present, .99) << ','
-            << std::count_if(times.begin(), times.end(), [](double ms) { return ms > 1000. / 60.; }) << '\n';
+            << std::count_if(times.begin(), times.end(), [](double ms) { return ms > 1000. / 60.; }) << ','
+            << r.stats.terrainPatches << ',' << r.stats.celestialBodies << ',' << pct(cpu, .99) << ','
+            << pct(gpu, .99) << ',' << gpu.size() << ',' << pct(times, 1.) << '\n';
+    }
+    if (!measured)
+        throw std::runtime_error("Unknown benchmark scene");
+    if (timings) {
+        trace.close();
+        if (!trace)
+            throw std::runtime_error("Cannot write frames.csv");
     }
 }
 } // namespace
+struct StartupClosed {};
 int main(int argc, char** argv) {
+    bool directDemo = false, recordFlight = false, timings = false;
+    int onlyScene = -1;
     bool shots = false, bench = false, clean = false, selftest = false, noSwap = false;
-    int width = 1366, height = 768, frames = 360, quality = 2;
+    int width = 1366, height = 768, frames = 360, quality = 2, firstShot = 0, lastShot = 92;
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
+        if (arg == "--demo")
+            directDemo = true;
+        if (arg == "--timings")
+            timings = true;
+        if (arg == "--bench-scene" && i + 1 < argc)
+            onlyScene = atoi(argv[++i]);
+        if (arg == "--trace-flight")
+            recordFlight = true;
         if (arg == "--capture")
             shots = true;
         if (arg == "--offscreen")
@@ -620,6 +1248,10 @@ int main(int argc, char** argv) {
             clean = true;
         if (arg == "--benchmark")
             bench = true;
+        if (arg == "--from" && i + 1 < argc)
+            firstShot = std::clamp(atoi(argv[++i]), 0, 99);
+        if (arg == "--to" && i + 1 < argc)
+            lastShot = std::clamp(atoi(argv[++i]), 0, 99);
         if (arg == "--frames" && i + 1 < argc)
             frames = std::clamp(atoi(argv[++i]), 60, 10000);
         if (arg == "--width" && i + 1 < argc)
@@ -629,7 +1261,7 @@ int main(int argc, char** argv) {
         if (arg == "--quality" && i + 1 < argc)
             quality = std::clamp(atoi(argv[++i]), 0, 2);
     }
-    bool test = shots || bench || selftest;
+    bool test = shots || bench || selftest || recordFlight;
     auto folder = test ? fs::current_path() : saveFolder();
     std::error_code ec;
     fs::create_directories(folder, ec);
@@ -664,23 +1296,111 @@ int main(int argc, char** argv) {
         log << glGetString(GL_RENDERER) << " / " << glGetString(GL_VERSION) << "\n";
         {
             fs::path base = executable(argv[0]);
+            bool parallel = GLEW_ARB_parallel_shader_compile && glMaxShaderCompilerThreadsARB;
+            if (parallel)
+                glMaxShaderCompilerThreadsARB(3);
+            log << "Parallel shader compile hint " << parallel << ", GL ready " << glfwGetTime() << " s\n";
             Catalog cat;
-            cat.read(base / "data");
             Render r;
-            r.init(base, cat);
             Hud hud;
-            hud.init(base);
+            hud.init(base, r);
+            int previous = -1;
+            double last = 0.;
+            auto startup = [&](int stage) {
+                if (test)
+                    return;
+                glfwPollEvents();
+                if (glfwWindowShouldClose(window))
+                    throw StartupClosed{};
+                double now = glfwGetTime();
+                if (previous == stage && now - last < .045)
+                    return;
+                int w, h;
+                glfwGetFramebufferSize(window, &w, &h);
+                if (w <= 0 || h <= 0)
+                    return;
+                hud.drawStartup(w, h, stage, now);
+                glfwSwapBuffers(window);
+                if (previous == -1)
+                    glfwShowWindow(window);
+                previous = stage;
+                last = now;
+            };
+            startup(0);
+            hud.chart.submit(base / "shaders", "screen.vert", "atlas.frag");
+            startup(1);
+            cat.read(base / "data");
+            r.init(base, cat, startup);
+            startup(6);
+            while (hud.chart.pending()) {
+                startup(6);
+                glfwWaitEventsTimeout(.025);
+            }
+            hud.linkChart();
+            startup(7);
             checkGL("hud");
             log << "start " << glfwGetTime() << " s\n";
-            if (selftest)
-                verify(window, r, hud, cat, width, height, log);
+            if (test)
+                log << "Shader setup in seconds   sky " << r.sky.initTime << "  swell " << r.swell.initTime
+                    << "  atlas " << hud.chart.initTime << "  terrain " << r.terrainProgram.initTime
+                    << "  world " << r.world.initTime << "\n";
+            if (recordFlight)
+                traceFlight(window, r, hud, cat, width, height, log, clean, quality);
+            else if (selftest)
+                verify(window, r, hud, cat, width, height, log, base);
             else if (shots) {
-                for (int i = 0; i < 22; i++) {
-                    auto g = scene(i);
+                for (int i = firstShot; i <= lastShot; i++) {
+                    if (i == 59) {
+                        hud.drawStartup(width, height, 4, 3.8);
+                        checkGL("startup");
+                        capture("shot59", width, height);
+                        continue;
+                    }
+                    auto g = scene(i == 66 || i == 67 ? 7 : i);
+                    if (i == 66 || i == 67) {
+                        g.body.yaw = pi - .206;
+                        g.body.pitch = .227;
+                        g.proper = i == 66 ? 41. : 48.6;
+                        g.earth = g.proper * g.ratio();
+                    }
                     Display ui;
                     ui.hidden = clean;
                     ui.paused = i == 10;
-                    ui.map = i == 11;
+                    ui.title = i == 66 || i == 67;
+                    ui.hasSave = i == 67;
+                    ui.map = i == 11 || (i >= 39 && i <= 55) || (i >= 68 && i <= 80 && i != 70) ||
+                             (i >= 89 && i <= 92);
+                    ui.lunar = i == 68 || i == 69;
+                    ui.resetView(g);
+                    ui.alternate = i == 40 || i == 42 || i == 43 || i == 46 || i == 47;
+                    ui.detail = (i >= 48 && i <= 51) || i == 69 || (i >= 71 && i <= 78);
+                    if (ui.detail)
+                        ui.resetView(g);
+                    if (i >= 89 && i <= 91)
+                        ui.orbitScale = i == 89 ? 1 : 2;
+                    if (i == 91)
+                        ui.zoom = 3.;
+                    if (i == 77)
+                        ui.incline = -.49;
+                    if (i == 78)
+                        ui.angle = 2.51;
+                    if (i == 79 || i == 80) {
+                        ui.forecast = true;
+                        ui.fraction = i == 79 ? .48 : .904;
+                    }
+                    if (i == 42)
+                        ui.star = 32131;
+                    if (i == 53) {
+                        ui.flatMap = true;
+                        ui.resetView(g);
+                    }
+                    if (i == 55) {
+                        ui.alternate = true;
+                        ui.search = true;
+                        ui.query = "Vega";
+                        ui.star = 32131;
+                        ui.zoom = 1.5;
+                    }
                     ui.perf = false;
                     ui.quality = quality;
                     ui.automatic = false;
@@ -695,10 +1415,12 @@ int main(int argc, char** argv) {
                         << " draw calls=" << r.stats.calls << " land=" << r.stats.terrainPatches << '\n';
                 }
             } else if (bench)
-                benchmark(window, r, hud, cat, width, height, frames, quality, noSwap, log);
+                benchmark(window, r, hud, cat, width, height, frames, quality, noSwap, log, onlyScene, timings);
             else
-                play(window, folder, r, hud, cat);
+                play(window, folder, r, hud, cat, directDemo);
         }
+    } catch (const StartupClosed&) {
+        log << "Closed during load\n";
     } catch (const std::exception& e) {
         log << e.what() << '\n';
         glfwTerminate();

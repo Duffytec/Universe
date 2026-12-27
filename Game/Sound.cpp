@@ -3,24 +3,46 @@
 #define NOMINMAX
 #include <windows.h>
 #include <mmsystem.h>
+#elif defined(TIDE_PULSE)
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <pulse/simple.h>
 #endif
 namespace tide {
 void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent) {
     const int stamp = int(g.mode) * 100000 + g.stage * 10000 + int(g.taken) * 10 + int(g.phase) +
                       g.survey * 1000 + int(g.sampled) * 4000;
-    if (previous >= 0 && stamp != previous)
-        impact = 1;
+    if (previous >= 0 && stamp != previous && g.mode != Mode::Ship) {
+        if (previous / 100000 == int(Mode::Ship)) {
+            steps = g.bob;
+            impact = 0.;
+        } else
+            impact = .65;
+    }
+    if (g.mode == Mode::Ship)
+        impact = 0;
     previous = stamp;
     if (g.mode == Mode::Foot && std::abs(g.bob - steps) > pi) {
         steps = g.bob;
         impact = .45;
     }
-    const double speed = std::abs(g.velocity);
+    const double speed = g.deep() ? 100. * std::abs(g.beta()) : std::abs(g.velocity);
     double freq = g.mode == Mode::Car     ? 42. + speed * 3.
                   : g.mode == Mode::Drone ? 139. + 9 * sin(clock * 4.)
                   : g.mode == Mode::Ship  ? 51. + speed * .55
                                           : 0.;
     double air = g.orbit() ? 0. : g.system == 2 ? .35 : .4 + std::max(0., 1. - std::abs(g.eye().x + 7) * .073);
+    if (g.system == 1 && !g.orbit()) {
+        auto t = g.ocean();
+        air = .8 + .7 * saturate(t.amplitude / 40.) * exp(-std::abs(t.centre) * .004);
+    }
+    if (g.mode == Mode::Ship && !g.orbit()) {
+        double outside = g.phase == Phase::Descending ? g.duration : 6. - g.duration;
+        air *= smooth((outside - 2.7) / 3.3);
+        freq *= smooth((6. - outside) / .7);
+    }
+    const double strain = g.vibration();
     for (int i = 0; i < count; i++) {
         clock += 1. / 24000;
         double n = random.next() * 2 - 1.;
@@ -32,12 +54,24 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent) {
         if (phase > 2 * pi)
             phase -= 2 * pi;
         volume += .002 * ((silent ? 0. : 1.) - volume);
-        rush += .0006 * (g.flash - rush);
+        rush += .0008 * (strain - rush);
+        inTunnel += .00104 * ((g.transit() ? 1. : 0.) - inTunnel);
         double surf = air * (.30 + .13 * sin(clock * 1.17) + .1 * sin(clock * .63)) * (low * .38 + mid * .12);
         double engine = std::min(motor * .038, 1.) * (.045 * sin(phase) + .019 * sin(phase * 2) + .08 * low);
         double contact =
             impact * (low * .64 + mid * .24 + sin(clock * 577) * .038) + n * .135 * pow(impact, 7.);
-        double portal = rush * (wash * 2.2 + low * .54 + mid * .18);
+        // Inside a pressure hull the pilot hears structural vibration, not an
+        // exterior shock. The two damped modes have a smooth, phase-locked envelope.
+        double portal = 0.;
+        if (inTunnel > .0004) {
+            double strainAngle = clock * (2 * pi * 31.5) + wash * .9;
+            double flex = .022 * sin(strainAngle) + .015 * sin(clock * (2 * pi * 47.2));
+            double shake = rush * rush * (.46 + .54 * std::abs(sin(strainAngle * .038)));
+            // A soft secondary panel buzz follows the same load as the view roll.
+            double panel = (.006 * sin(strainAngle * 3.75 + low) + .028 * mid) * shake;
+            portal = rush * (flex + .049 * wash) + panel;
+            engine *= 1. - inTunnel;
+        }
         impact *= .9984;
         if (impact < 1.e-7)
             impact = 0;
@@ -61,6 +95,46 @@ struct Sound::Output {
             waveOutClose(out);
         }
     }
+#elif defined(TIDE_PULSE)
+    using Buffer = std::array<int16_t, 480>;
+    pa_simple* out = nullptr;
+    std::array<Buffer, 3> ring{};
+    std::mutex lock;
+    std::condition_variable ready;
+    size_t front = 0, queued = 0;
+    bool close = false;
+    std::thread thread;
+    void play() {
+        for (;;) {
+            Buffer block;
+            {
+                std::unique_lock guard(lock);
+                ready.wait(guard, [this]() { return queued || close; });
+                if (close)
+                    return;
+                block = ring[front];
+                front = (front + 1) % ring.size();
+                --queued;
+            }
+            // pa_simple_write can block. Never call it on the frame thread.
+            if (pa_simple_write(out, block.data(), sizeof(block), nullptr) < 0) {
+                std::lock_guard guard(lock);
+                close = true;
+                return;
+            }
+        }
+    }
+    ~Output() {
+        {
+            std::lock_guard guard(lock);
+            close = true;
+        }
+        ready.notify_one();
+        if (thread.joinable())
+            thread.join();
+        if (out)
+            pa_simple_free(out);
+    }
 #endif
 };
 Sound::Sound() {
@@ -76,6 +150,17 @@ Sound::Sound() {
         if (waveOutPrepareHeader(d->out, &h, sizeof(h)) != MMSYSERR_NOERROR)
             return;
     }
+    device = std::move(d);
+#elif defined(TIDE_PULSE)
+    pa_sample_spec spec{PA_SAMPLE_S16NE, 24000, 1};
+    auto d = std::make_unique<Output>();
+    // 40 ms server target plus a three-block client queue.
+    pa_buffer_attr attr{UINT32_MAX, 1920, 960, 480, UINT32_MAX};
+    d->out = pa_simple_new(nullptr, "Universe", PA_STREAM_PLAYBACK, nullptr, "Far Tide", &spec, nullptr, &attr,
+                           nullptr);
+    if (!d->out)
+        return;
+    d->thread = std::thread(&Output::play, d.get());
     device = std::move(d);
 #endif
 }
@@ -98,6 +183,25 @@ void Sound::update(const Game& g, bool silent) {
         }
         d.next = (d.next + 1) % Output::blocks;
     }
+#elif defined(TIDE_PULSE)
+    if (!device)
+        return;
+    auto& d = *device;
+    if (silent && d.mix.volume < .001)
+        return;
+    std::unique_lock guard(d.lock);
+    if (d.close) {
+        guard.unlock();
+        device.reset();
+        return;
+    }
+    while (d.queued < d.ring.size()) {
+        auto& b = d.ring[(d.front + d.queued) % d.ring.size()];
+        d.mix.fill(b.data(), int(b.size()), g, silent);
+        ++d.queued;
+    }
+    guard.unlock();
+    d.ready.notify_one();
 #else
     (void)g;
     (void)silent;

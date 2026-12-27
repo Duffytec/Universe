@@ -1,26 +1,55 @@
 # Universe
 
-## 远潮 · 可玩原型
+## 远潮 · 地月航行与潮汐
 
-人类消失后，昼岸港的列车、无人车和维护机器人仍在运行。步行回收物资、建造无人机和飞船，穿越虫洞前往黑洞旁的夜海，再把时钟记录带回地球。完成第一趟往返后，可切换到比邻星 b 的推想地貌。
+人类消失后，昼岸港的列车还在发车。你可以去雪岭等日落，也可以回收物资，接管无人车，造出自己的飞船。穿过虫洞，在黑洞旁等一场大潮，把两只钟的记录带回地球。
 
-![夜海着陆区](docs/night-sea.jpg)
+![驾驶舱内穿越虫洞](docs/deep-tide/transit.jpg)
 
-游戏和原行星浏览器并存。游戏需要 C++17、CMake 3.16+ 和 OpenGL 3.3。下方原版的 Linux / MinGW 依赖同样适用。
+### 开始玩
+
+Windows 解压后双击 `far_tide.exe`。Linux 运行 `./far_tide`。完整保留 `data` 和 `shaders`，无需联网。
+
+| 想做什么 | 操作 |
+|---|---|
+| 直接看穿越和巨浪 | 主菜单 **F10**。约 49 秒后自动交还控制。**F6** 返回原进度 |
+| 从港口出发 | **Enter** 开始或继续，靠近物资箱、制造台或飞船按 **E**。地球步行时 **P** 往返雪岭，按住 **T** 看昼夜 |
+| 看太阳、月球与行星 | **F6** 试飞，**M** 开星图。**G** 地月系，**Z** 距离比例，**Tab** 恒星图。选中天体后 **Enter** 近看，**F** 领航 |
+| 体验相对论飞行 | 深空 **W/S** 调速，**空格** 刹车，**X** 后视，右键环视，**R** 回到地球或当地行星 |
+| 看夜海的潮汐预报 | **F6 → F** 过虫洞，出洞后再按 **F** 着陆。**M → H** 发射卫星，完成测绘后按 **G**。拖动曲线，**Enter** 等待 |
+| 去比邻星 b | 试飞时在地球近轨按 **M → 2 → F**。正式进度需要先交回夜海记录 |
+
+[完整操作与存档](Game/PLAY.md) · [地图和物理模型](docs/DeepTide.md) · [性能实测](docs/DeepTide-performance.md) · [数据与许可](Game/data/NOTICE.md)
+
+| 港口入夜 | 雪岭山谷 |
+|---|---|
+| ![港口](docs/deep-tide/harbour.jpg) | ![雪岭](docs/deep-tide/alpine.jpg) |
+| 地球地图 | 太阳系轨道 |
+| ![世界地图](docs/deep-tide/earth.jpg) | ![太阳系](docs/deep-tide/solar.jpg) |
+| 黑洞下的涌浪 | 潮汐预报 |
+| ![大浪](docs/deep-tide/tide.jpg) | ![预报](docs/deep-tide/forecast.jpg) |
+
+### 自行构建
+
+游戏使用 C++17、CMake 3.16+ 与桌面 OpenGL 3.3。Linux 采用 X11，可安装 `pkg-config libpulse-dev` 启用音效。仓库内包含打包后的星表、地月星历、地形和贴图，构建无需 Python。下方原版说明列有基础系统依赖。
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target far_tide -j 6
-cmake --install build --prefix dist/FarTide --component FarTide
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build --target far_tide -j 4
+cmake --install build --prefix dist/DeepTide --component FarTide
 ```
 
-Windows 双击 `dist/FarTide/far_tide.exe`，Linux 运行 `./dist/FarTide/far_tide`。按 F6 试飞，F 领航，出洞后再按 F 着陆，再按 F6 还原正式进度。按 F1 查看操作。Windows 还可双击同目录的 `Benchmark.cmd`，在本机记录七个视角的帧耗时。
+若要运行测试，继续构建测试程序。图形流程检查需要已登录的图形桌面，在当前目录写入 `run.log` 并使用临时进度。Windows 可用同目录的 `Benchmark.cmd` 测试 21 个视角。
 
-[玩法与存档](Game/PLAY.md) · [渲染、模拟与验证](docs/FarTide.md) · [数据来源](Game/data/NOTICE.md) · [本机性能记录](docs/Performance.md)
+```sh
+cmake --build build --target mixer_test cosmos_test navigation_test relay_test flight_test -j 4
+ctest --test-dir build --output-on-failure
+./dist/DeepTide/far_tide --verify --width 1280 --height 720
+```
 
-| 昼岸港 | 虫洞入口 |
-|---|---|
-| ![昼岸港](docs/arrival.jpg) | ![虫洞入口](docs/wormhole.jpg) |
+当前为离线单人原型。地球、夜海、赤原提供四个有限范围的地面区域。星表可浏览，飞船可在三个星系内巡航。外星地形、虫洞和回声星域是虚构设定。行星贴图改编自 [Solar System Scope / INOVE](https://www.solarsystemscope.com/textures/)，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。恒星目录改编自 [David Nash 的 HYG](https://github.com/astronexus/HYG-Database)，遵循 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。
+
+第一版存档和交付目录单独保留。历史资料可查阅[原型设计](docs/FarTide.md)和[第一版性能记录](docs/Performance.md)。
 
 ## 原版行星浏览器
 

@@ -1,0 +1,264 @@
+#include "Scenery.h"
+namespace tide {
+namespace {
+double hash(int x, int z) {
+    auto u = uint32_t(x) * 0xA511E9B3u + uint32_t(z) * 0x63D83595u;
+    u = (u ^ (u >> 15)) * 0x85ebca6bu;
+    u = (u ^ (u >> 13)) * 0xc2b2ae35u;
+    return ((u ^ (u >> 16)) >> 8) * (1. / 16777216.) * 2. - 1.;
+}
+double noise(double x, double z) {
+    int i = int(floor(x)), j = int(floor(z));
+    double u = smooth(x - i), v = smooth(z - j);
+    return (hash(i, j) * (1. - u) + u * hash(i + 1, j)) * (1. - v) +
+           (hash(i, j + 1) * (1. - u) + u * hash(i + 1, j + 1)) * v;
+}
+double knot(int site, double x, double z) {
+    if (site == 0)
+        return 0.;
+    double d = hypot(x, z);
+    if (site == 1) {
+        // A sheltered basalt ridge tapering into the ocean. No port infrastructure.
+        double edge = hypot(x * 1.22, z + 3.) + 4.4 * noise(x * .054, z * .047) + 3. * sin(.135 * x + .08 * z);
+        double strata =
+            .76 * noise(x * .125, z * .14) + 2.34 * noise(x * .04, z * .041) + .23 * noise(x * .36, z * .36);
+        double coast = -25. * smooth((edge - 15.) / 38.) - 18. * smooth((edge - 35.) / 37.) -
+                       61. * smooth((edge - 40.) / 48.);
+        double bank = 8. * smooth((std::abs(x) - 10.) / 14.) * (1. - smooth((edge - 16.) / 35.));
+        return (coast + strata + bank) * smooth((hypot(x, z + 12.) - 4.) / 11.);
+    }
+    if (site == 3) {
+        double lateral = std::abs(x + .134 * z + 11. * sin(z * .021));
+        double ridge = 1. - std::abs(noise(x * .016 + 4, z * .019));
+        double h =
+            8.8 * noise(x * .019, z * .023) + 1.63 * noise(x * .062, z * .073) + .35 * noise(x * .24, z * .21);
+        double wall = std::max(0., lateral - 35.) * (.45 + .44 * ridge + .24 * noise(x * .067, z * .035));
+        double shoulder = smooth((lateral - 27.) / 62.);
+        double flute = std::abs(noise(x * .112 + 1.31 * noise(x * .026, z * .039), z * .058));
+        double block = 3.4 * noise(x * .135, z * .071) + 1.51 * noise(x * .235, z * .127);
+        double val = -z * .159 + wall + h + 3.4 * sin(x * .052 - z * .057) +
+                     shoulder * (block + 5.4 - 10. * flute) + 1.16 * noise(x * .054, z * .052);
+        return val * smooth(d / 19.) - 52. * smooth((d - 213.) / 43.);
+    }
+    double h = 4.8 * sin(x * .041 + .3) * cos(z * .058) + 2.8 * sin(z * .034 + .07 * x) +
+               .67 * sin(x * .185) * cos(z * .21) + .24 * sin(x * .47 - z * .34);
+    h += noise(x * .069, z * .041) * 1.76 + .38 * noise(x * .177, z * .124);
+    double ribs = smooth((d - 87.) / 91.) *
+                  (5.6 * noise(x * .116, z * .085) + 12. * (1. - std::abs(noise(x * .062, z * .038))));
+    double rim = smooth((d - 120.) / 109.) * (30. + 14. * sin(x * .072 + z * .03) + 13. * cos(z * .085) +
+                                              26. * noise(x * .017, z * .021) + 6. * noise(x * .071, z * .054));
+    return smooth((d - 19.) / 24.) * (h + rim + ribs) - 62. * smooth((d - 235.) / 21.);
+}
+constexpr double gmTime = 492.54909476; // GM/c^3 in seconds
+constexpr double gravity = 9.81, planetMetres = 6371000., ecc = .00029;
+constexpr double meanDepth = 88., pulse = 92., closestAt = 48.;
+double cycle() {
+    return 2 * pi * gmTime * std::pow(orbitM, 1.5) * sqrt(1. - 3. / orbitM);
+}
+} // namespace
+double surfaceHeight(int site, double x, double z) {
+    if (!site)
+        return 0.;
+    double a = spacing * floor(x / spacing), b = spacing * floor(z / spacing);
+    double u = (x - a) / spacing, v = (z - b) / spacing;
+    if (u == 0. && v == 0.)
+        return knot(site, x, z);
+    double h0 = knot(site, a + spacing, b), h1 = knot(site, a, b + spacing);
+    return u + v <= 1 ? (1. - u - v) * knot(site, a, b) + u * h0 + v * h1
+                      : (u + v - 1) * knot(site, a + spacing, b + spacing) + (1. - v) * h0 + (1. - u) * h1;
+}
+double groundHeight(double x, double z) {
+    return surfaceHeight(2, x, z);
+}
+
+Scenery::Scenery(int site) {
+    Random rng{0x2134859u};
+    const V Y(0, 1, 0), ink(.084, .117, .15), pewter(.42, .49, .52);
+    auto stone = [&](V p, V size, V color, double angle) {
+        rock.push_back({p, size, color, angle});
+        if (size.y > .68)
+            block(p, size.x * .426, size.z * .426, size.y * .49, angle);
+    };
+    if (site == 2) {
+        // Natural mineral outcrops. Measurements are made with the player's kit.
+        for (int j = 0; j < 3; j++) {
+            V pos = surveySite(j);
+            for (int k = 0; k < 7; k++) {
+                double a = rng.range(0., 2 * pi), h = rng.range(.35, 1.55), r = rng.range(.25, 1.1);
+                V col = mix(V(.27, .115, .061), V(.81, .48, .218), rng.next());
+                stone(pos + right(a) * r + Y * h * .18, {h * .82, h, h * .51}, col, a);
+            }
+        }
+        for (int i = 0; i < 1170; i++) {
+            double a = rng.next() * 2 * pi, d = rng.range(19, 220);
+            V p = right(a) * d;
+            double r = .12 + pow(rng.next(), 3.) * (d < 114 ? .53 : 7.8);
+            p.y = groundHeight(p.x, p.z) - .2 * r;
+            stone(p, {r * 1.8, r * 1.51, r * 1.22}, mix(V(.29, .148, .098), V(.63, .377, .27), rng.next()), a);
+        }
+    } else if (site == 1) {
+        for (int i = 0; i < 552; ++i) {
+            double a = rng.next() * 2 * pi, d = rng.range(12, 65);
+            V p = right(a) * d;
+            if (std::abs(p.x) < 5. && p.z < 21.)
+                continue;
+            p.y = surfaceHeight(1, p.x, p.z);
+            double h = .08 + pow(rng.next(), 3.) * (d > 24 ? 2.7 : .51);
+            stone(p - Y * h * .18, V(2.1 * h, h, 1.45 * h),
+                  mix(V(.089, .092, .113), V(.33, .306, .30), rng.next()), a);
+        }
+        for (int i = 0; i < 100; i++) {
+            double a = rng.next() * 2 * pi, d = rng.range(59, 517);
+            V p = right(a) * d;
+            if (p.z > 0. && std::abs(p.x) < .7 * d)
+                continue;
+            double h = 1.55 + pow(rng.next(), 2.8) * 51. * smooth(d / 275.);
+            for (int j = 0; j < 4; ++j) {
+                double dz = rng.range(-.6, .6) * h, dx = rng.range(-.7, .7) * h;
+                V q = p + V(dx, -20., dz);
+                stone(q, {h * 2.23, h * 1.85 + 16., h * 1.35}, mix(ink, pewter, rng.next() * .51), a + .41 * j);
+            }
+        }
+    } else {
+        // A separate mountain valley with a navigable saddle and exposed ribs.
+        for (int i = 0; i < 730; ++i) {
+            V p{rng.range(-194, 194), 0, rng.range(-206, 202)};
+            if (hypot(p.x, p.z) < 11 || std::abs(p.x) < 10)
+                continue;
+            p.y = surfaceHeight(3, p.x, p.z);
+            double r = .32 + std::pow(rng.next(), 3.) * (std::abs(p.x) > 41 ? 8. : .72);
+            stone(p - Y * r * .29, {r * 1.86, r * 1.65, r * 1.24}, V(.27, .286, .34), rng.range(-.84, .47));
+        }
+        for (int i = 0; i < 214; ++i) {
+            V p{rng.range(-101, 101), 0, rng.range(-112, 170)};
+            p.y = surfaceHeight(3, p.x, p.z);
+            if (std::abs(p.x) < 25. || p.y > 39.)
+                continue;
+            double h = rng.range(3., 11.);
+            Fir tree{p, h, i * .37, {}};
+            for (int level = 0; level < 8; ++level)
+                tree.widths[level] = float(h * (.18 - .0208 * level) * rng.range(.88, 1.11));
+            fir.push_back(tree);
+            block(p, h * .021, h * .021, h, 0., true);
+        }
+    }
+}
+void Scenery::block(V p, double rx, double rz, double h, double yaw, bool trunk) {
+    // The collision footprint includes the pilot's radius. A boulder
+    // tapers to a worn peak, while a tree trunk stays vertical.
+    double size = std::max(rx, rz) + .24;
+    if (std::abs(p.x) > 256. + size || std::abs(p.z) > 256. + size)
+        return;
+    auto id = uint16_t(solids.size());
+    solids.push_back({floats(p), float(1. / (rx + .24)), float(1. / (rz + .24)), float(cos(yaw)),
+                      float(sin(yaw)), float(h), trunk});
+    for (int z = cell(p.z - size); z <= cell(p.z + size); ++z)
+        for (int x = cell(p.x - size); x <= cell(p.x + size); ++x)
+            grid[side * z + x].push_back(id);
+}
+double Scenery::support(double x, double z, double floor) const {
+    for (auto i : grid[side * cell(z) + cell(x)]) {
+        const auto& b = solids[i];
+        double dx = x - b.p.x, dz = z - b.p.z;
+        double u = (b.c * dx + b.s * dz) * b.radiusX, v = (b.c * dz - b.s * dx) * b.radiusZ;
+        double q = u * u + v * v;
+        if (q < 1.) {
+            double top = b.p.y + b.height * (b.trunk ? 1. : 1. - .78 * q);
+            floor = std::max(floor, top);
+        }
+    }
+    return floor;
+}
+const Scenery& siteScenery(int site) {
+    if (site == 3) {
+        static const Scenery valley(3);
+        return valley;
+    }
+    if (site == 2) {
+        static const Scenery plain(2);
+        return plain;
+    }
+    static const Scenery coast(1);
+    return coast;
+}
+double Game::floorAt(V p) const {
+    if (!site())
+        return 0.;
+    return siteScenery(site()).support(p.x, p.z, surfaceHeight(site(), p.x, p.z));
+}
+
+Tide tideAt(double t) {
+    // Sub-primary site, synchronously rotating. Subtract the static deformation.
+    // Only the small eccentric modulation of the quadrupolar tide drives the basin.
+    double period = cycle();
+    double cs = cos(2 * pi * std::remainder(t, period) / period);
+    double q = 1. - ecc * cs;
+    double staticHead = planetMetres * planetMetres / (gravity * gmTime * gmTime * orbitM * orbitM * orbitM);
+    double head = staticHead * (1. / (q * q * q) - 1.);
+    double range = 3. * ecc * staticHead;
+    double height = -16. + head;
+    double amplification = smooth((head / range + .35) / 1.25);
+    double amp = 1.35 + amplification * range * 4.95;
+    double speed = sqrt(gravity * (meanDepth + head + amp));
+    double age = std::remainder(t - closestAt, pulse);
+    // Reset only after passing behind the island. The incoming crest starts
+    // beyond the rendered water grid, including at the lowest propagation speed.
+    if (age > 18.)
+        age -= pulse;
+    double until = age <= 0 ? std::abs(age) : pulse - age;
+    return {height, amp, until, 99. - age * speed, speed, period, range};
+}
+double Tide::level(double x, double z) const {
+    double h = z - centre + 7. * sin(.029 * x) + 2.3 * sin(.081 * x);
+    double k = sqrt(3. * amplitude / (4. * meanDepth * meanDepth * meanDepth));
+    double fall = 1. / cosh(std::clamp(k * h * (h < 0 ? 2.96 : 1.14), -16., 16.));
+    double damping = smooth((z + 5.) / 69.);
+    // The solitary-wave profile is a bounded approximation. Only one crest
+    // is needed on the visible shelf. Attenuate before reusing the grid.
+    damping *= smooth((centre + 336.) / 198.) * (1. - smooth((centre - 1340.) / 406.));
+    return height + amplitude * fall * fall * damping;
+}
+double nextBreaker(double t) {
+    Tide q = tideAt(t);
+    double next = t + q.until;
+    if (q.amplitude < 30.)
+        next += std::ceil((q.period - std::fmod(next, q.period)) / pulse) * pulse;
+    if (next - t < 12.)
+        next += pulse;
+    return next - t - 12.;
+}
+void Game::waitOnShore(double seconds) {
+    if (system != 1 || mode != Mode::Foot || phase != Phase::Ground || !mapped() || !(seconds > 0.))
+        return;
+    double delay = std::min(seconds, ocean().period);
+    earth += delay * ratio();
+    proper += delay;
+    stepSatellites(delay);
+    body = {pads[1] + V(0, 0, 6), pi - .12, .29};
+    body.pos.y = floorAt(body.pos);
+    vertical = 0.;
+    say("已在高地等到所选时刻   /   M 查看潮汐");
+}
+void Game::stepSatellites(double dt) {
+    for (int i = 1; i <= 2; ++i) {
+        double& a = satellites[i];
+        if (a >= 0. && a < scanTime) {
+            a = std::min(scanTime, a + dt);
+            if (a == scanTime && i == system)
+                say("测绘完成   /   M 查看星球地表");
+        }
+    }
+}
+void Game::enterPeaks() {
+    if (system || phase != Phase::Ground || mode != Mode::Foot || factory)
+        return;
+    alpine = !alpine;
+    body = alpine ? Pilot{{0, 0, 0}, 0., .035} : Pilot{initial, -.35, .046};
+    vertical = velocity = 0.;
+    charge = 100;
+    proper += 420.;
+    earth += 420.;
+    stepSatellites(420.);
+    say(alpine ? "雪岭   /   P 乘列车返回昼岸" : "昼岸港   /   列车到站");
+}
+} // namespace tide

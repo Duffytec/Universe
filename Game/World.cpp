@@ -1,11 +1,74 @@
 #include "World.h"
+#include <cctype>
+#include <string_view>
 #include <fstream>
 #include <iomanip>
 #include <stdexcept>
 #include <utility>
 
 namespace tide {
+namespace {
+struct Alias {
+    const char* english;
+    const char* chinese;
+};
+constexpr Alias aliases[] = {{"Sol", "太阳"},
+                             {"Proxima Centauri", "比邻星"},
+                             {"Vega", "织女星"},
+                             {"Sirius", "天狼星"},
+                             {"Altair", "牛郎星"},
+                             {"Polaris", "北极星"},
+                             {"Aldebaran", "毕宿五"},
+                             {"Antares", "心宿二"},
+                             {"Arcturus", "大角星"},
+                             {"Betelgeuse", "参宿四"},
+                             {"Rigel", "参宿七"},
+                             {"Deneb", "天津四"},
+                             {"Capella", "五车二"},
+                             {"Canopus", "老人星"},
+                             {"Rigil Kentaurus", "南门二"},
+                             {"Vega", "织女一"},
+                             {"Altair", "河鼓二"},
+                             {"Polaris", "勾陈一"}};
+} // namespace
+const char* Catalog::localName(const std::string& name) {
+    for (auto& a : aliases)
+        if (name == a.english)
+            return a.chinese;
+    return "";
+}
+int Catalog::lookup(std::string query) const {
+    if (query.empty())
+        return -1;
+    auto fold = [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); };
+    if (std::all_of(query.begin(), query.end(), [](unsigned char c) { return c >= '0' && c <= '9'; })) {
+        if (query.size() > 7)
+            return -1;
+        auto id = uint32_t(std::stoul(query));
+        auto entry = std::lower_bound(stars.begin(), stars.end(), id,
+                                      [](const Star& s, uint32_t v) { return s.id < v; });
+        return entry != stars.end() && entry->id == id ? int(entry - stars.begin()) : -1;
+    }
+    for (auto& a : aliases) {
+        if (std::string_view(a.chinese).find(query) != std::string_view::npos) {
+            query = a.english;
+            break;
+        }
+    }
+    int match = -1;
+    for (auto& n : names) {
+        if (std::search(n.name.begin(), n.name.end(), query.begin(), query.end(), fold) == n.name.end())
+            continue;
+        if (n.name.size() == query.size())
+            return int(n.index);
+        if (match == -1)
+            match = int(n.index);
+    }
+    return match;
+}
 void Catalog::read(const std::filesystem::path& data) {
+    names.clear();
+    loadLunarStates(data);
     auto bin = data / "hyg41.bin";
     const auto bytes = std::filesystem::file_size(bin);
     if (bytes == 0 || bytes % sizeof(Star) || bytes > 4000000)
@@ -14,6 +77,9 @@ void Catalog::read(const std::filesystem::path& data) {
     std::ifstream f(bin, std::ios::binary);
     if (!f.read(reinterpret_cast<char*>(stars.data()), bytes))
         throw std::runtime_error("Short HYG data");
+    for (size_t i = 1; i < stars.size(); ++i)
+        if (stars[i - 1].id >= stars[i].id)
+            throw std::runtime_error("Invalid HYG index order");
     std::ifstream index(data / "hyg41.txt");
     Named n;
     while (index >> n.index && std::getline(index >> std::ws, n.name)) {
@@ -26,35 +92,20 @@ void Catalog::read(const std::filesystem::path& data) {
     if (names.empty())
         throw std::runtime_error("Missing HYG names");
 }
-namespace {
-double rawHeight(double x, double z) {
-    double d = hypot(x, z);
-    double h = 4.8 * sin(x * .041 + .3) * cos(z * .058) + 2.8 * sin(z * .034 + .07 * x) +
-               .67 * sin(x * .185) * cos(z * .21) + .24 * sin(x * .47 - z * .34);
-    double rim = smooth((d - 128.) / 110.) * (18. + 11. * sin(x * .072 + z * .03) + 9. * cos(z * .085));
-    return smooth((d - 19.) / 24.) * (h + rim);
-}
-} // namespace
-double groundHeight(double x, double z) {
-    // Match the terrain's two triangles per cell, including at sloping probe sites.
-    double a = spacing * floor(x / spacing), b = spacing * floor(z / spacing);
-    double u = (x - a) / spacing, v = (z - b) / spacing;
-    if (u == 0. && v == 0.)
-        return rawHeight(x, z);
-    double h0 = rawHeight(a + spacing, b), h1 = rawHeight(a, b + spacing);
-    return u + v <= 1 ? (1. - u - v) * rawHeight(a, b) + u * h0 + v * h1
-                      : (u + v - 1) * rawHeight(a + spacing, b + spacing) + (1. - v) * h0 + (1. - u) * h1;
-}
 V surveySite(int i) {
     const V location[] = {{-12, 0, 39}, {34, 0, 83}, {76, 0, 9}};
     V p = location[std::clamp(i, 0, 2)];
     p.y = groundHeight(p.x, p.z);
     return p;
 }
-bool Game::selectRoute(int id) {
-    if (system != 0 || (id != 1 && id != 2) || (id == 2 && !returned))
+bool Game::selectRoute(int id, bool trial) {
+    if (system != 0 || transit() || deep() || (id != 1 && id != 2) || (id == 2 && !returned && !trial))
         return false;
     route = id;
+    if (phase == Phase::Space) {
+        toGate = true;
+        autoNav = false;
+    }
     say(route == 2 ? "已设定航线   /   比邻星 b" : "已设定航线   /   回声星域");
     return true;
 }
@@ -85,8 +136,15 @@ Pilot& Game::active() {
 V Game::eye() const {
     if (orbit())
         return ship.pos;
-    if (mode == Mode::Ship)
-        return ship.pos + V(0, 2.6, 0);
+    if (mode == Mode::Ship) {
+        V camera = ship.pos + V(0, 2.6, 0);
+        if (phase == Phase::Descending && duration > 4.9) {
+            V foot = pads[system] + V(0, 0, 6);
+            foot.y = floorAt(foot) + 1.7 + .035 * sin(bob);
+            camera = mix(camera, foot, smooth((duration - 4.9) / 1.1));
+        }
+        return camera;
+    }
     if (mode == Mode::Car)
         return car.pos + V(0, 1.32, 0);
     if (mode == Mode::Drone)
@@ -98,10 +156,20 @@ void Game::say(const char* s) {
     toastTime = 3.25;
 }
 double Game::ratio() const {
-    // Reference station follows a circular geodesic. Neglect local planet gravity.
-    return system == 1 ? 1. / sqrt(1. - 3. / orbitM) : 1.;
+    auto gravity = [](int id) { return id == 1 ? 1. / sqrt(1. - 3. / orbitM) : 1.; };
+    if (transit()) {
+        double s = smooth(pathPhase());
+        return gravity(system) * (1. - s) + gravity(destination()) * s;
+    }
+    return gravity(system) * gammaOf(beta());
 }
 Goal Game::goal() const {
+    if (alpine)
+        return {Target::None, {}, "雪岭"};
+    if (transit())
+        return {Target::None, {}, "穿越中"};
+    if (deep())
+        return {Target::None, {}, bodies[focus].name};
     if (phase == Phase::Space) {
         return toGate ? Goal{Target::Gate, gate, "虫洞入口"}
                       : Goal{Target::Land, landing,
@@ -112,9 +180,9 @@ Goal Game::goal() const {
     if (phase != Phase::Ground)
         return {Target::None, {}, phase == Phase::Climbing ? "爬升中" : "着陆中"};
     if (system == 2 && survey < 3)
-        return {Target::Survey, surveySite(survey), "光谱探头", survey};
+        return {Target::Survey, surveySite(survey), "矿物露头", survey};
     if (system == 1 && !sampled)
-        return {Target::Beacon, beacon, "同步信标"};
+        return {Target::Beacon, beacon, "测定时差"};
     if (stage == 5) {
         if (!system && sampled && !returned)
             return {Target::Station, fabricator, "提交观测记录"};
@@ -152,7 +220,7 @@ Goal Game::interact() const {
             result = {type, pos, name, id};
         }
     };
-    if (phase != Phase::Ground)
+    if (phase != Phase::Ground || alpine)
         return result;
     if (!system) {
         for (int i = 0; i < int(nodes.size()); ++i)
@@ -164,7 +232,7 @@ Goal Game::interact() const {
         if (survey < 3)
             offer(Target::Survey, surveySite(survey), "采集光谱", survey, 1.);
     } else if (mode == Mode::Foot)
-        offer(Target::Beacon, beacon, "同步信标");
+        offer(Target::Beacon, beacon, "测定时差");
     if (stage == 5 && mode == Mode::Foot)
         offer(Target::Ship, pads[system], "登船", -1, 2);
     return result;
@@ -186,11 +254,61 @@ void Game::dock() {
     velocity = vertical = 0;
     charge = 100;
     body = {pads[system] + V(0, 0, 6), system ? pi : 0, system == 1 ? .29 : .035};
+    body.pos.y = floorAt(body.pos);
     say(system == 2 ? "比邻星 b   /   赤原勘探区"
         : system    ? "夜海   /   地球时钟正在走快"
                     : "昼岸   /   已返回太阳系");
 }
 void Game::command(Command c) {
+    if (transit())
+        return;
+    if (c == Command::Peaks) {
+        enterPeaks();
+        return;
+    }
+    if (c == Command::Satellite) {
+        if (!system || deep() || stage != 5 || (phase != Phase::Ground && phase != Phase::Space)) {
+            say(system ? "请在近轨或地表释放卫星" : "地球已有测绘网络");
+        } else if (mapped())
+            say("本星球已有测绘卫星");
+        else if (satellites[system] < 0.) {
+            satellites[system] = 0.;
+            say("测绘卫星已释放   /   预计 18 秒完成");
+        } else
+            say("正在拼接地形数据");
+        return;
+    }
+    if (c == Command::TideWait && system == 1 && mode == Mode::Foot) {
+        double interval = nextBreaker(nightTime());
+        earth += interval * ratio();
+        proper += interval;
+        stepSatellites(interval);
+        if (std::abs(wrap(body.yaw - pi)) > .7)
+            body.yaw = pi - .12;
+        if (std::abs(body.pitch - .29) > .32)
+            body.pitch = .29;
+        say("大浪将在 12 秒后抵达外海   /   留在高处");
+        return;
+    }
+    if (deep()) {
+        if (c == Command::Recall || c == Command::Drive) {
+            focus = home(system);
+            if (length(cruisePos - positionOf(focus, earth)) < bodies[focus].radiusKm * 1.48)
+                leaveCruise();
+            else {
+                autoNav = true;
+                say("返回本地行星   /   T 航程加速");
+            }
+        } else if (c == Command::Pilot) {
+            autoNav = !autoNav;
+            say(autoNav ? "深空领航   /   按住 T 加速航程" : "手动巡航");
+        }
+        return;
+    }
+    if (c == Command::Drive) {
+        startCruise();
+        return;
+    }
     if (factory) {
         if (c == Command::Use) {
             factory = false;
@@ -247,7 +365,10 @@ void Game::command(Command c) {
         mode = Mode::Foot;
         velocity = vertical = 0;
         charge = 100;
-        body = system ? Pilot{pads[system] + V(0, 0, 6), pi, .15} : Pilot{initial};
+        body = alpine   ? Pilot{{0, 0, 0}, 0, .035}
+               : system ? Pilot{pads[system] + V(0, 0, 6), pi, .15}
+                        : Pilot{initial};
+        body.pos.y = floorAt(body.pos);
         say("应急回收完成   /   物资已保留");
         return;
     }
@@ -274,7 +395,7 @@ void Game::command(Command c) {
             say("已断开遥控   /   返回本体");
             return;
         }
-        if (wantCar && system) {
+        if (wantCar && site()) {
             say("接管范围内没有车辆");
             return;
         }
@@ -318,7 +439,7 @@ void Game::command(Command c) {
             factory = true;
         else if (sampled && !returned) {
             returned = true;
-            say("新航线已解锁   /   M 星图选择比邻星 b");
+            say("新航线已解锁   /   升空后按 M 选择比邻星 b");
         } else if (!supply)
             say("生命维持系统已充满");
         break;
@@ -336,7 +457,7 @@ void Game::command(Command c) {
             boost = true;
             say("光谱已集齐   /   加力引擎校准完成");
         } else
-            say("光谱已采集   /   下一探头已标记");
+            say("光谱已采集   /   已标记下一处露头");
         break;
     case Target::Ship:
         board();
@@ -347,7 +468,12 @@ void Game::command(Command c) {
     }
 }
 void Game::look(double dx, double dy) {
-    if (factory || (phase != Phase::Ground && !orbit()) || (orbit() && autoNav))
+    if (deep() && freeLook) {
+        gazeYaw = wrap(gazeYaw + dx);
+        gazePitch = std::clamp(gazePitch + dy, -1.564, 1.564);
+        return;
+    }
+    if (transit() || factory || (phase != Phase::Ground && !orbit()) || (orbit() && autoNav))
         return;
     auto& p = active();
     p.yaw = wrap(p.yaw + dx);
@@ -356,20 +482,26 @@ void Game::look(double dx, double dy) {
 void Game::moveGround(V diff) {
     auto& p = active().pos;
     auto valid = [&](V v) {
-        if (system == 2) {
-            if (std::abs(v.x) > 196 || std::abs(v.z) > 196)
+        if (site()) {
+            if (std::abs(v.x) > 205 || std::abs(v.z) > 205)
                 return false;
-            return (mode == Mode::Drone && v.y > 4.) || !inside({pads[2], {2, 0, 3.2}}, v, .4);
+            if (mode == Mode::Foot) {
+                double support = floorAt(v);
+                if (support > v.y + .294)
+                    return false;
+                if (system == 1 && support < ocean().height + .65)
+                    return false;
+                if (alpine && support > v.y + 1.21 * flat(v, p) + .002)
+                    return false;
+            } else if (mode == Mode::Drone && floorAt(v) > v.y + .04)
+                return false;
+            if (alpine)
+                return true;
+            return (mode == Mode::Drone && v.y > 4.) || !inside({pads[system], {2, 0, 3.2}}, v, .4);
         }
         if (mode == Mode::Drone) {
             if (std::abs(v.x) > 145 || std::abs(v.z) > 114)
                 return false;
-            if (system)
-                return true;
-        } else if (system) {
-            if (std::abs(v.x) > 7.55 || std::abs(v.z) > 21.55)
-                return false;
-            return !inside({pads[1], {2, 0, 3.2}}, v, .4) && !inside({beacon, {.65, 0, .65}}, v, .4);
         } else if (v.x < -6.4 || v.x > 125 || v.z < -110 || v.z > 89)
             return false;
         if (mode == Mode::Foot) {
@@ -387,10 +519,10 @@ void Game::moveGround(V diff) {
         return true;
     };
     V x = p + V(diff.x, 0, 0);
-    if (valid(x))
+    if (diff.x != 0. && valid(x))
         p = x;
     V z = p + V(0, 0, diff.z);
-    if (valid(z))
+    if (diff.z != 0. && valid(z))
         p = z;
 }
 bool hitSphere(V a, V b, V center, double r, double& t) {
@@ -407,22 +539,51 @@ bool hitSphere(V a, V b, V center, double r, double& t) {
     return t >= 0 && t <= 1;
 }
 void Game::cross(V at, V heading) {
-    // Opposed mouth frames share the same outward normal in each local chart.
-    V normal = unit(at - gate);
-    if (length(normal) < .5)
-        normal = -heading;
-    system = destination();
+    // Keep the old mouth chart until the camera exits. This is a finite
+    // throat, not a flash and a location change on touching the sphere.
+    entryNormal = unit(at - gate);
+    if (length(entryNormal) < .5)
+        entryNormal = -heading;
+    ship.pos = gate + entryNormal * throat;
+    entryYaw = ship.yaw;
+    entryPitch = ship.pitch;
+    entrySpeed = velocity;
+    autoNav = false;
+    phase = Phase::Transit;
+    duration = 0.;
+    say("进入喉道   /   姿态锁定");
+}
+void Game::through(double dt) {
+    duration = std::min(duration + dt, transitTime);
+    double u = smooth(pathPhase());
+    velocity = entrySpeed * (1. - u) + 75. * sin(pi * u);
+    if (duration < transitTime - 1.e-9)
+        return;
+    int arrival = destination();
+    system = arrival;
+    focus = central(arrival);
     ++trips;
+    phase = Phase::Space;
+    duration = 0.;
     toGate = false;
     autoNav = false;
-    ship.pos = gate + normal * (throat + .2);
-    velocity = 0;
-    flash = 1;
-    ship.yaw = azimuth(normal);
-    ship.pitch = asin(std::clamp(normal.y, -1., 1.));
-    say(system == 2 ? "穿越完成   /   比邻星" : system ? "穿越完成   /   回声星域" : "穿越完成   /   太阳系");
+    ship.pos = gate + entryNormal * (throat + .2);
+    ship.yaw = azimuth(entryNormal);
+    ship.pitch = asin(std::clamp(entryNormal.y, -1., 1.));
+    velocity = 0.;
+    say(system == 2 ? "穿越完成   /   比邻星   F 着陆"
+        : system    ? "穿越完成   /   回声星域   F 着陆"
+                    : "穿越完成   /   太阳系   F 着陆");
 }
 void Game::fly(const Control& in, double dt) {
+    if (transit()) {
+        through(dt);
+        return;
+    }
+    if (deep()) {
+        cruise(in, dt);
+        return;
+    }
     if (!orbit()) {
         duration += dt;
         double t = saturate(duration / 6.);
@@ -430,9 +591,15 @@ void Game::fly(const Control& in, double dt) {
         double h = up ? t : 1. - t;
         ship.pos = pads[system] + V(0, 6000 * h * h * h, 0);
         velocity = (up ? 1. : -1.) * 3. * h * h;
-        ship.pitch = up ? .1 + .165 * h : (system == 1 ? .29 : .035) - .31 * h;
-        if (!up && system)
-            ship.yaw = pi;
+        if (up)
+            ship.pitch = .1 + .165 * h;
+        else {
+            // Match the last orbital pose, then rotate into the local landing frame.
+            double k = smooth(duration / 2.17);
+            ship.yaw = wrap(entryYaw + wrap((system ? pi : 0.) - entryYaw) * k);
+            double target = (system == 1 ? .29 : .035) - .31 * h;
+            ship.pitch = entryPitch + (target - entryPitch) * k;
+        }
         if (t >= 1.) {
             if (up) {
                 ship.pos = landing;
@@ -485,12 +652,17 @@ void Game::fly(const Control& in, double dt) {
         return;
     }
     if (!toGate && hitSphere(ship.pos, q, landing, landingRange, u)) {
+        entryNormal = unit(mix(ship.pos, q, u) - landing);
+        if (length(entryNormal) < .5)
+            entryNormal = {0, 1, 0};
+        entryYaw = ship.yaw;
+        entryPitch = ship.pitch;
+        entrySpeed = velocity;
         phase = Phase::Descending;
         duration = 0;
         autoNav = false;
         velocity = 0;
         ship.pos = pads[system] + V(0, 6000, 0);
-        ship.yaw = system ? pi : 0;
         return;
     }
     if (length(q - core) < radius + 2)
@@ -503,21 +675,35 @@ void Game::step(const Control& in, double dt) {
     if (factory)
         return;
     const bool fast = in.wait && mode == Mode::Foot;
-    double elapsed = dt * (fast ? 3600. : 1.);
+    double elapsed = dt * (fast ? 3600. : deep() && in.wait ? 72. : 1.);
+    double prevEarth = earth;
+    double dilation = ratio();
     proper += elapsed;
-    earth += elapsed * ratio();
+    earth += elapsed * dilation;
+    if (deep() && system == 1)
+        cruisePos += positionOf(10, earth) - positionOf(10, prevEarth);
+    stepSatellites(elapsed);
     flash = std::max(0., flash - dt * .86);
     toastTime = std::max(0., toastTime - dt);
     look(in.turn * dt * 1.8, in.tilt * dt * 1.35);
     if (mode == Mode::Ship) {
-        fly(in, dt);
+        fly(in, deep() ? elapsed * gammaOf(beta()) : dt);
         return;
     }
-    if (fast)
+    if (fast) {
+        if (system == 1 && (body.pos.z > 0. || body.pos.y < -4.)) {
+            // A 30-second wait step can skip the crest entirely. Move to
+            // the same refuge used by the tide planner before advancing.
+            body.pos = pads[1] + V(0, 0, 6);
+            body.pos.y = floorAt(body.pos);
+            vertical = 0.;
+            say("已回到高地等待潮水");
+        }
         return;
-    if (!system)
+    }
+    if (!site())
         traffic.update(dt, body.pos, car.pos);
-    if (!system && flat(active().pos, {3, 0, -12}) < 55.)
+    if (!site() && flat(active().pos, {3, 0, -12}) < 55.)
         relay.step(dt);
     charge -= dt * (system ? .28 : .12) * (in.sprint ? 2. : 1.);
     if (charge <= 0) {
@@ -544,12 +730,14 @@ void Game::step(const Control& in, double dt) {
             command(Command::Drone);
             return;
         }
-        drone.pos.y = std::clamp(drone.pos.y + in.lift * dt * 9., system == 2 ? -12. : .85, 96.);
+        drone.pos.y = std::clamp(drone.pos.y + in.lift * dt * 9., site() ? -38. : .85, site() ? 220. : 96.);
         moveGround(delta * (dt * (in.sprint ? 24. : 11.)));
-        if (system == 2)
-            drone.pos.y = std::max(drone.pos.y, .85 + groundHeight(drone.pos.x, drone.pos.z));
+        if (site())
+            drone.pos.y = std::max(drone.pos.y, .85 + floorAt(drone.pos));
+        if (system == 1)
+            drone.pos.y = std::max(drone.pos.y, 1.3 + ocean().level(drone.pos.x, drone.pos.z));
     } else {
-        double floor = system == 2 ? groundHeight(body.pos.x, body.pos.z) : 0.;
+        double floor = floorAt(body.pos);
         if (in.jump && body.pos.y <= floor + .001)
             vertical = 4.9;
         vertical -= dt * 9.81;
@@ -557,10 +745,21 @@ void Game::step(const Control& in, double dt) {
         if (body.pos.y <= floor)
             vertical = 0;
         double dist = dt * (in.sprint ? 7.5 : 4.2);
+        V before = body.pos;
         moveGround(delta * dist);
-        if (system == 2)
-            body.pos.y = std::max(body.pos.y, groundHeight(body.pos.x, body.pos.z));
-        bob += dist * length(delta) * 2.1;
+        bob += flat(before, body.pos) * 2.1;
+        if (site())
+            body.pos.y = std::max(body.pos.y, floorAt(body.pos));
+    }
+    if (system == 1 && (body.pos.z > -5. || body.pos.y < -4.) &&
+        ocean().level(body.pos.x, body.pos.z) > body.pos.y + 1.25) {
+        // The human remains on shore when a drone is being piloted.
+        mode = Mode::Foot;
+        body = {pads[1] + V(0, 0, 6), pi, .17};
+        body.pos.y = floorAt(body.pos);
+        vertical = 0.;
+        charge = std::max(10., charge - 18.);
+        say("潮水越岸   /   已回到高地");
     }
 }
 } // namespace tide

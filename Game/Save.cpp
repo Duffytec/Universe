@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 3\n"
+    f << std::setprecision(17) << "FARTIDE 4\n"
       << system << ' ' << stage << ' ' << metal << ' ' << cell << ' ' << taken << ' ' << trips << ' ' << sampled
       << ' ' << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' '
       << lastDelivery << '\n'
@@ -21,6 +21,10 @@ bool Game::save(const fs::path& path) const {
       << int(mode) << ' ' << int(phase) << ' ' << duration << ' ' << velocity << ' ' << vertical << '\n';
     for (auto p : {body, car, drone, ship})
         f << p.pos.x << ' ' << p.pos.y << ' ' << p.pos.z << ' ' << p.yaw << ' ' << p.pitch << '\n';
+    f << alpine << ' ' << focus << ' ' << satellites[1] << ' ' << satellites[2] << ' ' << autoNav << '\n'
+      << entryNormal.x << ' ' << entryNormal.y << ' ' << entryNormal.z << ' ' << entryYaw << ' ' << entryPitch
+      << ' ' << entrySpeed << '\n'
+      << cruisePos.x << ' ' << cruisePos.y << ' ' << cruisePos.z << '\n';
     f << "END\n";
     f.close();
     if (!f)
@@ -38,7 +42,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 3))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 4))
         return false;
     if (!(f >> g.system >> g.stage >> g.metal >> g.cell >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -56,14 +60,39 @@ bool Game::load(const fs::path& path) {
         !bounded(g.cell, 32) || g.taken > 255 || !bounded(g.trips, 100000000) || !bounded(g.earth, 1e13) ||
         g.lastDelivery < 0 || g.lastDelivery > g.earth / 3600. || !bounded(g.proper, g.earth) ||
         !bounded(g.scanned, g.earth) || !bounded(g.charge, 100) || !bounded(g.droneCharge, 100) ||
-        !bounded(g.duration, 7) || !bounded(std::abs(g.velocity), 200) || !bounded(std::abs(g.vertical), 20) ||
-        !bounded(m, 3) || !bounded(p, 3) || ((m == 3) != (p != 0)) || ((g.system || m == 3) && g.stage != 5) ||
-        (m == 2 && g.stage < 2) || (m == 1 && g.stage < 1))
+        !bounded(g.duration, p == 4 ? transitTime : 7.) ||
+        !bounded(std::abs(g.velocity), p == 5 ? lightSpeed * .950001 : 200.) ||
+        !bounded(std::abs(g.vertical), 20) || !bounded(m, 3) || !bounded(p, v >= 4 ? 5 : 3) ||
+        ((m == 3) != (p != 0)) || ((g.system || m == 3) && g.stage != 5) || (m == 2 && g.stage < 2) ||
+        (m == 1 && g.stage < 1))
         return false;
     for (auto a : {&g.body, &g.car, &g.drone, &g.ship}) {
         if (!(f >> a->pos.x >> a->pos.y >> a->pos.z >> a->yaw >> a->pitch) || !bounded(length(a->pos), 6100) ||
             !bounded(std::abs(a->yaw), 2 * pi) || !bounded(std::abs(a->pitch), 2.))
             return false;
+    }
+    if (v == 4) {
+        if (!(f >> g.alpine >> g.focus >> g.satellites[1] >> g.satellites[2] >> g.autoNav >> g.entryNormal.x >>
+              g.entryNormal.y >> g.entryNormal.z >> g.entryYaw >> g.entryPitch >> g.entrySpeed >>
+              g.cruisePos.x >> g.cruisePos.y >> g.cruisePos.z))
+            return false;
+        if (g.alpine && (g.system || p != 0 || m == 1))
+            return false;
+        if (g.focus < 0 || g.focus > moonId || (p == 5 && !inSystem(g.system, g.focus)))
+            return false;
+        for (double age : g.satellites)
+            if (age != -1. && !bounded(age, scanTime))
+                return false;
+        if (!bounded(std::abs(length(g.entryNormal) - 1.), 1.e-4) || !bounded(std::abs(g.entryPitch), 2.) ||
+            !bounded(std::abs(g.entryYaw), 2 * pi) || !bounded(std::abs(g.entrySpeed), 200) ||
+            !bounded(length(g.cruisePos), 38 * au))
+            return false;
+    } else {
+        g.focus = central(g.system);
+        if (!p && g.system == 1) {
+            g.body.pos = pads[1] + V(0, 0, 6);
+            g.body.pos.y = g.floorAt(g.body.pos);
+        }
     }
     if (!(f >> tag) || tag != "END")
         return false;

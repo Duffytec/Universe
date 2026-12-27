@@ -78,6 +78,8 @@ int main(int argc, char** argv) {
         CHECK(g.orbit() && g.toGate);
         g.command(Command::Pilot);
         run(g, 8);
+        CHECK(g.transit() && g.trips == k);
+        run(g, transitTime);
         CHECK(g.system == 1 - k && g.trips == 1 + k && !g.toGate);
         g.command(Command::Pilot);
         run(g, 16);
@@ -101,6 +103,8 @@ int main(int argc, char** argv) {
     run(g, 6.1);
     g.command(Command::Pilot);
     run(g, 7);
+    CHECK(g.transit());
+    run(g, transitTime);
     CHECK(g.system == 2 && g.trips == 3 && !g.selectRoute(1));
     g.command(Command::Pilot);
     run(g, 16);
@@ -114,6 +118,8 @@ int main(int argc, char** argv) {
     run(g, 6.1);
     g.command(Command::Pilot);
     run(g, 7);
+    CHECK(g.transit());
+    run(g, transitTime);
     CHECK(g.system == 0 && g.trips == 4);
     g.command(Command::Pilot);
     run(g, 16);
@@ -126,6 +132,24 @@ int main(int argc, char** argv) {
     CHECK(copy.scanned == g.scanned && copy.scanned < copy.earth - copy.proper);
     std::ofstream(file) << "FARTIDE 1\n3";
     CHECK(!copy.load(file) && copy.returned);
+    // V1 had a built-up landing pad. The same coordinates can be underwater
+    // now. Recover the traveller on basalt without granting satellite coverage.
+    std::ofstream(file) << "FARTIDE 3\n1 5 4 6 255 1 1 0 1 0 1 0 0\n"
+                        << "621.25 585.5 87.1 74.4 31.9\n0 0 0 0 0\n"
+                        << "0 0 16 0 0\n13 0 -82 0 0\n5 7 2 0 .5\n0 0 -12 0 0\nEND\n";
+    CHECK(copy.load(file));
+    CHECK(copy.system == 1 && copy.stage == 5 && copy.sampled && !copy.returned);
+    CHECK(copy.cell == 6 && copy.earth == 621.25 && copy.proper == 585.5);
+    CHECK(!copy.mapped() && copy.focus == central(1));
+    CHECK(copy.body.pos.y == copy.floorAt(copy.body.pos) && copy.body.pos.y > copy.ocean().height);
+    auto upgraded = std::filesystem::path("flight-upgraded.sav");
+    CHECK(copy.save(upgraded) && copy.load(upgraded) && !copy.mapped());
+    std::string header;
+    std::ifstream legacy(file);
+    std::getline(legacy, header);
+    legacy.close();
+    CHECK(header == "FARTIDE 3");
+    std::filesystem::remove(upgraded);
     std::filesystem::remove(file);
     if (argc > 1) {
         Catalog cat;

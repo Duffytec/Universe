@@ -15,9 +15,35 @@ The interface bitmap atlas is rasterized from [Noto Sans SC](https://github.com/
 
 ## Earth and planetary references
 
-earth.spans is derived from [Natural Earth 1:110m land](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/), [public domain](https://www.naturalearthdata.com/about/terms-of-use/). Source GeoJSON blob [04811d72](https://api.github.com/repos/nvkelso/natural-earth-vector/git/blobs/04811d72fff2701ec67587e30ad8942675b511e3). Rebuild with `python Game/tools/coast.py ne_110m_land.geojson`. Each little-endian record has three uint16 values (latitude row, inclusive start, exclusive end), raster dimensions 2048 × 1024, south first. Colours, cloud patterns and the local terrain are procedural.
+earth.spans is derived from [Natural Earth 1:110m land](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/), [public domain](https://www.naturalearthdata.com/about/terms-of-use/). Source GeoJSON blob [04811d72](https://api.github.com/repos/nvkelso/natural-earth-vector/git/blobs/04811d72fff2701ec67587e30ad8942675b511e3). Rebuild with `python Game/tools/coast.py ne_110m_land.geojson`. Each little-endian record has three uint16 values (latitude row, inclusive start, exclusive end), raster dimensions 2048 × 1024, south first. The land mask is combined with a relief raster and procedural surface shading.
 
-Proxima Centauri uses HYG ID 70666. [NASA's Proxima Centauri b overview](https://science.nasa.gov/exoplanet-catalog/proxima-centauri-b/) gives an orbital period of about 11.2 Earth days. The local terrain, apparent sky, surface probes, landing and wormhole connections are fictional. No NASA imagery is bundled.
+Proxima Centauri uses HYG ID 70666. [NASA's Proxima Centauri b overview](https://science.nasa.gov/exoplanet-catalog/proxima-centauri-b/) gives an orbital period of about 11.2 Earth days. The local terrain, apparent sky, landings and wormhole connections are fictional.
+
+### Global relief
+
+[NE1_50M_SR_W.zip](https://naturalearth.s3.amazonaws.com/50m_raster/NE1_50M_SR_W.zip) is [Natural Earth I with shaded relief and water](https://www.naturalearthdata.com/downloads/50m-raster-data/50m-natural-earth-1/), public domain. We resample the 10,800 × 5,400 TIFF to 2,048 × 1,024, reverse the rows and store RGB8 in `earth.rgb`. No political boundaries are drawn. The port and the valley are imagined locations.
+
+### Planetary maps
+
+The textures in `planets.bin` and their use in the game and previews are adapted from [Solar System Scope, INOVE](https://www.solarsystemscope.com/textures/), available under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/). Credit Solar System Scope and indicate changes when reusing these textures. The original maps combine scientific imagery with illustration and gap filling. No endorsement is implied.
+
+[2k_mercury.jpg](https://www.solarsystemscope.com/textures/download/2k_mercury.jpg), [2k_venus_atmosphere.jpg](https://www.solarsystemscope.com/textures/download/2k_venus_atmosphere.jpg), [2k_earth_daymap.jpg](https://www.solarsystemscope.com/textures/download/2k_earth_daymap.jpg), [2k_mars.jpg](https://www.solarsystemscope.com/textures/download/2k_mars.jpg), [2k_jupiter.jpg](https://www.solarsystemscope.com/textures/download/2k_jupiter.jpg), [2k_saturn.jpg](https://www.solarsystemscope.com/textures/download/2k_saturn.jpg), [2k_uranus.jpg](https://www.solarsystemscope.com/textures/download/2k_uranus.jpg), [2k_neptune.jpg](https://www.solarsystemscope.com/textures/download/2k_neptune.jpg), [2k_moon.jpg](https://www.solarsystemscope.com/textures/download/2k_moon.jpg), [2k_earth_clouds.jpg](https://www.solarsystemscope.com/textures/download/2k_earth_clouds.jpg), [2k_saturn_ring_alpha.png](https://www.solarsystemscope.com/textures/download/2k_saturn_ring_alpha.png).
+
+For distribution we reverse the vertical orientation, convert to YCbCr, resample the luminance to 1,536 × 768 and the chroma to 384 × 192, compress the luminance in 4 × 4 blocks and pack the mip levels. The Saturn ring is reduced to a 2,048-texel radial colour and opacity profile. Lighting, relief, atmospheric tint, cloud motion and spectral shifts are added in the renderer. `python Game/tools/planets.py --fetch path/to/input-directory` verifies each original SHA-256 before packing.
+
+### Lunar and planetary positions
+
+Planetary elements follow [JPL's approximate positions, table 1](https://ssd.jpl.nasa.gov/planets/approx_pos.html). Radii and mass ratios refer to [planetary parameters](https://ssd.jpl.nasa.gov/planets/phys_par.html), [satellite parameters](https://ssd.jpl.nasa.gov/sats/phys_par/) and [astronomical constants](https://ssd.jpl.nasa.gov/astro_par.html).
+
+The geocentric state samples in `luna.bin` are derived from the [NASA/JPL Horizons system](https://ssd.jpl.nasa.gov/horizons/), DE441. Target 301, centre 500@399, J2000 ecliptic, geometric vectors at noon TDB from 2040-01-01 to 2051-01-01, inclusive. We express velocities per day, estimate accelerations, quantize to metres and interpolate with a fifth-degree polynomial. `python Game/tools/luna.py --fetch path/to/input-directory` contains the full queries and checks the half-day positions independently. See the [Horizons API](https://ssd-api.jpl.nasa.gov/doc/horizons.html). No suggestion of review or endorsement by NASA or JPL.
+
+### Rock and snow
+
+[Snow010A](https://ambientcg.com/view?id=Snow010A) by ambientCG, [CC0](https://docs.ambientcg.com/license/). The [original 1K JPG package](https://ambientcg.com/get?file=Snow010A_1K-JPG.zip) is filtered to a single 1,024 × 1,024 image `snow.rgba`. R and G store the X and Y components of the OpenGL normal, B combines brightness with ambient occlusion and A stores roughness. Use `python Game/tools/surfaces.py Snow010A_1K-JPG.zip NE1_50M_SR_W.zip` to verify and pack both inputs.
+
+`range.rgba` is a cylindrical horizon generated by the original offline code in `Game/tools/range.cpp`. [Powderline's terrain notes](https://powderlinegame.com/mountain.html) and [distant mountain description](https://powderlinegame.com/blog/new-mountains.html) were used as design references. The game includes no Powderline code, meshes or screenshots.
+
+All the above processing happens offline. The playable build does not need network access. The data retain their own licences independently of the source code.
 
 ## Build inputs
 

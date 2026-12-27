@@ -1,14 +1,65 @@
 // Exercise the same command handlers as interactive play, with an isolated save.
 // Rendering is intentionally sampled; this is not a throughput benchmark.
-void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, int height, std::ostream& log) {
+void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, int height, std::ostream& log,
+            const fs::path& base) {
     Controller app(
         w,
         fs::current_path() /
-            ("smoke-" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count()) + ".sav"));
+            ("smoke-" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count()) + ".sav"),
+        cat);
     auto require = [](bool ok, const char* what) {
         if (!ok)
             throw std::runtime_error(what);
     };
+    {
+        // Read back the actual GLSL wave envelope on the render GPU.
+        // The decorative wind ripples added to wavePos.y do not affect rescue.
+        Program grid;
+        grid.submit(base / "shaders", "water.vert", "sky.frag", false, true);
+        grid.link();
+        grid.use();
+        PlanetMaps::assign(grid);
+        grid.frame("camera", {1, 0, 0}, {0, 1, 0}, {0, 0, -1});
+        grid.set("fov", 1.f, 1.f);
+        grid.set("eye", V{});
+        GLuint feedback = 0;
+        glGenBuffers(1, &feedback);
+        glBindVertexArray(r.oceanVAO);
+        glBindBuffer(GL_TRANSFORM_FEEDBACK_BUFFER, feedback);
+        constexpr int vertices = 193 * 225;
+        std::vector<float> values(vertices * 5);
+        glBufferData(GL_TRANSFORM_FEEDBACK_BUFFER, values.size() * sizeof(float), nullptr, GL_STREAM_READ);
+        glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, feedback);
+        glEnable(GL_RASTERIZER_DISCARD);
+        double error = 0.;
+        int count = 0;
+        for (double time : {8., 36., 44., 48., 49.74, 52., 58., 65.999, 66.001, tideAt(0).period * .5}) {
+            Tide t = tideAt(time);
+            grid.set("seaLevel", float(t.height));
+            grid.set("time", float(time));
+            grid.set("tide", V(t.centre, t.amplitude, t.speed));
+            glBeginTransformFeedback(GL_POINTS);
+            glDrawArrays(GL_POINTS, 0, vertices);
+            glEndTransformFeedback();
+            glGetBufferSubData(GL_TRANSFORM_FEEDBACK_BUFFER, 0, values.size() * sizeof(float), values.data());
+            for (int i = 0; i < vertices; ++i) {
+                auto p = values.data() + 5 * i;
+                require(std::isfinite(p[0]) && std::isfinite(p[2]) && std::isfinite(p[4]),
+                        "non-finite water vertex");
+                double delta = t.height + p[4] * t.amplitude - t.level(p[0], p[2]);
+                error = std::max(error, std::abs(delta));
+                ++count;
+            }
+            require(values.front() < -1000 && values[vertices * 5 - 3] > 1500, "ocean mesh extent");
+        }
+        glDisable(GL_RASTERIZER_DISCARD);
+        glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
+        glDeleteBuffers(1, &feedback);
+        glBindVertexArray(r.blank);
+        log << "Ocean envelope " << count << " GPU samples, max CPU discrepancy " << error << " m\n";
+        require(error < .002, "wave physics differs from rendered crest");
+        checkGL("wave transform feedback");
+    }
     auto& g = app.game;
     int frames = 0, minTiles = Render::patches, maxTiles = 0;
     auto paint = [&]() {
@@ -31,10 +82,25 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         app.key(key);
         paint();
     };
+    auto clickAction = [&](int key) {
+        const auto& ui = app.ui;
+        auto i = std::find_if(ui.actions.rbegin(), ui.actions.rend(),
+                              [&](const auto& a) { return a.action == key; });
+        require(i != ui.actions.rend(), "missing button");
+        int ww, hh;
+        glfwGetWindowSize(w, &ww, &hh);
+        app.mouse((i->x + .5 * i->w) * ww / ui.canvasX, (i->y + .5 * i->h) * hh / ui.canvasY);
+        require(ui.hit() == key, "blocked button");
+        app.click(GLFW_PRESS);
+        app.click(GLFW_RELEASE);
+        paint();
+    };
     auto advance = [&](int steps, Control in = Control{}) {
         for (int i = 0; i < steps; ++i) {
             if (!app.menu())
-                g.step(in);
+                app.advance(in);
+            else if (app.ui.map)
+                g.stepSatellites(tick);
             if (i % 36 == 0)
                 paint();
         }
@@ -52,17 +118,108 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         require(g.interact().type != Target::None, "unreachable interaction");
         press(GLFW_KEY_E);
     };
+    app.ui.title = true;
+    paint();
+    clickAction(GLFW_KEY_F1);
+    require(app.ui.paused, "main settings");
+    clickAction(GLFW_KEY_ESCAPE);
+    require(app.ui.title && !app.ui.paused, "home");
+    clickAction(GLFW_KEY_F10);
+    require(app.ui.guided && app.ui.trial, "guided trial");
+    advance(720);
+    require(g.transit(), "guided throat");
+    press(GLFW_KEY_F10);
+    require(!app.ui.guided && g.transit(), "manual takeover");
+    press(GLFW_KEY_F6);
+    require(!fs::exists(app.path) && app.ui.title && g.earth == 0., "trial changed original slot");
+    clickAction(GLFW_KEY_F10);
+    advance(6120);
+    require(!app.ui.guided && app.ui.trial && g.system == 1 && g.phase == Phase::Ground, "guided complete");
+    press(GLFW_KEY_F6);
+    clickAction(GLFW_KEY_ENTER);
+    require(!app.ui.title && !app.ui.trial && !fs::exists(app.path) && g.earth == 0., "exit demo");
+    log << "Start menu, demo, takeover and no-save return OK\n";
+    {
+        // Sample the actual scene colour before the HUD at both times of day.
+        std::vector<unsigned char> row(r.primary.w * 4);
+        auto skyBrightness = [&](double hours) {
+            Game view = scene(0);
+            view.body.pitch = .72;
+            view.earth = view.proper = hours * 3600.;
+            r.begin();
+            r.draw(view, width, height);
+            r.finish();
+            const auto& target = r.primary;
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, target.fb);
+            glReadPixels(0, 3 * target.h / 4, target.w, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+            double sum = 0.;
+            for (int i = 0; i < target.w; ++i)
+                sum += row[4 * i + 1];
+            return sum / target.w;
+        };
+        double noon = skyBrightness(0.), night = skyBrightness(8.), next = skyBrightness(24.);
+        log << "Sky row green channel, afternoon / night / next day: " << noon << " / " << night << " / "
+            << next << "\n";
+        require(noon > night + 45. && next > night + 45. && night > 1., "day and night sky");
+        checkGL("Earth day/night");
+    }
     press(GLFW_KEY_F1);
     double before = g.earth;
     advance(24);
     require(g.earth == before, "pause");
-    press(GLFW_KEY_ESCAPE);
+    clickAction(GLFW_KEY_F8);
+    require(app.ui.muted, "mute button");
+    clickAction(GLFW_KEY_F8);
+    clickAction(GLFW_KEY_N);
+    require(app.ui.reset, "new-game confirmation");
+    clickAction(GLFW_KEY_ESCAPE);
+    require(!app.ui.reset && app.ui.paused, "cancel confirmation");
+    clickAction(GLFW_KEY_ESCAPE);
     app.mouse(0, 0);
     app.mouse(200, 0);
     require(std::abs(g.body.yaw - .16) < .01, "mouse look");
     press(GLFW_KEY_M);
-    require(app.ui.map, "map");
+    require(app.ui.map && app.ui.layer(g) == 0, "Earth globe");
+    clickAction(GLFW_KEY_G);
+    require(app.ui.layer(g) == 6, "Earth rectangular map");
+    clickAction(switchB);
+    require(app.ui.layer(g) == 1, "local port map");
+    press(GLFW_KEY_2);
+    require(app.ui.map && g.route == 1, "route must wait for space");
+    clickAction(GLFW_KEY_P);
+    require(g.alpine && !app.menu(), "train to mountains");
+    {
+        // A dry valley may lie below the sea plane of other sites. Reconstruct
+        // terrain hits from the actual depth buffer using pixel centres.
+        const auto& target = r.primary;
+        View eye(g, width, height);
+        const int row = target.h / 9;
+        std::vector<float> depth(target.w);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, target.fb);
+        glReadPixels(0, row, target.w, 1, GL_DEPTH_COMPONENT, GL_FLOAT, depth.data());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        double worst = 0.;
+        for (int i = 0; i < 17; ++i) {
+            int col = target.w * (24 + i) / 64;
+            double z = depth[col];
+            require(z > 0. && z < .999, "mountain ground missing below sea level");
+            V ray = eye.z + eye.x * ((2. * (col + .5) / target.w - 1.) * eye.sx) +
+                    eye.y * ((2. * (row + .5) / target.h - 1.) * eye.sy);
+            V hit = eye.pos + ray * (.160006 / (2.00007273 - 2. * z));
+            worst = std::max(worst, std::abs(hit.y - surfaceHeight(3, hit.x, hit.z)));
+        }
+        log << "Alpine terrain depth 17 samples, maximum height error " << worst << " m\n";
+        require(worst < .01, "mountain physics differs from rendered ground");
+        checkGL("alpine depth");
+    }
     press(GLFW_KEY_M);
+    press(GLFW_KEY_TAB);
+    require(app.ui.layer(g) == 1, "mountain relief");
+    clickAction(GLFW_KEY_P);
+    require(!g.alpine && !app.ui.map, "back to port");
+    before = g.earth;
+    log << "Pause buttons, Earth globe, world projection, local charts and train OK\n";
     for (int i = 0; i < 4; ++i) {
         app.key(GLFW_KEY_F4);
         Adaptive{}.update(r.stats, app.ui);
@@ -70,11 +227,115 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     }
     press(GLFW_KEY_F6);
     require(g.orbit() && app.ui.trial, "trial");
+    press(GLFW_KEY_M);
+    require(app.ui.layer(g) == 2, "Sun & planets");
+    clickAction(GLFW_KEY_2);
+    require(g.route == 2 && !app.ui.map && !g.returned && g.toGate, "trial access to red route");
+    press(GLFW_KEY_M);
+    clickAction(GLFW_KEY_1);
+    require(g.route == 1 && !app.ui.map && !g.returned, "trial primary route");
+    press(GLFW_KEY_M);
+    clickAction(GLFW_KEY_Z);
+    require(app.ui.orbitScale == 1, "linear inner orbits");
+    require(std::abs(length(hud.tracks.points[4]) * 2. - length(positionOf(4, g.earth)) / au) < 1.e-8,
+            "Mars linear radius");
+    clickAction(GLFW_KEY_Z);
+    require(app.ui.orbitScale == 2, "linear outer orbits");
+    require(std::abs(length(hud.tracks.points[8]) * 31. - length(positionOf(8, g.earth)) / au) < 1.e-8,
+            "Neptune linear radius");
+    clickAction(GLFW_KEY_Z);
+    require(app.ui.orbitScale == 0, "compact orrery");
+    clickAction(pickBody + 6);
+    require(g.focus == 6, "Saturn row");
+    clickAction(GLFW_KEY_ENTER);
+    require(app.ui.layer(g) == 4, "body inspector");
+    clickAction(GLFW_KEY_RIGHT_BRACKET);
+    require(g.focus == 7, "planet cycle");
+    press(GLFW_KEY_ESCAPE);
+    clickAction(switchB);
+    require(app.ui.layer(g) == 3, "HYG star map");
+    clickAction(GLFW_KEY_SLASH);
+    app.ui.query = "Vega";
+    paint();
+    require(app.ui.starMatch >= 0 && cat.stars[app.ui.starMatch].id == 90979, "Vega lookup");
+    press(GLFW_KEY_ENTER);
+    require(!app.ui.search && app.ui.star >= 0, "recentre");
+    app.key(GLFW_KEY_SLASH);
+    app.character(U'天');
+    app.character(U'狼');
+    app.character(U'座');
+    app.key(GLFW_KEY_BACKSPACE);
+    app.character(U'星');
+    press(GLFW_KEY_ENTER);
+    require(app.ui.star >= 0 && app.ui.star == cat.lookup("sIRIus"),
+            "Chinese alias, backspace and same-frame search");
+    press(GLFW_KEY_SLASH);
+    app.ui.query = "70666";
+    paint();
+    press(GLFW_KEY_ENTER);
+    require(app.ui.star >= 0 && cat.stars[app.ui.star].id == 70666, "HYG ID lookup");
+    clickAction(switchA);
+    clickAction(pickBody);
+    clickAction(GLFW_KEY_F);
+    require(g.deep() && g.autoNav && !app.ui.map, "plot cruise to Sun");
+    Control warp;
+    warp.wait = true;
+    advance(170, warp);
+    log << "Sun track beta=" << g.beta() << " gamma=" << g.ratio() << " distance=" << length(g.cruisePos) / au
+        << " AU\n";
+    require(g.beta() > .85 && g.ratio() > 1.6, "relativistic cruise");
+    V course = forward(g.ship.yaw, g.ship.pitch);
+    press(GLFW_KEY_X);
+    View aft(g, width, height);
+    require(g.autoNav && g.freeLook && aft.z.Dot(course) < -.999, "independent rear view");
+    require(doppler(g.beta(), aft.z.Dot(course)) < .22, "redshift");
+    app.mouse(110., 36.);
+    app.mouse(135., 75.);
+    require(g.autoNav && length(course - forward(g.ship.yaw, g.ship.pitch)) < 1.e-10,
+            "looking changed velocity");
+    press(GLFW_KEY_X);
+    require(!g.freeLook, "pilot view");
+    advance(600, warp);
+    require(!g.autoNav && g.deep() && length(g.cruisePos) < bodies[0].radiusKm * 4., "arrive at Sun");
+    press(GLFW_KEY_R);
+    advance(1180, warp);
+    require(g.phase == Phase::Space && !g.toGate, "cruise recovery");
+    press(GLFW_KEY_M);
+    clickAction(GLFW_KEY_G);
+    require(app.ui.lunar && app.ui.layer(g) == 2, "Earth-Moon frame");
+    clickAction(pickBody + moonId);
+    require(g.focus == moonId, "lunar row");
+    clickAction(GLFW_KEY_ENTER);
+    require(app.ui.layer(g) == 4, "lunar inspector");
+    clickAction(GLFW_KEY_F);
+    require(g.deep() && g.autoNav && g.focus == moonId, "lunar transfer start");
+    for (int j = 0; j < 3300 && g.autoNav; ++j) {
+        app.advance({});
+        if (j % 48 == 0)
+            paint();
+    }
+    paint();
+    require(g.deep() && !g.autoNav && length(g.cruisePos - positionOf(moonId, g.earth)) < 4900.,
+            "lunar arrival");
+    require(r.stats.celestialBodies > 0 && r.stats.celestialBodies < 10, "celestial culling");
+    log << "Lunar arrival " << length(g.cruisePos - positionOf(moonId, g.earth)) << " km, "
+        << r.stats.celestialBodies << "/10 bodies submitted\n";
+    press(GLFW_KEY_M);
+    require(app.ui.lunar, "restore lunar page");
+    press(GLFW_KEY_J);
+    require(!app.ui.map, "J from map");
+    advance(80, warp);
+    require(!g.deep() && g.phase == Phase::Space, "lunar recovery");
+    press(GLFW_KEY_F6);
+    press(GLFW_KEY_F6);
+    log << "Planet selection by click, HYG queries, solar approach and return OK\n";
     double dx = 0, dy = 0;
     require(View(g, width, height).project(gate, dx, dy) && std::abs(dx) < 1.e-6 && std::abs(dy) < 1.e-6,
             "off-centre approach");
     press(GLFW_KEY_F);
     advance(680);
+    require(g.transit() && !g.system && !g.trips, "trial entrance");
+    advance(1152);
     require(g.system == 1, "trial transit");
     press(GLFW_KEY_F5);
     press(GLFW_KEY_F6);
@@ -86,8 +347,8 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         walk(nodes[i].pos);
     walk(fabricator);
     require(g.factory, "station UI");
-    press(GLFW_KEY_1);
-    press(GLFW_KEY_1);
+    clickAction(GLFW_KEY_1);
+    clickAction(GLFW_KEY_1);
     press(GLFW_KEY_C);
     require(g.mode == Mode::Car, "car");
     Control drive;
@@ -106,15 +367,29 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     walk(fabricator);
     press(GLFW_KEY_1);
     press(GLFW_KEY_1);
-    press(GLFW_KEY_2);
+    clickAction(GLFW_KEY_2);
     require(g.stage == 5 && g.boost, "assembly");
     log << "manufacturing and both remotes OK\n";
     auto voyage = [&](int target) {
         walk(pads[g.system] + V(0, 0, 2));
         advance(745);
         require(g.orbit(), "takeoff");
+        if (target == 2) {
+            press(GLFW_KEY_M);
+            clickAction(GLFW_KEY_2);
+            require(g.route == 2 && !app.ui.map, "second route");
+        }
         press(GLFW_KEY_F);
         advance(690);
+        require(g.transit() && g.system != target && g.vibration() > 0., "throat animation");
+        press(GLFW_KEY_M);
+        require(!app.ui.map && g.transit(), "throat controls");
+        press(GLFW_KEY_F5);
+        double throatTime = g.duration;
+        advance(182);
+        press(GLFW_KEY_F9);
+        require(g.transit() && g.duration == throatTime, "saved inside throat");
+        advance(1152);
         require(g.system == target && g.orbit(), "wormhole transit");
         press(GLFW_KEY_F5);
         double saved = g.proper;
@@ -127,6 +402,53 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         log << "landed at " << target << ", trips " << g.trips << "\n";
     };
     voyage(1);
+    press(GLFW_KEY_M);
+    require(app.ui.layer(g) == 5, "no surface data before deployment");
+    press(GLFW_KEY_G);
+    require(app.ui.layer(g) == 5 && !app.ui.forecast, "forecast must require a satellite");
+    clickAction(GLFW_KEY_H);
+    advance(1008);
+    require(!g.mapped() && g.satellites[1] > 8., "mapping delay");
+    advance(1160);
+    require(g.mapped() && app.ui.layer(g) == 0, "reveal terrain after survey");
+    clickAction(switchB);
+    require(app.ui.layer(g) == 1, "island relief");
+    clickAction(GLFW_KEY_G);
+    require(app.ui.layer(g) == 7, "tide forecast");
+    {
+        int ww, hh;
+        glfwGetWindowSize(w, &ww, &hh);
+        double start = g.proper, reference = g.earth;
+        auto move = [&](double fraction) {
+            auto& ui = app.ui;
+            app.mouse(ww * (76. + (ui.canvasX - 470.) * fraction) / ui.canvasX,
+                      hh * (ui.canvasY - 171.) / ui.canvasY);
+        };
+        move(.2);
+        app.click(GLFW_PRESS);
+        move(.5);
+        app.click(GLFW_RELEASE);
+        paint();
+        require(std::abs(app.ui.fraction - .5) < 1.e-7 && g.proper == start && g.earth == reference,
+                "preview changed time");
+        auto delay = g.ocean().period * app.ui.fraction;
+        Tide expected = tideAt(g.nightTime() + delay);
+        clickAction(GLFW_KEY_ENTER);
+        require(!app.ui.map && g.proper == start + delay && g.earth == reference + delay * g.ratio(),
+                "forecast wait clocks");
+        require(std::abs(g.ocean().height - expected.height) < .0001 &&
+                    std::abs(g.ocean().until - expected.until) < .0001,
+                "forecast and simulation mismatch");
+        log << "Tidal forecast +" << delay / 3600. << " local hours, +" << (g.earth - reference) / 3600.
+            << " Earth hours: " << expected.height + 16. << " m, " << g.ocean().amplitude << " m crest OK\n";
+    }
+    press(GLFW_KEY_M);
+    clickAction(switchB);
+    clickAction(GLFW_KEY_Y);
+    require(!app.ui.map && std::abs(g.ocean().until - 12.) < 1.e-5, "jump to wave");
+    advance(1512);
+    require(g.system == 1 && g.mode == Mode::Foot, "safe on ridge");
+    log << "Unmapped surface, satellite deployment, contour map and high wave OK\n";
     Control wait;
     wait.wait = true;
     advance(120, wait);
@@ -135,10 +457,14 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     voyage(0);
     walk(fabricator);
     require(g.returned, "delivery");
-    press(GLFW_KEY_M);
-    press(GLFW_KEY_2);
-    require(g.route == 2 && !app.ui.map, "second route");
     voyage(2);
+    require(!g.mapped() && g.satellites[1] >= scanTime, "mapping persists per system");
+    press(GLFW_KEY_H);
+    advance(2170);
+    press(GLFW_KEY_M);
+    press(GLFW_KEY_TAB);
+    require(app.ui.layer(g) == 1, "red planet relief");
+    press(GLFW_KEY_M);
     for (int j = 0; j < 3; j++)
         walk(surveySite(j));
     require(g.survey == 3, "survey");
@@ -147,7 +473,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     Game restored;
     require(restored.load(app.path) && restored.trips == 4 && restored.survey == 3, "final save");
     require(minTiles > 0 && maxTiles > 0 && maxTiles < Render::patches, "terrain culling");
-    require(restored.scanned == g.scanned && restored.scanned > 556., "lost beacon record");
+    require(restored.scanned == g.scanned && restored.scanned > 556., "lost clock survey");
     log << "Red Plain terrain " << minTiles << "-" << maxTiles << "/" << Render::patches
         << " patches on foot, none in orbit\n";
     fs::remove(app.path);
