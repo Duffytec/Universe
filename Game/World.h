@@ -436,6 +436,15 @@ struct Named {
 struct Catalog {
     std::vector<Star> stars;
     std::vector<Named> names;
+    // A separate packed lookup avoids expanding render-side star records.
+    std::vector<uint16_t> spectrum;
+    std::vector<std::array<char, 16>> types;
+    bool hasColor(size_t i) const { return i < spectrum.size() && !(spectrum[i] & 0x8000); }
+    const char* spectralClass(size_t i) const {
+        unsigned k = i < spectrum.size() ? (spectrum[i] & 0x7fff) : 0;
+        return k && k < types.size() ? types[k].data() : "";
+    }
+    double colorTemperature(size_t i) const;
     void read(const std::filesystem::path& data);
     int lookup(std::string query) const;
     static const char* localName(const std::string& name);

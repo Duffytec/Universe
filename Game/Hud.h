@@ -295,6 +295,7 @@ struct Hud {
     void drawAttitude(double x, double y, Quaternion q, V up, V velocity, V north, V aim, bool mark,
                       double radius = 104.);
     void glowLine(V a, V b, double size, Color c);
+    void mapLink(double x, double y, double w, const std::string& s, int action, bool on = false);
     void drawOrrery(const Game&, const Display&);
     void drawAtlas(const Game&, const Catalog&, const Display&);
     void drawStars(const Game&, const Catalog&, const Display&, double, double, double);

@@ -68,6 +68,16 @@ int Catalog::lookup(std::string query) const {
     }
     return match;
 }
+// Colour temperature only. B−V alone cannot account for metallicity,
+// interstellar reddening or the detailed spectra of hot and cool stars.
+double Catalog::colorTemperature(size_t i) const {
+    if (!hasColor(i) || i >= stars.size())
+        return 0.;
+    double v = stars[i].ci;
+    if (v < -.4 || v > 2.)
+        return 0.;
+    return 4600. * (1. / (.92 * v + 1.7) + 1. / (.92 * v + .62));
+}
 void Catalog::read(const std::filesystem::path& data) {
     names.clear();
     loadLunarStates(data);
@@ -83,6 +93,24 @@ void Catalog::read(const std::filesystem::path& data) {
     for (size_t i = 1; i < stars.size(); ++i)
         if (stars[i - 1].id >= stars[i].id)
             throw std::runtime_error("Invalid HYG index order");
+    spectrum.clear();
+    types.clear();
+    std::ifstream meta(data / "hyg41.spectra", std::ios::binary);
+    if (meta) {
+        uint32_t size = 0, count = 0;
+        meta.read(reinterpret_cast<char*>(&size), sizeof size);
+        meta.read(reinterpret_cast<char*>(&count), sizeof count);
+        if (!meta || size != stars.size() || !count || count > 32768)
+            throw std::runtime_error("Invalid spectral index");
+        spectrum.resize(size);
+        types.resize(count);
+        meta.read(reinterpret_cast<char*>(spectrum.data()), size * 2);
+        meta.read(reinterpret_cast<char*>(types.data()), count * 16);
+        if (!meta ||
+            std::any_of(spectrum.begin(), spectrum.end(), [&](uint16_t k) { return (k & 0x7fffu) >= count; }) ||
+            std::any_of(types.begin(), types.end(), [](const auto& name) { return name.back() != 0; }))
+            throw std::runtime_error("Truncated spectral table");
+    }
     std::ifstream index(data / "hyg41.txt");
     Named n;
     while (index >> n.index && std::getline(index >> std::ws, n.name)) {

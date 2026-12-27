@@ -60,6 +60,18 @@ double Display::chartTimeOffset(const Game& g) const {
     // Resolve hours near the present and years near the end of the rail.
     return span * day * epochFraction * epochFraction;
 }
+void Hud::mapLink(double x, double y, double w, const std::string& s, int action, bool on) {
+    bool over = hotspot(x, y - 17, w, 34, action);
+    if (over || on) {
+        shadeEdge(x, y - 17, w, 34, fade(ice, 0.), fade(ice, over ? .23 : .095), true);
+        tile(x + 5, y + 16, w - 10, 1.5, over ? white : ice);
+    }
+    text(s, x + w * .5, y, std::min(14.5, (w - 10.) / std::max(.1, measure(s, 1))),
+         over ? white
+         : on ? ice
+              : muted,
+         .5);
+}
 void Hud::drawOrrery(const Game& g, const Display& u) {
     int layout = u.solarChart(g) ? u.orbitScale : 0;
     int chartId = u.lunar ? 3 : g.system;
@@ -348,18 +360,7 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
     // regions, not a strip of passive keyboard hints.
     shadeEdge(0, 0, width, 88, fade(night, .81), fade(night, 0.), true);
     shadeEdge(0, height - 166, width, 166, fade(night, 0.), night, true);
-    auto tab = [&](double x, double y, double w, const std::string& s, int action, bool on = false) {
-        bool over = hotspot(x, y - 17, w, 34, action);
-        if (over || on) {
-            shadeEdge(x, y - 17, w, 34, fade(ice, 0.), fade(ice, over ? .23 : .095), true);
-            tile(x + 5, y + 16, w - 10, 1.5, over ? white : ice);
-        }
-        text(s, x + w * .5, y, std::min(14.5, (w - 10.) / std::max(.1, measure(s, 1))),
-             over ? white
-             : on ? ice
-                  : muted,
-             .5);
-    };
+
     marker(40, 36, 9.5, ice);
     text(g.system == 1 ? "回声星域"
          : g.system    ? "比邻星系"
@@ -368,25 +369,25 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
          64, 34, 20., white);
     double x = 157;
     if (!g.system) {
-        tab(x, 35, 101, u.lunar ? "G  太阳系" : "G  地月系", GLFW_KEY_G, u.lunar);
+        mapLink(x, 35, 101, u.lunar ? "G  太阳系" : "G  地月系", GLFW_KEY_G, u.lunar);
         x += 111;
     }
-    tab(x, 35, 92, "Tab  恒星", switchB);
+    mapLink(x, 35, 92, "Tab  恒星", switchB);
     x += 99;
     if (!g.deep()) {
-        tab(x, 35, 87, "O  变轨", GLFW_KEY_O);
+        mapLink(x, 35, 87, "O  变轨", GLFW_KEY_O);
         x += 97;
     }
     if (u.solarChart(g))
-        tab(x, 35, 120, "K  土星虫洞", GLFW_KEY_K, portal);
+        mapLink(x, 35, 120, "K  土星虫洞", GLFW_KEY_K, portal);
     if (!g.system && !g.deep()) {
-        tab(width - 392., 35, 94, "1  夜海", GLFW_KEY_1, g.route == 1);
+        mapLink(width - 392., 35, 94, "1  夜海", GLFW_KEY_1, g.route == 1);
         if (g.returned || u.trial)
-            tab(width - 284., 35, 126., "2  比邻星 b", GLFW_KEY_2, g.route == 2);
+            mapLink(width - 284., 35, 126., "2  比邻星 b", GLFW_KEY_2, g.route == 2);
     }
     if (g.system && !g.deep())
-        tab(width - 329, 35, 193, g.mapped() ? "H  查看测绘" : "H  释放测绘卫星", GLFW_KEY_H, true);
-    tab(width - 119., 35, 94, "M  返回", GLFW_KEY_M);
+        mapLink(width - 329, 35, 193, g.mapped() ? "H  查看测绘" : "H  释放测绘卫星", GLFW_KEY_H, true);
+    mapLink(width - 119., 35, 94, "M  返回", GLFW_KEY_M);
     // Scale bar in physical modes. Objects themselves are symbolic.
     if (layout || u.lunar) {
         double scale = layout == 1 ? 2. : layout == 2 ? 31. : 400000. / .84;
@@ -434,8 +435,8 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
     }
     auto tint = portal ? violet : planetHue[focus];
     text(portal ? "土星虫洞" : def.name, fx, top + 23., 25., white, .5);
-    tab(a - 1, top + 22., 35., "[", GLFW_KEY_LEFT_BRACKET);
-    tab(b - 34, top + 22., 35., "]", GLFW_KEY_RIGHT_BRACKET);
+    mapLink(a - 1, top + 22., 35., "[", GLFW_KEY_LEFT_BRACKET);
+    mapLink(b - 34, top + 22., 35., "]", GLFW_KEY_RIGHT_BRACKET);
     text(distanceText(d), fx, top + 58., 19., tint, .5);
     auto row = [&](double y, const char* name, const std::string& val) {
         text(name, a, y, 13.5, muted);
@@ -467,7 +468,7 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
     // time avoids confusing a preview with a future launch command.
     double sy = height - 98.;
     double l = Display::epochStart, r = width - Display::epochEnd;
-    tab(22, sy, 80, "空格  现在", chartNow, !future);
+    mapLink(22, sy, 80, "空格  现在", chartNow, !future);
     text(future ? "+" + periodText(ahead) : "星历预览", 111, sy, 13.6, future ? amber : muted);
     for (int i = 0; i <= 48; ++i) {
         double x = l + (r - l) * i / 48.;
@@ -498,11 +499,11 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
         button(portal ? a + 122. : a + 164., rail - 20., portal ? 120. : 80., 40., "F  领航", GLFW_KEY_F, true);
     }
     if (u.solarChart(g)) {
-        tab(22, rail, 150.,
-            layout == 1   ? "Z   线性  2 AU"
-            : layout == 2 ? "Z   线性  31 AU"
-                          : "Z    压缩轨道",
-            GLFW_KEY_Z, true);
+        mapLink(22, rail, 150.,
+                layout == 1   ? "Z   线性  2 AU"
+                : layout == 2 ? "Z   线性  31 AU"
+                              : "Z    压缩轨道",
+                GLFW_KEY_Z, true);
     } else
         text("滚轮缩放   拖动旋转", 31., rail, 13.5, muted);
     double unitSpan = std::min(77., (pane - 214.) / count);

@@ -1,6 +1,7 @@
 #include "Palette.h"
 #include "Survey.h"
 #include <cstdio>
+#include <cctype>
 #include <array>
 #include <cmath>
 #include <utility>
@@ -95,21 +96,29 @@ void Hud::drawStars(const Game& g, const Catalog& cat, const Display& u, double 
     }
     V x(cos(u.angle), sin(u.angle), 0.);
     V y(-sin(u.angle) * sin(u.incline), cos(u.angle) * sin(u.incline), cos(u.incline));
+    V view = unit(x.Cross(y));
+    double depthPlane = std::max(14., height / mag * 2.48);
+    auto perspective = [&](double depth) { return 1. / std::clamp(1. - depth / depthPlane, .48, 2.1); };
     auto project = [&](V p) {
         p = p - centre;
-        return V(cx + p.Dot(x) * mag, cy - p.Dot(y) * mag, 0);
+        double m = perspective(p.Dot(view)) * mag;
+        return V(cx + p.Dot(x) * m, cy - p.Dot(y) * m, 0);
     };
     std::array<std::pair<V, int>, 6> ticks;
     size_t tickCount = 0;
     for (double r : {2., 4., 8., 12., 16., 24.}) {
         if (r * mag > pane * 1.34)
             continue;
-        V last;
+        V last{};
         for (int j = 0; j <= 144; ++j) {
             double a = j * pi / 72.;
             V p = project(centre + V(r * cos(a), r * sin(a), 0));
             if (j && p.x > 12. && p.x < pane - 9 && p.y > 84 && p.y < height - 57)
-                line(last.x, last.y, p.x, p.y, 1., alpha(grid, .49));
+                line(last.x, last.y, p.x, p.y, 1., alpha(mint, .115 + .116 * std::max(0., sin(a - u.angle))));
+            if (j % 6 == 0 && p.x > 14 && p.x < pane - 12 && p.y > 92 && p.y < height - 65) {
+                V dir = unit(p - V(cx, cy, 0.));
+                line(p.x, p.y, p.x + dir.x * 4., p.y + dir.y * 4., 1., alpha(mint, .37));
+            }
             last = p;
         }
         if (last.x < pane - 71 && last.y > 85 && last.y < height - 71)
@@ -140,7 +149,9 @@ void Hud::drawStars(const Game& g, const Catalog& cat, const Display& u, double 
                 return n.name;
         return "HYG " + std::to_string(cat.stars[i].id);
     };
-    const double maxD = std::min(122., std::max(24., pane / mag * 1.32));
+    // Round the candidate volume up so a smooth wheel zoom does not
+    // rescan the entire database on every animation frame.
+    const double maxD = std::min(122., std::max(24., ceil((pane / mag * 1.32) / 8.) * 8.));
     if (skyCache.radius != maxD || skyCache.selected != u.star || skyCache.system != g.system) {
         skyCache.radius = maxD;
         skyCache.selected = u.star;
@@ -162,12 +173,22 @@ void Hud::drawStars(const Game& g, const Catalog& cat, const Display& u, double 
     }
     int visible = 0;
     for (const auto& star : skyCache.points) {
-        double px = cx + star.offset.Dot(x) * mag, py = cy - star.offset.Dot(y) * mag;
+        double q = perspective(star.offset.Dot(view));
+        double px = cx + star.offset.Dot(x) * mag * q, py = cy - star.offset.Dot(y) * mag * q;
         if (px < 10. || px > pane - 10. || py < 87. || py > height - 66.)
             continue;
         ++visible;
-        double radius = star.radius;
-        tile(px - radius, py - radius, 2. * radius, 2. * radius, star.color, -.9f, 0, .8f, 1.);
+        double radius = star.radius * std::clamp(q * .94 + .27, .76, 1.64);
+        auto col = star.color;
+        col.a = float(std::min(1., col.a * (.48 + .64 * q)));
+        if (radius > 3.14) {
+            double r = radius * 3.64;
+            tile(px - r, py - r, 2. * r, 2. * r, alpha(col, std::min(.23, (radius - 2.9) * .087)), -.9f, 0, .8f,
+                 1.);
+        }
+        tile(px - radius, py - radius, 2. * radius, 2. * radius, col, -.9f, 0, .8f, 1.);
+        if (radius > 4.)
+            tile(px - 1.98, py - 1.98, 3.96, 3.96, alpha(paper, .93), -.9f, 0, .8f, 1.);
         double dx = px - mx, dy = py - my, dist = dx * dx + dy * dy;
         if (dist < best) {
             nearest = star.index;
@@ -243,14 +264,24 @@ void Hud::drawStars(const Game& g, const Catalog& cat, const Display& u, double 
         if ((pos - centre).GetSquaredLength() > maxD * maxD)
             continue;
         V p = project(pos);
-        double w = measure(name.name, 12.5) + 15;
+        const char* local = Catalog::localName(name.name);
+        const std::string& title = local[0] ? std::string(local) : name.name;
+        double w = measure(title, 13.) + 16;
         if (p.x < 16 || p.x > pane - w - 24 || p.y < 111 || p.y > height - 95)
             continue;
         Rectangle bounds = {p.x + 3, p.y - 23, w + 13, 31};
         if (occupied(bounds))
             continue;
         labels.push_back(bounds);
-        text(name.name, p.x + 10, p.y - 5, 12.5, muted);
+        V base = project({pos.x, pos.y, centre.z});
+        double delta = length(p - base);
+        if (delta > 18. && delta < 212. && base.x > 15. && base.x < pane - 14. && base.y > 95. &&
+            base.y < height - 92.) {
+            line(p.x, p.y, base.x, base.y, 1., alpha(mint, .21));
+            circle(base.x, base.y, 2., alpha(mint, .48), .88, 9);
+        }
+        text(title, p.x + 10, p.y - 5, 13., muted);
+        hotspot(bounds.x, bounds.y, bounds.w, bounds.h, pickStar + k);
         if (++count >= 17)
             break;
     }
@@ -267,31 +298,67 @@ void Hud::drawStars(const Game& g, const Catalog& cat, const Display& u, double 
         id = 0;
     selected = starPos(id);
     double x0 = pane + 23;
-    text("HYG   /   4.1", x0, 115, 13, mint);
-    text(f("%d 颗可见", visible), width - 22, 115, 13, muted, 1);
+    auto& record = cat.stars[id];
+    double pc = length(selected - origin[g.system]), t = cat.colorTemperature(id);
+    chart.set("stellarData", V(record.ci, record.absmag, cat.hasColor(id) ? 1. : 0.));
     auto label = starName(id);
     if (const char* cn = Catalog::localName(label); cn[0])
         label = std::string(cn) + "   " + label;
-    text(label, x0, 156, std::min(24., 258. * 24. / std::max(1., measure(label, 24))), paper);
-    text(f("HYG %u", cat.stars[id].id), x0, 191, 15, muted);
-    double pc = length(selected - origin[g.system]);
-    text(f("%.3f", pc * 3.26156), x0, 248, 35, paper);
-    text("光年", width - 27, 252, 16, mint, 1);
-    tile(x0, 282, width - x0 - 23, 1, divider);
-    auto field = [&](int y, const char* name, std::string s) {
-        text(name, x0, y, 15, muted);
-        text(s, width - 25, y, 15, paper, 1);
+    text(label, x0, 114, std::min(23., 146. / std::max(1., measure(label, 1))), paper);
+    text(f("HYG %u", record.id), x0, 148, 14, muted);
+    auto spec = cat.spectralClass(id);
+    text(*spec ? spec : "未知光谱", x0, 177, 16, mint);
+    text(f("%.3f", pc * 3.26156), x0, 231, 35, paper);
+    text("光年", width - 27, 236, 16, mint, 1.);
+    tile(x0, 263, width - x0 - 23, 1, divider);
+    auto field = [&](double y, const char* title, const std::string& value) {
+        text(title, x0, y, 14., muted);
+        text(value, width - 25, y, 15., paper, 1.);
     };
-    field(312, "相对距离", f("%.3f pc", pc));
-    field(347, "绝对星等", f("%.2f", cat.stars[id].absmag));
-    field(382, "色指数  B-V", f("%.2f", cat.stars[id].ci));
-    field(417, "当前星域", g.system ? g.system == 1 ? "回声" : "比邻星" : "太阳系");
+    field(286, "相对距离", f("%.3f pc", pc));
+    field(318, "绝对星等", f("%.2f", record.absmag));
+    field(350, "色指数  B-V", cat.hasColor(id) ? f("%.3f", record.ci) : "未知");
+    field(382, "估算色温", t > 0. ? f("%.0f K", t) : "未知");
+    field(414, "当前星域", g.system ? g.system == 1 ? "回声" : "比邻星" : "太阳系");
+    text(f("%d 颗可见", visible), pane - 32, height - 34, 13., muted, 1.);
     if (u.search) {
-        tile(x0, 455, 269, 42, Color{.048, .151, .171, .99});
+        tile(x0, 455, 269, 42, palette::selected);
+        tile(x0, 495, 269, 2, mint);
         text(u.query.empty() ? "星名或 HYG 编号" : u.query + "_", x0 + 12, 476,
              std::min(17., 17. * 242. / std::max(1., measure(u.query + "_", 17))), paper);
         if (found >= 0)
             hotspot(x0, 504, 106, 43, GLFW_KEY_ENTER);
+        std::array<int, 3> ids{-1, -1, -1};
+        int n = 0;
+        auto append = [&](int k) {
+            if (k >= 0 && n < int(ids.size()) && std::find(ids.begin(), ids.end(), k) == ids.end())
+                ids[n++] = k;
+        };
+        if (!u.query.empty()) {
+            append(found);
+            for (auto& a : cat.names) {
+                auto fold = [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); };
+                if (std::search(a.name.begin(), a.name.end(), u.query.begin(), u.query.end(), fold) !=
+                        a.name.end() ||
+                    std::string_view(Catalog::localName(a.name)).find(u.query) != std::string_view::npos)
+                    append(int(a.index));
+                if (n == 3)
+                    break;
+            }
+        } else
+            for (auto key : {"Vega", "Sirius", "70666"})
+                append(cat.lookup(key));
+        for (int j = 0; j < n; j++) {
+            int k = ids[j];
+            double y = 554. + j * 30.;
+            bool over = hotspot(x0, y - 14, 269, 28, pickStar + k);
+            auto s = starName(k);
+            auto local = Catalog::localName(s);
+            text(local[0] ? local : s, x0, y, std::min(14., 155. / std::max(1., measure(s, 1))),
+                 over || k == found ? mint : paper);
+            text(f("%.2f 光年", length(starPos(k) - origin[g.system]) * 3.26156), width - 25, y, 13., muted,
+                 1.);
+        }
         text(found >= 0        ? "Enter 定位       Esc 取消"
              : u.query.empty() ? "示例   织女星    Vega    70666"
                                : "未找到匹配项",
@@ -302,7 +369,7 @@ void Hud::drawStars(const Game& g, const Catalog& cat, const Display& u, double 
         if (!g.system && u.star > 0)
             button(x0, 554, 269, 39, "X    舷窗观测所选恒星", GLFW_KEY_X, true);
     }
-    text("HYG 4.1   ·   David Nash   ·   CC BY-SA 4.0", x0, height - 84, 12.2, muted);
+    text("HYG 4.1   ·   David Nash   ·   CC BY-SA 4.0", x0, height - 41, 12.2, muted);
 }
 void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, double pane) {
     V origin = mapOrigin(g, u);
@@ -595,6 +662,8 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     sample(6, engine->tex[5]);
     sample(7, engine->elevation[std::max(0, g.site() - 1)]);
     sample(8, engine->atlas);
+    if (layer == 3)
+        drawStars(g, cat, u, cx, cy, pane);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
     auto rule = [&](double y) { tile(x0, y, 268, 1, divider); };
@@ -691,8 +760,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         dot(p.x, p.z, 6., navy);
         dot(p.x, p.z, 4.1, gold);
     }
-    if (layer == 3)
-        drawStars(g, cat, u, cx, cy, pane);
+
     if (layer == 0 || layer == 1 || layer == 5 || layer == 6) {
         if (layer == 1)
             drawTerrainMap(g, u, cx, cy, pane);
@@ -941,28 +1009,30 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         button(x0, height - 126, 269, 42, "F    领航至" + std::string(bodies[focus].name), GLFW_KEY_F, true);
     }
     tile(pane, 16., 1., height - 32., divider);
-    if (u.surveying) {
-        button(20, 20, 130, 37, "轨道导航", switchA);
-    } else if (layer != 5) {
-        double q = 20.;
+    shadeEdge(0, 0, pane, 86, alpha(navy, .92), alpha(navy, 0.), true);
+    marker(37, 37, 9., mint);
+    if (u.surveying)
+        mapLink(57, 36, 130, "轨道导航", switchA);
+    else if (layer != 5) {
+        double q = 56.;
         if (!g.system || (!g.orbit() && g.system == 1)) {
-            button(q, 20, 139, 37,
-                   g.orbit()   ? "G   地月系"
-                   : g.system  ? u.forecast ? "G   地表" : "G   潮汐预报"
-                   : u.flatMap ? "G   地球仪"
-                               : "G   平面地图",
-                   GLFW_KEY_G, g.orbit() ? u.lunar : u.flatMap || u.forecast);
+            mapLink(q, 36, 131,
+                    g.orbit()   ? "G   地月系"
+                    : g.system  ? u.forecast ? "G   地表" : "G   潮汐预报"
+                    : u.flatMap ? "G   地球仪"
+                                : "G   平面地图",
+                    GLFW_KEY_G, g.orbit() ? u.lunar : u.flatMap || u.forecast);
             q += 147.;
         }
         if (g.orbit()) {
-            button(q, 20, 108, 37, "行星系", switchA, !u.alternate && !u.lunar);
-            button(q + 116., 20, 114., 37, "邻近恒星", switchB, u.alternate);
+            mapLink(q, 36, 108, "行星系", switchA, !u.alternate && !u.lunar);
+            mapLink(q + 116., 36, 114., "邻近恒星", switchB, u.alternate);
         } else if (u.flatMap || u.forecast)
-            button(q, 20, 102, 37, "地表", switchA);
+            mapLink(q, 36, 102., "地表", switchA);
         else if (!g.mapped() && u.alternate)
-            button(q, 20, 143, 37, "Tab  卫星轨迹", switchA);
+            mapLink(q, 36, 143, "Tab  卫星轨迹", switchA);
     }
-    button(width - 127, 20, 103, 37, "M  返回", GLFW_KEY_M);
+    mapLink(width - 121., 36, 99., "M   返回", GLFW_KEY_M);
     std::string note = layer == 7    ? "拖动曲线或滚轮调整时间"
                        : layer == 5  ? "卫星过境后显露地形"
                        : layer == 6  ? "拖动平移   滚轮缩放"
@@ -972,7 +1042,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                        : u.surveying ? "拖动旋转   H 返回"
                                      : "滚轮放大到当地地形   Home 居中";
     double w = measure(note, 13) + 31;
-    tile(20, height - 49, w, 30, dark);
+    shadeEdge(0, height - 55, w + 53, 44, dark, alpha(dark, 0));
     text(note, 34., height - 34., 13., muted);
 }
 } // namespace tide

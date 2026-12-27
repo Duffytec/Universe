@@ -12,6 +12,19 @@ int main(int argc, char** argv) {
     CHECK(argc == 2);
     Catalog cat;
     cat.read(argv[1]);
+    CHECK(cat.spectrum.size() == cat.stars.size());
+    CHECK(std::string(cat.spectralClass(0)) == "G2V" && fabs(cat.colorTemperature(0) - 5770.) < 100.);
+    CHECK(std::string(cat.spectralClass(cat.lookup("Vega"))) == "A0Vvar");
+    CHECK(std::string(cat.spectralClass(cat.lookup("70666"))) == "M5Ve");
+    int unknown = 0;
+    for (size_t i = 0; i < cat.stars.size(); ++i) {
+        if (!cat.hasColor(i)) {
+            CHECK(cat.colorTemperature(i) == 0.);
+            ++unknown;
+        }
+    }
+    CHECK(unknown == 859);
+    std::cout << cat.stars.size() << " HYG spectra, " << unknown << " unset colour values preserved\n";
     const auto map = loadSidereal(argv[1]);
     auto mean = [&](double ra, double dec, int radius) {
         int x = int(fmod(ra / 360. + .5, 1.) * skyWidth);

@@ -8,7 +8,7 @@ uniform mat3 basis;
 uniform int layer,site,systemId,selected;
 uniform vec4 place[9];
 uniform int bodyCount;
-uniform vec3 hole,moonLight,noon,targetScreen;
+uniform vec3 hole,moonLight,noon,targetScreen,stellarData;
 uniform sampler2D noiseMap,skyA,skyB,skyC,coast,bending,earthRaster,elevation;
 const float PI=3.14159265;
 float saturate(float v){return clamp(v,0.,1.);}
@@ -270,7 +270,23 @@ void main(){
     vec2 delta=p-centre;
     vec3 base=vec3(.012,.031,.055)+vec3(.012,.033,.042)*exp(-length(delta)/343.);
     if(p.x>pane){
-        vec3 side=vec3(.029,.057,.086);
+        vec3 side=vec3(.026,.048,.078)+vec3(.017,.026,.042)*exp(-abs(p.x-pane)*.011);
+        if(layer==3) {
+            vec2 st=(p-vec2(pane+236.,145.))/42.;
+            float ci=stellarData.x;
+            float edge=length(st);
+            vec3 hue=mix(vec3(.46,.69,1.),vec3(1.,.94,.79),smoothstep(-.36,.57,ci));
+            hue=mix(hue,vec3(1.,.216,.063),smoothstep(.56,1.96,ci));
+            if(stellarData.z==0.)hue=vec3(.73,.76,.81);
+            float brightness=.85+.28*(1.-smoothstep(-3.,12.,stellarData.y));
+            side+=hue*.126*exp(-edge*edge*.58);
+            if(edge<1.98){
+                vec3 raw=stellarDisc(st,ci>1.2,vec3(1.,0.,0.),vec3(0.,1.,0.),vec3(0.,0.,-1.));
+                vec3 body=dot(raw,vec3(.49,.37,.14))*brightness*hue;
+                body+=min(vec3(.32),raw.b*.46*hue);
+                side=mix(body,side,smoothstep(1.46,1.97,edge));
+            }
+        }
         if(survey>=0.&&survey<1.&&(layer==5||layer==1||layer==0)){
             vec2 st=(p-vec2(pane+24.,491.))/vec2(269.,134.5);
             if(all(greaterThanEqual(st,vec2(0.)))&&all(lessThanEqual(st,vec2(1.)))){
@@ -314,6 +330,14 @@ void main(){
         float mist=fb(ray.xy*.41+.05*fb(ray.xy*.47));
         base+=vec3(.032,.053,.086)*mist*mist;
         if(layer!=3&&layer!=2)base+=textureLod(skyA,sphereUV(ray),0.).rgb*.47;
+        if(layer==3){
+            vec3 surveyRay=normalize(basis*ray);
+            vec2 coord=sphereUV(surveyRay);
+            float cloud=fb(coord*.71+.14*fb(coord*.355));
+            float density=exp(-5.*abs(dot(surveyRay,vec3(-.868,-.198,.456))+.28*cloud));
+            base+=mix(vec3(.006,.01,.022),vec3(.062,.09,.154),cloud)*density;
+            base+=textureLod(skyA,coord,2.).rgb*.163;
+        }
         if(layer==2){
             vec3 view=normalize(basis*ray);
             vec2 coord=sphereUV(view);

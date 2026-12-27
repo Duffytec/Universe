@@ -6,6 +6,8 @@ Includes the Hipparcos, Yale Bright Star and Gliese / Jahreiss data compiled by 
 
 Rebuild offline with `python Game/tools/catalog.py path/to/hygdata_v41.csv` using the original bytes from the linked revision.
 Each 24-byte little-endian row holds heliocentric X,Y,Z in pc, absolute magnitude and B−V as 32-bit floats, then HYG ID as uint32. Name index starts at zero.
+
+The same HYG revision supplies the unmodified spectral class strings and B−V availability bits in `hyg41.spectra` (CC BY-SA 4.0, same attribution). This file is an 8-byte header with two little-endian uint32 counts, one uint16 per row with the high bit for missing B−V, and a dictionary of 16-byte NUL-padded ASCII strings. Missing colour indices use an illustrative neutral tint in the point renderer and no numerical temperature. The display uses the approximate colour temperature from [Ballesteros 2012, equation 14](https://arxiv.org/abs/1201.1809) only on −0.4 ≤ B−V ≤ 2.0. The stellar surface shown in the instrument is a rendering, not a photograph.
 Omit placeholder distances. Include measured distances with apparent magnitude ≤ 8, or distance ≤ 40 pc, or a proper name. Default missing B−V to 0.65. Sol is recentered at the origin.
 The Echo system, its planet, the wormhole, nebulae and rendering choices are fictional.
 
