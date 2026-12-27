@@ -294,6 +294,22 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     }
     clickAction(switchB);
     require(app.ui.layer(g) == 1, "local port map");
+    {
+        int probes = 0;
+        for (V p : {V(220., 0., -1980.), V(320., 0., -1856.), V(384., 0., -1920.), V(64., 0., -2048.),
+                    V(-1536., 0., 901.), V(-1536., 0., 837.)}) {
+            r.terrainMap(p);
+            for (int j = 0; j < terrainN; j += 13)
+                for (int i = 0; i < terrainN; i += 17) {
+                    auto q = r.surveyPixels[j * terrainN + i];
+                    double x = r.chartOrigin.x + 4 * (i - terrainN / 2),
+                           z = r.chartOrigin.z + 4 * (j - terrainN / 2);
+                    require(q.y == float(earthKnot(x, z)), "stale terrain after pan");
+                    ++probes;
+                }
+        }
+        log << "Elevation cache " << probes << " overlap probes OK\n";
+    }
     press(GLFW_KEY_2);
     require(app.ui.map && g.route == 1, "route must wait for space");
     clickAction(GLFW_KEY_P);

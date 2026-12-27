@@ -64,8 +64,18 @@ struct Stats {
     int visible = 0, total = 0, calls = 0, quality = 2;
     int terrainPatches = 0, celestialBodies = 0, tiles = 0, uploaded = 0;
 };
+struct Grove {
+    GLuint textures[2]{}, vao[5]{}, geometry[4]{}, faces[4]{}, groups[5]{};
+    int count[4]{};
+    std::vector<Plant> visible[5];
+    void init(const fs::path& data);
+    void draw(const View&, const Scene&, int pass, Stats&, const Program&, V lightCenter, double span,
+              double level);
+    ~Grove();
+};
 struct Render {
-    Program world, shadow, sky, post, terrainProgram, terrainShadow, swell, mist;
+    Program world, shadow, sky, post, terrainProgram, terrainShadow, swell, mist, leaves;
+    Grove grove;
     GLuint oceanVAO = 0, oceanIndex = 0;
     int oceanIndices = 0;
     TargetBuffer primary, reflection, shade;
@@ -74,10 +84,14 @@ struct Render {
     Landscape land;
     GLuint landAtlas = 0, chartTerrain = 0;
     V chartOrigin{1.e10, 0., 0.};
+    std::vector<float> chartHeights;
+    std::vector<Landscape::Height> surveyPixels;
     void streamLand(const View&);
     void terrainMap(V centre);
     void drawLand(const Game&, const View&, int pass, V lx, V ly);
     GLuint landMesh = 0, landIndex = 0, landVao = 0, landOrigins = 0, elevation[3]{};
+    GLuint soil[2]{};
+    void surfaceMaterials(const fs::path& assets);
     GLuint snow = 0, landscape = 0, atlas = 0, spectrum = 0;
     // One 16-bit pattern, reused at the base vertex of each visible patch.
     static constexpr int side = 16, grid = (terrainN - 1) / side, patches = grid * grid;
@@ -102,7 +116,7 @@ struct Render {
     GLuint tex[6]{}, queries[8]{};
     bool pending[8]{};
     int current = 0, lastSystem = -1;
-    V lightCenter, groundLight;
+    V lightCenter, groundLight, shadowExtent{73., 73., 180.};
     double lastShadow = -100, waterline = -2.;
     bool drawQuery = false;
     Stats stats;

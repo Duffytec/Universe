@@ -474,40 +474,39 @@ void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
     Model m(moving);
     for (auto& item : tile.props) {
         auto p = item.p;
-        double h = item.height, d = (p - eye).GetSquaredLength();
-        double limit = (quality == 2 ? 2.4 : quality == 1 ? 1.8 : 1.2) * (21. + h * 12.);
+        double h = item.height, d = (p - eye).GetSquaredLength(), angle = item.angle;
+        double limit = (quality == 2 ? 2.64 : quality == 1 ? 1.98 : 1.3) * (23. + h * 13.);
         if (d > limit * limit)
             continue;
-        double angle = item.angle;
         if (item.type == Prop::Boulder) {
-            m.box(p - Y * (.09 * h), {1.59 * h, 1.1 * h, 1.23 * h},
+            m.box(p - Y * (.134 * h), {1.59 * h, 1.1 * h, 1.23 * h},
                   mix(V(.202, .213, .24), V(.45, .408, .34), item.tone), Rock, Stone, angle);
-        } else if (item.type == Prop::Shrub) {
-            m.box(p + Y * (.26 * h), {1.64 * h, 1.2 * h, 1.4 * h},
-                  mix(V(.16, .29, .094), V(.45, .42, .145), item.tone), Leaves, Stone, angle);
         } else {
-            bool pine = item.type == Prop::Pine;
-            V col = pine ? mix(V(.042, .126, .094), V(.16, .302, .158), item.tone)
-                         : mix(V(.109, .245, .084), V(.44, .466, .171), item.tone);
-            if (d < 170. * 170.)
-                m.box(p + Y * (.29 * h), {h * .045, h * .75, h * .048}, V(.222, .16, .109), Bark, Box, angle);
-            if (pine) {
-                m.box(p + Y * (.636 * h), {.478 * h, .752 * h, .47 * h}, col, Leaves, Fir, angle);
-                if (d < 94. * 94.)
-                    m.box(p + Y * (.417 * h), {.59 * h, .543 * h, .58 * h}, col * .93, Leaves, Fir, angle + .7);
-            } else {
-                m.box(p + Y * (.689 * h), {h * .76, h * .64, h * .725}, col, Leaves, Stone, angle);
-                if (d < 69. * 69.)
-                    for (int i = 0; i < 3; ++i) {
-                        V q = p + right(angle + i * 2.09) * (.234 * h);
-                        m.box(q + Y * ((.57 + i * .073) * h), V(.46, .46, .407) * h, col * (.82 + .11 * i),
-                              Leaves, Stone, angle + i);
-                    }
-            }
+            float type = item.type == Prop::Pine ? 0.f : item.type == Prop::Aspen ? 1.f : 2.f;
+            plants.push_back(
+                {floats(p - moving.origin - Y * (.032 * h)), float(h), item.cs, item.sn, item.tone, type});
         }
+    }
+    if (!quality || tile.grass.empty())
+        return;
+    double radius = quality == 2 ? 22. : 13.;
+    if ((tile.centre - eye).GetSquaredLength() > std::pow(tile.radius + radius, 2.))
+        return;
+    for (auto& stem : tile.grass) {
+        V p{tile.origin.x + stem.x, stem.y, tile.origin.z + stem.z};
+        double d = (p - eye).GetSquaredLength();
+        if (d > radius * radius)
+            continue;
+        double angle = stem.h * 341.;
+        float scale = stem.h * float(1. - smooth((d / (radius * radius) - .45) / .55));
+        if (scale < .038f)
+            continue;
+        plants.push_back({floats(p - moving.origin - Y * .015), scale, float(cos(angle)), float(sin(angle)),
+                          stem.x / 32.f, 3.f});
     }
 }
 void Scene::update(const Game& g) {
+    plants.clear();
     // Rebase before converting metres to GPU floats, including at sites
     // on the other side of the Earth.
     auto eye = g.eye();

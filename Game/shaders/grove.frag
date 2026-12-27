@@ -1,0 +1,52 @@
+#version 330 core
+in vec3 P,leafUV,N,shadowPos;
+in float ao;
+flat in vec2 variety;
+uniform sampler2DArray leaf,crown;
+uniform sampler2DShadow shadow;
+uniform vec3 eye,sun;
+uniform float seaLevel;
+uniform int pass,sliced;
+out vec4 pixel;
+void main(){
+    bool bark=sliced==0&&leafUV.z>3.5;
+    vec4 sampleColor=sliced!=0?texture(crown,leafUV):bark?vec4(.32,.233,.163,1.):texture(leaf,leafUV);
+    if(sampleColor.a<(sliced!=0?.261:.39))discard;
+    if(pass==2)return;
+    vec3 e=eye;
+    if(pass==1)e.y=2.*seaLevel-e.y;
+    vec3 to=P-e;
+    float d=length(to);
+    vec3 ray=to/d;
+    vec3 n=normalize(N);
+    float day=smoothstep(-.151,.207,sun.y);
+    float l=dot(n,sun);
+    float edge=max(abs(shadowPos.x-.5),abs(shadowPos.y-.5));
+    float vis=1.;
+    if(edge<.5&&sun.y>-.151) {
+        float t=texture(shadow,shadowPos-vec3(0,0,.0013));
+        vis=mix(t,1.,smoothstep(.414,.496,edge));
+    }
+    float tone=variety.x;
+    if(sliced!=0){
+        // The cutout is an sRGB canopy, with transparent border texels
+        // averaged by the mip filter. Restore only the lost edge energy.
+        sampleColor.rgb*=.675+.351*(1.-sampleColor.a);
+        vis=.69+.25*vis;
+    }
+    vec3 color=sampleColor.rgb*ao*mix(vec3(.692,.807,.81),vec3(1.08,.916,.676),tone);
+    if(!bark){
+        color*=variety.y<.5?vec3(.822,.978,1.08):variety.y>2.5?vec3(1.09,1.186,.891):vec3(.93,1.067,.88);
+    }
+    if(variety.y>2.5)color=mix(color,vec3(.295,.392,.131),.67);
+    float wrap=.51+.42*l;
+    vec3 key=vec3(1.,.914,.69);
+    vec3 fill=vec3(.388,.491,.61);
+    vec3 lit=color*(fill*(.86+.185*n.y)+vis*key*(.16+.93*wrap));
+    float scatter=pow(max(.0,dot(ray,sun)),5.);
+    if(!bark)lit+=.37*color*key*scatter*vis*max(.0,.7-.5*l);
+    lit=mix(color*vec3(.147,.209,.337),lit,day);
+    float fog=1.-exp(-d*.00131);
+    vec3 haze=mix(vec3(.025,.057,.121),vec3(.732,.816,.864)+key*.25*scatter,day);
+    pixel=vec4(mix(lit,haze,fog),1.);
+}

@@ -20,6 +20,7 @@ struct Prop {
     double height, angle;
     enum Type : uint8_t { Pine, Aspen, Boulder, Shrub, None } type;
     float tone;
+    float cs = 1., sn = 0.;
 };
 Prop vegetation(int x, int z);
 
@@ -41,13 +42,18 @@ class Landscape {
                    (uint64_t(uint32_t(z / 32) & 0x0fffffff) << 8) | step;
         }
     };
+    struct Grass {
+        // Metres relative to the patch corner, y remains in metres ASL.
+        float x, y, z, h;
+    };
     struct Tile {
         Key origin{};
         V centre{};
         double radius = 0.;
-        float top = 0;
+        float top = 0, bottom = 0;
         unsigned last = 0;
         std::vector<Prop> props;
+        std::vector<Grass> grass;
     };
     using Upload = std::function<void(int, const Pixels&)>;
     explicit Landscape();

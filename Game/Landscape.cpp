@@ -50,6 +50,15 @@ double wilderness(double x, double z) {
     // raster pixel is procedural and scaled by the regional gradient.
     double rough = .075 + .925 * r.roughness;
     double local = small * (.283 + .871 * rough) + .56 * grains + rough * (mountain * .82 - 19.);
+    // Steep regional gradients and very high elevations keep a broken
+    // ridge profile even if the harbour's hill envelope happens to vanish.
+    double altitude = smooth((r.mean - 2710.) / 2550.);
+    if (altitude > .001) {
+        double fault = noise(.0016 * x + .00028 * z + .083 * hill, .0021 * z - .00033 * x + .118 * swell);
+        double cap = (1. - std::abs(fault)) * (1. - std::abs(fault));
+        local += altitude *
+                 (246. * (cap - .46) + 27. * swell + 14. * hill - 26. * spurs - 5. * fold + .71 * surface);
+    }
     double coast = smooth((r.mean + 16.) / 41.);
     return (1. - f) * home + f * (r.mean - 2. + local * (.16 + .84 * coast));
 }
@@ -227,15 +236,57 @@ Landscape::Pixels Landscape::build(Tile& tile) {
             data[j * samples + i] = {h, floats(unit(normal))};
         }
     tile.top = hi;
+    tile.bottom = lo;
     tile.centre = {x + .5 * width, .5 * (lo + hi), z + .5 * width};
     tile.radius = length({.5 * width, .5 * (hi - lo), .5 * width}) + .12;
     if (step <= 8 && hi > -.4f) {
         for (int j = z / 8; j < (z + width) / 8; ++j)
             for (int i = x / 8; i < (x + width) / 8; ++i) {
                 auto prop = vegetation(i, j);
-                if (prop.type != Prop::None)
-                    tile.props.push_back(prop);
+                if (prop.type == Prop::None)
+                    continue;
+                if (step > 2) {
+                    // Set distant roots on the coarser mesh, not several
+                    // metres above a slope that no longer exists at this LOD.
+                    double u = (prop.p.x - x) / step, v = (prop.p.z - z) / step;
+                    int a = int(u), b = int(v);
+                    u -= a;
+                    v -= b;
+                    const auto* q = &data[b * samples + a];
+                    prop.p.y = u + v <= 1. ? q[0].y * (1. - u - v) + q[1].y * u + q[samples].y * v
+                                           : q[samples + 1].y * (u + v - 1.) + q[1].y * (1. - v) +
+                                                 q[samples].y * (1. - u);
+                }
+                prop.cs = float(cos(prop.angle));
+                prop.sn = float(sin(prop.angle));
+                tile.props.push_back(prop);
             }
+    }
+    if (step == 2 && hi > .45f && rangeToCity(x + 16., z + 16.) > 11.) {
+        Random r{hash2(x + 17, z - 53)};
+        Region area = regionAt(x + 16., z + 16.);
+        if (area.dryness < .94 && lo < area.snow) {
+            tile.grass.reserve(256);
+            for (int j = 0; j < edge; ++j)
+                for (int i = 0; i < edge; ++i) {
+                    const auto* q = &data[j * samples + i];
+                    if (q->normal.y < .72 || q->y < .48 || q->y > area.snow - 4.)
+                        continue;
+                    double s = x + i * 2. + 1., t = z + j * 2. + 1.;
+                    if (rangeToCity(s, t) < 34. || (std::abs(t) < 15570. && std::abs(s - highway(t)) < 6.94))
+                        continue;
+                    double mask = noise(s * .163, t * .134) + .76 * noise(s * .037, t * .051);
+                    int n = int((3.8 + mask * 3.4) * (1. - area.dryness));
+                    for (int l = 0; l < n; ++l) {
+                        double u = r.next(), v = r.next();
+                        double h = u + v <= 1. ? q[0].y * (1. - u - v) + q[1].y * u + q[samples].y * v
+                                               : q[samples + 1].y * (u + v - 1.) + q[1].y * (1. - v) +
+                                                     q[samples].y * (1. - u);
+                        tile.grass.push_back({float(2. * (i + u)), float(h), float(2. * (j + v)),
+                                              float(r.range(.12, .375) * (1. + mask * .22))});
+                    }
+                }
+        }
     }
     return data;
 }

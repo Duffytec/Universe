@@ -72,11 +72,17 @@ struct Chunk {
 struct Lists : std::array<std::vector<Instance>, Count> {
     V origin{};
 };
+struct Plant {
+    F base;
+    float h, cs, sn, tone, kind;
+};
+static_assert(sizeof(Plant) == 32);
 struct Scene {
     std::vector<Instance> staticObjects;
     std::vector<Chunk> chunks;
     std::vector<Bounds> bounds;
     Lists moving;
+    std::vector<Plant> plants;
     int system = 0;
     void build(int systemId, const Game& g);
     void update(const Game& g);

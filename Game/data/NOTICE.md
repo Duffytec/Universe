@@ -66,3 +66,26 @@ Original repository graphics modules © Christian Alfons and contributors. The n
 NOAA National Centers for Environmental Information. 2022. [ETOPO 2022 15 Arc-Second Global Relief Model](https://doi.org/10.25921/fd45-gt74). NOAA National Centers for Environmental Information. Accessed 2026-12-27, [60 arc-second surface elevation GeoTIFF](https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif). The model description and metadata are available from [NCEI](https://www.ncei.noaa.gov/products/etopo-global-relief-model).
 
 `Game/tools/relief.py` checks the source hash, averages each 5 × 5 block, then stores signed square-root encoded elevations in `relief.bin`. Grid spacing is five arc minutes, about 9.3 km at the equator. Heights at game scale include procedural detail. The harbour, its hinterland, the valley and its transport links are fictional. The global map artwork is independent of the elevation samples. The two coastlines can differ, especially on small islands. The game world is unsuitable for navigation.
+
+## Terrain and vegetation
+
+The following assets come from [Poly Haven](https://polyhaven.com/), distributed under its [CC0 license](https://polyhaven.com/license).
+
+| Asset | Contributors | In-game use |
+| --- | --- | --- |
+| [Fir Sapling Medium](https://polyhaven.com/a/fir_sapling_medium) | Rico Cilliers, Rob Tuytel | Conifers |
+| [Tree Small 02](https://polyhaven.com/a/tree_small_02) | Rico Cilliers | Deciduous crowns |
+| [Searsia Lucida](https://polyhaven.com/a/searsia_lucida) | James Ray Cock, Jenelle van Heerden | Shrubs |
+| [Grass Medium 01](https://polyhaven.com/a/grass_medium_01) | Rico Cilliers, Rob Tuytel | Blades near the player |
+| [Leafy Grass](https://polyhaven.com/a/leafy_grass) | Charlotte Baglioni | Close ground detail |
+| [Rocky Terrain 02](https://polyhaven.com/a/rocky_terrain_02) | Amal Kumar | Rolling hills |
+| [Rock Face 04](https://polyhaven.com/a/rock_face_04) | Dimitrios Savva | Cliff faces |
+| [Asphalt 03](https://polyhaven.com/a/asphalt_03) | Dario Barresi, Charlotte Baglioni | Road grain |
+
+The offline tools pin the source URLs and SHA-256 checksums in `Game/tools/habitat.json`. They normalize scan colour and ambient occlusion, compress the normal slopes, reduce the woody skeleton, reconstruct leaf clusters, quantize the geometry and bake nine views per distant plant type. The game distributes `soil.bin` and `grove.bin`. Run from the repository root with Python, NumPy, Pillow and Blender 4.5 to reproduce them.
+
+```sh
+python Game/tools/habitat.py --fetch build/inputs/forest
+blender -b --factory-startup -Y --python-exit-code 1 --python Game/tools/grove.py -- build/inputs/forest
+python Game/tools/impostors.py build/inputs/forest
+```

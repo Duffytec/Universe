@@ -1338,6 +1338,8 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
                     app.ui.panX = std::clamp(app.ui.panX + dt * in.turn * 151. / app.ui.zoom, -400., 400.);
                     app.ui.panZ = std::clamp(app.ui.panZ - dt * in.tilt * 151. / app.ui.zoom, -400., 400.);
                 } else {
+                    if (!app.game.site() && !app.game.orbit() && (in.turn || in.tilt))
+                        app.ui.pointAway = true;
                     app.ui.angle = wrap(app.ui.angle + dt * in.turn);
                     app.ui.incline = std::clamp(app.ui.incline + dt * in.tilt, -1.54, 1.54);
                 }
@@ -1406,17 +1408,25 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
     out << "scene,fps,wall50_ms,wall95_ms,wall99_ms,cpu50_ms,cpu95_ms,gpu50_ms,gpu95_ms,calls,visible,total,"
            "working_set_MiB,peak_MiB,present95_ms,present99_ms,frames_over_16_67ms,terrain_patches,celestial_"
            "bodies,cpu99_ms,gpu99_ms,gpu_samples,wall_max_ms\n";
-    for (int n : {0, 1, 3, 5, 7, 8, 14, 22, 26, 30, 33, 35, 38, 39, 41, 42, 48, 68, 70, 83, 85}) {
-        if (onlyScene != -1 && n != onlyScene)
+    for (int n : {0,  1,  3,  5,  7,  8,  14, 22,  26,  30,  33,  35,  38,  39,  41,  42, 48,
+                  68, 70, 83, 85, 93, 96, 99, 108, 114, 117, 126, 127, 136, 141, 142, 150}) {
+        if ((onlyScene == -2 && n < 93) || (onlyScene == -1 && n >= 93) || (onlyScene >= 0 && n != onlyScene))
             continue;
         measured = true;
         auto g = scene(n);
         g.message.clear();
-        ui.map = n >= 39 && n <= 68;
+        ui.printer.active = ui.planning = false;
+        ui.map = (n >= 39 && n <= 68) || n == 99 || n == 141;
         ui.lunar = n == 68;
-        ui.alternate = n == 42;
+        ui.alternate = n == 42 || n == 141;
         ui.detail = n == 48;
         ui.resetView(g);
+        if (n == 93)
+            ui.beginPlan(g, true);
+        if (n == 108) {
+            ui.printer.begin(g);
+            ui.printer.select(g, Rover);
+        }
         std::vector<double> times, cpu, gpu, present, perFrameGpu(frames, -1.);
         // Associate each delayed timer result with its actual measured frame.
         // Incomplete queries can occupy a slot for more than one ring cycle.
@@ -1435,9 +1445,31 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             }
             double t = glfwGetTime();
             double unitTime = double(std::max(0, i)) / frames;
-            if (ui.map) {
+            if (ui.printer.active) {
+                ui.printer.spin = unitTime * 2. * pi;
+            } else if (n == 126) {
+                for (int j = 0; j < 2; ++j) {
+                    Control c;
+                    c.move = 1.;
+                    c.sprint = true;
+                    double z = g.car.pos.z;
+                    double desired = azimuth(V(highway(z - 12.) - g.car.pos.x, 0., -12.));
+                    c.strafe = std::clamp(wrap(desired - g.car.yaw) * 8., -1., 1.);
+                    g.step(c);
+                }
+            } else if (n == 127 || n == 142) {
+                Control c;
+                c.move = .93;
+                c.sprint = true;
+                g.step(c);
+                g.step(c);
+            } else if (ui.map) {
                 ui.angle = unitTime * 2. * pi;
                 ui.uiTime = i / 60.;
+                if (n == 99)
+                    g.satellites[g.system] = unitTime * scanTime * .999;
+                if (n == 141)
+                    ui.panZ = -unitTime * 286.;
             } else if (n == 30) {
                 g.duration = transitTime * unitTime * .99;
                 g.proper = 23. + g.duration;
@@ -1465,12 +1497,14 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                     perFrameGpu[tag[slot]] = r.stats.gpu;
                 tag[slot] = i;
             }
-            if (!ui.map)
+            if (!ui.map && !ui.printer.active)
                 r.draw(g, w, h);
             else {
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
                 glViewport(0, 0, w, h);
+                glClear(GL_COLOR_BUFFER_BIT);
                 r.stats.calls = 1;
+                r.stats.tiles = r.stats.uploaded = 0;
                 r.stats.total = r.stats.visible = 0;
                 r.stats.celestialBodies = r.stats.terrainPatches = 0;
             }
@@ -1549,6 +1583,8 @@ int main(int argc, char** argv) {
             directDemo = true;
         if (arg == "--timings")
             timings = true;
+        if (arg == "--foundry")
+            onlyScene = -2;
         if (arg == "--bench-scene" && i + 1 < argc)
             onlyScene = atoi(argv[++i]);
         if (arg == "--trace-flight")

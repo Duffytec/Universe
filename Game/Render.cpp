@@ -1,4 +1,5 @@
 #include "Render.h"
+#include <cstring>
 #include "Spectrum.h"
 #include "Optics.h"
 #include <fstream>
@@ -286,6 +287,39 @@ void Render::installMesh(int k, const Geometry& data) {
                  GL_STATIC_DRAW);
     meshCount[k] = int(data.indices.size());
 }
+void Render::surfaceMaterials(const fs::path& assets) {
+    std::ifstream file(assets / "data" / "soil.bin", std::ios::binary);
+    constexpr auto surface = GL_TEXTURE_2D_ARRAY;
+    char head[8];
+    if (!file.read(head, 8) || std::string(head, 8) != "FTSOIL01")
+        throw std::runtime_error("Missing surface layers");
+    glGenTextures(2, soil);
+    GLint unpack;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &unpack);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    std::vector<char> data;
+    for (int channel = 0; channel < 2; ++channel) {
+        glActiveTexture(GL_TEXTURE13 + channel);
+        glBindTexture(surface, soil[channel]);
+        glTexParameteri(surface, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(surface, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        if (GLEW_EXT_texture_filter_anisotropic)
+            glTexParameterf(surface, GL_TEXTURE_MAX_ANISOTROPY_EXT, 2.f);
+        for (int lod = 0; lod < 10; ++lod) {
+            int n = 512 >> lod, bytes = channel ? std::max(n, 4) * std::max(n, 4) * 4 : 12 * n * n;
+            data.resize(bytes);
+            if (!file.read(data.data(), bytes))
+                throw std::runtime_error("Incomplete surface materials");
+            if (channel)
+                glCompressedTexImage3D(surface, lod, GL_COMPRESSED_RG_RGTC2, n, n, 4, 0, bytes, data.data());
+            else
+                glTexImage3D(surface, lod, GL_RGB8, n, n, 4, 0, GL_RGB, GL_UNSIGNED_BYTE, data.data());
+        }
+    }
+    glPixelStorei(GL_UNPACK_ALIGNMENT, unpack);
+    glActiveTexture(GL_TEXTURE0);
+    checkGL("surface materials");
+}
 void Render::loadFleet(const fs::path& assets) {
     std::ifstream f(assets / "data" / "fleet.bin", std::ios::binary);
     char header[4];
@@ -321,6 +355,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     swell.submit(path, "water.vert", "sky.frag");
     mist.submit(path, "mist.vert", "mist.frag");
     world.submit(path, "world.vert", "world.frag");
+    leaves.submit(path, "grove.vert", "grove.frag");
     shadow.submit(path, "world.vert", "depth.frag");
     post.submit(path, "screen.vert", "post.frag");
     terrainProgram.submit(path, "world.vert", "world.frag", true);
@@ -355,6 +390,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         }
     }
     loadFleet(assets);
+    grove.init(assets / "data");
     // All three local landscapes reuse the same indexed patch for depth and colour.
     struct Sample {
         float height;
@@ -453,6 +489,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         return id;
     };
     planets.init(assets / "data");
+    surfaceMaterials(assets);
     snow = raster("snow.rgba", 1024, 1024, 4, true);
     spectrum = texture(GL_RGBA16F, GL_FLOAT, GL_RGBA, thermalSamples, 1, makeSpectrum().data(), false, false);
     landscape = raster("range.rgba", 3072, 512, 4, false);
@@ -505,7 +542,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     progress(5);
     // Queue all shader jobs before doing any blocking status queries. This
     // lets the driver link in parallel with terrain and starfield generation.
-    for (Program* p : {&terrainShadow, &terrainProgram, &world, &shadow, &post, &mist, &swell, &sky}) {
+    for (Program* p : {&terrainShadow, &terrainProgram, &leaves, &world, &shadow, &post, &mist, &swell, &sky}) {
         while (p->pending()) {
             progress(5);
             glfwWaitEventsTimeout(.025);
@@ -519,6 +556,11 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     }
     terrainProgram.use();
     terrainProgram.set("shadow", 1);
+    leaves.use();
+    leaves.set("shadow", 1);
+    leaves.set("leaf", 4);
+    leaves.set("crown", 5);
+    terrainProgram.use();
     terrainProgram.set("noiseMap", 0);
     world.use();
     world.set("shadow", 1);
@@ -527,6 +569,11 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     world.set("snowMap", 3);
     terrainProgram.use();
     terrainProgram.set("snowMap", 3);
+    for (auto* p : {&world, &terrainProgram}) {
+        p->use();
+        p->set("soilColor", 13);
+        p->set("soilSlope", 14);
+    }
     for (Program* shader : {&sky, &swell, &mist}) {
         auto& backdrop = *shader;
         backdrop.use();
@@ -585,6 +632,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         pr.use();
         pr.frame("lightFrame", lx, ly, -light);
         pr.set("lightCenter", lightCenter - shift);
+        pr.set("shadowExtent", shadowExtent);
         pr.set("seaLevel", float(waterline));
         // The shadow-only link may optimize away all non-depth uniforms.
         if (pr.uniforms.count("pass"))
@@ -626,7 +674,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         for (auto& chunk : s.chunks) {
             auto c = chunk.center;
             if (pass == 2) {
-                if (length(c - lightCenter) > chunk.radius + 128)
+                if (length(c - lightCenter) > chunk.radius + 1.74 * shadowExtent.x)
                     continue;
             } else {
                 if (pass == 1)
@@ -640,7 +688,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 V p(bound.p.x, bound.p.y, bound.p.z);
                 if (pass == 2) {
                     V rel = p - lightCenter;
-                    if (std::abs(rel.Dot(lx)) > 73 + bound.radius || std::abs(rel.Dot(ly)) > 73 + bound.radius)
+                    if (std::abs(rel.Dot(lx)) > shadowExtent.x + bound.radius ||
+                        std::abs(rel.Dot(ly)) > shadowExtent.x + bound.radius)
                         continue;
                 } else {
                     if (pass == 1)
@@ -669,7 +718,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 if (!v.visible(c, radius))
                     continue;
             }
-            if (pass == 2 && length(c - lightCenter) > 130)
+            if (pass == 2 && length(c - lightCenter) > shadowExtent.x * 1.78)
                 continue;
             b.push_back(obj);
         }
@@ -691,6 +740,14 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     if (g.site() == 0 && pass != 3) {
         bindPass(pass == 2 ? terrainShadow : terrainProgram);
         drawLand(g, v, pass, lx, ly);
+        if (!s.plants.empty()) {
+            bindPass(leaves);
+            leaves.set("sun", light);
+            leaves.set("wind", float(std::fmod(g.proper, 2048.)));
+            if (pass == 2)
+                sample(1, 0);
+            grove.draw(v, s, pass, stats, leaves, lightCenter, shadowExtent.x, waterline);
+        }
     }
     if (g.site() != 0 && pass != 3) {
         std::array<GridPoint, patches> base;
@@ -726,16 +783,38 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     glDisable(GL_CLIP_DISTANCE0);
 }
 void Render::terrainMap(V centre) {
-    V o{128. * std::round(centre.x / 128.), 0., 128. * std::round(centre.z / 128.)};
+    V o{64. * std::round(centre.x / 64.), 0., 64. * std::round(centre.z / 64.)};
     if (o == chartOrigin)
         return;
-    chartOrigin = o;
     constexpr int width = terrainN + 2;
-    std::vector<float> heights(width * width);
-    for (int j = 0; j < width; ++j)
-        for (int i = 0; i < width; ++i)
-            heights[j * width + i] = float(earthKnot(o.x + 4 * (i - width / 2), o.z + 4 * (j - width / 2)));
-    std::vector<Landscape::Height> tile(terrainN * terrainN);
+    int dx = int(std::clamp((o.x - chartOrigin.x) / 4., -double(width), double(width)));
+    int dz = int(std::clamp((o.z - chartOrigin.z) / 4., -double(width), double(width)));
+    chartHeights.resize(width * width);
+    surveyPixels.resize(terrainN * terrainN);
+    auto& heights = chartHeights;
+    auto& tile = surveyPixels;
+    // At a pan boundary keep the overlapping rectangle. Visit the old
+    // rows in a safe order so one reusable buffer covers the whole chart.
+    int i0 = std::max(-dx, 0), i1 = std::min(width, width - dx);
+    for (int row = 0; row < width; ++row) {
+        int j = dz < 0 ? width - row - 1 : row;
+        int in = j + dz;
+        auto* dest = heights.data() + j * width;
+        bool reuse = i1 > i0 && in >= 0 && in < width;
+        if (reuse)
+            std::memmove(dest + i0, heights.data() + in * width + i0 + dx, (i1 - i0) * sizeof(float));
+        auto fill = [&](int first, int last) {
+            for (int i = first; i < last; ++i)
+                dest[i] = float(earthKnot(o.x + 4 * (i - width / 2), o.z + 4 * (j - width / 2)));
+        };
+        if (!reuse)
+            fill(0, width);
+        else {
+            fill(0, i0);
+            fill(i1, width);
+        }
+    }
+    chartOrigin = o;
     for (int j = 0; j < terrainN; ++j)
         for (int i = 0; i < terrainN; ++i) {
             auto p = &heights[(j + 1) * width + i + 1];
@@ -763,8 +842,9 @@ void Render::drawLand(const Game&, const View& v, int pass, V lx, V ly) {
             continue;
         if (pass == 2) {
             V delta = p - lightCenter;
-            if (std::abs(delta.Dot(lx)) > 73 + tile.radius || std::abs(delta.Dot(ly)) > 73 + tile.radius ||
-                length(delta) > 209 + tile.radius)
+            if (std::abs(delta.Dot(lx)) > shadowExtent.x + tile.radius ||
+                std::abs(delta.Dot(ly)) > shadowExtent.x + tile.radius ||
+                length(delta) > shadowExtent.z * 1.25 + tile.radius)
                 continue;
         } else {
             if (pass == 1)
@@ -842,15 +922,23 @@ void Render::draw(const Game& g, int width, int height) {
             streamLand(v);
             stats.tiles = int(land.active.size());
             stats.uploaded = land.generated;
+            bool oceanVisible = flat(v.pos, initial) < 297.;
             for (int slot : land.active) {
                 auto& tile = land.cache[slot];
-                if (!tile.props.empty() && length(tile.centre - v.pos) < tile.radius + 470. &&
+                if (mirrored && !oceanVisible && tile.bottom < waterline) {
+                    V shore(tile.centre.x, waterline, tile.centre.z);
+                    if (v.visible(shore, tile.radius) && length(shore - v.pos) - tile.radius < 585.)
+                        oceanVisible = true;
+                }
+                if ((!tile.props.empty() || !tile.grass.empty()) &&
+                    length(tile.centre - v.pos) < tile.radius + 470. &&
                     (v.visible(tile.centre, tile.radius + 16.) ||
-                     length(tile.centre - v.pos) < tile.radius + 119.))
+                     length(tile.centre - v.pos) < tile.radius + 292.))
                     s.scatter(tile, v.pos, stats.quality);
             }
+            mirrored = mirrored && oceanVisible;
         }
-        stats.total = int(s.staticObjects.size());
+        stats.total = int(s.staticObjects.size() + s.plants.size());
         for (auto& a : s.moving)
             stats.total += int(a.size());
         // No sunlight reaches Earth's night side. The matching shader branch
@@ -860,6 +948,8 @@ void Render::draw(const Game& g, int width, int height) {
         else if (lastSystem != g.site() || length(lightCenter - v.pos) > 14 ||
                  std::abs(g.proper - lastShadow) > .08) {
             lightCenter = v.pos;
+            double expand = g.site() ? 0. : smooth((flat(v.pos, initial) - 237.) / 210.);
+            shadowExtent = mix({73., 73., 180.}, {197., 197., 441.}, expand);
             lastShadow = g.proper;
             lastSystem = g.site();
             shade.bind();
@@ -1090,6 +1180,7 @@ Render::~Render() {
     glDeleteTextures(1, &chartTerrain);
     glDeleteTextures(3, elevation);
     glDeleteTextures(1, &snow);
+    glDeleteTextures(2, soil);
     glDeleteTextures(1, &landscape);
     glDeleteTextures(1, &atlas);
     glDeleteTextures(1, &spectrum);
