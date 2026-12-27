@@ -245,7 +245,7 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     V pole = g.system ? V(-1., 0., 0.) : unit(groundSpin());
     V up = deep ? V(0., 1., 0.) : unit(state.r);
     V velocity = deep ? g.course() : pad || fall ? state.v - groundSpin().Cross(state.r) : state.v;
-    V aim = deep ? positionOf(g.focus, g.earth) - g.cruisePos : g.aimingPoint() - g.ship.pos;
+    V aim = deep ? g.cruiseGoal() - g.cruisePos : g.aimingPoint() - g.ship.pos;
     Quaternion facing = deep ? Quaternion::view(g.ship.yaw, g.ship.pitch) : f.attitude;
     if (sequence) {
         aim = route.continuous
@@ -276,7 +276,12 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     rect(708., 0., 340., 364., dark);
     for (double x : {0., 333., 708.})
         rect(x + 12, 50, x == 0. ? 294. : x == 333. ? 332. : 316., 1., grid);
-    label(17, 25, deep ? "巡航" : fall ? "反推" : pad ? (l.level ? "二级" : "一级") : "主机", 15., muted);
+    label(17, 25,
+          deep   ? Drive::names[g.drive.gear]
+          : fall ? "反推"
+          : pad  ? (l.level ? "二级" : "一级")
+                 : "主机",
+          15., muted);
     label(299, 25, deep ? val("%.3f c", g.beta()) : val("%.1f %%", 100. * power), 23., cyan, 1.);
     for (int i = 0; i < 21; i++) {
         double y = 270. - 9.1 * i;
@@ -297,7 +302,7 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         pair(113, "洛伦兹因子", val("%.4f", gammaOf(g.beta())), cyan);
         pair(149, "前向频移", val("%.3f", doppler(g.beta(), bore.Dot(g.course()))), cyan);
         pair(185, "背向频移", val("%.3f", doppler(g.beta(), -bore.Dot(g.course()))), amber);
-        pair(221, "目标", bodies[g.focus].name);
+        pair(221, "目标", g.cruiseName());
         pair(257, "距离", val("%.0f km", length(aim)));
         keycap(14, 298, 90, 47, "加速", cruiseKey);
         keycap(112, 298, 90, 47, "减速", cruiseKey + 1);
@@ -470,7 +475,7 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         }
     } else {
         label(722., 25., "巡航", 16., cyan);
-        label(1034., 25., bodies[g.focus].name, 16., bright, 1.);
+        label(1034., 25., g.cruiseName(), 16., bright, 1.);
         pairKeys(0, "抬头", "低头", stickKey, stickKey + 1);
         pairKeys(1, "右转", "左转", stickKey + 2, stickKey + 3);
         keycap(721., 184., 313., 45., g.autoNav ? "取消领航" : "自动领航", GLFW_KEY_F, g.autoNav);
@@ -485,7 +490,10 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     } else {
         label(14., y + 19., pad ? val("M+  %.1f s", l.age) : val("M+  %.1f s", a.age), 17., bright);
     }
-    if (!deep) {
+    if (deep) {
+        for (int i = 0; i < 4; i++)
+            keycap(333. + i * 91., y, 85., 40., Drive::names[i], GLFW_KEY_1 + i, i == g.drive.gear);
+    } else {
         bool disabled = orbit && (locked || power > .0);
         double rate = pad ? Ascent::rate[l.warp] : fall ? Entry::rates[a.warp] : Orbit::rates[f.warp];
         keycap(333., y, 103., 40., "减速", disabled ? 0 : GLFW_KEY_COMMA);

@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 17\n"
+    f << std::setprecision(17) << "FARTIDE 19\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -69,6 +69,9 @@ bool Game::save(const fs::path& path) const {
         prefs.customTurn = launch.customTurn;
         prefs.savePilot(f);
     }
+    f << "DRIVE " << drive.gear << " " << drive.warp << " " << drive.gateTarget << "\n";
+    if (transit())
+        passage.save(f);
     f << "END\n";
     f.close();
     if (!f)
@@ -89,7 +92,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 17))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 19))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -107,8 +110,10 @@ bool Game::load(const fs::path& path) {
         !bounded(cells, 32) || g.taken > 255 || !bounded(g.trips, 100000000) || !bounded(g.earth, 1e13) ||
         g.lastDelivery < 0 || g.lastDelivery > g.earth / 3600. || !bounded(g.proper, g.earth) ||
         !bounded(g.scanned, g.earth) || !bounded(g.charge, 100) || !bounded(g.droneCharge, 100) ||
-        !bounded(g.duration, p == 4 ? transitTime : 7.) ||
-        !bounded(std::abs(g.velocity), p == 5 ? lightSpeed * .950001 : 200.) ||
+        !bounded(g.duration, p == 4 ? 1.e12 : 7.) ||
+        !bounded(std::abs(g.velocity), p == 5   ? lightSpeed * .950001
+                                       : p == 4 ? 300.
+                                                : 200.) ||
         !bounded(std::abs(g.vertical), 128) || !bounded(m, 3) ||
         !bounded(p, v >= 9   ? 7
                     : v >= 7 ? 6
@@ -136,7 +141,7 @@ bool Game::load(const fs::path& path) {
             if (age != -1. && !bounded(age, scanTime))
                 return false;
         if (!bounded(std::abs(length(g.entryNormal) - 1.), 1.e-4) || !bounded(std::abs(g.entryPitch), 2.) ||
-            !bounded(std::abs(g.entryYaw), 2 * pi) || !bounded(std::abs(g.entrySpeed), 200) ||
+            !bounded(std::abs(g.entryYaw), 2 * pi) || !bounded(std::abs(g.entrySpeed), lightSpeed) ||
             !bounded(length(g.cruisePos), 38 * au))
             return false;
     } else {
@@ -249,6 +254,21 @@ bool Game::load(const fs::path& path) {
         return false;
     if (p == 6 && !g.launch.running)
         g.launch.forecast = g.launch.predictTurn(g.flight.mass(), g.launch.turn);
+    if (v >= 18 && (!(f >> tag >> g.drive.gear >> g.drive.warp >> g.drive.gateTarget) || tag != "DRIVE" ||
+                    !bounded(g.drive.gear, 3) || !bounded(g.drive.warp, 4) ||
+                    (g.drive.gateTarget && (g.system || p != 5 || g.focus != 6))))
+        return false;
+    if (p == 4) {
+        if (v >= 19) {
+            if (!g.passage.read(f) || !g.flight.valid || g.flight.plan.count || g.autoNav)
+                return false;
+        } else {
+            g.passage.l = Passage::half * (2. * saturate(g.duration / 9.6) - 1.);
+            g.flight.reset();
+            g.flight.valid = true;
+            g.flight.attitude = Quaternion::view(g.ship.yaw, g.ship.pitch);
+        }
+    }
     if (!(f >> tag) || tag != "END")
         return false;
     g.mode = Mode(m);

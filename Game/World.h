@@ -2,6 +2,8 @@
 #include "Basis.h"
 #include "Geography.h"
 #include "Orbit.h"
+#include "Drive.h"
+#include "Throat.h"
 #include "Quad.h"
 #include "Ascent.h"
 #include "Lunar.h"
@@ -22,7 +24,11 @@ inline V lightSource(int id) {
 inline const V gate(0, 675. * std::cos(.67) - 550., -675. * std::sin(.67));
 inline const V core(0, -550, 0);
 constexpr double radius = 550., throat = 44., landingRange = 9., orbitEntry = 60.;
-constexpr double lightSpeed = 299792.458, au = 149597870.7, transitTime = 9.6, scanTime = 18.;
+constexpr double lightSpeed = 299792.458, au = 149597870.7, scanTime = 18.;
+// Solar-system portal follows Saturn, with its own inclined circular
+// station orbit outside the main rings. Distances in kilometres.
+constexpr double mouthKm = throat * 6371. / radius;
+V saturnMouth(double seconds);
 constexpr int central(int system) {
     return !system ? 0 : system == 1 ? 9 : 11;
 }
@@ -212,7 +218,7 @@ struct Game {
         if (entering())
             return descent.throttle;
         if (deep())
-            return beta() / .95;
+            return std::max(0., drive.command);
         if (transit())
             return pathPhase();
         if (phase == Phase::Space) {
@@ -231,7 +237,9 @@ struct Game {
     };
     Tracking trackingView() const;
     double panShip = 0., tiltShip = 0., zoomShip = 1., released = 0.;
-    Quaternion vessel() const { return deep() ? Quaternion::view(ship.yaw, ship.pitch) : flight.attitude; }
+    Quaternion vessel() const {
+        return deep() && !flight.valid ? Quaternion::view(ship.yaw, ship.pitch) : flight.attitude;
+    }
     void startLaunch(bool guided = false);
     void syncLaunch();
     void stepLaunch(const Control&, double dt);
@@ -252,7 +260,12 @@ struct Game {
             return core + lunarState(earth, flight.epoch).r / orbitalScale(0);
         if (flight.lunar)
             return toGate ? core : core + lunarState(earth, flight.epoch).r / orbitalScale(0);
-        return toGate ? gate : landing;
+        return toGate
+                   ? (!system
+                          ? core + earthFrame(parkingEpoch()).local(saturnMouth(earth) - positionOf(3, earth)) /
+                                       orbitalScale(0)
+                          : gate)
+                   : landing;
     }
     int attractor() const { return flight.lunar ? moonGravity : system; }
     KeplerState orbitState(double time = -1.) const;
@@ -302,8 +315,9 @@ struct Game {
     bool mapped() const { return satellites[system] >= scanTime; }
     bool transit() const { return phase == Phase::Transit; }
     bool deep() const { return phase == Phase::Cruise; }
-    double pathPhase() const { return transit() ? saturate(duration / transitTime) : 0.; }
-    double vibration() const { return sin(pi * pathPhase()); }
+    Passage passage;
+    double pathPhase() const { return transit() ? passage.phase() : 0.; }
+    double vibration() const { return sin(pi * pathPhase()) * (.82 + .18 * saturate(passage.load * .041)); }
     double beta() const { return orbit() && !transit() ? velocity / lightSpeed : 0.; }
     double floorAt(V p) const;
     void stepSatellites(double dt);
@@ -311,9 +325,13 @@ struct Game {
     bool targetBody(int id);
     void cruise(const Control& in, double dt);
     V positionKm() const;
+    Drive drive;
+    V cruiseGoal() const { return drive.gateTarget && !system ? saturnMouth(earth) : positionOf(focus, earth); }
+    const char* cruiseName() const { return drive.gateTarget && !system ? "土星虫洞" : bodies[focus].name; }
+    void pursueGate(bool assisted);
     void startCruise();
     void leaveCruise();
-    void through(double dt);
+    void through(double dt, const Control& in = {});
     void enterPeaks();
     void switchValley();
     Pilot valleyCar{{6., 0., -3.}, pi, 0.};

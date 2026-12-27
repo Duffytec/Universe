@@ -550,6 +550,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     auto bodyAt = [&](int slot) { return u.lunar ? (slot == 0 ? 3 : moonId) : slot; };
     int chartId = u.lunar ? 3 : g.system;
     const int focus = u.shownBody(g);
+    bool portal = u.solarChart(g) && u.gatePlot && focus == 6;
     V earthKm = u.lunar ? positionOf(3, g.earth) : V{};
     constexpr double lunarScale = .875 / 400000.;
     auto chartPoint = [&](V p) { return u.lunar ? (p - earthKm) * lunarScale : compress(p); };
@@ -1016,7 +1017,8 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
             }
             // Plot a ship-target bearing, not a promised collision-free path.
             V vessel = project(chartPoint(g.positionKm()));
-            V aim = displayBody(u.lunar ? int(focus == moonId) : focus);
+            V aim = portal ? project(chartPoint(saturnMouth(g.earth)))
+                           : displayBody(u.lunar ? int(focus == moonId) : focus);
             if (inBounds(vessel) && inBounds(aim) && length(aim - vessel) > 60.) {
                 V axis = unit(aim - vessel);
                 double stop = length(aim - vessel) - markerRadius(u.lunar ? int(focus == moonId) : focus) - 13.;
@@ -1032,6 +1034,29 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                 auto p = displayBody(id);
                 double x = markerRadius(id) * (id == 6 ? 1.99 : 1.);
                 labels.push_back({p.x - x - 3, p.y - x - 3, x * 2 + 6, x * 2 + 6});
+            }
+            // The mouth and Saturn are only a few thousandths of an AU
+            // apart. Keep the world coordinate fixed and offset its label.
+            if (u.solarChart(g) && layout != 1) {
+                auto p = project(chartPoint(saturnMouth(g.earth)));
+                auto sat = displayBody(6);
+                if (inBounds(p)) {
+                    double dx = p.x > pane - 208 ? -1. : 1., dy = p.y < 182 ? 1. : -1.;
+                    auto a = p + V(dx * 49., dy * 43., 0.);
+                    Color c = portal ? mint : Color{.752, .68, .943, 1.};
+                    Rectangle label{a.x + (dx < 0. ? -92. : -12.), a.y - 13., 104., 26.};
+                    bool over = hotspot(label.x, label.y, label.w, label.h, pickMouth);
+                    labels.push_back(label);
+                    double r = length(sat - p) < markerRadius(6) * 2. ? markerRadius(6) * 1.58 : 0.;
+                    if (r < .01)
+                        circle(p.x, p.y, 4., c);
+                    auto start = p + unit(a - p) * r;
+                    line(start.x, start.y, a.x, a.y, 1., alpha(c, .73));
+                    tile(label.x, label.y, label.w, label.h, over ? navy : dark);
+                    circle(a.x, a.y, 7.8, c, 1.2, 24);
+                    circle(a.x, a.y, 4., alpha(c, .74), 1., 16);
+                    text("土星虫洞", a.x + dx * 17., a.y, 14, over ? paper : c, dx < 0. ? 1. : 0.);
+                }
             }
             for (int id = start; id <= last; ++id) {
                 auto a = displayBody(id);
@@ -1116,6 +1141,8 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
             if (!g.deep())
                 button(g.system ? 327 : 445, 18, 105, 37, "O  变轨", GLFW_KEY_O);
             button(width - 107, 18, 89, 37, "M  返回", GLFW_KEY_M);
+            if (u.solarChart(g))
+                button(width - 502., 18, 118, 37, "K  土星虫洞", GLFW_KEY_K, portal);
             if (!g.system && !g.deep()) {
                 button(width - 373, 18, 117, 37, "1  夜海", GLFW_KEY_1, g.route == 1);
                 if (g.returned || u.trial)
@@ -1127,9 +1154,9 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
             double y = height - 84.;
             tile(16, y, width - 32, 69, alpha(navy, .847));
             tile(16, y, width - 32, 1, divider);
-            double d = length(positionOf(focus, g.earth) - g.positionKm());
+            double d = length((portal ? saturnMouth(g.earth) : positionOf(focus, g.earth)) - g.positionKm());
             button(27, y + 14, 36, 41, "[", GLFW_KEY_LEFT_BRACKET);
-            text(bodies[focus].name, 80., y + 22, 19, paper);
+            text(portal ? "土星虫洞" : bodies[focus].name, 80., y + 22, 19, paper);
             text(range(d), 80., y + 48, 13.4, gold);
             button(207., y + 14, 36, 41, "]", GLFW_KEY_RIGHT_BRACKET);
             double available = std::min(474., width - 730.);
@@ -1165,7 +1192,10 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
             if (g.system && !u.lunar)
                 text(g.system == 1 ? "回声    12 GM / c²" : "比邻星    11.186 d", width - 320, y + 35, 14,
                      muted, 1.);
-            button(width - 290, y + 14., 120, 41, "Enter  近观", GLFW_KEY_ENTER);
+            if (portal)
+                button(width - 290, y + 14, 120, 41, "J  手动", GLFW_KEY_J);
+            else
+                button(width - 290, y + 14., 120, 41, "Enter  近观", GLFW_KEY_ENTER);
             button(width - 161, y + 14., 132, 41, "F  领航", GLFW_KEY_F, true);
             return;
         }

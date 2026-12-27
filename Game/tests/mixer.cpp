@@ -5,8 +5,13 @@
 #include <thread>
 using namespace tide;
 int main(int argc, char** argv) {
+    auto dir = std::filesystem::path(argv[0]).parent_path() / "data";
+    if (argc > 1 && argv[1][0] != '-')
+        dir = argv[1];
+    loadLunarStates(dir);
     Game g;
     g.stage = 5;
+    g.system = 1;
     g.boost = true;
     g.board();
     g.phase = Phase::Space;
@@ -34,7 +39,7 @@ int main(int argc, char** argv) {
         int size = 0;
     };
     Stats levels[3];
-    for (int k = 0; k < 2100; ++k) {
+    for (int k = 0; k < 3600; ++k) {
         g.step({});
         int where = g.transit() ? 1 : g.trips ? 2 : 0;
         if (where != current) {
@@ -58,7 +63,7 @@ int main(int argc, char** argv) {
         if (where == 1 && g.duration > .4 && m.inTunnel < .999)
             return 3;
     }
-    if (cycles != 2 || std::abs(slow * tick - transitTime) > .02)
+    if (cycles != 2 || slow * tick < 3. || slow * tick > 21.)
         return 4;
     std::cout << std::fixed << std::setprecision(2);
     auto db = [](double x) { return 20. * std::log10(std::max(x, 1.e-12)); };

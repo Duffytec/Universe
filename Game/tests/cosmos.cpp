@@ -125,7 +125,10 @@ int main(int argc, char** argv) {
     TEST(std::abs(testSea.earth - testSea.proper * testSea.ratio()) < 1e-7);
     Game g = shipAt(0);
     g.command(Command::Pilot);
-    advance(g, 5.);
+    g.drive.warp = 4;
+    for (int i = 0; i < 5000 && !g.transit(); i++)
+        g.step({});
+    advance(g, .5);
     TEST(g.transit() && g.system == 0 && g.trips == 0 && g.duration > 0.);
     std::filesystem::path path = "cosmos-roundtrip.sav";
     TEST(g.save(path));
@@ -134,7 +137,8 @@ int main(int argc, char** argv) {
     g.command(Command::Drive);
     TEST(g.transit());
     TEST(!g.selectRoute(1));
-    advance(g, transitTime);
+    for (int i = 0; i < 5000 && g.transit(); i++)
+        g.step({});
     TEST(!g.transit() && g.system == 1 && g.trips == 1 && !g.mapped());
     g.command(Command::Satellite);
     advance(g, 4.);

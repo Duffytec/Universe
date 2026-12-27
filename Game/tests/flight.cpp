@@ -27,7 +27,29 @@ static void visit(Game& g, V target) {
     CHECK(flat(g.body.pos, target) < 2.5);
     g.command(Command::Use);
 }
+static void approach(Game& g) {
+    if (g.deep())
+        g.drive.warp = 4;
+    for (int i = 0; i < 9000 && !g.transit(); i++)
+        g.step({});
+    CHECK(g.transit());
+    g.step({});
+}
+static void emerge(Game& g) {
+    for (int i = 0; i < 6000 && g.transit(); i++)
+        g.step({});
+    CHECK(!g.transit());
+    if (g.deep()) {
+        CHECK(!g.system && g.focus == 3);
+        g.command(Command::Pilot);
+        g.drive.warp = 4;
+        for (int i = 0; i < 12000 && g.deep(); ++i)
+            g.step({});
+        CHECK(g.phase == Phase::Space);
+    }
+}
 int main(int argc, char** argv) {
+    loadLunarStates(argv[1]);
     double u = 0;
     CHECK(hitSphere({-200, 0, 0}, {200, 0, 0}, {}, 44, u) && std::abs(u - .39) < 1e-9);
     CHECK(!hitSphere({-200, 44.1, 0}, {200, 44.1, 0}, {}, 44, u));
@@ -79,9 +101,9 @@ int main(int argc, char** argv) {
         run(g, 6.2);
         CHECK(g.orbit() && g.toGate);
         g.command(Command::Pilot);
-        run(g, 8);
+        approach(g);
         CHECK(g.transit() && g.trips == k);
-        run(g, transitTime);
+        emerge(g);
         CHECK(g.system == 1 - k && g.trips == 1 + k && !g.toGate);
         g.command(Command::Pilot);
         run(g, 16);
@@ -104,9 +126,9 @@ int main(int argc, char** argv) {
     visit(g, pads[0] + V(0, 0, 2));
     run(g, 6.1);
     g.command(Command::Pilot);
-    run(g, 7);
+    approach(g);
     CHECK(g.transit());
-    run(g, transitTime);
+    emerge(g);
     CHECK(g.system == 2 && g.trips == 3 && !g.selectRoute(1));
     g.command(Command::Pilot);
     run(g, 16);
@@ -119,9 +141,9 @@ int main(int argc, char** argv) {
     visit(g, pads[2] + V(0, 0, 2));
     run(g, 6.1);
     g.command(Command::Pilot);
-    run(g, 7);
+    approach(g);
     CHECK(g.transit());
-    run(g, transitTime);
+    emerge(g);
     CHECK(g.system == 0 && g.trips == 4);
     g.command(Command::Pilot);
     run(g, 16);

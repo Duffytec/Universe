@@ -51,7 +51,7 @@ Game scene(int n) {
         g.toastTime = 0;
         if (n == 6) {
             g.cross(gate + unit(landing - gate) * throat, unit(gate - landing));
-            g.through(transitTime);
+            g.through(40.);
             g.flash = 0;
             g.toastTime = 0;
         }
@@ -148,7 +148,7 @@ Game scene(int n) {
     if (n >= 28 && n <= 32) {
         g = scene(4);
         g.cross(gate + unit(landing - gate) * throat, unit(gate - landing));
-        g.through(transitTime * (.11 + .195 * (n - 28)));
+        g.through(17.91 * (.11 + .195 * (n - 28)));
         g.toastTime = 0;
     }
     if ((n >= 33 && n <= 38) || n == 56 || n == 57 || n == 58) {
@@ -845,6 +845,53 @@ Game scene(int n) {
             g.startLaunch();
         g.toastTime = 0.;
     }
+    if (n >= 338 && n <= 351) {
+        g = scene(4);
+        g.boost = g.work.turbo = true;
+        g.setParking();
+        g.pursueGate(true);
+        g.drive.warp = 4;
+        int count = 0;
+        double stop = n == 338   ? au * 4.
+                      : n == 339 ? 20200.
+                      : n == 340 ? 2550.
+                      : n == 341 ? 895.
+                      : n == 342 ? 552.
+                                 : 0.;
+        while (g.deep() && length(g.cruisePos - saturnMouth(g.earth)) > stop && ++count < 13000)
+            g.step({});
+        if (n >= 343 && n != 351) {
+            Control manual;
+            if (n == 349) {
+                manual.turn = .163;
+                manual.strafe = -1.;
+            }
+            if (n == 350) {
+                manual.roll = .658;
+                manual.lift = .631;
+            }
+            double progress = n == 349 || n == 350 ? .51 : .027 + .183 * (n - 343);
+            while (g.transit() && g.pathPhase() < progress && ++count < 19500) {
+                g.step(manual);
+                if (g.duration > 1.21)
+                    manual = {};
+            }
+        }
+        if (n == 351) {
+            while (g.transit() && ++count < 19500)
+                g.step({});
+        }
+        g.toastTime = 0.;
+    }
+    if (n == 352 || n == 353) {
+        g = scene(4);
+        g.focus = 6;
+        g.setParking();
+    }
+    if (g.deep() && n < 338) {
+        g.cruiseVector = forward(g.ship.yaw, g.ship.pitch) * g.velocity;
+        g.flight.attitude = Quaternion::view(g.ship.yaw, g.ship.pitch);
+    }
     return g;
 }
 } // namespace
@@ -888,6 +935,7 @@ struct FlightDemo {
             switch (stage) {
             case Ready:
                 game.command(Command::Pilot);
+                game.drive.warp = 4;
                 stage = Outbound;
                 break;
             case Outbound:
@@ -1060,6 +1108,7 @@ struct Controller {
     }
     void refreshMap(bool secondary = false) {
         ui.surveying = false;
+        ui.gatePlot = game.deep() && game.drive.gateTarget;
         ui.alternate = secondary;
         ui.detail = ui.flatMap = ui.lunar = ui.forecast = false;
         ui.orbitScale = 0;
@@ -1180,7 +1229,8 @@ struct Controller {
                 } else {
                     game.board();
                     game.phase = Phase::Space;
-                    game.ship = {landing, 0, asin(unit(gate - landing).y)};
+                    V n = unit(game.aimingPoint() - landing);
+                    game.ship = {landing, azimuth(n), asin(std::clamp(n.y, -1., 1.))};
                     game.setParking();
                     game.say("试飞   /   Tab 驾驶舱    O 变轨    F 飞向虫洞    F6 返回");
                     if (k == GLFW_KEY_F10) {
@@ -1358,6 +1408,20 @@ struct Controller {
                 closeMap();
                 return;
             }
+            if (layer == 2 && ui.solarChart(game)) {
+                if (k == pickMouth || k == GLFW_KEY_K) {
+                    ui.gatePlot = true;
+                    if (ui.orbitScale == 1)
+                        ui.orbitScale = 2;
+                    game.targetBody(6);
+                    return;
+                }
+                if (ui.gatePlot && (k == GLFW_KEY_J || k == GLFW_KEY_F)) {
+                    closeMap();
+                    game.pursueGate(k == GLFW_KEY_F);
+                    return;
+                }
+            }
             if (game.deep() && (k == GLFW_KEY_J || k == GLFW_KEY_R)) {
                 closeMap();
                 game.command(Command::Recall);
@@ -1396,15 +1460,17 @@ struct Controller {
                 return;
             }
             if (k >= pickBody && k <= pickBody + moonId) {
-                if (k - pickBody == ui.shownBody(game)) {
+                if (k - pickBody == ui.shownBody(game) && !ui.gatePlot) {
                     ui.detail = true;
                     ui.resetView(game);
                 }
+                ui.gatePlot = false;
                 game.targetBody(k - pickBody);
                 if (ui.orbitScale == 1 && game.focus > 4)
                     ui.orbitScale = 2;
             }
             if (k == GLFW_KEY_LEFT_BRACKET || k == GLFW_KEY_RIGHT_BRACKET) {
+                ui.gatePlot = false;
                 int start = central(game.system), n = game.system ? 2 : 9;
                 int id = ui.shownBody(game);
                 if (ui.lunar)
@@ -1469,6 +1535,11 @@ struct Controller {
                 game.command(Command::BoostBuild);
             if (!game.factory)
                 cursor();
+            return;
+        }
+        if (game.deep() && k >= GLFW_KEY_1 && k <= GLFW_KEY_4) {
+            game.drive.shift(k - GLFW_KEY_1);
+            game.say(Drive::names[game.drive.gear]);
             return;
         }
         if (k == GLFW_KEY_U) {
@@ -1597,6 +1668,10 @@ struct Controller {
             break;
         case GLFW_KEY_COMMA:
         case GLFW_KEY_PERIOD:
+            if (game.deep()) {
+                game.drive.warp = std::clamp(game.drive.warp + (k == GLFW_KEY_COMMA ? -1 : 1), 0, 4);
+                break;
+            }
             if (game.phase == Phase::Space && !game.autoNav && !game.flight.plan.armed) {
                 game.flight.transferWarp = 0.;
                 game.flight.warp = std::clamp(game.flight.warp + (k == GLFW_KEY_COMMA ? -1 : 1), 0, 5);
@@ -2068,15 +2143,20 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
     out << "scene,fps,wall50_ms,wall95_ms,wall99_ms,cpu50_ms,cpu95_ms,gpu50_ms,gpu95_ms,calls,visible,total,"
            "working_set_MiB,peak_MiB,present95_ms,present99_ms,frames_over_16_67ms,terrain_patches,celestial_"
            "bodies,cpu99_ms,gpu99_ms,gpu_samples,wall_max_ms\n";
-    for (int n : {0,   1,   3,   5,   7,   8,   14,  22,  26,  30,  33,  35,  38,  39,  41,  42,  48,  68,
-                  70,  83,  85,  93,  96,  99,  104, 108, 114, 117, 126, 127, 136, 141, 142, 150, 156, 158,
-                  160, 165, 174, 193, 199, 204, 207, 216, 221, 229, 244, 253, 266, 275, 276, 280}) {
+    std::vector<int> cases{0,   1,   3,   5,   7,   8,   14,  22,  26,  30,  33,  35,  38,  39,  41,  42,
+                           48,  68,  70,  83,  85,  93,  96,  99,  104, 108, 114, 117, 126, 127, 136, 141,
+                           142, 150, 156, 158, 160, 165, 174, 193, 199, 204, 207, 216, 221, 229, 244, 253,
+                           266, 275, 276, 280, 288, 291, 294, 297, 299, 300, 304, 307, 313, 317, 319, 320,
+                           321, 324, 326, 330, 333, 334, 337, 338, 340, 341, 344, 345, 346, 349};
+    if (onlyScene >= 0 && onlyScene <= 420)
+        cases = {onlyScene};
+    for (int n : cases) {
         if ((onlyScene == -2 && n < 93) || (onlyScene == -1 && n >= 93) || (onlyScene >= 0 && n != onlyScene))
             continue;
         measured = true;
         auto g = scene(n);
         g.message.clear();
-        ui.printer.active = ui.planning = false;
+        ui.curve.active = ui.hangar.active = ui.printer.active = ui.planning = false;
         ui.map = (n >= 39 && n <= 68) || n == 99 || n == 104 || n == 141;
         ui.lunar = n == 68;
         ui.alternate = n == 42 || n == 141;
@@ -2093,6 +2173,14 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         }
         if (n == 93)
             ui.beginPlan(g, true);
+        if (n == 320)
+            ui.curve.begin(g);
+        if (n == 326 || n == 330) {
+            ui.hangar.begin(g);
+            ui.hangar.kit = n == 330 ? Loadout{{2, 2, 2, 2, 2}} : Loadout{{1, 1, 1, 1, 1}};
+            ui.hangar.choose(n == 330 ? 1 : 0);
+            ui.hangar.update(g);
+        }
         if (n == 108) {
             ui.printer.begin(g);
             ui.printer.select(g, Rover);
@@ -2115,7 +2203,24 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             }
             double t = glfwGetTime();
             double unitTime = double(std::max(0, i)) / frames;
-            if (ui.printer.active) {
+            if (ui.hangar.active)
+                ui.hangar.spin = unitTime * 2. * pi;
+            else if (ui.curve.active)
+                ui.curve.index = int(unitTime * TurnProgram::count);
+            else if (n >= 338 && n <= 351) {
+                g.proper += tick;
+                if (g.transit())
+                    g.through(std::min(tick, 3. / frames), {});
+                else
+                    g.flight.attitude =
+                        Quaternion::view(angle + .081 * sin(unitTime * 2. * pi), g.active().pitch);
+            } else if (n >= 288 && n <= 337) {
+                Control in;
+                in.move = n < 317 ? .54 : 0.;
+                in.strafe = .11 * sin(unitTime * 6.283);
+                g.step(in);
+                g.step(in);
+            } else if (ui.printer.active) {
                 ui.printer.spin = unitTime * 2. * pi;
             } else if (g.entering()) {
                 g.descent.warp = 0;
@@ -2162,7 +2267,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 if (n == 141)
                     ui.panZ = -unitTime * 286.;
             } else if (n == 30) {
-                g.duration = transitTime * unitTime * .99;
+                g.passage.l = Passage::half * (unitTime * 1.98 - 1.);
+                g.duration = 12. * unitTime * .99;
                 g.proper = 23. + g.duration;
                 g.through(0.);
             } else {
@@ -2188,7 +2294,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                     perFrameGpu[tag[slot]] = r.stats.gpu;
                 tag[slot] = i;
             }
-            if (!ui.map && !ui.printer.active)
+            if (!ui.map && !ui.printer.active && !ui.hangar.active)
                 r.draw(g, w, h);
             else {
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -2417,6 +2523,10 @@ int main(int argc, char** argv) {
                     ui.map = i == 11 || (i >= 39 && i <= 55) || (i >= 68 && i <= 80 && i != 70) ||
                              (i >= 89 && i <= 92);
                     ui.lunar = i == 68 || i == 69;
+                    if (i == 352 || i == 353) {
+                        ui.map = ui.gatePlot = true;
+                        ui.orbitScale = i == 353 ? 2 : 0;
+                    }
                     ui.resetView(g);
                     ui.alternate = i == 40 || i == 42 || i == 43 || i == 46 || i == 47;
                     if (i == 140 || i == 141 || i == 154 || i == 155) {

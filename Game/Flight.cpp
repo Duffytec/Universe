@@ -36,10 +36,15 @@ void Game::syncAttitude() {
 void Game::setGuidance(bool enabled) {
     if (!flight.valid)
         setParking();
+    if (enabled && !system && toGate && !flight.lunar) {
+        pursueGate(true);
+        return;
+    }
     if (enabled && flight.lunar) {
         // The existing rescue drive always targets the Earth terminal.
         flight.velocity += lunarState(earth, flight.epoch).v;
         flight.lunar = false;
+        toGate = false;
         velocity = length(flight.velocity);
     }
     flight.transferWarp = 0.;
@@ -71,7 +76,7 @@ void Game::setGuidance(bool enabled) {
         if (length(q.r) < bodies[home(system)].radiusKm + safeHeight(system))
             return;
         V pos = core + q.r / orbitalScale(system);
-        if (!toGate && hitSphere(prev, pos, gate, throat + .01, at))
+        if (system && !toGate && hitSphere(prev, pos, gate, throat + .01, at))
             return;
         prev = pos;
     }
@@ -132,7 +137,8 @@ void Game::manualAttitude(const Control& in, double dt) {
     // The manoeuvre editor intentionally keeps orthogonal tangential axes.
     if (length(state.v) > .00001)
         guide.along = unit(state.v);
-    flight.steer(in, dt, guide, aimingPoint() - ship.pos, freeLook);
+    flight.steer(in, dt, guide, (flight.hold == 6 || flight.hold == 9) ? aimingPoint() - ship.pos : V{},
+                 freeLook);
     syncAttitude();
 }
 double Game::orbitalDelta(const Control& in, double dt) {
@@ -193,10 +199,8 @@ double Game::orbitalDelta(const Control& in, double dt) {
 }
 bool Game::orbitContact(V old, V q, bool managed) {
     double u;
-    if (hitSphere(old, q, gate, throat, u)) {
-        cross(mix(old, q, u), forward(ship.yaw, ship.pitch));
-        observe(false);
-        flight.reset();
+    if (system && hitSphere(old, q, gate, throat, u)) {
+        cross(mix(old, q, u), unit(q - old));
         return true;
     }
     if (!toGate && managed && hitSphere(old, q, landing, landingRange, u)) {
@@ -223,7 +227,7 @@ void Game::coast(const Control& in, double dt) {
     auto p = orbitState(earth - dt * ratio());
     const double stepRate = autoNav ? flight.coastRate : 1.;
     if (autoNav) {
-        V aim = unit((toGate ? gate : landing) - ship.pos);
+        V aim = unit(aimingPoint() - ship.pos);
         double s = 1. - exp(-6. * dt / std::max(.01, stepRate));
         ship.yaw = wrap(ship.yaw + wrap(azimuth(aim) - ship.yaw) * s);
         ship.pitch += (asin(std::clamp(aim.y, -1., 1.)) - ship.pitch) * s;

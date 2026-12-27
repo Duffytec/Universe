@@ -760,7 +760,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
             }
         }
         V portal = project((gate - core) * orbitalScale(g.attractor()));
-        if (!nearMoon && !transit && insidePane(portal)) {
+        if (g.system && !nearMoon && !transit && insidePane(portal)) {
             circle(portal.x, portal.y, 8., violet);
             circle(portal.x, portal.y, 5., tint(violet, .56));
             placeLabel(portal, "虫洞", violet);

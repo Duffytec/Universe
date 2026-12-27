@@ -100,9 +100,8 @@ int main(int argc, char** argv) {
                         : mode == 4 ? axes.out
                         : mode == 7 ? -axes.out
                         : mode == 5 ? axes.normal
-                        : mode == 8
-                            ? -axes.normal
-                            : unit((test.toGate ? gate : landing) - test.ship.pos) * (mode == 9 ? -1. : 1.);
+                        : mode == 8 ? -axes.normal
+                                    : unit(test.aimingPoint() - test.ship.pos) * (mode == 9 ? -1. : 1.);
             for (int it = 0; it < 600; ++it)
                 test.manualAttitude({}, tick);
             EXPECT(test.flight.attitude.turn({0., 0., -1.}).Dot(desired) > .999999);
@@ -166,6 +165,7 @@ int main(int argc, char** argv) {
     EXPECT(!g.flight.plan.armed);
     Game a;
     a.stage = 5;
+    a.system = 1;
     a.board();
     for (int i = 0; i < 745; i++)
         a.step({});

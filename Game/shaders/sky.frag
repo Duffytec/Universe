@@ -17,7 +17,7 @@ uniform float portDistance;
 uniform float time,rad,throat,alt;
 uniform int world,space,quality,other,site,inCruise;
 uniform sampler2D relief,earthRaster,spectrumTable;
-uniform vec3 boostVelocity,exitAxis,tide,localObserver;
+uniform vec3 boostVelocity,tide,localObserver;
 uniform vec3 dive;
 uniform float inThroat,seaLevel;
 uniform vec2 resolution;
@@ -87,6 +87,7 @@ float elliptic(float k){
     for(int j=0;j<4;j++){float c=sqrt(a*b);a=.5*(a+b);b=c;}
     return PI*.5/a;
 }
+vec3 gateSky(vec3 d);
 vec3 flight(vec3 ray,vec3 ro){
     vec3 a=mouth-ro;
     float separation=max(.0001,length(a));
@@ -101,6 +102,7 @@ vec3 flight(vec3 ray,vec3 ro){
        length(cross(ray,groundMoon.xyz))<groundMoon.w) {
         return moonDisc(ray,vec3(.003,.005,.009),1.);
     }
+    if(world==0)return globe(ray,planet,0,ro);
     float along=dot(body,ray),gap=rad*rad-dot(body,body)+along*along;
     bool occulted=along>0. && gap>0. && along-sqrt(max(0.,gap))<separation*co-throat;
     int source=world;
@@ -125,7 +127,7 @@ vec3 flight(vec3 ray,vec3 ro){
         rim=.16*exp(-ring*26.)+.86*exp(-ring*265.);
     }
     // One evaluation of the resolved sky regardless of which path was selected.
-    return globe(path,planet,source,observer)+vec3(.61,.84,1.)*rim;
+    return (source==0?gateSky(path):globe(path,planet,source,observer))+vec3(.61,.84,1.)*rim;
 }
 float solarDay(){return smoothstep(-.151,.207,sun.y);}
 float dusk(){return smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y));}
@@ -396,44 +398,7 @@ vec3 deepFlight(vec3 d,out float temperature) {
     }
     return col;
 }
-vec3 throatPass(vec3 ray,float s){
-    // Two celestial spheres, connected through a changing angular field.
-    // The transported screen basis keeps the last frame aligned with the exit.
-    vec3 local=transpose(camera)*ray;
-    vec3 ex=normalize(cross(exitAxis,abs(exitAxis.y)>.999?vec3(0,0,1):vec3(0,1,0)));
-    vec3 ey=cross(ex,exitAxis);
-    float phi=atan(local.y,local.x);
-    float a=atan(length(local.xy),local.z);
-    float swing=sin(PI*s);
-    float edge=1.56-.95*swing*swing;
-    float rim=a-edge;
-    float frac=clamp(a/edge,0.,1.);
-    // A continuous central bundle connects the two mouths. Its angular
-    // size varies along the longitudinal proper-distance coordinate.
-    float twist=swing*swing*(.57+.64*sin(2.*PI*s)+.37*sin(4.*a-8.*s));
-    phi+=twist+.068*swing*sin(6.*a+3.*phi-12.*s);
-    float beta=a+swing*swing*(1.32*a+.89*pow(frac,7.));
-    vec3 tangent=ex*cos(phi)+ey*sin(phi);
-    vec3 bent=exitAxis*cos(beta)+tangent*sin(beta);
-    vec3 mid;
-    if(rim<0.)mid=globe(bent,planet,other,mouth+exitAxis*(throat+.2));
-    else {
-        float deflection=beta+2.5*sqrt(abs(rim))+.28*sin(31.*rim-11.*s);
-        mid=stars(-exitAxis*cos(deflection)+tangent*sin(deflection),world);
-    }
-    // Arc-length sampling keeps highly lensed stars legible along the rim.
-    vec3 traces=vec3(0.);
-    for(int j=0;j<5;j++){
-        float k=float(j)-2.;
-        float q=beta+(.007+.054*exp(-abs(rim)*7.))*k;
-        traces+=stars(exitAxis*cos(q)+tangent*sin(q),other);
-    }
-    float grain=fb(vec2(.31*cos(phi),.31*sin(phi))+.24*beta);
-    vec3 rimTint=mix(vec3(.247,.626,.986),vec3(1.,.698,.39),s);
-    mid+=traces*pow(swing,2.)*(.046+.39*exp(-abs(rim)*5.))*smoothstep(.32,.93,frac);
-    mid+=rimTint*(.54*exp(-abs(rim)*167.)+.078*exp(-abs(rim)*18.))*(.42+grain);
-    return mid;
-}
+#include "throat.glsl"
 
 // A bounded set of sources transferred by the contact solver. Branch away
 // before evaluating trigonometry for all but the nearest few fragment groups.
@@ -602,11 +567,11 @@ void main(){
     vec3 direction=ray,origin=eye;
     if(inThroat>=0.){
         base=throatPass(ray,inThroat);
-        weight=1.-smoothstep(0.,.18,inThroat);
+        weight=world==0?0.:1.-smoothstep(0.,.18,inThroat);
     }else if(space!=0){
         direction=restDirection(ray,D);
         if(inCruise!=0){
-            base=deepFlight(direction,temperature);
+            base=world==0?approachGate(direction,temperature):deepFlight(direction,temperature);
             weight=0.;
         }
     }else{

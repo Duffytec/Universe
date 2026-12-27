@@ -32,7 +32,7 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
         if (type == GL_FRAGMENT_SHADER && std::string(vs) == "water.vert")
             s.insert(s.find('\n') + 1, "#define TIDAL_GRID\n");
         for (const std::string include :
-             {"stellar.glsl", "optics.glsl", "waves.glsl", "ocean.glsl", "air.glsl"}) {
+             {"stellar.glsl", "optics.glsl", "waves.glsl", "ocean.glsl", "air.glsl", "throat.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -248,7 +248,7 @@ View::View(const Game& g, int w, int h) {
         y = q.turn({0, 1, 0});
         z = q.turn({0, 0, -1});
     }
-    if ((g.powered() || g.entering() || g.phase == Phase::Space) && g.flight.valid) {
+    if ((g.powered() || g.entering() || g.deep() || g.transit() || g.phase == Phase::Space) && g.flight.valid) {
         x = g.flight.attitude.turn({1, 0, 0});
         y = g.flight.attitude.turn({0, 1, 0});
         z = g.flight.attitude.turn({0, 0, -1});
@@ -1340,7 +1340,33 @@ void Render::draw(const Game& g, int width, int height) {
         }
     }
     sky.set("inThroat", g.transit() ? float(g.pathPhase()) : -1.f);
-    sky.set("exitAxis", g.entryNormal);
+    if (g.transit()) {
+        auto& p = g.passage;
+        auto q = p.basis(g.entryNormal);
+        sky.frame("throatFrame", q.turn({1., 0., 0.}), q.turn({0., 1., 0.}), q.turn({0., 0., 1.}));
+        auto tilt = Quaternion::axis(V(p.offset.y, -p.offset.x, 0.) / p.scale());
+        sky.frame("throatTilt", tilt.turn({1., 0., 0.}), tilt.turn({0., 1., 0.}), tilt.turn({0., 0., 1.}));
+        glUniform4f(sky.get("tubeState"), float(p.l / Passage::neck()), float(p.offset.x / p.scale()),
+                    float(p.offset.y / p.scale()), float(p.twist));
+        sky.set("tubeDrift", {p.lateral.x * .062, p.lateral.y * .062, fmod(g.duration * .624, 2. * pi)});
+    }
+    if (g.orbit() && (g.system || g.transit() || g.deep())) {
+        V sat = positionOf(6, g.earth), mouth = saturnMouth(g.earth);
+        V host = sat - mouth, n = unit(host);
+        glUniform4f(sky.get("hostDisc"), float(n.x), float(n.y), float(n.z),
+                    float(bodies[6].radiusKm / length(host)));
+        sky.set("hostLight", unit(-sat));
+        if (!g.system && g.deep()) {
+            V rel = mouth - g.cruisePos, dir = unit(rel);
+            double r = mouthKm / std::max(mouthKm, length(rel));
+            if (r < .13 * v.sy / h)
+                r = 0.;
+            double q;
+            if (r > 0. && hitSphere(g.cruisePos, mouth, sat, bodies[6].radiusKm, q))
+                r = 0.;
+            glUniform4f(sky.get("saturnGate"), float(dir.x), float(dir.y), float(dir.z), float(r));
+        }
+    }
     V localCamera(0, level * orbitEntry, 0);
     if (g.powered())
         localCamera =

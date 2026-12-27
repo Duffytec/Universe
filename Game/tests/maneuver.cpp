@@ -16,7 +16,8 @@ static Game begin(bool fast) {
     g.setParking();
     return g;
 }
-int main() {
+int main(int argc, char** argv) {
+    loadLunarStates(argv[1]);
     for (int i = 0; i < 6; ++i) {
         Game g = begin(i % 2);
         double mu = gravityKm(0);
@@ -68,12 +69,14 @@ int main() {
     }
     {
         auto pass = begin(false);
+        pass.system = 1;
         auto& r = pass.flight.plan;
         r.transfer(pass.orbitState(), gravityKm(0), 15000.);
-        auto pr = pass.flight.project(pass.orbitState(), 0, false);
+        auto pr = pass.flight.project(pass.orbitState(), 1, false);
         for (int j = 0; j < r.count; ++j)
             r.burns[j].time += ceil(pr.earliest) + 5. - 30.;
-        pr = pass.flight.project(pass.orbitState(), 0, false);
+        pr = pass.flight.project(pass.orbitState(), 1, false);
+        need(pass.flight.project(pass.orbitState(), 0, false).gateAt < 0., "no portal in Earth parking orbit");
         need(pr.gateAt > 0. && length(pr.portal / orbitalScale(0) + core - gate) < throat + .000001,
              "predict intercept");
         need(pass.armPlan(), "arm intercept probe");

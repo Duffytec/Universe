@@ -9,6 +9,7 @@ struct HotArea {
     int action;
     bool has(double u, double v) const { return u >= x && v >= y && u <= x + w && v <= y + h; }
 };
+constexpr int pickMouth = 1097;
 constexpr int pickBody = 1100, pickStar = 2000, switchA = 1060, switchB = 1061;
 inline double localSpan(const Game& g) {
     return g.site() == 1 ? 112. : g.site() ? 440. : 263.;
@@ -84,7 +85,7 @@ struct Display {
     CurveEditor curve;
     Console deck;
     Printer printer;
-    bool surveying = false, pointAway = false;
+    bool surveying = false, pointAway = false, gatePlot = false;
     double refusedAt = -100.;
     Geo destination(const Game& g) const {
         if (layer(g) == 1 && !g.site()) {

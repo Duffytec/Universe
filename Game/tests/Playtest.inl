@@ -329,14 +329,15 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(app.ui.title && !app.ui.paused, "home");
     clickAction(GLFW_KEY_F10);
     require(app.ui.guided && app.ui.trial, "guided trial");
-    advance(720);
+    for (int i = 0; i < 70 && !g.transit(); i++)
+        advance(48);
     require(g.transit(), "guided throat");
     press(GLFW_KEY_F10);
     require(!app.ui.guided && g.transit(), "manual takeover");
     press(GLFW_KEY_F6);
     require(!fs::exists(app.path) && app.ui.title && g.earth == 0., "trial changed original slot");
     clickAction(GLFW_KEY_F10);
-    advance(6120);
+    advance(8650);
     require(!app.ui.guided && app.ui.trial && g.system == 1 && g.phase == Phase::Ground, "guided complete");
     press(GLFW_KEY_F6);
     clickAction(GLFW_KEY_ENTER);
@@ -733,6 +734,13 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     }
     press(GLFW_KEY_M);
     require(app.ui.layer(g) == 2, "Sun & planets");
+    clickAction(pickMouth);
+    require(g.focus == 6 && app.ui.gatePlot, "choose Saturn wormhole");
+    clickAction(GLFW_KEY_J);
+    require(g.deep() && g.drive.gateTarget && !g.autoNav, "manual route to Saturn");
+    press(GLFW_KEY_R);
+    require(!g.deep() && g.phase == Phase::Space, "leave manual route at Earth");
+    press(GLFW_KEY_M);
     clickAction(GLFW_KEY_2);
     require(g.route == 2 && !app.ui.map && !g.returned && g.toGate, "trial access to red route");
     press(GLFW_KEY_M);
@@ -834,12 +842,24 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     press(GLFW_KEY_F6);
     log << "Planet selection by click, HYG queries, solar approach and return OK\n";
     double dx = 0, dy = 0;
-    require(View(g, width, height).project(gate, dx, dy) && std::abs(dx) < 1.e-6 && std::abs(dy) < 1.e-6,
+    require(View(g, width, height).project(g.aimingPoint(), dx, dy) && std::abs(dx) < 1.e-6 &&
+                std::abs(dy) < 1.e-6,
             "off-centre approach");
     press(GLFW_KEY_F);
-    advance(680);
+    require(g.deep() && g.drive.gateTarget, "Saturn navigation from orbit");
+    press(GLFW_KEY_TAB);
+    clickAction(GLFW_KEY_2);
+    require(g.drive.gear == 1, "select second drive range");
+    clickAction(GLFW_KEY_4);
+    require(g.drive.gear == 3, "select full drive range");
+    press(GLFW_KEY_TAB);
+    for (int i = 0; i < 4; i++)
+        press(GLFW_KEY_PERIOD);
+    for (int i = 0; i < 70 && !g.transit(); i++)
+        advance(48);
     require(g.transit() && !g.system && !g.trips, "trial entrance");
-    advance(1152);
+    for (int i = 0; i < 70 && g.transit(); i++)
+        advance(48);
     require(g.system == 1, "trial transit");
     press(GLFW_KEY_F5);
     press(GLFW_KEY_F6);
@@ -884,7 +904,12 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             require(g.route == 2 && !app.ui.map, "second route");
         }
         press(GLFW_KEY_F);
-        advance(690);
+        if (g.deep())
+            for (int i = 0; i < 4; i++)
+                press(GLFW_KEY_PERIOD);
+        for (int i = 0; i < 120 && !g.transit(); i++)
+            advance(48);
+        advance(61);
         require(g.transit() && g.system != target && g.vibration() > 0., "throat animation");
         press(GLFW_KEY_M);
         require(!app.ui.map && g.transit(), "throat controls");
@@ -893,7 +918,8 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         advance(182);
         press(GLFW_KEY_F9);
         require(g.transit() && g.duration == throatTime, "saved inside throat");
-        advance(1152);
+        for (int i = 0; i < 75 && g.transit(); i++)
+            advance(48);
         require(g.system == target && g.orbit(), "wormhole transit");
         press(GLFW_KEY_F5);
         double saved = g.proper;
@@ -901,6 +927,14 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         press(GLFW_KEY_F9);
         require(g.proper == saved && g.system == target, "in-flight restore");
         press(GLFW_KEY_F);
+        if (g.deep()) {
+            for (int i = 0; i < 4; i++)
+                press(GLFW_KEY_PERIOD);
+            for (int i = 0; i < 155 && g.deep(); i++)
+                advance(48);
+            require(g.phase == Phase::Space && !g.system, "Saturn to Earth");
+            press(GLFW_KEY_F);
+        }
         advance(1790);
         require(g.mode == Mode::Foot && g.phase == Phase::Ground && g.system == target, "landing");
         log << "landed at " << target << ", trips " << g.trips << "\n";

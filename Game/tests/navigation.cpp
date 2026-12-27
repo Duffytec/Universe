@@ -18,6 +18,7 @@ int main() {
     for (int n = 0; n < 300; n++) {
         Game g;
         g.stage = 5;
+        g.system = 1;
         g.board();
         g.phase = Phase::Space;
         g.autoNav = true;
@@ -40,7 +41,8 @@ int main() {
             if (g.orbit())
                 VERIFY(length(g.ship.pos - core) >= radius + 1.99);
         }
-        bool pass = targetGate ? (g.trips == 1 && g.system == 1) : (!g.trips && g.phase == Phase::Descending);
+        bool pass = targetGate ? (g.trips == 1 && g.system == 0 && g.deep())
+                               : (!g.trips && g.phase == Phase::Descending);
         if (!pass) {
             if (bad < 6)
                 std::cerr << n << " from " << start.x << " " << start.y << " " << start.z << " to "
