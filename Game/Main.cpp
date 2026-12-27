@@ -3444,9 +3444,10 @@ int main(int argc, char** argv) {
             checkGL("hud");
             log << "start " << glfwGetTime() << " s\n";
             if (test)
-                log << "Shader setup in seconds   sky " << r.sky.initTime << "  swell " << r.swell.initTime
-                    << "  atlas " << hud.chart.initTime << "  terrain " << r.terrainProgram.initTime
-                    << "  world " << r.world.initTime << "\n";
+                log << "Shader setup in seconds   sky " << r.background.programs[0].initTime << "  swell "
+                    << r.background.ocean(false).initTime << "  wait " << r.background.waits << "  atlas "
+                    << hud.chart.initTime << "  terrain " << r.terrainProgram.initTime << "  world "
+                    << r.world.initTime << "\n";
             if (recordFlight)
                 traceFlight(window, r, hud, cat, width, height, log, clean, quality);
             else if (selftest)

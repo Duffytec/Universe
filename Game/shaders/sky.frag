@@ -35,6 +35,20 @@ uniform int bodyCount;
 uniform vec4 bodySun[10];
 uniform sampler2D noiseMap,skyA,skyB,skyC,coast,bending,mirrorMap;
 const float PI=3.14159265;
+// Specialise once at link time. The host still uses identical texture units;
+// declarations that are provably unused disappear from that executable.
+#if defined(SKY_EARTH) || defined(SKY_PORT_PATCH)
+#define world 0
+#elif defined(SKY_NIGHT) || defined(SKY_TIDE)
+#define world 1
+#elif defined(SKY_RED)
+#define world 2
+#endif
+#if defined(SKY_EARTH) || defined(SKY_NIGHT) || defined(SKY_RED) || defined(TIDAL_GRID)
+#define IN_SPACE 0
+#else
+#define IN_SPACE space
+#endif
 float saturate(float v){return clamp(v,0.,1.);}
 vec2 sphereUV(vec3 d){return vec2(atan(d.z,d.x)*(.5/PI)+.5,asin(clamp(d.y,-1.,1.))/PI+.5);}
 float fb(vec2 p){return textureLod(noiseMap,p,0.).g;}
@@ -76,7 +90,7 @@ vec3 visor(vec3 d, vec3 catalog){
 // Reuse the reflection texture slot as a cell map only in space. The
 // low-frequency wings carry the unresolved pairs and extreme aberration.
 vec3 opticalField(vec3 eq,vec3 d){
-    if(space==0 || inThroat>=0.)return stars(eq,0);
+    if(IN_SPACE==0 || inThroat>=0.)return stars(eq,0);
     vec2 coord=sphereUV(eq);
     vec4 chart=textureLod(skyA,coord,0.);
     vec3 black=vec3(.0052,.0095,.0197);
@@ -130,13 +144,14 @@ vec3 redSky(vec3 d){
     sky+=vec3(1.,.68,.35)*(1.-smoothstep(.014,.016,mu));
     return sky;
 }
-vec3 cosmos(vec3 d,int side){return side==1?lens(d):side==2?redSky(d):solar(d);}
+// The terrestrial branch is resolved exactly once in flight(). Reached
+// through an alien mouth, side zero observes Saturn via gateSky().
+vec3 cosmos(vec3 d,int side){return side==1?lens(d):redSky(d);}
 #include "air.glsl"
 vec3 globe(vec3 d,vec3 p,int side,vec3 ro){
     vec3 rel=p-ro;
     float t=dot(rel,d);
     float b=length(rel-t*d);
-    if(side==0)return earthRadiance(d,rel,b,t);
     vec3 ld=side==1?hole:side==2?normalize(vec3(.21,.14,1.)):solarAxis;
     vec3 haze=side==2?vec3(.825,.328,.142):side==1?vec3(.55,.261,.097):vec3(.154,.53,.95);
     if(t<=0. || b>rad){
@@ -178,7 +193,7 @@ vec3 flight(vec3 ray,vec3 ro){
        length(cross(ray,groundMoon.xyz))<groundMoon.w) {
         return moonDisc(ray,vec3(.003,.005,.009),1.);
     }
-    if(world==0)return globe(ray,planet,0,ro);
+    if(world==0)return earthRadiance(ray,body,length(body-ray*dot(body,ray)),dot(body,ray));
     float along=dot(body,ray),gap=rad*rad-dot(body,body)+along*along;
     bool occulted=along>0. && gap>0. && along-sqrt(max(0.,gap))<separation*co-throat;
     int source=world;
@@ -733,32 +748,37 @@ void main() {
 #else
 void main(){
     vec3 ray=normalize(camera*vec3((uv*2.-1.)*fov,1.));
-    vec3 base=vec3(0.);
-    float weight=1.,D=1.,temperature=0.;
-    vec3 direction=ray,origin=eye;
+#if defined(SKY_TUNNEL)
+    vec3 base=throatPass(ray,inThroat);
+    if(world!=0 && inThroat<.18){
+        float weight=1.-smoothstep(0.,.18,inThroat);
+        if(weight>.001)base=mix(base,flight(ray,eye),weight);
+    }
+    pixel=vec4(shifted(base,1.,0.),1.);
+#elif defined(SKY_CRUISE)
+    float D=1.,temperature=0.,rim=0.;
+    vec3 direction=restDirection(ray,D);
+    bool through=false;
+    if(world==0)direction=approachGate(direction,through,rim);
+    vec3 base;
+    if(through)base=beyond(direction,other,-saturnGate.xyz);
+    else base=deepFlight(direction,temperature);
+    base+=vec3(.69,.844,.96)*rim;
+    pixel=vec4(shifted(base,D,temperature),1.);
+#elif defined(SKY_ORBIT)
     if(site==4){
         float t=dot(earthDisc,ray);
-        base=earthRadiance(ray,earthDisc,length(earthDisc-t*ray),t);
-        weight=0.;
-    }else if(inThroat>=0.){
-        base=throatPass(ray,inThroat);
-        weight=world==0?0.:1.-smoothstep(0.,.18,inThroat);
-    }else if(space!=0){
-        direction=restDirection(ray,D);
-        if(inCruise!=0){
-            float rim=0.;
-            bool through=false;
-            if(world==0)direction=approachGate(direction,through,rim);
-            if(through)base=beyond(direction,other,-saturnGate.xyz);
-            else base=deepFlight(direction,temperature);
-            base+=vec3(.69,.844,.96)*rim;
-            weight=0.;
-        }
+        pixel=vec4(earthRadiance(ray,earthDisc,length(earthDisc-t*ray),t),1.);
     }else{
-        if(alt<.999)base=dive.y>.035?fromBelow(ray):site<2&&ray.y<0.?water(ray,uv,vec2(0.),vec2(0.)):openSky(ray);
-        weight=alt;origin=localObserver;
+        float D=1.;
+        vec3 direction=restDirection(ray,D);
+        pixel=vec4(shifted(flight(direction,eye),D,0.),1.);
     }
-    if(weight>.001)base=mix(base,flight(direction,origin),weight);
-    pixel=vec4(space!=0?shifted(base,D,temperature):base,1.);
+#else
+    vec3 base=vec3(0.);
+    if(alt<.999)base=dive.y>.035?fromBelow(ray):site<2&&ray.y<0.?water(ray,uv,vec2(0.),vec2(0.)):openSky(ray);
+    if(alt>.001)base=mix(base,flight(ray,localObserver),alt);
+    pixel=vec4(base,1.);
+#endif
 }
 #endif

@@ -15,7 +15,8 @@ namespace fs = std::filesystem;
 struct Program {
     double initTime = 0.;
     std::string context;
-    void submit(const fs::path&, const char*, const char*, bool field = false, bool probeWater = false);
+    void submit(const fs::path&, const char*, const char*, bool field = false, bool probeWater = false,
+                const char* variant = nullptr);
     void link();
     bool pending() const;
     GLuint id = 0;
@@ -80,7 +81,23 @@ struct Grove {
     ~Grove();
 };
 struct Render {
-    Program world, shadow, shore, sky, post, terrainProgram, terrainShadow, swell, mist, leaves, jet, rotor;
+    Program world, shadow, shore, post, terrainProgram, terrainShadow, mist, leaves, jet, rotor;
+    // Mutually exclusive skies share textures and uniform binding, but each
+    // executable needs only the radiance paths visible in this view.
+    struct Background {
+        enum Kind { Earth, Night, Red, Orbit, Cruise, Tunnel, PortPatch, Tide, Count };
+        Program programs[Count];
+        Program& screen(const Game& g) {
+            return programs[g.transit()                 ? Tunnel
+                            : g.deep()                  ? Cruise
+                            : (g.orbit() || g.onMoon()) ? Orbit
+                            : g.system == 1             ? Night
+                            : g.system == 2             ? Red
+                                                        : Earth];
+        }
+        Program& ocean(bool port) { return programs[port ? PortPatch : Tide]; }
+        double waits = 0.;
+    } background;
     Grove grove;
     GLuint oceanVAO = 0, oceanIndex = 0;
     int oceanIndices = 0, localIndices = 0;

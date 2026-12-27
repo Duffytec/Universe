@@ -17,8 +17,11 @@ void Program::init(fs::path dir, const char* vs, const char* ps, bool field) {
     submit(dir, vs, ps, field);
     link();
 }
-void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool field, bool probeWater) {
+void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool field, bool probeWater,
+                     const char* variant) {
     context = std::string(vs) + " / " + ps;
+    if (variant)
+        context += std::string(" / ") + variant;
     double startTime = glfwGetTime();
     auto compile = [&](GLenum type, const char* name) {
         std::ifstream in(dir / name);
@@ -27,6 +30,8 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
         std::ostringstream buf;
         buf << in.rdbuf();
         auto s = buf.str();
+        if (variant && type == GL_FRAGMENT_SHADER)
+            s.insert(s.find('\n') + 1, std::string("#define ") + variant + "\n");
         if (field)
             s.insert(s.find('\n') + 1, "#define HEIGHTFIELD\n");
         if (type == GL_FRAGMENT_SHADER && std::string(vs) == "water.vert")
@@ -409,8 +414,12 @@ void Render::design(int k, const Game& g) {
 }
 void Render::init(const fs::path& assets, const Catalog& catalog, const std::function<void(int)>& progress) {
     fs::path path = assets / "shaders";
-    sky.submit(path, "screen.vert", "sky.frag");
-    swell.submit(path, "water.vert", "sky.frag");
+    static constexpr const char* skyMode[] = {"SKY_EARTH",  "SKY_NIGHT",  "SKY_RED",        "SKY_ORBIT",
+                                              "SKY_CRUISE", "SKY_TUNNEL", "SKY_PORT_PATCH", "SKY_TIDE"};
+    static_assert(std::size(skyMode) == Background::Count);
+    for (int i = 0; i < Background::Count; ++i)
+        background.programs[i].submit(path, i >= Background::PortPatch ? "water.vert" : "screen.vert",
+                                      "sky.frag", false, false, skyMode[i]);
     mist.submit(path, "mist.vert", "mist.frag");
     moonMesh.map.submit(path, "screen.vert", "luna_map.frag");
     moonMesh.shader.submit(path, "regolith.vert", "regolith.frag");
@@ -663,14 +672,20 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     progress(5);
     // Queue all shader jobs before doing any blocking status queries. This
     // lets the driver link in parallel with terrain and starfield generation.
-    for (Program* p : {&moonMesh.map, &moonMesh.shader, &rotor, &jet, &terrainShadow, &terrainProgram, &leaves,
-                       &world, &shadow, &shore, &post, &mist, &swell, &sky}) {
-        while (p->pending()) {
+    auto link = [&](Program& p) {
+        while (p.pending()) {
             progress(5);
-            glfwWaitEventsTimeout(.025);
+            glfwWaitEventsTimeout(.008);
         }
-        p->link();
-    }
+        p.link();
+    };
+    double queueStart = glfwGetTime();
+    for (Program* p : {&moonMesh.map, &moonMesh.shader, &rotor, &jet, &terrainShadow, &terrainProgram, &leaves,
+                       &world, &shadow, &shore, &post, &mist})
+        link(*p);
+    for (auto& shader : background.programs)
+        link(shader);
+    background.waits = glfwGetTime() - queueStart;
     for (Program* p : {&terrainProgram, &terrainShadow}) {
         p->use();
         p->set("elevation", 2);
@@ -698,8 +713,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         p->set("soilColor", 13);
         p->set("soilSlope", 14);
     }
-    for (Program* shader : {&sky, &swell, &mist}) {
-        auto& backdrop = *shader;
+    auto configure = [](Program& backdrop) {
         backdrop.use();
         backdrop.set("noiseMap", 0);
         backdrop.set("skyA", 1);
@@ -722,9 +736,11 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         backdrop.set("cityLight", 14);
         backdrop.set("spectrumTable", 9);
         PlanetMaps::assign(backdrop);
-    }
-    swell.use();
-    swell.set("rippleField", 9);
+        backdrop.set("rippleField", 9);
+    };
+    configure(mist);
+    for (auto& shader : background.programs)
+        configure(shader);
     mark(GpuMarkers::Overlay);
     post.use();
     post.set("image", 0);
@@ -1600,6 +1616,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             rippleUpdate = ring.sequence;
             rippleTime = g.proper;
         }
+        auto& swell = background.ocean(patchVisible);
         viewSky(swell);
         if (patchVisible) {
             swell.set("solarAxis", localSun);
@@ -1621,6 +1638,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         mark(GpuMarkers::Water);
     }
     glBindVertexArray(blank);
+    auto& sky = background.screen(g);
     viewSky(sky);
     sky.set("skyPosition", float(v.pos.x), float(v.pos.z));
     V dive(0., eyeDepth, 0.);
