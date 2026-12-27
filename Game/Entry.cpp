@@ -52,10 +52,13 @@ void Game::syncEntry() {
     auto current = earthFrame(earth, geo, gridNorth(ship.pos));
     auto path = current.local(earthFrame(flight.epoch).global(air));
     double heading = hypot(path.x, path.z) > .8 ? azimuth(path) : ship.yaw;
-    double attitude = atan2(path.y, hypot(path.x, path.z)) + a.attack * rad;
+    // Bank the lift vector around the direction through the air, then
+    // rotate to the commanded angle of attack in that banked plane.
     double stable = smooth((a.speed - 24.) / 160.) * (1. - a.canopy);
-    attitude = std::clamp(attitude * stable, -1.12, 1.12);
-    flight.attitude = Quaternion::view(heading, attitude) * Quaternion::axis({0., 0., -a.bank * rad * stable});
+    double gamma = atan2(path.y, hypot(path.x, path.z));
+    flight.attitude = Quaternion::view(heading, gamma * stable) *
+                      Quaternion::axis({0., 0., -a.bank * rad * stable}) *
+                      Quaternion::axis({a.attack * rad * stable, 0., 0.});
     flight.attitude.normalize();
     flight.velocity = p.v;
     velocity = length(p.v);

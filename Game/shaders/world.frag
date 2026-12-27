@@ -35,7 +35,7 @@ float edge(vec2 coord,float thickness){
     vec2 f=abs(fract(coord+.5)-.5)/max(fwidth(coord),vec2(.0001));
     return 1.-smoothstep(.0,thickness,min(f.x,f.y));
 }
-uniform vec3 cabinLight,dial;
+uniform vec3 cabinLight,dial,ram;
 uniform float eclipse;
 vec3 panelColor(){
     vec2 q=modelPos.xy;
@@ -128,6 +128,13 @@ void main(){
             body+=warm*gloss*.38+vec3(.34,.61,.76)*(.154*edge+.092*stripe);
         }
         body*=mix(vec3(.195,.285,.412),vec3(1.),eclipse);
+        float heat=length(ram);
+        if(heat>.001){
+            float upwind=clamp(.37-.67*dot(normal,ram/heat),0.,1.);
+            float hot=pow(upwind,2.)+.27*edge;
+            vec3 bounce=vec3(1.,.29,.067)*(.066+.44*upwind+.58*hot);
+            body+=heat*(bounce*(.37+.63*mat.rgb)+vec3(.027,.023,.019));
+        }
         if(mat.w==1.)body=mat.rgb*1.19;
         if(mat.w==14.)body=panelColor();
         pixel=vec4(body,1);return;

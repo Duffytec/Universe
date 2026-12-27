@@ -81,6 +81,14 @@ int main(int argc, char** argv) {
         bool saved = false;
         for (int i = 0; i < 12500 && g.entering(); ++i) {
             g.step({});
+            if (g.entering() && a.speed > 200. && a.canopy == 0.) {
+                V wind = a.p.v - groundSpin().Cross(a.p.r);
+                auto frame = earthFrame(g.earth, g.location(), gridNorth(g.ship.pos));
+                wind = unit(frame.local(earthFrame(g.flight.epoch).global(wind)));
+                auto local = g.flight.attitude.local(wind);
+                need(fabs(local.x) < 1.e-4 && fabs(local.y + sin(a.attack * pi / 180.)) < 1.e-4,
+                     "wind frame follows bank and attack");
+            }
             if (!saved && a.age > (n % 2 == 0 ? 165. : 540.)) {
                 double clock = g.earth, pressure = a.pressure;
                 g = restored(g);

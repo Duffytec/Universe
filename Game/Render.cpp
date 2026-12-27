@@ -875,6 +875,14 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                         illumination = smooth((b - bodies[home(g.system)].radiusKm + 33.) / 66.);
                 }
                 pr.set("eclipse", float(illumination));
+                V ram{};
+                if (g.entering() && g.tracking()) {
+                    double a = g.descent.attack * pi / 180.;
+                    V wind = g.vessel().turn({0., sin(a), cos(a)});
+                    ram = V(wind.Dot(v.x), wind.Dot(v.y), -wind.Dot(v.z)) *
+                          smooth((g.descent.heat - 40000.) / 1.37e6);
+                }
+                pr.set("ram", ram);
                 if (g.mode == Mode::Car) {
                     pr.set("dial", V(saturate(std::abs(g.velocity) / (g.work.pilot ? 18. : 34.)),
                                      .5 + g.wheelAngle * .91, 0.));
@@ -1521,15 +1529,15 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                 if (plasma > .002) {
                     V flow = {0., sin(g.descent.attack * pi / 180.), cos(g.descent.attack * pi / 180.)};
                     jet.set("axis", cam(flow));
-                    jet.set("power", V(fmod(g.proper * 1.032, 64.), sqrt(plasma), -1.));
-                    power = 1.;
-                    // The bow sheath and six streamers share the thrust draw
-                    // path. Each trail is occluded by the physical vessel.
-                    for (int s : {1, -1}) {
-                        flame({s * .85, -1.14, -2.47}, 14.6, 1.27, 2.13);
-                        flame({s * 1.86, -.58, -1.67}, 21., .89, 1.76);
-                        flame({s * 2.88, -.06, .12}, 16., .42, .86);
-                    }
+                    auto span = g.flight.kit.body().span;
+                    jet.set("wing", cam({1., 0., 0.}));
+                    jet.set("start", center + cam({0., -.16, .0}));
+                    jet.set("power", V(fmod(g.proper, 512.), sqrt(plasma), -1.));
+                    jet.set("settings", span);
+                    // A detached shock and a dimmer outer envelope in
+                    // wind coordinates. Depth tested against the real hull.
+                    glDrawArrays(GL_TRIANGLES, 0, 48 * 28 * 6 * 2);
+                    ++stats.calls;
                 } else {
                     jet.set("axis", cam(-up));
                     for (int s : {1, -1})

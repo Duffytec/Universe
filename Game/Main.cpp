@@ -2722,6 +2722,12 @@ int main(int argc, char** argv) {
                                                                : i == 391 ? 52
                                                                           : 352)
                                                             : i);
+                    if (i >= 394 && i <= 399) {
+                        g = scene(285);
+                        g.panShip += (i - 394) * 1.01;
+                        g.tiltShip = i == 398 ? .81 : i == 399 ? -.54 : 0.;
+                        g.zoomShip = .85;
+                    }
                     Display ui;
                     Pilot opening;
                     if (home) {
