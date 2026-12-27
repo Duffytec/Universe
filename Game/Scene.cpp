@@ -207,17 +207,90 @@ void station(Model& m) {
     for (int j = 0; j < 8; j++)
         m.box({0, .62 + .075 * j, .7}, {.85, .028, .03}, ink);
 }
+// Installed racks, conduit and service markings live in the static cells.
+// Only the assemblies on top can disappear with the inventory bitmask.
+void bays(Model& port) {
+    const auto& p = nodes[1];
+    port.box(p.pos + V(0., .056, -1.23), {1.14, .112, 9.48}, ink);
+    for (int i = -2; i <= 1; i++) {
+        Model unit(port.list, p.pos + Z * (i * 2.46), p.yaw);
+        unit.gem({0., .112, 0.}, {2.01, .224, 1.13}, pewter, Concrete);
+        for (int side : {-1, 1}) {
+            unit.box({.772 * side, .375, .0}, {.087, .321, .873}, white);
+            unit.box({0., p.base - .03, .419 * side}, {2.09, .06, .12}, ink);
+            unit.box({.971 * side, .302, .41}, {.046, .114, .087}, brass);
+        }
+        unit.gem({0., .314, -.467}, {.638, .32, .20}, ink);
+        unit.box({-.11, .393, -.571}, {.227, .061, .025}, i ? mint : amber, Light);
+        unit.box({.21, .33, -.577}, {.074, .14, .033}, pewter);
+        if (i)
+            unit.box(Y * (p.base + .5 * p.size.y), p.size, V(.916, .972, 1.), Metal, SolarPanel);
+    }
+    for (int k : {-1, 1}) {
+        V start = p.pos + V(-.399, .348 + .079 * k, 3.292);
+        port.rod(start, start - Z * 8.86, .033, k > 0 ? ink : brass);
+        port.rod(start - Z * 8.86, start - Z * 8.86 - Y * .32, .032, ink);
+    }
+    auto& a = nodes[0];
+    Model stand(port.list, a.pos, a.yaw);
+    stand.gem({0., a.base - .036, 0.}, {2.347, .072, 1.079}, white);
+    stand.gem({0., .29, 0.}, {2.196, .58, .936}, ink);
+    for (int k = 0; k < 4; k++) {
+        stand.box({-.355, .127 + k * .128, .468}, {1.315, .115, .047}, pewter);
+        stand.box({-.355, .146 + k * .128, .5}, {1.026, .019, .037}, black);
+    }
+    stand.box({.705, .329, .47}, {.602, .489, .051}, amber);
+    stand.box({.927, .424, .50}, {.025, .195, .036}, ink);
+    // The tyres and tools stay with the bench after the axle is removed.
+    stand.tire({-.935, .352, .791}, .344, .22, black);
+    stand.rod({.68, 0., .85}, {.68, .229, .85}, .337, black);
+    stand.rod({.68, .23, .85}, {.68, .239, .85}, .197, pewter);
+    stand.rod({.68, .24, .85}, {.68, .252, .85}, .095, ink);
+    stand.box({-.254, .035, .838}, {.381, .07, .557}, pewter, Metal, Bevel, .36);
+    // Isolated charger and cable at the disused service vehicle.
+    Model charger(port.list, {5.24, 0., -20.48}, -pi * .5);
+    charger.gem({0., .114, 0.}, {.813, .227, .583}, ink);
+    charger.gem({0., .906, 0.}, {.68, 1.421, .434}, white);
+    charger.box({0., 1.256, -.222}, {.546, .47, .037}, ink);
+    charger.box({0., 1.219, -.245}, {.294, .058, .021}, amber, Light);
+    for (int k = -1; k < 2; k++)
+        charger.box({k * .106, 1.383, -.246}, {.077, .062, .026}, k == 1 ? amber : pewter);
+    V prev{-.252, .863, -.222};
+    for (int j = 1; j <= 12; j++) {
+        double t = j / 12.;
+        V point{-.452 - .183 * sin(pi * t), .492 + .431 * cos(2. * pi * t), -.222 + .415 * t};
+        charger.rod(prev, point, .027, black);
+        prev = point;
+    }
+    for (int j : {0, 2, 3, 4, 6, 7}) {
+        auto& n = nodes[j];
+        Model slot(port.list, n.pos, n.yaw);
+        double dx = std::max(1.286, n.size.x * .5 + .194), dz = std::max(1.573, n.size.z * .5 + .314);
+        if (j == 3 || j == 4 || j == 6) {
+            slot.box({0., .5 * n.base - .007, 0.}, {n.size.x * .919, n.base + .014, n.size.z * .919}, ink,
+                     Panel);
+            for (int k = -1; k <= 1; ++k)
+                slot.box({n.size.x * .459, n.base * .55, k * n.size.z * .293}, {.063, .032, n.size.z * .116},
+                         amber, Paint);
+        }
+        for (int x : {-1, 1})
+            for (int z : {-1, 1}) {
+                slot.box({x * dx, .044, z * (dz - .37)}, {.073, .009, .832}, white, Paint);
+                slot.box({x * (dx - .318), .044, z * dz}, {.689, .009, .073}, white, Paint);
+                slot.box({x * (dx - .138), .044, z * (dz - .221)}, {.092, .009, .327}, amber, Paint);
+            }
+    }
+}
 void wreck(Model& m, int i) {
     const Shape meshes[] = {Axle, SolarPanel, Suv, Freighter, Generator, Dish, Miner, Digger};
-    const V sizes[] = {{1.97, .49, .63},   {2.1, .76, 1.14},   {1.97, 1.68, 4.35}, {3.21, 2.49, 7.49},
-                       {2.74, 2.36, 2.54}, {1.76, 1.65, 1.76}, {4.54, 2.2, 7.72},  {2.61, 2.76, 4.63}};
-    V d = sizes[i];
+    const V d = nodes[i].size;
     m.box(Y * (d.y * .5), d, V(.8, .82, .81), Metal, meshes[i]);
-    if (i == 0) {
-        m.tire({-.79, .32, .06}, .32, .22, black);
-        m.rod({.8, .09, .83}, {.8, .31, .83}, .32, black);
-        m.rod({.8, .31, .83}, {.8, .315, .83}, .19, pewter);
-        m.box({.12, .079, .8}, {.19, .15, .64}, pewter, Metal, Bevel, .43);
+    if (i == 0)
+        for (int sign : {-1, 1})
+            m.rod({.77 * sign, .05, .13}, {.77 * sign, .146, .13}, .065, amber);
+    if (i == 1) {
+        m.box({-.77, .171, -.551}, {.279, .057, .047}, amber, Light);
+        m.box({-.77, .088, -.554}, {.273, .053, .042}, ink);
     }
     if (i == 3 || i == 6)
         for (int sign : {-1, 1}) {
@@ -864,6 +937,7 @@ void Scene::build(int id) {
         }
         Model work(all, fabricator);
         station(work);
+        bays(m);
         work.box({-.79, .96, .65}, {.83, .59, .6}, V(1.), Metal, Computer);
         work.box({-.84, .42, 1.57}, {.59, .84, .46}, V(.95), Metal, Seat, pi);
         for (int i = 0; i < 4; i++)
@@ -1160,7 +1234,7 @@ void Scene::update(const Game& g, bool exterior) {
             plants.insert(plants.end(), avenue.begin(), avenue.end());
         for (int i = 0; i < int(nodes.size()); i++)
             if (!(g.taken >> i & 1)) {
-                Model donor(moving, nodes[i].pos, nodes[i].yaw);
+                Model donor(moving, nodes[i].pos + Y * nodes[i].base, nodes[i].yaw);
                 wreck(donor, i);
             }
         const auto& courier = g.relay;

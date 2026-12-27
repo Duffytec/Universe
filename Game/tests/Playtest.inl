@@ -216,13 +216,22 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         Control in;
         in.move = 1;
         in.sprint = true;
-        for (int i = 0; i < 2200 && flat(g.body.pos, target) > 2.39; i++) {
+        int donor = -1;
+        if (!g.site())
+            for (int j = 0; j < int(nodes.size()); ++j)
+                if (length(nodes[j].pos - target) < .01)
+                    donor = j;
+        for (int i = 0; i < 2200 && (donor < 0 ? flat(g.body.pos, target) > 2.39
+                                               : nodes[donor].distance(g.body.pos + V(0., .8, 0.)) > 1.24);
+             i++) {
             g.body.yaw = azimuth(target - g.body.pos);
             g.step(in);
             if (i % 42 == 0)
                 paint();
         }
         require(g.interact().type != Target::None, "unreachable interaction");
+        if (donor >= 0)
+            require(g.interact().type == Target::Node && g.interact().id == donor, "incorrect donor");
         press(GLFW_KEY_E);
     };
     app.assets = base;

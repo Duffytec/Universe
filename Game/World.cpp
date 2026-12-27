@@ -229,6 +229,12 @@ Pilot Game::observer() const {
         if (!site()) {
             if (cityObstacle(probe, .16) || fieldObstacle(probe, .14))
                 blocked = true;
+            if (probe.y < 11. && probe.x > -22. && probe.x < 108. && probe.z > -90. && probe.z < 45.)
+                for (int j = 0; j < int(nodes.size()); ++j)
+                    if (!(taken >> j & 1) && nodes[j].blocks(probe, .14, .15)) {
+                        blocked = true;
+                        break;
+                    }
             for (const auto& b : blocks) {
                 if (inside(b, probe, .15) && probe.y < 4.) {
                     blocked = true;
@@ -359,8 +365,15 @@ Goal Game::interact() const {
         return result;
     if (!system) {
         for (int i = 0; i < int(nodes.size()); ++i)
-            if (!(taken >> i & 1))
-                offer(Target::Node, nodes[i].pos, nodes[i].name, i, nodes[i].clearance * .42);
+            if (!(taken >> i & 1)) {
+                const auto& n = nodes[i];
+                V probe = p + V(0., mode == Mode::Drone ? 0. : .78, 0.);
+                double d = n.distance(probe);
+                if (d < closest) {
+                    closest = d;
+                    result = {Target::Node, n.pos, n.name, i};
+                }
+            }
         if (mode == Mode::Foot)
             offer(Target::Station, fabricator, "制造台");
     } else if (system == 2) {
@@ -833,12 +846,10 @@ void Game::moveSurface(V& p, V diff, Mode mode) {
             return false;
         if (mode != Mode::Drone && floorAt(v) > v.y + (mode == Mode::Car ? .57 : .32))
             return false;
-        if (mode == Mode::Foot) {
-            if (v.y < .8)
-                for (int i = 0; i < int(nodes.size()); ++i)
-                    if (!(taken >> i & 1) && nodes[i].pos.y == 0 && flat(v, nodes[i].pos) < nodes[i].clearance)
-                        return false;
-        }
+        if (v.x > -22. && v.x < 108. && v.z > -90. && v.z < 45. && v.y < 11.)
+            for (int i = 0; i < int(nodes.size()); i++)
+                if (!(taken >> i & 1) && nodes[i].blocks(v, clearance, mode == Mode::Drone ? .213 : 1.73))
+                    return false;
         for (const auto& b : blocks)
             if (inside(b, v, mode == Mode::Car ? 1.7 : .42) && (mode != Mode::Drone || v.y < 4.))
                 return false;

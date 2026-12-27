@@ -258,10 +258,10 @@ void Game::groundForces(const Control& in, double dt) {
                     streetSpeed.y = std::clamp(tangent, -22., 22.);
                 }
             }
-            integrate(streetSpeed, q, 1550, 1280, {1.92, 1.52, 4.52}, dt);
+            integrate(streetSpeed, q, roadMass, roadDisplacement, {1.92, 1.52, 4.52}, dt);
             moveSurface(ev.pos, {streetSpeed.x * dt, 0, streetSpeed.z * dt}, Mode::Car);
             if (!site() && (!driving || work.pilot) &&
-                traffic.contact(ev.pos, ev.yaw, 1.038, 2.314, 1.77, 1550., streetSpeed) > 0.)
+                traffic.contact(ev.pos, ev.yaw, 1.038, 2.314, 1.77, roadMass, streetSpeed) > 0.)
                 ++water.contacts;
             ev.pos.y += streetSpeed.y * dt;
             if (!driving || work.pilot)
@@ -418,8 +418,8 @@ void Game::groundForces(const Control& in, double dt) {
             return {&body.pos, &s.v, .33, .88, 1. / 91., (body.pos - start) / dt - s.v};
         if (i == -2) {
             Pilot& ev = work.pilot ? roadCar : car;
-            return {&ev.pos, &streetSpeed, 1.52,
-                    .76,     1. / 1550.,   driving && !work.pilot ? forward(ev.yaw) * velocity : V{}};
+            return {&ev.pos, &streetSpeed,  1.52,
+                    .76,     1. / roadMass, driving && !work.pilot ? forward(ev.yaw) * velocity : V{}};
         }
         const auto& child = all[i];
         auto& p = all[child.base];

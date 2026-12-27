@@ -1249,6 +1249,27 @@ Game scene(int n) {
         }
         g.toastTime = 0.;
     }
+    if (n >= 517 && n <= 528) {
+        g = Game();
+        int id = n < 519    ? 1
+                 : n <= 520 ? 0
+                 : n == 521 ? 2
+                 : n == 522 ? 3
+                 : n == 523 ? 4
+                 : n == 524 ? 6
+                 : n == 525 ? 7
+                            : 1;
+        const V where = nodes[id].centre();
+        const V offset[] = {{3.01, .0, 2.07}, {3.01, .0, 2.07}, {-.78, .0, 3.77}, {-.78, .0, 3.77},
+                            {-3.31, 0., 4.1}, {4.7, 0., 6.25},  {3.1, 0., 3.64},  {5.63, 0., 6.03},
+                            {-4.37, 0., 3.9}, {2.51, 0., .98},  {2.51, 0., .98},  {2.51, 0., .98}};
+        V pos = nodes[id].pos + offset[n - 517];
+        if (n == 518 || n == 520)
+            g.taken = 1u << id;
+        g.body = {pos, azimuth(where - pos), atan2(where.y - 1.73, flat(pos, where)) - .008};
+        g.earth = g.proper = n == 527 ? 22490. : 582.;
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -3397,6 +3418,10 @@ int main(int argc, char** argv) {
                             p.select(g, 0, scanEV);
                         if (i == 121)
                             p.select(g, 0, 2);
+                    }
+                    if (i == 528) {
+                        ui.printer.begin(g);
+                        ui.printer.select(g, 0, scanDonor - 1);
                     }
                     if (i >= 488 && i <= 495) {
                         ui.map = true;

@@ -15,17 +15,33 @@ static void run(Game& g, double seconds, Control c = {}) {
         g.step(c);
 }
 static void visit(Game& g, V target) {
-    for (int i = 0; i < 3000 && flat(g.body.pos, target) > 2.45; i++) {
+    int donor = -1;
+    for (int j = 0; j < int(nodes.size()); ++j)
+        if (!g.site() && length(target - nodes[j].pos) < .01)
+            donor = j;
+    auto separation = [&]() {
+        if (donor < 0)
+            return flat(g.body.pos, target);
+        return nodes[donor].distance(g.body.pos + V(0., .8, 0.));
+    };
+    const double stop = donor < 0 ? 2.45 : 1.31;
+    for (int i = 0; i < 3000 && separation() > stop; i++) {
         g.body.yaw = azimuth(target - g.body.pos);
         Control c;
         c.move = 1;
         g.step(c);
     }
-    if (flat(g.body.pos, target) >= 2.5)
+    if (separation() >= stop + .05)
         std::cerr << "target " << target.x << " " << target.z << " got " << g.body.pos.x << " " << g.body.pos.z
                   << "\n";
-    CHECK(flat(g.body.pos, target) < 2.5);
+    CHECK(separation() < stop + .05);
+    if (donor >= 0) {
+        CHECK(g.interact().type == Target::Node && g.interact().id == donor);
+        CHECK(!nodes[donor].blocks(g.body.pos, .28, 1.73));
+    }
     g.command(Command::Use);
+    if (donor >= 0)
+        CHECK((g.taken >> donor) & 1u);
 }
 static void approach(Game& g) {
     if (g.deep())

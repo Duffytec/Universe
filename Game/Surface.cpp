@@ -271,8 +271,18 @@ double Game::floorAt(V p) const {
         double h = surfaceHeight(0, p.x, p.z);
         if (p.y >= 6.5 && p.x >= -199.5 && p.x <= 5.5 && std::abs(p.z + 81.) < 3.)
             h = std::max(h, 8.68);
-        if (p.y > .024)
+        if (p.y > .024 || (p.x > -9. && p.x < 52. && p.z > -88. && p.z < 38.))
             h = std::max(h, citySupport(p));
+        if (p.y > .36 && p.x > -22. && p.x < 108. && p.z > -90. && p.z < 45.) {
+            for (int i = 0; i < int(nodes.size()); ++i) {
+                const auto& n = nodes[i];
+                if (taken >> i & 1)
+                    continue;
+                double top = n.pos.y + n.base + n.size.y;
+                if (p.y > top - .32 && top > h && n.blocks({p.x, top - .01, p.z}, 0., .1))
+                    h = top;
+            }
+        }
         return h;
     }
     double y = surfaceHeight(site(), p.x, p.z);

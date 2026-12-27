@@ -320,26 +320,27 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
         text(key, 28, y, 13, focus ? teal : soft);
         text(crop(name, 15), 60, y, 15, focus ? teal : pale);
     };
-    for (int i = 0; i < builtins; ++i) {
-        Order o;
-        o.product = i;
-        row(i, w.recipe(o).name, designChoice + i, drawing && a.product == i, str("%d", i + 1));
+    if (drawing) {
+        for (int i = 0; i < builtins; ++i) {
+            Order o;
+            o.product = i;
+            row(i, w.recipe(o).name, designChoice + i, drawing && a.product == i, str("%d", i + 1));
+        }
+        double mid = 291;
+        tile(21, mid - 20, 203, 1, low);
+        text(str("本地蓝图     %d / %d", n - Custom, maxBlueprints), 24, mid, 14, soft);
+        if (n == Custom) {
+            text("拖入自己的模型", 25, mid + 38, 17, pale);
+            text("STL    OBJ    STEP    BLEND", 25, mid + 65, 13, teal);
+            text("只读取本地文件", 25, mid + 93, 13, soft);
+        } else
+            for (int i = Custom; i < n; ++i)
+                row(i + 1, w.library[i - Custom].name, designChoice + i, drawing && a.product == i,
+                    str("%02d", i - Custom + 1));
     }
-    double mid = 291;
-    tile(21, mid - 20, 203, 1, low);
-    text(str("本地蓝图     %d / %d", n - Custom, maxBlueprints), 24, mid, 14, soft);
-    if (n == Custom) {
-        text("拖入自己的模型", 25, mid + 38, 17, pale);
-        text("STL    OBJ    STEP    BLEND", 25, mid + 65, 13, teal);
-        text("只读取本地文件", 25, mid + 93, 13, soft);
-    } else
-        for (int i = Custom; i < n; ++i)
-            row(i + 1, w.library[i - Custom].name, designChoice + i, drawing && a.product == i,
-                str("%02d", i - Custom + 1));
     button(18, height - 108, 210, 38, "B     导入示例安装座", GLFW_KEY_B);
     button(18, height - 60, 210, 38, drawing ? "Tab    附近实物" : "Tab    返回蓝图", GLFW_KEY_TAB, !drawing);
     if (!drawing) {
-        tile(0, 59, left - 1, height - 185, rail);
         int current = int(std::find(close.begin(), close.end(), b.subject) - close.begin());
         int first = std::max(0, current - 11);
         for (int j = first; j < int(close.size()) && j - first < 14; ++j) {
@@ -429,12 +430,30 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
                                      : "放在视线正前方",
                  right - 24, base + 135, 14, soft, 1.);
     } else {
-        text("可回收材料", x, base + 34, 19, pale);
-        text("拆解后按列出的元素质量入库", x, base + 71, 15, soft);
-        text(b.subject == scanHull ? "保留推进剂系统记录，需重新组装后升空"
-             : b.subject == scanEV ? "拆解后可打印勘探车接替驾驶"
-                                   : "回收的元素可以直接用于打印",
-             x, base + 123, 15, gold);
+        text("用料估算", x, base + 23, 16, pale);
+        auto rowPart = [&](int i, Constituent m) {
+            double dx = (span - 44.) / 2.;
+            double u = x + (i % 2) * dx;
+            double y = base + 49 + 26 * (i / 2);
+            text(feeds[int(m.feed)].name, u, y, 14., soft);
+            text(str("%.2f L", m.litres), u + dx - 20., y, 14., teal, 1.);
+        };
+        if (b.subject == scanEV) {
+            for (int i = 0; i < int(roadMaterials.size()); i++)
+                rowPart(i, roadMaterials[i]);
+            text("拆车后可打印勘探车", x, base + 156, 14., gold);
+        } else if (b.subject == scanHull) {
+            auto m = g.flight.kit.material(g.boost);
+            rowPart(0, {Feed::Frame, m.frame});
+            rowPart(1, {Feed::Circuit, m.wiring});
+            text("拆船后需重新组装再升空", x, base + 112, 15., gold);
+        } else if (b.subject <= scanDonor && b.subject > scanDonor - int(nodes.size())) {
+            auto& item = nodes[scanDonor - b.subject];
+            rowPart(0, {Feed::Frame, item.frame});
+            rowPart(1, {Feed::Circuit, item.electronics});
+            rowPart(2, {item.stream, item.extra});
+            text("回收后按元素质量入库", x, base + 134, 15., gold);
+        }
     }
     double sx = right + 22, tx = width - 22;
     text(part.litres < .1 ? str("%.2f mL", part.litres * 1000.) : str("%.3f L", part.litres), sx, 39, 21, pale);

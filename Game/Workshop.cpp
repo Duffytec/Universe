@@ -77,14 +77,44 @@ Matter components(double a, double b) {
 Matter battery() {
     return material(Feed::Circuit, .5);
 }
-const std::array<Node, 8> nodes{{{{4.05, 0, 33.7}, 46, 2.8, "拆车后桥", .23, 1.03},
-                                 {{-5.22, 0, 6.8}, 3.5, 6.3, "退役光伏板", pi * .49, .78},
-                                 {{3.75, 0, -21.3}, 264, 62, "报废巡检车", -.09, 1.18},
-                                 {{-4.3, 0, -54.6}, 2010, 59, "退役货运舱", 0, 1.62},
-                                 {{-4.58, 0, -81.}, 827, 269, "轨道备用电机", pi * .5, 1.4},
-                                 {{-15.92, 8.84, -81.2}, 6, 18, "桥面天线", 1.2, 1.0},
-                                 {{45, 0, 31.5}, 3380, 219, "拆解中的矿船", 1.64, 1.94},
-                                 {{99., 0, -12.2}, 762, 114, "废弃工程车", .35, 1.63}}};
+// Bulk volumes are an inventory estimate. They exclude voids and are
+// intentionally independent of the outside dimensions used for contact.
+const std::array<Constituent, 7> roadMaterials{{{Feed::Steel, 91.},
+                                                {Feed::Aluminium, 62.},
+                                                {Feed::Circuit, 76.},
+                                                {Feed::Frame, 74.},
+                                                {Feed::Glass, 21.},
+                                                {Feed::Carbon, 21.},
+                                                {Feed::Polymer, 25.}}};
+const std::array<Node, 8> nodes{
+    {{{4.05, 0., 33.7}, 38., 2.8, "检修车桥", .08, {1.97, .49, .63}, .663, Feed::Steel, 8.},
+     {{-5.22, 0., 6.8}, 3.5, 2., "故障光伏组件", pi * .5, {2.10, .76, 1.14}, .554, Feed::Glass, 4.3},
+     {{3.75, 0., -21.3}, 232., 62., "报废巡检车", -.09, {1.97, 1.68, 4.35}, .022, Feed::Polymer, 32.},
+     {{-4.3, 0., -54.6}, 2010., 59., "退役货运舱", 0., {3.21, 2.49, 7.49}, .096, Feed::Aluminium, 122.},
+     {{-4.58, 0., -81.}, 827., 269., "轨道备用电机", pi * .5, {2.74, 2.36, 2.54}, .105, Feed::Copper, 33.},
+     {{-15.92, 8.84, -81.2}, 6., 18., "桥面天线", 1.2, {1.76, 1.65, 1.76}, 0., Feed::Carbon, 1.87},
+     {{45., 0., 31.5}, 3380., 219., "拆解中的矿船", 1.64, {4.54, 2.2, 7.72}, .127, Feed::Titanium, 132.},
+     {{99., 0., -12.2}, 762., 114., "废弃工程车", .35, {2.61, 2.76, 4.63}, 0., Feed::Steel, 92.5}}};
+Matter Node::yield() const {
+    return components(frame, electronics).add(material(stream, extra));
+}
+double Node::distance(V p) const {
+    V a = p - centre();
+    double x = std::max(0., std::abs(a.Dot(right(yaw))) - size.x * .5);
+    double z = std::max(0., std::abs(a.Dot(forward(yaw))) - size.z * .5);
+    double y = std::max(0., std::abs(a.y) - size.y * .5);
+    return sqrt(x * x + y * y + z * z);
+}
+bool Node::blocks(V p, double radius, double height) const {
+    if (p.y + height < pos.y + base || p.y >= pos.y + base + size.y)
+        return false;
+    V a = p - pos;
+    if (fabs(a.x) > 5. + radius || fabs(a.z) > 5. + radius)
+        return false;
+    double x = std::max(0., std::abs(a.Dot(right(yaw))) - size.x * .5);
+    double z = std::max(0., std::abs(a.Dot(forward(yaw))) - size.z * .5);
+    return x * x + z * z <= radius * radius;
+}
 const Plan plans[5] = {{"道路接管器", .32, .5},
                        {"勘探无人机", 2.4, 1.2},
                        {"飞船骨架", 1250, 0},

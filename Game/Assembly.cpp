@@ -81,6 +81,11 @@ const char* Game::prepare(const Order& a, Piece& p, std::vector<Piece>* draft) c
     if (item.root()) {
         double floor = floorAt(item.p);
         item.p.y = item.foot + (item.fixed() ? floor : std::max(floor, waterAt(item.p)) + .045);
+        if (!site())
+            for (int j = 0; j < int(nodes.size()); ++j)
+                if (!(taken >> j & 1) &&
+                    nodes[j].blocks(item.p - V(0., item.foot, 0.), item.radius(), item.foot + item.top))
+                    return "请避开港区设备";
         if (!site() && cityObstacle(item.p - V(0., item.foot, 0.), item.radius()))
             return "前方有建筑或泊位";
         if (!site())
@@ -218,7 +223,7 @@ std::vector<int> Game::inspectable() const {
         if (!work.stripped && length(car.pos - body.pos) < 6.)
             choices.push_back(scanEV);
         for (int i = 0; i < int(nodes.size()); ++i)
-            if (!(taken >> i & 1) && length(nodes[i].pos - body.pos) < 6.)
+            if (!(taken >> i & 1) && nodes[i].distance(body.pos + V(0., .87, 0.)) < 4.6)
                 choices.push_back(scanDonor - i);
     }
     return choices;
@@ -258,11 +263,17 @@ Part Game::inspect(int id) const {
         auto c = flight.kit.material(boost);
         return {c.name, flight.kit.body().span, c.frame + c.wiring, 0., shipBill(flight.kit)};
     }
-    if (id == scanEV)
-        return {"07 号无人车", {1.86, 1.46, 4.32}, 370., 1280., components(294., 76.)};
+    if (id == scanEV) {
+        Part car{"07 号无人车", roadSize, 0., roadDisplacement, {}};
+        for (auto& sub : roadMaterials) {
+            car.litres += sub.litres;
+            car.bill.add(material(sub.feed, sub.litres));
+        }
+        return car;
+    }
     if (id <= scanDonor && id > scanDonor - int(nodes.size())) {
         const Node& n = nodes[scanDonor - id];
-        return {n.name, {}, n.litres(), 0., n.yield()};
+        return {n.name, n.size, n.litres(), 0., n.yield()};
     }
     return {};
 }

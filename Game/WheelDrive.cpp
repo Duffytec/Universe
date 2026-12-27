@@ -84,7 +84,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     bool rover = work.pilot != 0 || luna.landed;
     double base = rover ? 2.46 : 2.79, radius = rover ? .358 : .344;
     double a = base * .478, b = base - a;
-    double mass = luna.landed ? 582. : rover ? work.find(work.pilot)->mass() : 1550.;
+    double mass = luna.landed ? 582. : rover ? work.find(work.pilot)->mass() : roadMass;
     double inertia = mass * (rover ? 1.31 : 1.72);
     double cg = rover ? .78 : .524;
     double command = std::clamp(in.strafe + in.turn, -1., 1.);

@@ -48,11 +48,25 @@ struct Node {
     V pos;
     double frame, electronics;
     const char* name;
-    double yaw, clearance;
-    double litres() const { return frame + electronics; }
-    Matter yield() const { return components(frame, electronics); }
+    double yaw;
+    V size;
+    double base;
+    Feed stream;
+    double extra;
+    double litres() const { return frame + electronics + extra; }
+    Matter yield() const;
+    V centre() const { return pos + V(0., base + .5 * size.y, 0.); }
+    double distance(V p) const;
+    bool blocks(V p, double radius, double height) const;
 };
 extern const std::array<Node, 8> nodes;
+inline constexpr double roadMass = 1550., roadDisplacement = 1280.;
+inline const V roadSize{2.165, 1.842, 4.637};
+struct Constituent {
+    Feed feed;
+    double litres;
+};
+extern const std::array<Constituent, 7> roadMaterials;
 struct Plan {
     const char* name;
     double frame, electronics;

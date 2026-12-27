@@ -18,6 +18,29 @@ void run(Game& g, double time, Control c = {}) {
 int main(int argc, char** argv) {
     TEST(argc > 1);
     loadLunarStates(argv[1]);
+    Game road;
+    auto bill = road.inspect(scanEV);
+    TEST(std::abs(bill.bill.mass() - roadMass) < 1.e-8 && bill.litres == 370.);
+    road.body.pos = road.car.pos + V(1.7, 0., 0.);
+    TEST(road.reclaim(scanEV) && !road.reclaim(scanEV));
+    TEST(road.work.store.kg == bill.bill.kg && road.work.stripped);
+    std::cout << "EV " << bill.litres << " L / " << bill.bill.mass() << " kg: ";
+    for (int k = 0; k < Elements; k++)
+        std::cout << symbol[k] << " " << bill.bill.kg[k] << " ";
+    std::cout << "\n";
+    for (int i = 0; i < int(nodes.size()); i++) {
+        Game sample;
+        auto& n = nodes[i];
+        V edge = n.centre() + right(n.yaw) * (.5 * n.size.x + .42);
+        TEST(std::abs(n.distance(edge) - .42) < 1.e-7);
+        TEST(!n.blocks(edge, .34, .3) && n.blocks(edge, .45, .3));
+        TEST(!n.blocks(n.centre() + V(0., n.size.y * .5 + .05, 0.), .3, .5));
+        sample.body.pos = {edge.x, n.pos.y, edge.z};
+        auto scan = sample.inspect(scanDonor - i);
+        TEST(scan.bill.kg == n.yield().kg && scan.litres == n.litres() && length(scan.size - n.size) < 1.e-8);
+        TEST(sample.reclaim(scanDonor - i) && !sample.reclaim(scanDonor - i));
+        TEST(sample.work.store.kg == scan.bill.kg);
+    }
     Workshop w;
     for (int f = 0; f < int(Feed::End); ++f)
         TEST(std::abs(material(Feed(f), 2.3).mass() - 2.3 * feeds[f].density) < 1.e-8);

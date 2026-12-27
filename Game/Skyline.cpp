@@ -1,4 +1,5 @@
 #include "Landscape.h"
+#include "Workshop.h"
 #include <vector>
 #include <array>
 #include <cstdint>
@@ -100,6 +101,19 @@ struct Skyline {
             add(x, -133., 5.4, 3.75, 3.62);
             add(x, -133., 5.7, 4.75, 3.88, 3.54);
         }
+        // Permanent racks outlive any equipment the player recycles.
+        const auto& panel = nodes[1];
+        add(panel.pos.x, panel.pos.z - 1.23, .573, 4.741, panel.base);
+        for (int i : {-2, -1, 1})
+            add(panel.pos.x, panel.pos.z + i * 2.46, .568, 1.053, panel.base + panel.size.y, panel.base);
+        add(nodes[0].pos.x, nodes[0].pos.z, 1.16, .625, nodes[0].base);
+        add(5.24, -20.48, .293, .394, 1.617);
+        for (int j : {3, 4, 6}) {
+            auto& n = nodes[j];
+            bool side = j != 3;
+            add(n.pos.x, n.pos.z, (side ? n.size.z : n.size.x) * .46, (side ? n.size.x : n.size.z) * .46,
+                n.base);
+        }
         for (int i = 0; i < 22; i++) {
             double z = i * 8.6 - 101.;
             add(7.12, z, .84, 1.72, .48);
@@ -141,8 +155,9 @@ bool inCity(V p, double r) {
 bool cityObstacle(V p, double radius) {
     if (!inCity(p, radius))
         return false;
-    return skyline().test(
-        p, radius, [&](const Solid& s) { return p.y < s.top && p.y + std::min(radius, .24) > s.bottom; });
+    return skyline().test(p, radius, [&](const Solid& s) {
+        return s.top > .15 && p.y < s.top && p.y + std::min(radius, .24) > s.bottom;
+    });
 }
 // A service bay sits flush on each stepped roof. Resolve its lot by
 // lattice coordinate without projecting or searching every roof.
