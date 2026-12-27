@@ -158,7 +158,9 @@ void Game::groundForces(const Control& in, double dt) {
         return;
     }
     s.v.y = vertical;
-    if (walking) {
+    if (walking && ski.on)
+        stepSki(in, dt, support);
+    else if (walking) {
         if (in.jump && start.y <= support + .002 && s.wet < .55)
             s.v.y = 4.9;
         if (s.wet > .42)
@@ -184,13 +186,21 @@ void Game::groundForces(const Control& in, double dt) {
         ++water.submerged;
     }
     nearby.add(-1, start + V(0, .88, 0), body.pos + V(0, .88, 0), {.33, .88, .33});
-    if (!site() && !work.stripped) {
+    if ((!site() || alpine) && !work.stripped) {
         Pilot& ev = work.pilot ? roadCar : car;
         V old = ev.pos;
         if ((driving && !work.pilot) || streetSpeed.Dot(streetSpeed) > .000001 || ev.pos.y < -.2) {
             Probe q = sample(sea, ev.pos + V(0, .76, 0), {1.92, 1.52, 4.52}, ev.yaw);
-            if (driving && !work.pilot)
+            if (driving && !work.pilot) {
+                bool grounded = ev.pos.y - floorAt(ev.pos) < .018 && streetSpeed.y < .06 && q.wet < .06;
                 driveGround(ev, in, q.wet, 1., dt);
+                if (grounded) {
+                    // Use the axle slope as the tangent velocity at release
+                    // so a downhill car does not free-fall from each metre.
+                    double tangent = velocity * sin(roadPitch) + motion.lateral * sin(roadBank);
+                    streetSpeed.y = std::clamp(tangent, -22., 22.);
+                }
+            }
             integrate(streetSpeed, q, 1550, 1280, {1.92, 1.52, 4.52}, dt);
             moveSurface(ev.pos, {streetSpeed.x * dt, 0, streetSpeed.z * dt}, Mode::Car);
             ev.pos.y += streetSpeed.y * dt;

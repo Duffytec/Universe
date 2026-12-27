@@ -164,6 +164,8 @@ V Game::eye() const {
         return car.pos + V(0, 1.32 + motion.heave, 0);
     if (mode == Mode::Drone)
         return drone.pos;
+    if (ski.on)
+        return body.pos + V(0., 1.48 - .18 * ski.brake, 0.);
     return body.pos + V(0, 1.7 + .035 * sin(bob), 0);
 }
 Pilot Game::observer() const {
@@ -172,11 +174,16 @@ Pilot Game::observer() const {
         return {eye(), wrap(a.yaw + panSurface),
                 std::clamp(a.pitch + tiltSurface + roadPitch * .83 + motion.pitch * .89, -1.28, 1.28)};
     }
+    if (!following() && mode == Mode::Foot && ski.on)
+        return {eye(), wrap(a.yaw + panSurface),
+                std::clamp(a.pitch + tiltSurface + ski.pitch * .74, -1.32, 1.32)};
     if (!following())
         return {eye(), a.yaw, a.pitch};
     const bool seat = mode == Mode::Car;
     double yaw = wrap(a.yaw + panSurface);
     double pitch = std::clamp(tiltSurface - (seat ? .269 : .212) + (seat ? 0. : a.pitch * .81), -1.32, .76);
+    if (ski.on && mode == Mode::Foot)
+        pitch = std::clamp(pitch + .63 * ski.pitch, -1.3, .66);
     V center = a.pos + V(0., seat ? 1.38 : mode == Mode::Foot ? 1.42 : .1, 0.);
     double lengthM = (seat ? 7.85 : mode == Mode::Foot ? 3.96 : 2.27) * distanceFactor;
     V end = center - forward(yaw, pitch) * lengthM;
@@ -408,6 +415,11 @@ void Game::command(Command c) {
         }
         return;
     }
+    if (mode == Mode::Foot && phase == Phase::Ground &&
+        ((c == Command::Alternate && (ski.on || powder(body.pos))) || (c == Command::TideWait && alpine))) {
+        changeSkis(c == Command::TideWait);
+        return;
+    }
     if (c == Command::Alternate && !system && !outpost() && stage == 5 && mode == Mode::Foot && !alpine &&
         flat(body.pos, pads[0]) < 6.) {
         startLaunch();
@@ -519,6 +531,9 @@ void Game::command(Command c) {
     if (phase != Phase::Ground)
         return;
     if (c == Command::Recall) {
+        ski = {};
+        snowField.clear();
+        panSurface = tiltSurface = 0.;
         if (outpost())
             returnPad();
         if (work.pilot)
@@ -564,10 +579,14 @@ void Game::command(Command c) {
     }
     if (c == Command::Car || c == Command::Drone) {
         const bool wantCar = c == Command::Car;
+        if (ski.on && (length(ski.v) > .24 || ski.air > 0.)) {
+            say("滑行中，按住 S 停稳后再接管");
+            return;
+        }
         bool leaving = mode == (wantCar ? Mode::Car : Mode::Drone);
         const Piece* rover = wantCar && !leaving ? closestPart(true, true, 45.) : nullptr;
         if (!leaving) {
-            if (wantCar && (site() || work.stripped) && !rover) {
+            if (wantCar && ((site() && !alpine) || work.stripped) && !rover) {
                 say("接管范围内没有车辆");
                 return;
             }
@@ -597,6 +616,7 @@ void Game::command(Command c) {
             say("已断开遥控   /   返回本体");
             return;
         }
+        ski = {};
         mode = wantCar ? Mode::Car : Mode::Drone;
         if (wantCar) {
             V& coast = rover ? work.find(rover->id)->v : streetSpeed;
@@ -693,7 +713,7 @@ void Game::look(double dx, double dy) {
         }
         return;
     }
-    if (mode == Mode::Car) {
+    if (mode == Mode::Car || (ski.on && mode == Mode::Foot)) {
         panSurface = following() ? wrap(panSurface + dx) : std::clamp(panSurface + dx, -1.37, 1.37);
         tiltSurface = std::clamp(tiltSurface + dy, -1.02, .95);
         return;
@@ -905,7 +925,7 @@ void Game::step(const Control& in, double dt) {
     released = std::max(0., released - dt);
     if (factory)
         return;
-    const bool fast = in.wait && mode == Mode::Foot;
+    const bool fast = in.wait && mode == Mode::Foot && !ski.on;
     double elapsed = dt * (fast ? 3600. : deep() && in.wait ? 72. : 1.);
     if (phase == Phase::Space) {
         elapsed = orbitalDelta(in, dt);
@@ -979,7 +999,9 @@ void Game::step(const Control& in, double dt) {
     }
     if (mode != Mode::Drone)
         droneCharge = std::min(100., droneCharge + dt * 3.);
+    V startFoot = body.pos, startCar = car.pos;
     groundForces(in, dt);
+    snowStep(startFoot, startCar, dt);
     ripples.update(eye(), site(), water, dt);
     if (mode == Mode::Drone)
         flyQuad(in, dt);

@@ -80,7 +80,10 @@ struct Render {
     Grove grove;
     GLuint oceanVAO = 0, oceanIndex = 0;
     int oceanIndices = 0, localIndices = 0;
-    GLuint rippleField = 0;
+    GLuint rippleField = 0, trackField = 0;
+    std::array<uint64_t, SnowField::width * SnowField::width> trackTiles{};
+    uint64_t snowTransfers = 0;
+    void syncSnow(const SnowField& field, V shift);
     uint64_t rippleUpdate = 0;
     double rippleTime = -1.;
     TargetBuffer primary, reflection, shade;

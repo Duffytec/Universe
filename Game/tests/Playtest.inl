@@ -480,6 +480,32 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         require(worst < .01, "mountain physics differs from rendered ground");
         checkGL("alpine depth");
     }
+    {
+        Game original=g;
+        press(GLFW_KEY_Y);
+        require(g.alpine&&g.ski.on&&g.thirdPerson,"ski lift");
+        advance(996);paint();
+        require(r.trackField&&g.snowField.resident()>4,"alpine tracks uploaded");
+        auto sent=r.snowTransfers;
+        paint();paint();
+        require(sent==r.snowTransfers,"unchanged snow upload");
+        using S=SnowField;
+        std::vector<int8_t> cells(size_t(S::dim)*S::dim);
+        sample(15,r.trackField);
+        glGetTexImage(GL_TEXTURE_2D,0,GL_RED,GL_BYTE,cells.data());
+        int covered=0,raised=0;
+        for(int j=0;j<S::dim;++j)for(int i=0;i<S::dim;++i){
+            auto& t=g.snowField.pages[(j/S::side)*S::width+i/S::side];
+            int cpu=t.version?t.cell[j%S::side*S::side+i%S::side]:0;
+            int gpu=cells[j*S::dim+i];
+            if(std::abs(gpu-cpu)>1)require(false,"snow surface GPU mismatch");
+            if(cpu>16)++covered;else if(cpu<-4)++raised;
+        }
+        require(covered>910&&raised>600,"blade depth and loose ridges");
+        log<<"Snow CPU/GPU "<<cells.size()<<" samples, "<<covered<<" compressed, "<<raised<<" ridges, "<<sent<<" uploads, idle 0\n";
+        g=std::move(original);paint();
+        require(!r.trackField,"release snow GPU pages");
+    }
     press(GLFW_KEY_M);
     press(GLFW_KEY_TAB);
     advance(162);

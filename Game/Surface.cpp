@@ -39,7 +39,14 @@ double knot(int site, double x, double z) {
         double block = 3.4 * noise(x * .135, z * .071) + 1.51 * noise(x * .235, z * .127);
         double val = -z * .159 + wall + h + 3.4 * sin(x * .052 - z * .057) +
                      shoulder * (block + 5.4 - 10. * flute) + 1.16 * noise(x * .054, z * .052);
-        return val * smooth(d / 19.) - 52. * smooth((d - 213.) / 43.);
+        // Long fall line between two shoulders, a short roll-over and a
+        // natural run-out. The station remains at the old world origin.
+        double lane = 1. - smooth((fabs(x) - 7.) / 24.);
+        double roll = 1.12 * sin(.051 * z) + .47 * sin(.133 * z);
+        double course = -.267 * z + roll + .011 * x * x + .33 * sin(.24 * x) * sin(.052 * z) +
+                        1.58 * exp(-.006 * (z + 85.) * (z + 85.)) + .009 * std::pow(std::max(0., z - 151.), 2.);
+        double y = val * smooth(d / 19.);
+        return y + (course - y) * lane - 52. * smooth((d - 213.) / 43.);
     }
     double h = 4.8 * sin(x * .041 + .3) * cos(z * .058) + 2.8 * sin(z * .034 + .07 * x) +
                .67 * sin(x * .185) * cos(z * .21) + .24 * sin(x * .47 - z * .34);
@@ -282,7 +289,10 @@ bool Game::expedition(Geo destination) {
         swim = {};
         water = {};
         ripples.stop();
-        alpine = false;
+        if (alpine)
+            switchValley();
+        ski = {};
+        snowField.clear();
         vertical = velocity = 0.;
         charge = 100.;
         proper += trip;
@@ -293,19 +303,29 @@ bool Game::expedition(Geo destination) {
     }
     return false;
 }
+void Game::switchValley() {
+    std::swap(car, valleyCar);
+    std::swap(streetSpeed, valleyDrift);
+    alpine = !alpine;
+    if (alpine)
+        car.pos.y = std::max(car.pos.y, floorAt(car.pos));
+    ski = {};
+    snowField.clear();
+    panSurface = tiltSurface = 0.;
+}
 void Game::enterPeaks() {
     if (system || phase != Phase::Ground || mode != Mode::Foot || factory)
         return;
     swim = {};
     water = {};
     ripples.stop();
-    alpine = !alpine;
+    switchValley();
     body = alpine ? Pilot{{0, 0, 0}, 0., .035} : Pilot{initial, -.35, .046};
     vertical = velocity = 0.;
     charge = 100;
     proper += 420.;
     earth += 420.;
     stepSatellites(420.);
-    say(alpine ? "雪岭   /   P 乘列车返回昼岸" : "昼岸港   /   列车到站");
+    say(alpine ? "雪岭    Y 缆车上山    G 双板    P 列车返回" : "昼岸港   /   列车到站");
 }
 } // namespace tide

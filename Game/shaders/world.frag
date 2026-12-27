@@ -4,6 +4,9 @@ in vec4 paintedSurface;
 vec4 mat;
 uniform sampler2DShadow shadow;
 uniform sampler2D noiseMap,snowMap;
+uniform sampler2D trackField;
+uniform int hasTracks;
+uniform vec2 trackOffset,trackCenter;
 uniform sampler2DArray soilColor,soilSlope;
 uniform float seaLevel;
 uniform vec2 climate,geoShift;
@@ -297,6 +300,32 @@ void main(){
                 if(world==2)ice=ice*vec3(1.03,1.47,1.87);
                 base=mix(base,ice,snow);spec=mix(spec,.039+.15*(1.-pack.a),snow);
                 shine=27.+38.*(1.-pack.a);
+            }
+        }
+    }
+    // Signed near-field displacement. A negative sample lifts a powder
+    // ridge. Reconstruct the cross-section and cavity shading per fragment.
+    if(hasTracks!=0 && (kind==15 || kind==12 || kind==7)){
+        vec2 q=P.xz-trackCenter;
+        float dd=dot(q,q);
+        if(dd<462.25){
+            vec2 uv=(P.xz+trackOffset)*(1./48.);
+            float z=textureLod(trackField,uv,0.).r;
+            if(abs(z)>.002){
+                float fade=1.-smoothstep(285.,462.25,dd);
+                vec2 slope=ray.xz/max(.31,-dot(ray,n));
+                vec2 uv2=uv+slope*clamp(z,-.272,.58)*(.034/48.);
+                z=mix(z,textureLod(trackField,uv2,0.).r,.67);
+                vec2 ex=vec2(1./1536.,0.);
+                vec2 grad=vec2(textureLod(trackField,uv2+ex,0.).r-textureLod(trackField,uv2-ex,0.).r,
+                    textureLod(trackField,uv2+ex.yx,0.).r-textureLod(trackField,uv2-ex.yx,0.).r);
+                n=normalize(n+vec3(grad.x,0.,grad.y)*1.48*fade);
+                ndl=max(dot(n,sun),0.);
+                ref=reflect(ray,n);
+                float cut=clamp(z*1.4,0.,1.)*fade;
+                base*=mix(vec3(1.),vec3(.41,.59,.772),cut)+vec3(max(0.,-z)*.66*fade);
+                spec+=.184*cut;shine+=43.*cut;
+                vis*=1.-.51*cut;
             }
         }
     }

@@ -306,6 +306,21 @@ void explorer(Model& root, const Game& g) {
     body.v = root.axis(Y * cos(lean) + Z * sin(lean));
     body.w = body.u.Cross(body.v);
     auto sphere = [](Model& m, V p, V size, V col, Material mat = Metal) { m.box(p, size, col, mat, Ball); };
+    bool carving = g.ski.on;
+    auto& sk = g.ski;
+    if (carving) {
+        double power = saturate(length(sk.v) / 13.);
+        gait = 0.;
+        body.p = root.p + root.axis({sk.edge * .296 * power, 1.292 - .12 * power - .074 * sk.brake,
+                                     -.195 - .12 * power});
+        body.v = unit(root.axis({.19 * sk.edge, 1., -.31 - .25 * power}));
+        body.w = unit(root.u.Cross(body.v));
+        body.u = body.v.Cross(body.w);
+    }
+    auto local = [&](V p) {
+        auto v = p - body.p;
+        return V(v.Dot(body.u), v.Dot(body.v), v.Dot(body.w));
+    };
     // Sealed suit, flotation collar, battery and oxygen pack.
     body.gem({0., -.191, 0.}, {.481, .559, .322}, fabric);
     body.gem({0., -.201, -.157}, {.386, .315, .121}, shell);
@@ -343,6 +358,29 @@ void explorer(Model& root, const Game& g) {
         double b = a + .084 + gait * (.21 + .65 * std::max(0., -cos(beat))) + swim * (.46 + .26 * cos(cycle));
         V knee = hip + V(.018 * side, -cos(a), sin(a)) * .368;
         V boot = knee + V(0., -cos(b), sin(b)) * .34;
+        if (carving) {
+            // Bent tip, metal edge, toe binding, heel release, graphics.
+            Model blade(root.list, root.p + root.u * (side * .193), g.body.yaw - side * sk.brake * .249);
+            blade.p.y += .025 + std::clamp(tan(sk.bank), -.47, .47) * side * .193;
+            blade.w = unit(blade.w - Y * tan(sk.pitch));
+            blade.u = unit(blade.u + Y * (tan(sk.bank) - .162 * sk.edge));
+            blade.v = unit(blade.w.Cross(blade.u));
+            blade.u = blade.v.Cross(blade.w);
+            blade.gem({0., 0., 0.}, {.137, .035, 1.69}, ink);
+            blade.box({0., .018, 0.}, {.114, .013, 1.68}, side > 0 ? blue : amber);
+            blade.box({0., .026, -.56}, {.077, .009, .42}, shell);
+            for (int h = 0; h < 3; h++)
+                blade.box({0., .027, .44 + .072 * h}, {.088, .009, .044}, white, Metal, Box, .32);
+            blade.put({0., .03, -.877}, X * .136, V(0., .027, .012), V(0., -.06, .134), ink, Metal, Box);
+            blade.gem({0., .071, -.936}, {.137, .041, .061}, amber);
+            for (double pos : {-.158, .129})
+                blade.gem({0., .063, pos}, {.149, .113, .082}, pewter);
+            boot = local(blade.p + blade.v * .161 + blade.w * .033);
+            V chord = boot - hip;
+            V aim = unit(chord);
+            V bend = unit(-Z - aim * aim.Dot(-Z));
+            knee = hip + chord * .52 + bend * sqrt(std::max(.003, .129 - chord.Dot(chord) * .25));
+        }
         body.rod(hip, knee, .107, fabric);
         body.rod(mix(hip, knee, .18), mix(hip, knee, .29), .112, trim);
         sphere(body, knee, {.207, .209, .214}, rubber);
@@ -358,6 +396,25 @@ void explorer(Model& root, const Game& g) {
         elbow = mix(elbow, neck + unit(paddle) * .323, swim);
         hand = mix(hand, elbow + unit(V(side * .16, .24 * sin(cycle + .64), -.22 + .24 * cos(cycle))) * .312,
                    swim);
+        if (carving) {
+            elbow = neck + V(.143 * side, -.251, .116);
+            hand = elbow + V(.036 * side, -.163, -.221);
+            V pole = hand + V(.227 * side, -1.148, .364);
+            body.rod(hand, pole, .014, black);
+            body.rod(hand, mix(hand, pole, .211), .027, trim);
+            sphere(body, mix(hand, pole, .91), {.111, .026, .111}, black);
+            if (sk.powder > .028 && sk.air < .025) {
+                for (int j = 0; j < 18; j++) {
+                    double phase = fmod(.318 * j + 3.7 * g.proper, 1.);
+                    double s = sk.powder * sin(pi * phase);
+                    if (s < .022)
+                        continue;
+                    double z = .54 + 3.13 * phase, xx = side * (.18 + .65 * phase + .26 * s * sin(j * 1327.47));
+                    double h = -z * tan(sk.pitch) + .081 + (.69 + .39 * cos(j * 132.1)) * s;
+                    sphere(root, {xx, h, z}, V(.061, .041, .121) * (.13 + s), shell);
+                }
+            }
+        }
         body.rod(neck, elbow, .086, fabric);
         sphere(body, neck, {.215, .239, .243}, white);
         body.rod(mix(neck, elbow, .27), mix(neck, elbow, .52), .096, trim);
@@ -719,12 +776,20 @@ void Scene::update(const Game& g, bool exterior) {
     }
     Model m(moving);
     double t = fmod(g.earth, 3600.);
-    if (!system && !g.work.stripped && (g.mode != Mode::Car || g.work.pilot || exterior)) {
+    if ((!system || g.alpine) && !g.work.stripped && (g.mode != Mode::Car || g.work.pilot || exterior)) {
         auto& ev = g.work.pilot ? g.roadCar : g.car;
         if (flat(ev.pos, eye) < 360.) {
             Model car(moving, ev.pos, ev.yaw);
             if (flat(ev.pos, eye) < 71.) {
                 bool live = g.mode == Mode::Car && !g.work.pilot;
+                if (!live && g.alpine) {
+                    V f = -car.w;
+                    double rise = (g.floorAt(ev.pos + f * 1.38) - g.floorAt(ev.pos - f * 1.38)) / 2.76;
+                    double camber = (g.floorAt(ev.pos + car.u * .82) - g.floorAt(ev.pos - car.u * .82)) / 1.64;
+                    car.w = unit(car.w - Y * rise);
+                    car.v = unit(car.w.Cross(car.u + Y * camber));
+                    car.u = car.v.Cross(car.w);
+                }
                 courierEV(car, live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0.);
             } else
                 vehicle(car, 0, false);

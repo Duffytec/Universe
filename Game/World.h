@@ -9,6 +9,7 @@
 #include "Relay.h"
 #include "Workshop.h"
 #include "Ripples.h"
+#include "Snow.h"
 
 namespace tide {
 // Metres on the ground, kilometres in local flight, parsecs on the map.
@@ -311,6 +312,15 @@ struct Game {
     void leaveCruise();
     void through(double dt);
     void enterPeaks();
+    void switchValley();
+    Pilot valleyCar{{6., 0., -3.}, pi, 0.};
+    V valleyDrift;
+    SkiState ski;
+    SnowField snowField;
+    bool powder(V p) const;
+    void changeSkis(bool lift = false);
+    void stepSki(const Control& in, double dt, double floor);
+    void snowStep(V start, V startCar, double dt);
     Geo location() const {
         return system   ? Geo{0., 0.}
                : alpine ? valleyGeo

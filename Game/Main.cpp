@@ -681,6 +681,46 @@ Game scene(int n) {
         g.distanceFactor = .776;
         g.toastTime = 0.;
     }
+    if (n >= 294 && n <= 302) {
+        g = Game();
+        g.stage = 5;
+        g.earth = g.proper = 73160.;
+        g.lastDelivery = 20;
+        g.enterPeaks();
+        Control c;
+        if (n == 294 || n == 295) {
+            c.move = 1.;
+            for (int i = 0; i < 440; i++)
+                g.step(c);
+            g.body.yaw = pi;
+            g.body.pitch = n == 294 ? -.74 : -.61;
+            g.thirdPerson = n == 295;
+        } else if (n >= 300) {
+            g.command(Command::Car);
+            c.move = 1.;
+            for (int i = 0; i < 438; i++) {
+                c.strafe = i > 225 && i < 303 ? .19 : 0.;
+                g.step(c);
+            }
+            g.thirdPerson = n != 302;
+            g.tiltSurface = -.289;
+            g.panSurface = n == 301 ? 2.7 : .07;
+        } else {
+            g.command(Command::TideWait);
+            int steps = n == 296 ? 251 : n == 297 ? 1387 : n == 298 ? 1584 : 908;
+            for (int i = 0; i < steps; i++) {
+                c.strafe = n == 296 ? 0. : cos(i * .0118) * .19;
+                c.jump = n == 299 && i == steps - 54;
+                g.step(c);
+            }
+            if (n == 298)
+                g.panSurface = -2.85;
+            if (n == 299)
+                g.panSurface = 1.83;
+            g.tiltSurface = n == 296 ? -.22 : n == 298 ? -.39 : 0.;
+        }
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -1374,7 +1414,7 @@ struct Controller {
         case GLFW_KEY_X:
             if (game.mode == Mode::Drone)
                 game.quadMode(true);
-            else if (game.mode == Mode::Car)
+            else if (game.mode == Mode::Car || game.ski.on)
                 game.panSurface = game.tiltSurface = 0.;
             else if (game.mode == Mode::Foot)
                 game.command(Command::Reclaim);

@@ -645,6 +645,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     world.set("snowMap", 3);
     terrainProgram.use();
     terrainProgram.set("snowMap", 3);
+    terrainProgram.set("trackField", 15);
     for (auto* p : {&world, &terrainProgram}) {
         p->use();
         p->set("soilColor", 13);
@@ -814,7 +815,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         p[7] = float(cos(yaw) / depth);
     };
     if (pass < 2 && g.phase == Phase::Ground) {
-        if (!g.site() && !g.work.stripped) {
+        if ((!g.site() || g.alpine) && !g.work.stripped) {
             const auto& car = g.work.pilot ? g.roadCar : g.car;
             stamp(car.pos, car.yaw, 1.33, 2.79, .75);
         }
@@ -832,6 +833,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     }
     auto bindPass = [&](const Program& pr) {
         pr.use();
+        if (pass == 0 && &pr == &terrainProgram)
+            syncSnow(g.snowField, shift);
+        if (pass == 1 && &pr == &terrainProgram)
+            pr.set("hasTracks", 0);
         pr.frame("lightFrame", lx, ly, -light);
         pr.set("lightCenter", lightCenter - shift);
         pr.set("shadowExtent", shadowExtent);
@@ -1008,6 +1013,40 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     }
     glFrontFace(GL_CCW);
     glDisable(GL_CLIP_DISTANCE0);
+}
+void Render::syncSnow(const SnowField& field, V shift) {
+    using S = SnowField;
+    bool active = !field.pages.empty() && field.marks;
+    terrainProgram.set("hasTracks", int(active));
+    if (!active) {
+        if (trackField && field.pages.empty()) {
+            glDeleteTextures(1, &trackField);
+            trackField = 0;
+            trackTiles.fill(0);
+        }
+        return;
+    }
+    // 3.125 cm per sample. Unoccupied slots are zero and stay untouched.
+    glActiveTexture(GL_TEXTURE0 + 15);
+    if (!trackField) {
+        std::vector<int8_t> flat(size_t(S::dim) * S::dim);
+        trackField = texture(GL_R8_SNORM, GL_BYTE, GL_RED, S::dim, S::dim, flat.data(), true, false);
+    }
+    glBindTexture(GL_TEXTURE_2D, trackField);
+    static constexpr int8_t empty[S::side * S::side] = {};
+    for (int i = 0; i < int(field.pages.size()); i++) {
+        auto& t = field.pages[i];
+        if (t.version == trackTiles[i])
+            continue;
+        glTexSubImage2D(GL_TEXTURE_2D, 0, (i % S::width) * S::side, (i / S::width) * S::side, S::side, S::side,
+                        GL_RED, GL_BYTE, t.version ? t.cell.data() : empty);
+        trackTiles[i] = t.version;
+        ++snowTransfers;
+    }
+    V d = field.anchor() - shift;
+    terrainProgram.set("trackCenter", float(d.x), float(d.z));
+    terrainProgram.set("trackOffset", float(std::remainder(shift.x, double(S::span))),
+                       float(std::remainder(shift.z, double(S::span))));
 }
 void Render::streamLand(const View& v) {
     sample(2, landAtlas);
@@ -1525,6 +1564,7 @@ Render::~Render() {
     glDeleteTextures(1, &atlas);
     glDeleteTextures(1, &spectrum);
     glDeleteTextures(1, &rippleField);
+    glDeleteTextures(1, &trackField);
     glDeleteBuffers(1, &oceanIndex);
     glDeleteVertexArrays(1, &oceanVAO);
     glDeleteBuffers(1, &landOrigins);

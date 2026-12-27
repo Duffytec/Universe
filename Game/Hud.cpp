@@ -628,6 +628,9 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             } else if (drone) {
                 text(fmt("Z  %s", Quad::label(g.quad.mode)), 40, b + 61, 15, aqua);
                 text(fmt("%.1f m/s", length(g.quad.velocity)), 262, b + 61, 16, white, 1.);
+            } else if (g.ski.on) {
+                text(fmt("%.1f km/h", length(g.ski.v) * 3.6), 40, b + 61, 16, aqua);
+                text(fmt("坡度 %.1f°", -g.ski.pitch * 180. / pi), 262, b + 61, 14, white, 1);
             } else if (g.swim.wet > .2 && onFoot) {
                 text(g.swim.depth > 1.69 ? "水下氧气" : "涉水", 40, b + 61, 14, faint);
                 text(fmt("%.1f s   %.1f m/s", g.swim.air, length(g.swim.v)), 262, b + 61, 14,
@@ -654,9 +657,12 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                        g.drone.pos.y - std::max(g.floorAt(g.drone.pos), g.waterAt(g.drone.pos)));
             tip = g.quad.mode == Quad::Height ? "空格上升   Ctrl 下降   Q/E 航向   V 返回"
                                               : "空格 / Ctrl 油门    X 定高   V 返回";
+        } else if (g.ski.on) {
+            next = fmt("滑行 %.0f m    落差 %.0f m", g.ski.run, g.ski.drop);
+            tip = g.alpine ? "Y 上山   S 制动   空格 起跳   G 卸板" : "S 制动   空格 起跳   G 卸板";
         } else if (g.alpine) {
             next = "雪岭   /   山谷探索";
-            tip = g.stage >= 2 ? "V 无人机    M 地形图    P 返回昼岸" : "M 地形图    P 返回昼岸";
+            tip = g.stage >= 1 ? "Y 缆车    G 滑雪    C 车辆    P 返回" : "Y 缆车    G 滑雪    P 返回";
         } else if (g.system == 2) {
             next = g.survey == 3 ? "光谱已集齐，可返航" : fmt("采集光谱    %d / 3", g.survey);
             tip = "E 采样    I 打印    C 勘探车    V 无人机";
@@ -702,6 +708,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         }
         if (onFoot) {
             auto keys = g.system       ? "V 无人机       M 地图       Esc 暂停"
+                        : g.ski.on     ? "W 撑杖    A / D 压刃    Shift 收身    X 回正"
                         : g.alpine     ? "WASD 移动      Shift 冲刺      空格 跳跃"
                         : g.stage >= 2 ? "C 车辆     V 无人机     P 雪岭     M 地图"
                         : g.stage      ? "C 车辆     P 雪岭     M 地图     E 交互"

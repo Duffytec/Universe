@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 14\n"
+    f << std::setprecision(17) << "FARTIDE 15\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -50,7 +50,14 @@ bool Game::save(const fs::path& path) const {
     f << "WHEELS " << d.drive << ' ' << d.lateral << ' ' << d.accel << ' ' << d.jerk << ' ' << d.heave << ' '
       << d.heaveRate << ' ' << d.pitch << ' ' << d.pitchRate << ' ' << d.roll << ' ' << d.rollRate << ' '
       << d.tireSlip << '\n';
-    f << "END\n";
+    f << "SKI " << ski.on << " " << ski.latch << " ";
+    vec(ski.v);
+    f << ski.edge << " " << ski.headingRate << " " << ski.brake << " " << ski.pitch << " " << ski.bank << " "
+      << ski.run << " " << ski.drop << " " << ski.air << " " << ski.powder << " ";
+    vec(valleyCar.pos);
+    f << valleyCar.yaw << " " << valleyCar.pitch << " ";
+    vec(valleyDrift);
+    f << "\nEND\n";
     f.close();
     if (!f)
         return false;
@@ -70,7 +77,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 14))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 15))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -130,15 +137,16 @@ bool Game::load(const fs::path& path) {
     if (v >= 5 && (!g.flight.load(f) || !(f >> g.cruiseVector.x >> g.cruiseVector.y >> g.cruiseVector.z) ||
                    !bounded(length(g.cruiseVector), lightSpeed)))
         return false;
+    auto vec = [&](V& a, double bound) { return bool(f >> a.x >> a.y >> a.z) && length(a) < bound; };
     if (v >= 6) {
-        auto vec = [&](V& a, double bound) { return bool(f >> a.x >> a.y >> a.z) && length(a) < bound; };
         if (!g.work.load(f) || !vec(g.swim.v, 200.) || !(f >> g.swim.air) || !bounded(g.swim.air, 36.) ||
             !vec(g.streetSpeed, 200.) || !vec(g.roadCar.pos, 1.e8) ||
             !(f >> g.roadCar.yaw >> g.roadCar.pitch) || std::abs(g.roadCar.yaw) > 2 * pi ||
             std::abs(g.roadCar.pitch) > 2.)
             return false;
         if ((g.work.pilot && (m != 1 || g.work.find(g.work.pilot)->site != g.site())) ||
-            (m == 1 && g.site() != 0 && !g.work.pilot))
+            (m == 1 && ((g.site() != 0 && !(v >= 15 && g.alpine)) || g.work.stripped || g.stage < 1) &&
+             !g.work.pilot))
             return false;
     } else
         g.work.migrate(metal, cells, g.stage);
@@ -197,6 +205,25 @@ bool Game::load(const fs::path& path) {
               std::abs(d.pitch) < .5 && std::abs(d.pitchRate) < 8. && std::abs(d.roll) < .5 &&
               std::abs(d.rollRate) < 8. && d.tireSlip >= 0. && d.tireSlip <= 3.2))
             return false;
+    }
+    if (v >= 15) {
+        auto& s = g.ski;
+        auto& a = g.valleyCar;
+        if (!(f >> tag >> s.on >> s.latch) || tag != "SKI" || !vec(s.v, 43.) ||
+            !(f >> s.edge >> s.headingRate >> s.brake >> s.pitch >> s.bank >> s.run >> s.drop >> s.air >>
+              s.powder) ||
+            !vec(a.pos, 1e8) || !(f >> a.yaw >> a.pitch) || !vec(g.valleyDrift, 200.) ||
+            !bounded(fabs(s.edge), 1.001) || !bounded(fabs(s.headingRate), 2.) || !bounded(s.brake, 1.001) ||
+            !bounded(fabs(s.pitch), 1.6) || !bounded(fabs(s.bank), 1.6) || !bounded(s.run, 1e11) ||
+            !bounded(fabs(s.drop), 1e7) || !bounded(s.air, 256.) || !bounded(s.powder, 1.001) ||
+            !bounded(fabs(a.yaw), 2 * pi) || !bounded(fabs(a.pitch), 2.) ||
+            (s.on && (m != 0 || p != 0 || g.system == 1)))
+            return false;
+    } else if (g.alpine) {
+        std::swap(g.car, g.valleyCar);
+        std::swap(g.streetSpeed, g.valleyDrift);
+        g.car.pos.y = g.floorAt(g.car.pos);
+        g.body.pos.y = std::max(g.body.pos.y, g.floorAt(g.body.pos));
     }
     if (!(f >> tag) || tag != "END")
         return false;
