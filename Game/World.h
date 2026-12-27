@@ -114,6 +114,7 @@ struct Control {
     bool sprint = false, jump = false, wait = false;
     double roll = 0;
     bool rcs = false;
+    double brake = 0., collective = -1.;
 };
 enum class Mode { Foot, Car, Drone, Ship };
 enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise, Ascent, Entry, Lander };

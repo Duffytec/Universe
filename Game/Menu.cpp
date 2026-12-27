@@ -203,6 +203,7 @@ bool Display::readOptions(const std::filesystem::path& file) {
     menuStill = s != 0;
     soundLevel = level;
     sensitivity = mouse;
+    stick.read(in);
     return true;
 }
 bool Display::saveOptions(const std::filesystem::path& file) {
@@ -212,6 +213,7 @@ bool Display::saveOptions(const std::filesystem::path& file) {
     out << "FarTide1\n"
         << int(automatic) << ' ' << quality << ' ' << int(muted) << ' ' << int(menuStill) << ' ' << soundLevel
         << ' ' << sensitivity << "\n";
+    stick.write(out);
     out.close();
     if (!out)
         return false;
@@ -291,15 +293,19 @@ void Hud::drawPause(const Display& u) {
         command(9, GLFW_KEY_N, "新游戏", "N");
     command(10, GLFW_KEY_Q, u.title || u.trial ? "退出游戏" : "保存并退出", "Q");
     double l = x + 351, w = 640, top = y + 37;
-    constexpr const char* groups[] = {"探索", "载具", "制造", "发射", "轨道", "深空", "月面"};
-    for (int j = 0; j < 7; j++) {
-        double px = l + w * j / 7;
+    constexpr const char* groups[] = {"探索", "载具", "制造", "发射", "轨道", "深空", "月面", "摇杆"};
+    for (int j = 0; j < 8; j++) {
+        double px = l + w * j / 8;
         int active = u.guide == j;
-        bool over = hotspot(px - 2, top - 18, w / 7 - 3, 45, GLFW_KEY_1 + j);
+        bool over = hotspot(px - 2, top - 18, w / 8 - 3, 45, GLFW_KEY_1 + j);
         auto c = active || over ? ice : muted;
         text(std::to_string(j + 1), px + 5, top + 3, 12, fade(c, .79));
         text(groups[j], px + 25, top + 2, 17, active ? white : c);
-        tile(px, top + 28, w / 7 - 4, active ? 2 : 1, active ? ice : rule);
+        tile(px, top + 28, w / 8 - 4, active ? 2 : 1, active ? ice : rule);
+    }
+    if (u.guide == 7) {
+        drawStick(u.stick, l, y + 76.);
+        return;
     }
     struct Lesson {
         const char* key;

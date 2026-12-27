@@ -59,8 +59,9 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     double u = velocity, v = d.lateral, r = turnRate;
     double speed = std::abs(u);
     bool changing = u * in.move < -.039;
-    bool braking = in.jump || changing;
-    bool coast = std::abs(in.move) < .001 && !in.jump;
+    double brake = in.jump ? 1. : saturate(in.brake);
+    bool braking = brake > 0. || changing;
+    bool coast = std::abs(in.move) < .001 && !braking;
     // Fixed reduction drive: torque-limited below base speed, then
     // power-limited; pedal input is a torque request, never a velocity.
     double torque = rover ? 179. : 458.;
@@ -71,7 +72,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     double pedal = in.sprint ? 1. : .579;
     double requested = power * cap * pedal * in.move * (1. - smooth((speed - .86 * top) / (.14 * top))) / mass;
     if (braking)
-        requested = -std::copysign(std::min(in.jump ? 9.64 : 6.34, std::max(.32, speed * 6.8)), u);
+        requested = -std::copysign(std::min(brake > 0. ? brake * 9.64 : 6.34, std::max(.32, speed * 6.8)), u);
     else if (coast)
         requested = -std::copysign((rover ? .66 : .39) * smooth(speed / .93), u);
     double slew = braking ? 26. : coast ? 12.25 : in.sprint ? 13.5 : 8.85;
@@ -108,7 +109,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
         velocity = 0.;
         d.lateral = 0.;
         turnRate = 0.;
-        if (in.jump || coast)
+        if (brake > 0. || coast)
             d.drive = 0.;
     }
     if (contact < .001) {

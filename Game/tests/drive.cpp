@@ -50,6 +50,19 @@ int main(int argc, char** argv) {
         g.cruiseVector = {};
         g.velocity = 0.;
         g.drive.shift(i);
+        Game half = g, full = g;
+        Control throttle;
+        throttle.move = .5;
+        half.step(throttle);
+        throttle.move = 1.;
+        full.step(throttle);
+        CHECK(fabs(half.velocity / full.velocity - .5) < 1.e-5);
+        Game light = full, hard = full;
+        throttle.move = -.25;
+        light.step(throttle);
+        throttle.move = -.50;
+        hard.step(throttle);
+        CHECK(light.velocity > hard.velocity && hard.velocity > 0. && light.drive.command == -.25);
         Control x;
         x.move = 1.;
         for (int j = 0; j < 3880; ++j)

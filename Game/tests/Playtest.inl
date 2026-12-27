@@ -229,6 +229,41 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     press(GLFW_KEY_ENTER);
     require(!app.ui.title && app.ui.trial && g.stage == 5 && g.mode == Mode::Foot && g.returned,
             "keyboard free exploration");
+    {
+        auto& s = app.ui.stick;
+        PadFrame pad;
+        pad.size = 6;
+        pad.mapped = true;
+        pad.axes[4] = pad.axes[5] = -1.;
+        s.enabled = true;
+        auto button = [&](int k) {
+            pad.buttons = k < 0 ? 0 : 1u << k;
+            s.sample(pad);
+            app.stickKeys(tick);
+        };
+        button(-1);
+        button(Stick::North);
+        require(g.mode == Mode::Drone && !s.ready, "Launch drone manually via D-pad");
+        button(-1);
+        button(Stick::X);
+        require(g.quad.mode == Quad::Angle, "Select angle");
+        button(Stick::X);
+        require(g.quad.mode == Quad::Angle, "Hold without repeating");
+        button(-1);
+        button(Stick::A);
+        require(g.quad.mode == Quad::Height, "Button recovery");
+        button(-1);
+        button(Stick::B);
+        require(g.mode == Mode::Foot, "Recover drone");
+        button(-1);
+        button(Stick::Start);
+        require(app.ui.paused, "Controller pause");
+        button(-1);
+        button(Stick::Start);
+        require(!app.ui.paused, "Controller resume");
+        s.disconnect();
+        log << "Pad: drone, mode, recovery and pause edges OK\n";
+    }
     press(GLFW_KEY_P);
     require(g.alpine, "free exploration ski start");
     press(GLFW_KEY_F6);
@@ -239,6 +274,30 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             "Lunar manual start");
     press(GLFW_KEY_F1);
     require(app.ui.guide == 6 && app.ui.paused, "Lunar training page");
+    press(GLFW_KEY_RIGHT);
+    require(app.ui.guide == 7, "Gamepad settings");
+    {
+        auto& s = app.ui.stick;
+        clickAction(settingPad + 2);
+        require(s.dead == 11, "Raise stick deadzone");
+        PadFrame pad;
+        pad.size = 6;
+        pad.mapped = true;
+        pad.axes[4] = pad.axes[5] = -1.;
+        s.sample(pad);
+        clickAction(settingPad);
+        require(s.enabled && !s.ready, "Opt in");
+        clickAction(flipPad);
+        require(s.axis[0].sign == 1, "Reverse power");
+        clickAction(bindPad + 1);
+        require(s.learn == 1, "Listening");
+        pad.axes[3] = -.8;
+        s.sample(pad);
+        require(s.axis[1].source == 3 && s.axis[1].sign == -1 && s.learn < 0, "Learn channel");
+        clickAction(settingPad + 6);
+        require(!s.enabled && s.dead == 10, "Restore settings");
+        s.disconnect();
+    }
     press(GLFW_KEY_RIGHT);
     require(app.ui.guide == 0, "Guide wrap");
     press(GLFW_KEY_ESCAPE);

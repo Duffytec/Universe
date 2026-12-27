@@ -666,15 +666,16 @@ void Game::cruiseSlice(const Control& in, double dt, double elapsed, const Gravi
             drive.command = length(demand) * .12;
             leg = Drive::advance(v, force, elapsed, drive.top(), false);
         } else if (in.jump || in.move < 0.) {
-            drive.command = -1.;
-            leg = drive.slow(v, boostFactor, elapsed, in.jump);
+            double brake = in.jump ? 1. : saturate(-in.move);
+            drive.command = -brake;
+            leg = drive.slow(v, boostFactor * brake, elapsed, in.jump);
         } else if (trim) {
             // Hold Ctrl to cancel cross-track velocity. The endpoint has
             // the same speed, and the actuator is still force limited.
             leg = Drive::bend(v, reference, a * .41, elapsed);
             drive.command = length(leg.v - v) > .00001 ? .27 : 0.;
         } else {
-            double cmd = in.move > 0. ? (in.sprint ? 1.8 : 1.) : 0.;
+            double cmd = saturate(in.move) * (in.sprint ? 1.8 : 1.);
             if (velocity >= drive.top() - 1.e-7 && cruiseVector.Dot(d) > 0.)
                 cmd = 0.;
             drive.command = saturate(cmd);

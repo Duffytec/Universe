@@ -632,8 +632,18 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
         drawFabricator(g, ui);
     else if (g.atPanel())
         drawConsole(g, ui);
-    else
+    else {
         drawPlay(g, View(g, w, h), ui, stats);
+        const auto& s = ui.stick;
+        if (s.enabled && !s.ready && (g.mode != Mode::Foot || s.device.mapped)) {
+            auto hint = s.absolute ? fmt("油门  %.0f%% → %.0f%%    其余杆回中",
+                                         (1. + s.value[Stick::Power]) * 50., s.pickUp(g) * 100.)
+                                   : "松开按键，摇杆回中后接管";
+            double span = measure(hint, 15.) + 36.;
+            panel((width - span) * .5, height * .27 - 16., span, 32.);
+            text(hint, width * .5, height * .27, 15., gold, .5);
+        }
+    }
     flush();
 }
 void Hud::flush() {

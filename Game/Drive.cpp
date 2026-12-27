@@ -84,6 +84,8 @@ Drive::Leg Drive::slow(V v, double multiplier, double dt, bool emergency) const 
     // the spatial four-velocity u = gamma*v/c then decays exponentially.
     // Integrate to the fixed-force crossover, then use the ordinary engine
     // law to stop without reversing. The reticle uses this same function.
+    if (multiplier < 1.e-10)
+        return advance(v, {}, dt, top(), false);
     const double c = lightSpeed, k = emergency ? .69 : .18, b = emergency ? 2.6 : 1.47;
     const double speed = length(v), a = force[gear] * multiplier * b, critical = force[gear] / k;
     V axis = unit(v);

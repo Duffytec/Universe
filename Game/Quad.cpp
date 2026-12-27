@@ -83,7 +83,9 @@ void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, d
         double az = std::clamp((vz - velocity.y) * 3.21, -7.32, 15.9);
         double force = mass * (g0 + az + .013 * velocity.y * std::abs(velocity.y));
         collective = saturate(force / (maximum * std::max(.375, top().y)));
-    } else
+    } else if (in.collective >= 0.)
+        collective = saturate(in.collective);
+    else
         collective = saturate(collective + in.lift * dt * .414);
     // Angular-rate feedback with body-frame feed-forward and filtered
     // gyro derivative. Freeze the integrator at collective saturation.

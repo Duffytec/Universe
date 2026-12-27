@@ -1257,10 +1257,96 @@ struct Controller {
         cursor();
     }
     void cursor() {
+        ui.stick.block();
         if (menu())
             game.observe(false);
         glfwSetInputMode(win, GLFW_CURSOR, pointer() ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
         first = true;
+    }
+    double nextScan = 0.;
+    void stickKeys(double dt) {
+        auto& s = ui.stick;
+        if (menu() || game.atPanel()) {
+            if (ui.paused && s.enabled && s.device.mapped && s.pressedOnce(Stick::Start) && s.learn < 0 &&
+                s.calibration != Stick::Capture)
+                key(GLFW_KEY_ESCAPE);
+            s.block();
+            return;
+        }
+        if (!s.latch(game) || !s.device.mapped)
+            return;
+        auto fire = [&](int button) { return s.pressedOnce(button); };
+        int cmd = -1;
+        if (fire(Stick::Start))
+            cmd = GLFW_KEY_ESCAPE;
+        else if (fire(Stick::Y))
+            cmd = game.mode == Mode::Ship ? GLFW_KEY_V : GLFW_KEY_TAB;
+        else if (game.mode == Mode::Drone) {
+            if (fire(Stick::A))
+                cmd = GLFW_KEY_X;
+            else if (fire(Stick::X))
+                cmd = GLFW_KEY_Z;
+            else if (fire(Stick::B))
+                cmd = GLFW_KEY_V;
+        } else if (game.mode == Mode::Foot) {
+            if (fire(Stick::X))
+                cmd = GLFW_KEY_E;
+            else if (fire(Stick::North))
+                cmd = GLFW_KEY_V;
+            else if (fire(Stick::East))
+                cmd = GLFW_KEY_C;
+            else if (fire(Stick::South))
+                cmd = GLFW_KEY_K;
+        } else if (game.mode == Mode::Car) {
+            if (fire(Stick::East))
+                cmd = GLFW_KEY_C;
+        } else {
+            if (fire(Stick::A) && (game.powered() || game.entering()))
+                cmd = GLFW_KEY_SPACE;
+            else if (fire(Stick::B) && (game.powered() || game.landingMoon()))
+                cmd = GLFW_KEY_X;
+            else if (fire(Stick::X) && game.deep())
+                cmd = GLFW_KEY_Z;
+            else if (game.deep() && (fire(Stick::East) || fire(Stick::West)))
+                cmd = GLFW_KEY_1 + std::clamp(game.drive.gear + (fire(Stick::East) ? 1 : -1), 0, 3);
+        }
+        if (cmd >= 0) {
+            auto mode = game.mode;
+            key(cmd);
+            if (game.mode != mode || menu() || game.atPanel())
+                s.block();
+            return;
+        }
+        if ((game.mode == Mode::Foot || game.mode == Mode::Car) && !ui.guided)
+            game.look(s.value[Stick::Roll] * dt * 2.6, s.value[Stick::Pitch] * dt * 1.9);
+    }
+    void pollStick(double now, double dt) {
+        auto& s = ui.stick;
+        bool page = ui.paused && ui.guide == 7;
+        if (!page && (s.learn >= 0 || s.calibration == Stick::Capture)) {
+            s.learn = -1;
+            s.calibration = Stick::Off;
+            s.block();
+        }
+        if (!page && !s.enabled)
+            return;
+        if (!s.present() && now < nextScan)
+            return;
+        nextScan = now + .65;
+        bool live = s.enabled;
+        int binding = s.learn;
+        if (!s.poll()) {
+            if (live && !menu()) {
+                if (game.atPanel())
+                    seat(false);
+                key(GLFW_KEY_ESCAPE);
+                game.say("遥控器已断开   /   键盘可继续操作");
+            }
+            return;
+        }
+        if (binding >= 0 && s.learn < 0)
+            ui.preferencesDirty = true;
+        stickKeys(dt);
     }
     void store(bool manual) {
         if (ui.title)
@@ -1770,12 +1856,19 @@ struct Controller {
             return;
         }
         if (ui.paused) {
-            if (k >= GLFW_KEY_1 && k <= GLFW_KEY_7) {
+            if (ui.guide == 7 &&
+                ((k >= bindPad && k < endPad) || k == GLFW_KEY_P || k == GLFW_KEY_C || k == GLFW_KEY_ENTER)) {
+                ui.stick.configure(k);
+                ui.preferencesDirty = true;
+                ui.actions.clear();
+                return;
+            }
+            if (k >= GLFW_KEY_1 && k <= GLFW_KEY_8) {
                 ui.guide = k - GLFW_KEY_1;
                 return;
             }
             if (k == GLFW_KEY_LEFT || k == GLFW_KEY_TAB || k == GLFW_KEY_RIGHT) {
-                ui.guide = (ui.guide + (k == GLFW_KEY_LEFT ? 6 : 1)) % 7;
+                ui.guide = (ui.guide + (k == GLFW_KEY_LEFT ? 7 : 1)) % 8;
                 return;
             }
             if (k == GLFW_KEY_HOME && !ui.title && !suspended) {
@@ -1857,6 +1950,8 @@ struct Controller {
             game.moonPractice(k - GLFW_KEY_1);
             return;
         }
+        if (k == GLFW_KEY_X && ui.stick.absolute && (game.powered() || game.landingMoon()))
+            ui.stick.block();
         if (game.landingMoon()) {
             auto& l = game.luna;
             if (k == GLFW_KEY_L) {
@@ -2278,6 +2373,8 @@ struct Controller {
         input.wait = down(GLFW_KEY_T);
         input.jump = down(GLFW_KEY_SPACE);
         input.lift = down(GLFW_KEY_SPACE) - down(GLFW_KEY_LEFT_CONTROL);
+        if (!menu() && !game.atPanel())
+            ui.stick.mix(input, game);
         if (game.atPanel() && !menu())
             ui.deck.input(input);
         return input;
@@ -2431,10 +2528,11 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             continue;
         }
         if (app.menu())
-            glfwWaitEventsTimeout(
-                (app.ui.printer.active || app.ui.hangar.active || (app.game.factory && app.ui.drag)) ? .016
-                : app.ui.map || app.ui.title                                                         ? .029
-                                                                                                     : .085);
+            glfwWaitEventsTimeout(((app.ui.paused && app.ui.guide == 7) || app.ui.printer.active ||
+                                   app.ui.hangar.active || (app.game.factory && app.ui.drag))
+                                      ? .016
+                                  : app.ui.map || app.ui.title ? .029
+                                                               : .085);
         else
             glfwPollEvents();
         app.pollDesign();
@@ -2444,6 +2542,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         last = t;
         if (width < 1 || height < 1)
             continue;
+        app.pollStick(t, dt);
         auto in = app.input();
         if (!app.menu()) {
             acc += dt;
@@ -2983,6 +3082,23 @@ int main(int argc, char** argv) {
                         if (i == 444) {
                             ui.guide = 6;
                             ui.paused = true;
+                        }
+                    }
+                    if (i >= 461 && i <= 463) {
+                        ui.guide = 7;
+                        ui.paused = true;
+                        if (i > 461) {
+                            PadFrame f;
+                            f.mapped = i == 462;
+                            f.size = f.mapped ? 6 : 8;
+                            f.axes = {.15, -.64, .51, -.04, -1., -1., .21, .39};
+                            auto& s = ui.stick;
+                            s.label = f.mapped ? "Test Controller  /  USB" : "Test RC  /  8 CH";
+                            s.sample(f);
+                            if (f.mapped)
+                                s.enabled = true;
+                            else
+                                s.calibrate();
                         }
                     }
                     ui.title = home;

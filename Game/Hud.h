@@ -3,6 +3,7 @@
 #include "Render.h"
 #include "Survey.h"
 #include "Preview.h"
+#include "Stick.h"
 #include <string_view>
 namespace tide {
 struct HotArea {
@@ -85,6 +86,8 @@ struct Hangar {
     void update(const Game&);
     void choose(int i);
 };
+constexpr int bindPad = 7360, alignPad = 7364, cyclePad = 7365, flipPad = 7370, settingPad = 7380,
+              endPad = 7388;
 constexpr int workStep = 7280, workDrive = 7290;
 struct Worktable {
     int selection = -1;
@@ -94,6 +97,7 @@ struct Worktable {
     void action(Game&, int key);
 };
 struct Display {
+    Stick stick;
     Worktable table;
     Hangar hangar;
     CurveEditor curve;
@@ -337,6 +341,7 @@ struct Hud {
     void drawFabricator(const Game&, const Display&);
     void drawPrinter(const Game&, const Display&);
     void drawPause(const Display& ui);
+    void drawStick(const Stick&, double x, double y);
     void drawTitle(const Game&, const Display&);
     void wordmark(double x, double y, double s, double phase);
     void shadeEdge(double x, double y, double w, double h, Color left, Color right, bool vertical = false);
