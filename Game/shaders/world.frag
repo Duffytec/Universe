@@ -91,6 +91,28 @@ vec3 panels(vec3 source,vec3 norm,vec3 ref,float fres,float direct){
     }
     return source+vec3(.25,.46,.66)*(.18*fres+.067*direct*smoothstep(.0,.65,ref.y));
 }
+// 12 x 6 cells, passivated metal lines, bus bars and clipped corners.
+// Filter at pixel footprint so there is no shimmer along the coast.
+bool photovoltaic(vec3 base){
+    return mat.w==21. && base.b>base.r*4.6 && base.b>base.g*1.92;
+}
+vec3 silicon(vec3 base,vec3 ref,float edge) {
+    vec2 uv=(modelPos.xz+vec2(.961,.927))*vec2(6.244,3.366);
+    vec2 q=abs(fract(uv)-.5);
+    vec2 span=max(fwidth(uv),vec2(.0001));
+    float wid=max(span.x,span.y);
+    float near=1.-smoothstep(.048,.33,wid);
+    float gap=max(max(q.x,q.y)-.482,(q.x+q.y-.87)*.708);
+    float metal=smoothstep(-.007-wid*.5,-.002+wid*.6,gap)*near;
+    float line=abs(fract(uv.x*4.)-.5);
+    float bus=(1.-smoothstep(.013,.031+span.x*3.6,line))*(1.-smoothstep(.02,.123,span.x));
+    float lamella=cos(uv.y*6.283185*24.)*(1.-smoothstep(.007,.023,span.y));
+    float tone=dot(fract(floor(uv)*vec2(.691,.827)),vec2(.042,.033));
+    vec3 color=base*(.673+.071*lamella+tone)+vec3(.079,.155,.319)*(.089+.17*q.y);
+    color=mix(color,vec3(.554,.617,.749),metal*.87+bus*.487*(1.-metal));
+    vec3 sky=mix(vec3(.059,.102,.137),vec3(.364,.578,.771),smoothstep(-.11,.268,ref.y));
+    return color+sky*(.183+.43*edge)+vec3(.272,.4,.593)*exp(-47.*abs(ref.y-.29));
+}
 void main(){
     mat=vec4(paintedSurface.rgb,floor(paintedSurface.a+.5));
     if(pass==4){
@@ -102,7 +124,8 @@ void main(){
         float edge=pow(1.-abs(dot(view,n)),3.);
         vec3 refl=reflect(-view,n);
         vec3 base=mat.rgb;
-        if(mat.w>=16.){
+        if(photovoltaic(base))base=silicon(base,refl,edge);
+        else if(mat.w>=16.){
             vec3 vault=mix(vec3(.04,.077,.119),vec3(.274,.491,.613),smoothstep(-.1,.27,refl.y));
             float lamp=exp(-86.*abs(abs(refl.y)-.283))*smoothstep(-.8,.31,refl.z);
             if(base.b>base.r*1.95&&base.g>base.r*1.42)
@@ -363,7 +386,9 @@ void main(){
     }
     vec3 key=(world==0||world==3)?vec3(1.,.874,.68):vec3(1.,.61,.32);
     vec3 ambient=world==2?vec3(.547,.351,.324):(world==0||world==3)?vec3(.47,.578,.69):vec3(.21,.291,.38);
-    if(kind==16 || kind==17){
+    if(photovoltaic(base)){
+        base=silicon(base,ref,fres);spec=.64;shine=115.;
+    }else if(kind==16 || kind==17 || kind==21){
         base=panels(base,n,ref,fres,day);
         spec=.43;shine=61.;
     }

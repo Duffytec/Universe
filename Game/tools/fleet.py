@@ -1,6 +1,7 @@
 """Pack the original Blender exports and selected Kenney CC0 OBJ assets.
 
-Usage: python Game/tools/fleet.py build/v3/refs build/v3/studio
+Usage: python Game/tools/fleet.py build/v3/refs build/v3/studio [path/to/meshlevels]
+The optional optimizer emits FTM2 with shared-vertex detail levels.
 Inputs remain local. See data/NOTICE.md for original ZIPs and build_models.py
 for the in-house cockpit, six-wheel rover and spacecraft. Requires numpy, Pillow.
 """
@@ -8,6 +9,7 @@ import hashlib
 import io
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import zipfile
 
@@ -26,7 +28,7 @@ kits = [
     ('space-station-kit','215e79bd5415cff93665183390f0343ed9acf87780306331013b78520170c6d8',
      'computer-system chair-armrest-headrest')
 ]
-original = 'Pathfinder Rim FlightPanel ThrustHandle Tender TenderFar CourierEV RoadWheel Kestrel KestrelFar Foundry FoundryFar LandingGear Flare LongArc Pressure Keel SurveyQuad SurveyRotor'
+original = 'Pathfinder Rim FlightPanel ThrustHandle Tender TenderFar CourierEV RoadWheel Kestrel KestrelFar Foundry FoundryFar LandingGear Flare LongArc Pressure Keel SurveyQuad SurveyRotor Helio EDrive PowerUnit CargoPod ParcelVan Carrier'
 
 def unit(v):
     return v/np.maximum(1.e-12, np.linalg.norm(v,axis=-1,keepdims=True))
@@ -102,7 +104,7 @@ def pack(name,obj,mtl,image=None,reverse=False):
     print('%-25s %6d faces  %6d vertices  '%(name,len(indices)//3,len(unique)),size.round(4))
     return struct.pack('<II',len(unique),len(indices))+vertices+np.asarray(indices,dtype='<u2').tobytes()
 
-def main(source,studio):
+def main(source,studio,optimizer=None):
     meshes=[]
     for key,expected,models in kits:
         path=source/(key+'.zip')
@@ -120,6 +122,15 @@ def main(source,studio):
         meshes.append(pack(name,(studio/(name+'.obj')).read_text(),(studio/'studio.mtl').read_text()))
     data=struct.pack('<4sI',b'FTM1',len(meshes))+b''.join(meshes)
     path=Path(__file__).resolve().parents[1]/'data/fleet.bin'
+    if optimizer:
+        raw=studio/'fleet.raw'
+        raw.write_bytes(data)
+        cooked=studio/'fleet.lod'
+        subprocess.run([str(optimizer.resolve()),str(raw),str(cooked)],check=True,
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        data=cooked.read_bytes()
+        if not data.startswith(b'FTM2'):
+            raise ValueError('Invalid optimized stream')
     path.write_bytes(data)
     print(len(meshes),'meshes,',len(data),'bytes',hashlib.sha256(data).hexdigest())
 if __name__=='__main__':

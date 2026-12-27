@@ -264,7 +264,7 @@ Part Game::inspect(int id) const {
         return {c.name, flight.kit.body().span, c.frame + c.wiring, 0., shipBill(flight.kit)};
     }
     if (id == scanEV) {
-        Part car{"07 号无人车", roadSize, 0., roadDisplacement, {}};
+        Part car{"07 号无人车", roadSize(), 0., roadDisplacement, {}};
         for (auto& sub : roadMaterials) {
             car.litres += sub.litres;
             car.bill.add(material(sub.feed, sub.litres));

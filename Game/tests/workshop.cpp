@@ -31,6 +31,12 @@ int main(int argc, char** argv) {
     for (int i = 0; i < int(nodes.size()); i++) {
         Game sample;
         auto& n = nodes[i];
+        if (!(n.size.x > 0. && n.size.y > 0. && n.size.z > 0.)) {
+            std::cerr << "Empty donor " << i << " at " << n.pos.x << ", " << n.pos.z << "\n";
+            return 1;
+        }
+        if (i == 2)
+            TEST(length(n.size - roadSize()) < 1.e-12);
         V edge = n.centre() + right(n.yaw) * (.5 * n.size.x + .42);
         TEST(std::abs(n.distance(edge) - .42) < 1.e-7);
         TEST(!n.blocks(edge, .34, .3) && n.blocks(edge, .45, .3));

@@ -1,4 +1,6 @@
 #version 330 core
+// The depth-only and material links must agree on every opaque sample.
+invariant gl_Position;
 #ifdef HEIGHTFIELD
 layout(location=0) in vec2 gridPoint;
 layout(location=1) in vec4 patchOrigin;

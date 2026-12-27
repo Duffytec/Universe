@@ -175,7 +175,7 @@ double Traffic::contact(V& p, double yaw, double width, double depth, double hei
         Pilot other = pose(k);
         V d = p - other.pos;
         d.y = 0.;
-        if (d.Dot(d) > 34. || p.y > (k % 4 == 2 ? 2.35 : 1.76))
+        if (d.Dot(d) > 34. || p.y > (k % 4 == 2 ? 2.327 : 1.889))
             continue;
         V g = forward(other.yaw), s = right(other.yaw);
         double penetration = 1.e12;

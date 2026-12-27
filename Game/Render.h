@@ -67,6 +67,8 @@ struct Stats {
     double gpu = 0, cpu = 0, fps = 0, scale = 1;
     int visible = 0, total = 0, calls = 0, quality = 2;
     int terrainPatches = 0, celestialBodies = 0, tiles = 0, uploaded = 0;
+    // Sum indexed triangle instances over all geometry passes, after culling.
+    int selectedFaces = 0, fullFaces = 0;
 };
 struct Grove {
     GLuint textures[2]{}, vao[5]{}, geometry[4]{}, faces[4]{}, groups[5]{};
@@ -155,6 +157,13 @@ struct Render {
     std::vector<Instance> batch[Count];
     GLuint mesh[Count]{}, instances[Count]{}, vao[Count]{}, blank = 0;
     int meshCount[Count]{};
+    struct Detail {
+        int count = 0;
+        size_t offset = 0;
+        std::vector<Instance> objects;
+    };
+    bool adaptiveMeshes = true;
+    Detail reduced[Count][2];
     GLuint faces[Count]{};
     std::weak_ptr<const Geometry> cached[maxBlueprints];
     void installMesh(int index, const Geometry&);
@@ -163,6 +172,42 @@ struct Render {
     void displayPart(const Game&, int subject, Order, const std::vector<Piece>& assembly, double azimuth,
                      double tilt, double magnify, int x, int y, int w, int h, const Loadout* choice = nullptr,
                      int focus = -1);
+    // Optional pipelined GPU markers for the offline --passes diagnostic.
+    // No objects allocated and no additional GL calls in a normal session.
+    struct GpuMarkers {
+        enum Step {
+            Begin,
+            Shadow,
+            Mirror,
+            Solids,
+            Terrain,
+            Canopy,
+            Water,
+            Sky,
+            Overlay,
+            Post,
+            Interface,
+            Steps
+        };
+        struct Stage {
+            GLuint id[Steps]{};
+            unsigned touched = 0;
+            void write(Step k) {
+                glQueryCounter(id[k], GL_TIMESTAMP);
+                touched |= 1u << k;
+            }
+        };
+        Stage slots[8];
+        Stage* active = nullptr;
+        using Trace = std::array<double, Steps - 1>;
+        void enable();
+        Trace collect(int n) const;
+        ~GpuMarkers();
+    } gpuMarks;
+    void mark(GpuMarkers::Step k) {
+        if (gpuMarks.active)
+            gpuMarks.active->write(k);
+    }
     GLuint tex[7]{}, queries[8]{};
     bool pending[8]{};
     int current = 0, lastSystem = -1;

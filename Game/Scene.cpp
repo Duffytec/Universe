@@ -224,7 +224,7 @@ void bays(Model& port) {
         unit.box({-.11, .393, -.571}, {.227, .061, .025}, i ? mint : amber, Light);
         unit.box({.21, .33, -.577}, {.074, .14, .033}, pewter);
         if (i)
-            unit.box(Y * (p.base + .5 * p.size.y), p.size, V(.916, .972, 1.), Metal, SolarPanel);
+            unit.box(Y * (p.base + .5 * p.size.y), p.size, V(.916, .972, 1.), Photovoltaic, Helio);
     }
     for (int k : {-1, 1}) {
         V start = p.pos + V(-.399, .348 + .079 * k, 3.292);
@@ -281,18 +281,22 @@ void bays(Model& port) {
             }
     }
 }
-void wreck(Model& m, int i) {
+void courierEV(Model frame, const Game* g, double advance, double angle, V shade, bool stopping);
+void wreck(Model& m, int i, double distance = 0.) {
+    if (i == 2 && distance < 128.) {
+        courierEV(m, nullptr, .4, -.18, V(.574, .746, .618), false);
+        return;
+    }
     const Shape meshes[] = {Axle, SolarPanel, Suv, Freighter, Generator, Dish, Miner, Digger};
     const V d = nodes[i].size;
-    m.box(Y * (d.y * .5), d, V(.8, .82, .81), Metal, meshes[i]);
-    if (i == 0)
-        for (int sign : {-1, 1})
-            m.rod({.77 * sign, .05, .13}, {.77 * sign, .146, .13}, .065, amber);
-    if (i == 1) {
-        m.box({-.77, .171, -.551}, {.279, .057, .047}, amber, Light);
-        m.box({-.77, .088, -.554}, {.273, .053, .042}, ink);
-    }
-    if (i == 3 || i == 6)
+    const Shape close[] = {EDrive, Helio, Suv, CargoPod, PowerUnit, Dish, Miner, Digger};
+    bool detail = distance < 108. * std::max(d.y, 1.18) && meshes[i] != close[i];
+    m.box(Y * (d.y * .5), d, detail ? V(1.) : V(.8, .82, .81),
+          !detail  ? Metal
+          : i == 1 ? Photovoltaic
+                   : RoadCoat,
+          detail ? close[i] : meshes[i]);
+    if ((i == 3 && !detail) || i == 6)
         for (int sign : {-1, 1}) {
             m.rod({sign * .85, .14, 2.3}, {sign * .85, 1.3, 2.0}, .115, pewter);
             m.gem({sign * .85, .095, 2.36}, {.63, .19, .86}, ink);
@@ -338,6 +342,24 @@ void courierEV(Model frame, const Game* g = nullptr, double advance = 0., double
                         (z * cos(spin) + Y * sin(spin)) * .688, V(1.), RoadCoat, RoadWheel);
         }
     }
+}
+void delivery(Model& m, bool cargo, double advance, double angle, V shade, bool stopping) {
+    const double h = cargo ? 1.7075 : 2.1455;
+    m.box({0., .1815 + h * .5, .009}, {2., h, 4.758}, shade, RoadCoat, cargo ? Carrier : ParcelVan);
+    V tail = red * (stopping ? 1.32 : .42);
+    m.box({0., .683, 2.381}, {1.472, .032, .022}, tail, Light);
+    for (int s : {-1, 1}) {
+        m.box({s * .579, .727, 2.378}, {.316, .076, .038}, tail, Light);
+        m.box({s * .542, .698, -2.376}, {.441, .054, .021}, V(.71, .92, 1.), Light);
+        for (int axle : {-1, 1}) {
+            double steer = axle < 0 ? atan2(tan(angle), 1. - s * .853 * tan(angle) / 2.79) : 0.;
+            V z = -forward(steer);
+            m.put({s * .852, .344, axle * 1.395}, right(steer) * .276,
+                  (Y * cos(advance) - z * sin(advance)) * .688, (z * cos(advance) + Y * sin(advance)) * .688,
+                  V(1.), RoadCoat, RoadWheel);
+        }
+    }
+    m.rod({0., 1.852, -.974}, {0., 1.881, -.974}, .152, cyan, Light);
 }
 void vehicle(Model& m, int id, bool near, bool stopping = false) {
     Shape type = Shape(Sedan + id % 4);
@@ -419,9 +441,10 @@ void part(Model& m, const Piece& p, double distance, double spin, double steerin
             }
         m.box({0, -.118, -1.472}, {.55, .072, .02}, cyan, Light);
     } else if (id == Collector)
-        m.box({}, size, V(1.), Metal, SolarPanel, pi);
+        m.box({}, size, V(1.), distance < 122. ? Photovoltaic : Metal, distance < 122. ? Helio : SolarPanel,
+              pi);
     else if (id == DroneBay)
-        m.box({}, size, V(1.), Metal, Generator);
+        m.box({}, size, V(1.), distance < 26. ? RoadCoat : Metal, distance < 26. ? PowerUnit : Generator);
     else if (id == Float) {
         double z = .5 * size.z;
         m.rod(-Z * z, Z * z, .5 * size.x, color);
@@ -1214,7 +1237,7 @@ void Scene::update(const Game& g, bool exterior) {
         auto& ev = g.work.pilot ? g.roadCar : g.car;
         if (flat(ev.pos, eye) < 360.) {
             Model car(moving, ev.pos, ev.yaw);
-            if (flat(ev.pos, eye) < 71.) {
+            if (flat(ev.pos, eye) < 183.) {
                 bool live = g.mode == Mode::Car && !g.work.pilot;
                 if (!live && g.alpine) {
                     V f = -car.w;
@@ -1235,7 +1258,7 @@ void Scene::update(const Game& g, bool exterior) {
         for (int i = 0; i < int(nodes.size()); i++)
             if (!(g.taken >> i & 1)) {
                 Model donor(moving, nodes[i].pos + Y * nodes[i].base, nodes[i].yaw);
-                wreck(donor, i);
+                wreck(donor, i, length(eye - nodes[i].pos));
             }
         const auto& courier = g.relay;
         double alpha = smooth(courier.fraction);
@@ -1255,11 +1278,17 @@ void Scene::update(const Game& g, bool exterior) {
             double d = length(car.pos - g.eye());
             if (d < 184) {
                 Model runner(moving, car.pos, car.yaw);
-                if (i % 4 == 0 && d < 47.)
-                    courierEV(runner, nullptr, g.traffic.travel(i) / .344, g.traffic.steer(i),
-                              i % 3 ? V(.74, .854, .96) : V(1., .753, .43), g.traffic.braking(i));
-                else
-                    vehicle(runner, i, d < 58., g.traffic.braking(i));
+                if (d < 178.) {
+                    const V paint[] = {V(.863, .925, .975), V(.313, .649, .714), V(.721, .785, .81),
+                                       V(1., .765, .357), V(.642, .829, .978)};
+                    const auto shade = paint[(i / 3 + i * 2) % 5];
+                    double wheel = g.traffic.travel(i) / .344, steer = g.traffic.steer(i);
+                    if (i % 4 < 2)
+                        courierEV(runner, nullptr, wheel, steer, shade, g.traffic.braking(i));
+                    else
+                        delivery(runner, i % 4 == 3, wheel, steer, shade, g.traffic.braking(i));
+                } else
+                    vehicle(runner, i, d < 76., g.traffic.braking(i));
             }
         }
         for (int i = 0; i < 9; i++) {

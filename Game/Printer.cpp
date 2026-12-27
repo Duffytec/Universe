@@ -82,6 +82,13 @@ void Printer::begin(Game& g, int focus) {
 }
 void Printer::select(const Game& g, int index, int item) {
     report.clear();
+    if (item == scanDonor - 1 || item == scanDonor - 4) {
+        spin = 2.61;
+        tilt = .432;
+    } else if (subject == scanDonor - 1 || subject == scanDonor - 4) {
+        spin = -.62;
+        tilt = .43;
+    }
     subject = item;
     dirty = true;
     order.face = 0;

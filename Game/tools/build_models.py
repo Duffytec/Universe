@@ -15,6 +15,7 @@ out = Path(sys.argv[sys.argv.index('--') + 1]).resolve()
 out.mkdir(exist_ok=True, parents=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 palette = {
+    'Cell':'0C2252', 'Tin':'9DA8A9', 'Canopy':'102F43',
     'Porcelain':'D5DFE0', 'Ceramic':'A9B9BE', 'Titanium':'73878E',
     'Alloy':'3C525A', 'Graphite':'223138', 'Rubber':'121A20', 'Amber':'E88A29',
     'Copper':'A6613A','Lumen':'63EAFF','Frost':'AEDAE5','Solar':'1C384B','Hatch':'0B171C',
@@ -838,6 +839,10 @@ for economy in (False,True):
             cylinder((a,b,.48),(a,b,.487),.082,'Hatch',n=16)
             cylinder((a,b,.247),(a,b,.284),.116,'Burn',n=16)
     dump(True)
+
+# Keep the harbour source beside this file, in the same editable scene.
+import runpy
+runpy.run_path(str(Path(__file__).with_name('port_models.py')),init_globals=globals())
 
 with (out/'studio.mtl').open('w',encoding='ascii') as f:
     for name,code in palette.items():

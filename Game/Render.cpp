@@ -366,21 +366,38 @@ void Render::loadFleet(const fs::path& assets) {
     char header[4];
     uint32_t count = 0;
     auto read = [&](uint32_t& n) { return bool(f.read(reinterpret_cast<char*>(&n), 4)); };
-    if (!f.read(header, 4) || std::string(header, 4) != "FTM1" || !read(count) || count != FirstDesign - Sedan)
+    if (!f.read(header, 4) || !read(count) || count != FirstDesign - Sedan)
+        throw std::runtime_error("Invalid fleet");
+    bool levels = std::string(header, 4) == "FTM2";
+    if (!levels && std::string(header, 4) != "FTM1")
         throw std::runtime_error("Missing or invalid fleet.bin");
     Geometry d;
     for (int k = Sedan; k < FirstDesign; ++k) {
         uint32_t nv = 0, ni = 0;
         if (!read(nv) || !read(ni) || nv > 65535 || ni > 200000 || ni % 3 || nv < 3 || ni < 3)
             throw std::runtime_error("Invalid model counts");
+        uint32_t n = ni;
+        if (levels) {
+            for (auto& level : reduced[k]) {
+                uint32_t size;
+                if (!read(size) || size > ni || size % 3u != 0)
+                    throw std::runtime_error("Invalid detail level");
+                level.offset = sizeof(uint16_t) * n;
+                level.count = int(size);
+                n += size;
+            }
+        }
         d.vertices.resize(nv);
-        d.indices.resize(ni);
+        d.indices.resize(n);
         if (!f.read(reinterpret_cast<char*>(d.vertices.data()), nv * sizeof(PackedVertex)) ||
-            !f.read(reinterpret_cast<char*>(d.indices.data()), ni * 2) ||
+            !f.read(reinterpret_cast<char*>(d.indices.data()), n * 2) ||
             *std::max_element(d.indices.begin(), d.indices.end()) >= nv)
             throw std::runtime_error("Corrupt fleet mesh");
         installMesh(k, d);
+        meshCount[k] = int(ni);
     }
+    if (f.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("Unexpected trailing geometry");
 }
 void Render::design(int k, const Game& g) {
     int n = k - FirstDesign;
@@ -707,6 +724,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     }
     swell.use();
     swell.set("rippleField", 9);
+    mark(GpuMarkers::Overlay);
     post.use();
     post.set("image", 0);
     post.set("depthMap", 1);
@@ -795,6 +813,29 @@ bool Render::MoonTiles::update(bool visible, bool wait) {
         std::vector<uint8_t>().swap(bytes);
     glActiveTexture(GL_TEXTURE0);
     return level < 7;
+}
+void Render::GpuMarkers::enable() {
+    for (auto& item : slots)
+        glGenQueries(Steps, item.id);
+}
+Render::GpuMarkers::Trace Render::GpuMarkers::collect(int n) const {
+    Trace t{};
+    auto& s = slots[n];
+    GLuint64 last = 0;
+    for (int j = 0; j < Steps; ++j)
+        if ((s.touched >> j) & 1u) {
+            GLuint64 current = 0;
+            glGetQueryObjectui64v(s.id[j], GL_QUERY_RESULT, &current);
+            if (j > 0 && current >= last)
+                t[j - 1] = double(current - last) * 1.e-6;
+            last = current;
+        }
+    return t;
+}
+Render::GpuMarkers::~GpuMarkers() {
+    for (auto& s : slots)
+        if (s.id[0])
+            glDeleteQueries(Steps, s.id);
 }
 void Render::begin() {
     if (topo.dem || topo.layers)
@@ -996,6 +1037,28 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     }
     for (auto& b : batch)
         b.clear();
+    // Screen-space radius. Mirrors and the orthographic sun buffer use
+    // their own pixel footprints. Cockpit and inspection keep full geometry.
+    const double pixels = pass == 2 ? .5 * shade.w / std::max(.01, shadowExtent.x)
+                                    : .5 * (pass == 1 ? reflection.h : primary.h) / std::max(.01, v.sy);
+    const double scale2 = 4. * pixels * pixels;
+    auto submit = [&](int k, const Instance& obj, V p, double radius) {
+        if (adaptiveMeshes && k >= Sedan && pass != 3 && (reduced[k][0].count || reduced[k][1].count)) {
+            double size2 = radius * radius * scale2;
+            double range2 = pass == 2 ? 1. : std::max(.01, (p - v.pos).GetSquaredLength());
+            auto& far = reduced[k][1];
+            auto& mid = reduced[k][0];
+            if (far.count && size2 < range2 * 57. * 57.) {
+                far.objects.push_back(obj);
+                return;
+            }
+            if (mid.count && size2 < range2 * 189. * 189.) {
+                mid.objects.push_back(obj);
+                return;
+            }
+        }
+        batch[k].push_back(obj);
+    };
     if (pass != 3)
         for (auto& chunk : s.chunks) {
             auto c = chunk.center;
@@ -1008,7 +1071,6 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 if (length(c - v.pos) > chunk.limit + chunk.radius || !v.visible(c, chunk.radius))
                     continue;
             }
-            auto& b = batch[chunk.shape];
             for (int i = chunk.first; i < chunk.first + chunk.count; i++) {
                 const auto& bound = s.bounds[i];
                 V p(bound.p.x, bound.p.y, bound.p.z);
@@ -1026,8 +1088,9 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                     if ((p - v.pos).GetSquaredLength() > maxD * maxD)
                         continue;
                 }
-                b.push_back(s.staticObjects[i]);
-                b.back().center -= floats(shift);
+                auto obj = s.staticObjects[i];
+                obj.center -= floats(shift);
+                submit(chunk.shape, obj, p, bound.radius);
             }
         }
     if (pass < 2 && g.site() < 2 && (pass == 1 || eyeDepth < -.03 || (!g.site() && eyeDepth > .035)))
@@ -1039,33 +1102,59 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             V c = V(obj.center.x, obj.center.y, obj.center.z) + shift;
             if (pass == 1)
                 c.y = 2. * waterline - c.y;
-            if (pass < 2) {
-                float radius = .5f * sqrtf(obj.x.Dot(obj.x) + obj.y.Dot(obj.y) + obj.z.Dot(obj.z));
-                if (!v.visible(c, radius))
-                    continue;
-            }
+            float radius = .5f * sqrtf(obj.x.Dot(obj.x) + obj.y.Dot(obj.y) + obj.z.Dot(obj.z));
+            if (pass < 2 && !v.visible(c, radius))
+                continue;
             if (pass == 2 && length(c - lightCenter) > shadowExtent.x * 1.78)
                 continue;
-            b.push_back(obj);
+            submit(k, obj, c, radius);
         }
-        if (b.empty())
+        if (b.empty() && reduced[k][0].objects.empty() && reduced[k][1].objects.empty())
             continue;
         if (k >= FirstDesign)
             design(k, g);
         glBindVertexArray(vao[k]);
         glBindBuffer(GL_ARRAY_BUFFER, instances[k]);
-        glBufferData(GL_ARRAY_BUFFER, b.size() * sizeof(Instance), b.data(), GL_STREAM_DRAW);
-        if (k >= Sedan)
-            glDrawElementsInstanced(GL_TRIANGLES, meshCount[k], GL_UNSIGNED_SHORT, nullptr, GLsizei(b.size()));
-        else
-            glDrawArraysInstanced(GL_TRIANGLES, 0, meshCount[k], GLsizei(b.size()));
-        if (!pass)
-            stats.visible += int(b.size());
-        stats.calls++;
+        auto draw = [&](const std::vector<Instance>& group, int n, size_t offset) {
+            if (group.empty())
+                return;
+            glBufferData(GL_ARRAY_BUFFER, group.size() * sizeof(Instance), group.data(), GL_STREAM_DRAW);
+            // Most opaque occluders in port share one instanced box buffer.
+            // A single cheap depth fill rejects covered room and road pixels
+            // before the material shader runs. Reuse this exact upload.
+            bool prime = k == Box && pass < 2 && !g.site() && group.size() >= 176;
+            if (prime) {
+                bindPass(shadow);
+                glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+                glDrawArraysInstanced(GL_TRIANGLES, 0, n, GLsizei(group.size()));
+                glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+                world.use();
+                ++stats.calls;
+            }
+            if (k >= Sedan) {
+                glDrawElementsInstanced(GL_TRIANGLES, n, GL_UNSIGNED_SHORT, reinterpret_cast<void*>(offset),
+                                        GLsizei(group.size()));
+                stats.selectedFaces += int(group.size()) * (n / 3);
+                stats.fullFaces += int(group.size()) * (meshCount[k] / 3);
+            } else
+                glDrawArraysInstanced(GL_TRIANGLES, 0, n, GLsizei(group.size()));
+            if (!pass)
+                stats.visible += int(group.size());
+            ++stats.calls;
+        };
+        draw(b, meshCount[k], 0);
+        for (auto& level : reduced[k]) {
+            draw(level.objects, level.count, level.offset);
+            level.objects.clear();
+        }
     }
+    if (!pass)
+        mark(GpuMarkers::Solids);
     if (g.streaming() && pass != 3) {
         bindPass(pass == 2 ? terrainShadow : terrainProgram);
         drawLand(g, v, pass, lx, ly);
+        if (!pass)
+            mark(GpuMarkers::Terrain);
         if (!s.plants.empty()) {
             bindPass(leaves);
             leaves.set("sun", light);
@@ -1105,6 +1194,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             glDrawElementsInstanced(GL_TRIANGLES, side * side * 6, GL_UNSIGNED_SHORT, nullptr, count);
             stats.calls++;
         }
+        if (!pass)
+            mark(GpuMarkers::Terrain);
     }
     glFrontFace(GL_CCW);
     glDisable(GL_CLIP_DISTANCE0);
@@ -1219,6 +1310,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                                                           : 0;
     stats.tiles = stats.uploaded = 0;
     stats.calls = stats.visible = stats.total = stats.terrainPatches = 0;
+    stats.selectedFaces = stats.fullFaces = 0;
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_TRUE);
@@ -1319,18 +1411,22 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                 geometry(g, v, 2);
             glDisable(GL_POLYGON_OFFSET_FILL);
         }
+        mark(GpuMarkers::Shadow);
         if (mirrored) {
             int div = stats.quality == 2 ? 2 : 3;
             reflection.resize(std::max(1, w / div), std::max(1, h / div));
             reflection.bind();
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             geometry(g, v, 1);
+            mark(GpuMarkers::Mirror);
         }
     }
     primary.bind();
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    if (ground)
+    if (ground) {
         geometry(g, v, 0);
+        mark(GpuMarkers::Canopy);
+    }
     glDisable(GL_CULL_FACE);
     for (int i = 0; i < 4; ++i)
         sample(i, tex[i]);
@@ -1430,6 +1526,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                        patchVisible ? reinterpret_cast<void*>(sizeof(GLushort) * oceanIndices) : nullptr);
         sample(9, spectrum);
         stats.calls++;
+        mark(GpuMarkers::Water);
     }
     glBindVertexArray(blank);
     viewSky(sky);
@@ -1600,6 +1697,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         glDisable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }
+    mark(GpuMarkers::Sky);
     if (waterVisible && stats.quality > 0 && tide.amplitude > 8. && tide.centre > 26. && tide.centre < 546.) {
         bool forwardSheet = v.visible({0., waterline + tide.amplitude, tide.centre}, 303.);
         if (forwardSheet) {
@@ -1722,6 +1820,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, width, height);
     glDisable(GL_DEPTH_TEST);
+    mark(GpuMarkers::Overlay);
     post.use();
     sample(0, primary.tex);
     sample(1, primary.depth);
@@ -1735,6 +1834,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     post.set("quality", stats.quality);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     stats.calls += 2;
+    mark(GpuMarkers::Post);
 }
 void Render::displayPart(const Game& g, int id, Order order, const std::vector<Piece>& assembly, double angle,
                          double tilt, double magnify, int x, int y, int w, int h, const Loadout* choice,

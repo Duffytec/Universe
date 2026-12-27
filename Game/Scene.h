@@ -22,7 +22,8 @@ enum Material {
     RoadCoat,
     Lobby,
     Boulevard,
-    Dock
+    Dock,
+    Photovoltaic
 };
 enum Shape {
     Box,
@@ -68,10 +69,16 @@ enum Shape {
     Keel,
     SurveyQuad,
     SurveyRotor,
+    Helio,
+    EDrive,
+    PowerUnit,
+    CargoPod,
+    ParcelVan,
+    Carrier,
     FirstDesign,
     Count = FirstDesign + maxBlueprints
 };
-static_assert(FirstDesign - Sedan == 36);
+static_assert(FirstDesign - Sedan == 42);
 inline Shape designShape(int k) {
     return Shape(FirstDesign + k);
 }

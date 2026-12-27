@@ -61,7 +61,10 @@ struct Node {
 };
 extern const std::array<Node, 8> nodes;
 inline constexpr double roadMass = 1550., roadDisplacement = 1280.;
-inline const V roadSize{2.165, 1.842, 4.637};
+// Used by the startup donor table. Vector3 has a non-constexpr constructor.
+inline V roadSize() {
+    return {2.165, 1.842, 4.637};
+}
 struct Constituent {
     Feed feed;
     double litres;

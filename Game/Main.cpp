@@ -1270,6 +1270,23 @@ Game scene(int n) {
         g.earth = g.proper = n == 527 ? 22490. : 582.;
         g.toastTime = 0.;
     }
+    if (n >= 529 && n <= 537) {
+        g = Game();
+        int who = std::min(7, n - 529);
+        g.body.pos = nodes[who].pos + right(nodes[who].yaw) * (nodes[who].size.x * .5 + 1.21);
+        g.toastTime = 0.;
+    }
+    if (n >= 538 && n <= 548) {
+        g = Game();
+        g.stage = 5;
+        int index = n == 538 || n == 540 || n == 542 ? 2 : n == 544 ? 1 : n == 545 ? 0 : 3;
+        g.earth = g.proper = n >= 540 && n < 542 ? 22306. : n >= 546 ? 7710. : 471.;
+        g.lastDelivery = int(g.proper / 3600.);
+        const auto p = g.traffic.pose(index);
+        V pos = p.pos + V(n >= 542 && n <= 545 ? 3.34 : -2.11, 0., (n >= 542 && n <= 545 ? -3.48 : 4.17));
+        g.body = {pos, azimuth(p.pos - pos), -.151};
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -2828,8 +2845,17 @@ double pct(std::vector<double> samples, double p) {
     return samples[size_t((samples.size() - 1) * p)];
 }
 void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int w, int h, int frames,
-               int quality, bool noSwap, std::ostream& out, int onlyScene, bool timings) {
+               int quality, bool noSwap, std::ostream& out, int onlyScene, bool timings, bool passes) {
     Display ui;
+    std::ofstream costs;
+    if (passes) {
+        r.gpuMarks.enable();
+        costs.open("gpu_passes.csv");
+        if (!costs)
+            throw std::runtime_error("Cannot open gpu_passes.csv");
+        costs << "scene,frame,setup_shadow,mirror,solids,terrain,vegetation,water,sky,overlay,post,interface\n"
+              << std::fixed << std::setprecision(6);
+    }
     std::ofstream trace;
     if (timings) {
         trace.open("frames.csv", std::ios::trunc);
@@ -2845,7 +2871,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         << r.stats.scale << " frames " << frames << (noSwap ? " finish" : " swap") << "\n";
     out << "scene,fps,wall50_ms,wall95_ms,wall99_ms,cpu50_ms,cpu95_ms,gpu50_ms,gpu95_ms,calls,visible,total,"
            "working_set_MiB,peak_MiB,present95_ms,present99_ms,frames_over_16_67ms,terrain_patches,celestial_"
-           "bodies,cpu99_ms,gpu99_ms,gpu_samples,wall_max_ms\n";
+           "bodies,cpu99_ms,gpu99_ms,gpu_samples,wall_max_ms,model_triangles,model_full_triangles\n";
     std::vector<int> cases{0,   1,   3,   5,   7,   8,   14,  22,  26,  30,  33,  35,  38,  39,  41,  42,
                            48,  68,  70,  83,  85,  93,  96,  99,  104, 108, 114, 117, 126, 127, 136, 141,
                            142, 150, 156, 158, 160, 165, 174, 193, 199, 204, 207, 216, 221, 229, 244, 253,
@@ -2907,6 +2933,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         std::vector<double> times, cpu, gpu, present, perFrameGpu(frames, -1.);
         // Associate each delayed timer result with its actual measured frame.
         // Incomplete queries can occupy a slot for more than one ring cycle.
+        std::vector<Render::GpuMarkers::Trace> traces(passes ? frames : 0);
         std::array<int, 8> tag;
         tag.fill(-1);
         present.reserve(frames);
@@ -3029,8 +3056,16 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             bool previous = r.pending[slot];
             r.begin();
             if (r.drawQuery) {
-                if (previous && tag[slot] >= 0)
+                if (previous && tag[slot] >= 0) {
                     perFrameGpu[tag[slot]] = r.stats.gpu;
+                    if (passes)
+                        traces[tag[slot]] = r.gpuMarks.collect(slot);
+                }
+                if (passes) {
+                    r.gpuMarks.active = &r.gpuMarks.slots[slot];
+                    r.gpuMarks.active->touched = 0;
+                    r.mark(Render::GpuMarkers::Begin);
+                }
                 tag[slot] = i;
             }
             if (!ui.map && !ui.printer.active && !ui.hangar.active)
@@ -3042,9 +3077,14 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 r.stats.calls = 1;
                 r.stats.tiles = r.stats.uploaded = 0;
                 r.stats.total = r.stats.visible = 0;
+                r.stats.selectedFaces = r.stats.fullFaces = 0;
                 r.stats.celestialBodies = r.stats.terrainPatches = 0;
             }
             hud.render(g, cat, ui, r.stats, w, h);
+            if (passes) {
+                r.mark(Render::GpuMarkers::Interface);
+                r.gpuMarks.active = nullptr;
+            }
             r.finish();
             double submitted = glfwGetTime();
             if (noSwap)
@@ -3067,13 +3107,23 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             if (r.pending[slot]) {
                 GLuint64 ns = 0;
                 glGetQueryObjectui64v(r.queries[slot], GL_QUERY_RESULT, &ns);
-                if (tag[slot] >= 0)
+                if (tag[slot] >= 0) {
                     perFrameGpu[tag[slot]] = double(ns) * 1.e-6;
+                    if (passes)
+                        traces[tag[slot]] = r.gpuMarks.collect(int(slot));
+                }
                 r.pending[slot] = false;
             }
         for (int i = 0; i < frames; ++i) {
-            if (perFrameGpu[i] >= 0.)
+            if (perFrameGpu[i] >= 0.) {
                 gpu.push_back(perFrameGpu[i]);
+                if (passes) {
+                    costs << n << ',' << i;
+                    for (double v : traces[i])
+                        costs << ',' << v;
+                    costs << '\n';
+                }
+            }
             if (timings) {
                 trace << n << ',' << i << ',' << times[i] << ',' << cpu[i] << ',';
                 if (perFrameGpu[i] >= 0.)
@@ -3096,7 +3146,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             << ',' << mem << ',' << peak << ',' << pct(present, .95) << ',' << pct(present, .99) << ','
             << std::count_if(times.begin(), times.end(), [](double ms) { return ms > 1000. / 60.; }) << ','
             << r.stats.terrainPatches << ',' << r.stats.celestialBodies << ',' << pct(cpu, .99) << ','
-            << pct(gpu, .99) << ',' << gpu.size() << ',' << pct(times, 1.) << '\n';
+            << pct(gpu, .99) << ',' << gpu.size() << ',' << pct(times, 1.) << ',' << r.stats.selectedFaces
+            << ',' << r.stats.fullFaces << '\n';
     }
     if (!measured)
         throw std::runtime_error("Unknown benchmark scene");
@@ -3109,15 +3160,17 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
 } // namespace
 struct StartupClosed {};
 int main(int argc, char** argv) {
-    bool directDemo = false, recordFlight = false, timings = false;
+    bool directDemo = false, recordFlight = false, timings = false, passes = false;
     int onlyScene = -1;
     std::vector<int> captureList;
-    bool shots = false, bench = false, clean = false, selftest = false, noSwap = false;
+    bool shots = false, bench = false, clean = false, selftest = false, noSwap = false, fullMeshes = false;
     int width = 1366, height = 768, frames = 360, quality = 2, firstShot = 0, lastShot = 92;
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
         if (arg == "--demo")
             directDemo = true;
+        if (arg == "--passes")
+            passes = true;
         if (arg == "--timings")
             timings = true;
         if (arg == "--ground-bench")
@@ -3144,6 +3197,8 @@ int main(int argc, char** argv) {
                 cur = end + int(*end != 0);
             }
         }
+        if (arg == "--full-mesh")
+            fullMeshes = true;
         if (arg == "--offscreen")
             noSwap = true;
         if (arg == "--verify")
@@ -3234,6 +3289,7 @@ int main(int argc, char** argv) {
             hud.chart.submit(base / "shaders", "screen.vert", "atlas.frag");
             startup(1);
             cat.read(base / "data");
+            r.adaptiveMeshes = !fullMeshes;
             r.init(base, cat, startup);
             startup(6);
             while (hud.chart.pending()) {
@@ -3419,6 +3475,13 @@ int main(int argc, char** argv) {
                         if (i == 121)
                             p.select(g, 0, 2);
                     }
+                    if (i >= 529 && i <= 537) {
+                        ui.printer.begin(g);
+                        if (i == 537)
+                            ui.printer.select(g, Collector);
+                        else
+                            ui.printer.select(g, 0, scanDonor - i + 529);
+                    }
                     if (i == 528) {
                         ui.printer.begin(g);
                         ui.printer.select(g, 0, scanDonor - 1);
@@ -3515,10 +3578,12 @@ int main(int argc, char** argv) {
                     checkGL("frame");
                     capture("shot" + std::to_string(i), width, height);
                     log << i << " visible=" << r.stats.visible << "/" << r.stats.total
-                        << " draw calls=" << r.stats.calls << " land=" << r.stats.terrainPatches << '\n';
+                        << " draw calls=" << r.stats.calls << " land=" << r.stats.terrainPatches
+                        << " tris=" << r.stats.selectedFaces << '/' << r.stats.fullFaces << '\n';
                 }
             } else if (bench)
-                benchmark(window, r, hud, cat, width, height, frames, quality, noSwap, log, onlyScene, timings);
+                benchmark(window, r, hud, cat, width, height, frames, quality, noSwap, log, onlyScene, timings,
+                          passes);
             else
                 play(window, folder, r, hud, cat, directDemo, base);
         }

@@ -108,6 +108,7 @@ add_custom_target(tide_assets ALL
 add_dependencies(far_tide tide_assets)
 install(TARGETS far_tide RUNTIME DESTINATION . COMPONENT FarTide)
 install(DIRECTORY data shaders DESTINATION . COMPONENT FarTide)
+install(FILES tools/meshlevels.md DESTINATION tools COMPONENT FarTide)
 install(FILES PLAY.md "${CMAKE_SOURCE_DIR}/LICENSE" DESTINATION . COMPONENT FarTide)
 if(WIN32)
   install(FILES tools/Benchmark.cmd DESTINATION . COMPONENT FarTide)
