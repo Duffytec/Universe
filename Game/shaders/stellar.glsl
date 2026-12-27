@@ -103,6 +103,34 @@ float cloudMask(vec2 st,float lod) {
     st.x+=.000042*time;
     return textureLod(planetLuma,vec3(st,9.),lod).r;
 }
+// Procedural relief shared by the orbital view, planet library and survey.
+// Two oblique projections of the body-fixed unit vector have no meridian
+// seam. No per-frame surface map needs to be baked.
+float exoHeight(vec3 n) {
+    vec2 p=vec2(n.x+.419*n.y-.111*n.z,n.z-.56*n.y);
+    vec2 q=vec2(n.z+.35*n.x,n.y-.22*n.x);
+    vec2 w=vec2(fb(.18*p+.12),fb(.25*q-.734))-.5;
+    p+=.133*w;
+    q+=.191*w.yx;
+    float plate=.57*fb(.217*p+.382)+.43*fb(.19*q-.251);
+    float ridges=1.-abs(2.*fb(.62*q-.245+.024*plate)-1.);
+    float broken=fb(1.61*p+.026*ridges);
+    return .5+1.21*(plate-.5)+.243*(ridges-.746)+.195*(broken-.5)+.096*(fb(4.7*q)-.5);
+}
+vec3 exoColor(int id, float h, vec3 n) {
+    float cap=smoothstep(.899,.965,abs(n.y)+.167*(h-.5));
+    vec3 c;
+    if(id==12){
+        c=mix(vec3(.251,.105,.068),vec3(.675,.321,.182),smoothstep(.19,.521,h));
+        c=mix(c,vec3(.978,.739,.493),smoothstep(.48,.772,h));
+        c*=.92+.11*smoothstep(.42,.432,h);
+    }else{
+        c=mix(vec3(.014,.075,.145),vec3(.049,.357,.387),smoothstep(.31,.69,h));
+        c=mix(c,vec3(.378,.377,.305),smoothstep(.732,.742,h));
+        c+=vec3(.156,.251,.171)*exp(-abs(h-.73)*136.);
+    }
+    return mix(c,vec3(.816,.912,.957),cap);
+}
 vec3 planetSurface(int i,vec3 n,vec3 l,vec3 viewDir,float lod){
     vec2 q=sphereUV(n);
     float lit=max(0.,dot(n,l)),mu=saturate(dot(n,-viewDir)),edge=1.-mu;
@@ -124,19 +152,9 @@ vec3 planetSurface(int i,vec3 n,vec3 l,vec3 viewDir,float lod){
             color=clamp((color-.42)*1.19+.412,0.,1.);
         }
     }else{
-        vec2 u=q*vec2(2.,1.);
-        float a=fb(u*.91),b=fb(2.*u+.047*a),c=fb(6.*u+.05*b);
-        float land=a*.53+b*.34+c*.13;
-        if(i==12){
-            color=mix(vec3(.249,.102,.061),vec3(.91,.517,.287),smoothstep(.25,.78,land));
-            color*=.83+.32*c;
-            color=mix(color,vec3(.92,.926,.94),smoothstep(.89,.958,abs(n.y)+.1*(c-.52)));
-            haze=vec3(.736,.266,.102);
-        }else{
-            color=mix(vec3(.031,.078,.133),vec3(.139,.267,.34),land);
-            color=mix(color,vec3(.737,.826,.861),smoothstep(.665,.764,land+.159*abs(n.y)));
-            haze=vec3(.818,.39,.217);
-        }
+        vec3 local=vec3(n.x,n.y,-n.z);
+        color=exoColor(i,exoHeight(local),local);
+        haze=i==12?vec3(.736,.266,.102):vec3(.818,.39,.217);
     }
     float s=smoothstep(-.12,.19,dot(n,l));
     return color*(.054+.98*sqrt(lit))+haze*(.24+.76*s)*pow(edge,3.)*.68;

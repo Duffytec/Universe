@@ -1,6 +1,7 @@
 #pragma once
 #include <future>
 #include "Render.h"
+#include "Survey.h"
 #include <string_view>
 namespace tide {
 struct HotArea {
@@ -55,8 +56,10 @@ struct Display {
         }
         return {angle, incline};
     }
-    double blend() const { return smooth((zoom - 1.65) / 1.20); }
-    double surfaceZoom() const { return .37 + .48 * saturate((zoom - 1.65) / 1.2); }
+    double wheel = 0.;
+    double globeSpan(const Game&) const;
+    void slideChart(const Game&, double dx, double dy);
+    void updateChart(const Game&, double dt);
     void zoomChart(const Game&, double);
     bool planning = false;
     int node = 0, handle = -1, handleSign = 1;
@@ -104,22 +107,25 @@ struct Display {
     mutable std::vector<HotArea> actions;
     mutable double canvasX = 1280., canvasY = 720.;
     mutable int starMatch = -1;
+    bool siteKnown(const Game& g) const {
+        return !g.system || g.satellites[g.system] >= scanTime * (Mapper::firstImage({0., 0.}) + .00001);
+    }
     int layer(const Game& g) const {
         if (planning)
             return 8;
         if (surveying)
             return g.mapped() ? 0 : 5;
         if (!g.orbit())
-            return !g.mapped()                 ? 5
-                   : forecast && g.system == 1 ? 7
-                   : alternate                 ? 1
-                   : flatMap && !g.system      ? 6
-                                               : 0;
+            return !g.mapped() && !(alternate && siteKnown(g)) ? 5
+                   : forecast && g.system == 1                 ? 7
+                   : alternate                                 ? 1
+                   : flatMap && !g.system                      ? 6
+                                                               : 0;
         return alternate ? 3 : detail ? 4 : 2;
     }
     void resetView(const Game& g) {
         zoom = 1.;
-        panX = panZ = fraction = 0;
+        panX = panZ = fraction = wheel = 0;
         drag = false;
         search = false;
         query.clear();

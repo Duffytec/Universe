@@ -21,30 +21,104 @@ float hair(vec2 p){
     return 1.-smoothstep(.1,.98,min(a.x,a.y));
 }
 float bar(vec2 p,vec2 b){vec2 k=abs(p)-b;return 1.-smoothstep(-.55,.55,max(k.x,k.y));}
+uniform sampler2D earthDEM;
+uniform sampler2DArray regionalLand;
+// xy is the offset between chart centre and page centre, z is sample
+// spacing in metres, w is coverage. CPU pages are read-only between uploads.
+uniform vec4 landPage[6];
+float earthHeight(vec2 st){
+    float value=textureLod(earthDEM,st,0.).r*255.-128.;
+    return .75*value*abs(value);
+}
 vec3 reliefMap(vec2 uvw){
-    float m=texture(coast,uvw).r;
     vec3 terrain=texture(earthRaster,uvw).rgb;
-    float depth=dot(terrain,vec3(.2,.46,.34));
-    vec3 sea=mix(vec3(.017,.112,.174),vec3(.107,.398,.484),clamp((depth-.43)*2.47,0.,1.));
+    float m=texture(coast,uvw).r;
     vec3 earth=clamp((terrain-.32)*1.48,vec3(.16,.272,.174),vec3(.953,.942,.863));
-    return mix(sea,earth,m)+vec3(.18,.33,.34)*m*(1.-m);
+    vec3 sea=mix(vec3(.017,.112,.174),vec3(.107,.398,.484),
+        saturate((dot(terrain,vec3(.2,.46,.34))-.43)*2.47));
+    if(layer==9)return mix(sea,earth,m)+vec3(.18,.33,.34)*m*(1.-m);
+    // Signed relief north-first, unlike the planet albedo map.
+    vec2 st=vec2(uvw.x,1.-uvw.y);
+    vec2 px=1./vec2(textureSize(earthDEM,0));
+    float h=earthHeight(st);
+    float a=earthHeight(st-px*vec2(1,0))-earthHeight(st+px*vec2(1,0));
+    float b=earthHeight(st-px*vec2(0,1))-earthHeight(st+px*vec2(0,1));
+    float shade=.72+.56*dot(normalize(vec3(-a,-b,1300.)),normalize(vec3(1.,.8,1.)));
+    vec3 land=mix(vec3(.172,.378,.312),vec3(.784,.713,.531),smoothstep(35.,2100.,h));
+    land=mix(land,vec3(.88,.95,.98),smoothstep(3500.,5900.,h+3200.*smoothstep(.3,.48,abs(st.y-.5))));
+    land=mix(land,earth,.28);
+    sea=mix(vec3(.016,.066,.128),vec3(.027,.218,.312),smoothstep(-6025.,-102.,h));
+    sea+=vec3(.048,.138,.141)*exp(-abs(h)*.004);
+    float coastLine=exp(-abs(h)*.083);
+    vec3 result=mix(sea,land,smoothstep(-2.,2.,h))*clamp(shade,.41,1.43);
+    return result+coastLine*vec3(.099,.15,.095);
+}
+float tapLand(vec2 pos,int page) {
+    return textureLod(regionalLand,vec3(pos,float(page)),0.).r;
+}
+// All samples refer to the same pixel footprint. Interpolate in metres
+// before deriving coastline, slope tint, scale-dependent contour spacing.
+vec4 regional(vec2 meter,out float coverage){
+    vec3 sum=vec3(0);
+    float remain=1.;
+    for(int i=0;i<6;i++){
+        vec4 page=landPage[i];
+        if(page.w<=.0001)continue;
+        vec2 t=(meter+page.xy)/page.z;
+        float weight=page.w*(1.-smoothstep(94.,125.,max(abs(t.x),abs(t.y))));
+        if(weight<=.0001)continue;
+        vec2 uvw=(t+128.5)/257.;
+        vec2 s=vec2(1./257.,0.);
+        float h=tapLand(uvw,i);
+        float east=tapLand(uvw-s.xy,i)-tapLand(uvw+s.xy,i);
+        float south=tapLand(uvw-s.yx,i)-tapLand(uvw+s.yx,i);
+        sum+=weight*remain*vec3(h,vec2(east,south)*(.5/page.z));
+        remain*=1.-weight;
+        if(remain<.001)break;
+    }
+    coverage=1.-remain;
+    sum/=max(coverage,.00001);
+    return vec4(sum.x,normalize(vec3(sum.y,1.,sum.z)));
 }
 vec3 twilight(vec3 color,vec3 unitGeo){
     float l=dot(unitGeo,noon);
     float zone=smoothstep(-.18,.18,l);
     return color*mix(vec3(.404,.529,.67),vec3(1.),zone)+vec3(.229,.139,.046)*exp(-abs(l)*74.);
 }
-// Ten stylized polar revolutions. The ascending and descending legs
-// cover opposing meridian strips. Which terrain is known depends on
-// geographic coordinates, never on the current view or zoom.
-float passTime(vec2 st){
-    float y=st.y;
-    float u=fract(st.x-.5+.025*(y-.5)+.025);
-    float strip=floor(20.*u);
-    float k=mod(strip,10.);
-    float rev=mod(k*7.,10.);
-    float leg=strip<10.?y:2.-y;
-    return (rev+.5*leg)/10.;
+// Same rotating polar orbit as Survey.h. Invert both passes directly
+// instead of storing a per-pixel mask, so a partial survey loads instantly.
+float firstLeg(float longitude,float phase,float offset,float w) {
+    float delta=fract(offset-phase*.1-longitude);
+    float k=(delta<=w||delta>=1.-w)?0.:ceil((delta-w)*10.);
+    return k<10.&&k<=10.*(delta+w)?.1*(k+phase):2.;
+}
+float passTime(vec2 st) {
+    float c=sin(PI*st.y);
+    float halfAngle=.195090322; // sin(11.25 degrees)
+    float w=c<=halfAngle?.5:asin(halfAngle/c)*(.5/PI);
+    return min(firstLeg(st.x-.5,.5*st.y,.25,w),firstLeg(st.x-.5,1.-.5*st.y,.75,w));
+}
+vec3 chartedWorld(vec2 st,vec3 n,float dt,bool detail) {
+    if(dt<0.){
+        float wire=hair(st*vec2(20.,10.));
+        vec3 dark=vec3(.016,.058,.10)+wire*vec3(.045,.105,.144);
+        if(survey>=0.)dark+=vec3(.05,.331,.315)*exp(455.*dt);
+        return dark;
+    }
+    float h=exoHeight(n);
+    vec3 rgb=exoColor(site==2?12:10,h,n);
+    float shade=clamp((dFdx(h)+dFdy(h))*min(25.,scale*.019),-.436,.411);
+    if(detail)rgb*=1.-shade;
+    if(detail && scale>1100.) {
+        float density=smoothstep(1000.,6400.,scale);
+        vec2 micro=vec2(n.x+n.y*.526,n.z-n.y*.393);
+        float g=fb(micro*8.+.3*fb(micro*2.));
+        float e=fb(micro*27.+g*.095);
+        rgb+=density*.092*(e+g-1.);
+        rgb+=.059*density*hair(vec2(.5,h*54.+e*.5+g));
+    }
+    if(survey<1.) rgb+=vec3(.2,.952,.874)*exp(-dt*450.)+vec3(.069,.204,.176)*exp(-dt*61.);
+    return rgb;
 }
 vec3 globeLayer(vec2 p,vec3 field){
     float r=length(p);
@@ -54,52 +128,51 @@ vec3 globeLayer(vec2 p,vec3 field){
     vec3 local=vec3(p.x,-p.y,z);
     vec3 n=basis*local;
     vec2 st=sphereUV(n);
-    float dt=survey-passTime(st);
-    if(layer==5&&dt<0.){
-        float wire=hair(st*vec2(20.,10.));
-        vec3 dark=vec3(.016,.058,.10)+vec3(.013,.056,.097)*z+wire*vec3(.056,.106,.139);
-        if(survey>0.)dark+=vec3(.07,.51,.452)*exp(390.*dt);
-        return dark+edge*.44*pow(1.-z,3.3);
-    }
     vec3 rgb;
     if(site==0 || site==3)rgb=twilight(reliefMap(st),n);
-    else {
-        vec2 q=st*vec2(2.,1.);
-        float f=.58*fb(q)+.287*fb(q*1.95+.027*fb(q))+.133*fb(q*6.);
-        if(site==2)rgb=mix(vec3(.233,.089,.043),vec3(.928,.576,.325),smoothstep(.21,.83,f));
-        else {
-            rgb=mix(vec3(.023,.127,.213),vec3(.052,.412,.47),smoothstep(.3,.7,f));
-            rgb=mix(rgb,vec3(.258,.274,.254),smoothstep(.686,.695,f));
-        }
-        rgb=mix(rgb,vec3(.846,.93,.97),smoothstep(.842,.962,abs(n.y)+.17*f));
-        float lines=hair(vec2(f*24.,.5));
-        rgb+=.045*lines;
-    }
-    if(layer==5)rgb+=vec3(.22,.95,.84)*exp(-dt*350.)+vec3(.08,.27,.23)*exp(-dt*68.);
+    else rgb=chartedWorld(st,n,survey<1.?survey-passTime(st):1.,true);
     float grid=hair(st*vec2(24.,12.)*exp2(floor(max(0.,log2(scale/450.)))));
     float light=dot(local,normalize(vec3(-.49,.46,.82)));
     return rgb*(.57+.47*max(0.,light))+.117*grid+edge*.38*pow(1.-z,3.3);
 }
-vec3 streets(vec2 p){
-    float localScale=layer==0?localBlend.y:scale;
+vec3 streets(vec2 p,out float coverage){
+    coverage=1.;
+    float localScale=(layer==0||layer==5)?localBlend.y:scale;
+    float span=screen.y/localScale;
     vec2 delta=(p-centre)/localScale+viewOrigin;
     float x=delta.x,z=delta.y;
     vec3 col;
-    if(site==0){
-        vec2 ij=(delta*.25+128.5)/257.;
-        vec4 t=texture(elevation,ij);
-        float v=clamp(dot(normalize(t.yzw),normalize(vec3(-.63,.62,-.47))),-.36,1.);
+    if(site==0||site==3){
+        vec4 t=regional(delta,coverage);
+        float v=clamp(dot(t.yzw,normalize(vec3(-.63,.62,-.47))),-.46,1.);
         float h=t.x;
-        float land=smoothstep(-2.38,-1.79,h);
-        vec3 water=mix(vec3(.023,.072,.124),vec3(.067,.284,.338),smoothstep(-21.,-1.,h));
-        water+=vec3(.017,.038,.054)*fb(delta*.004);
-        vec3 soil=mix(vec3(.134,.315,.276),vec3(.386,.387,.281),biome.y);
-        soil=mix(soil,vec3(.363,.367,.331),smoothstep(.1,.72,1.-t.z));
-        soil=mix(soil,vec3(.572,.718,.812),smoothstep(biome.x-13.,biome.x+38.,h));
-        float contour=hair(vec2((h+.05)/7.5,.5));
-        soil*=.65+.6*v;
-        soil+=.119*contour;
-        col=mix(water,soil,land)+vec3(.064,.228,.243)*exp(-abs(h+2.)*.9);
+        float fade=smoothstep(500.,19000.,span);
+        float land=smoothstep(-2.44-1.85*fade,-1.8+1.85*fade,h);
+        vec3 water=mix(vec3(.013,.057,.096),vec3(.062,.248,.301),smoothstep(-2340.,-22.,h));
+        water*=.84+.16*smoothstep(-27.,-.2,h);
+        water+=vec3(.028,.076,.084)*exp(-abs(h+2.)*.151);
+        vec3 soil=mix(vec3(.134,.315,.276),vec3(.504,.443,.289),biome.y);
+        soil=mix(soil,vec3(.409,.384,.337),smoothstep(.046,.615,1.-t.z));
+        soil=mix(soil,vec3(.687,.793,.852),smoothstep(biome.x-13.,biome.x+38.,h));
+        vec3 n=normalize(vec3(t.y*(1.+fade*2.),t.z,t.w*(1.+fade*2.)));
+        v=mix(v,dot(n,normalize(vec3(-.66,.47,-.53))),fade);
+        float level=clamp(log2(max(1.,span/1250.)),0.,6.);
+        float interval=7.5*exp2(floor(level));
+        float thin=hair(vec2((h+.05)/interval,.5));
+        float wide=hair(vec2((h+.05)/(interval*2.),.5));
+        float contour=mix(thin,wide,fract(level));
+        soil*=.67+.67*v;
+        soil+=.105*contour;
+        col=mix(water,soil,land)+vec3(.082,.272,.243)*exp(-abs(h+2.)*.81);
+        if(site==3) {
+            vec2 q=delta+walkOrigin;
+            float fine=(1.-smoothstep(118.,255.,length(q)))*(1.-smoothstep(628.,2750.,span));
+            vec4 e=texture(elevation,(q*.5+128.5)/257.);
+            float light=.62+.57*max(0.,dot(e.yzw,normalize(vec3(-.54,.48,-.53))));
+            vec3 snow=vec3(.592,.712,.793)*light+.092*hair(vec2(e.x/4.,.5));
+            col=mix(col,snow,fine);
+            coverage=max(coverage,fine);
+        }else if(span<18000.){
         x+=walkOrigin.x;
         z+=walkOrigin.y;
         vec2 absolute=vec2(x,z);
@@ -131,10 +204,11 @@ vec3 streets(vec2 p){
         if(abs(z+81.)<.62&&x<6.)col*=.42;
         col+=.148*bar((delta-vec2(0.,-32.))*localScale,vec2(6.,6.)*localScale);
         }
+        }
         delta=(p-centre)/localScale+viewOrigin+mod(walkOrigin,50.);
     }else{
         vec2 ij=(delta*.5+128.5)/257.;
-        if(any(lessThan(ij,vec2(0)))||any(greaterThan(ij,vec2(1))))return vec3(.023,.041,.061);
+        float shell=smoothstep(181.,256.,length(delta));
         vec4 t=texture(elevation,ij);
         vec3 light=normalize(vec3(-.54,.48,-.53));
         float land=smoothstep(-.29,.25,t.x-seaLevel);
@@ -143,9 +217,17 @@ vec3 streets(vec2 p){
         if(site==1)col=mix(vec3(.03,.19,.25)+vec3(.051,.137,.146)*smoothstep(-38.,seaLevel,t.x),col,land);
         float contour=hair(vec2(t.x/(site==1?1.5:4.),.5));
         col+=.119*contour*(site==1?.22+.78*land:1.);
+        vec2 p=delta*.000091+vec2(.347,.682);
+        float s=fb(p*.207+.042*fb(p))*.64+.22*fb(p*1.36)+.14*fb(p*2.03);
+        vec3 farLand=site==3?mix(vec3(.261,.492,.641),vec3(.964,.968,.96),s)
+                        :site==2?mix(vec3(.307,.139,.079),vec3(.898,.532,.289),s)
+                        :mix(vec3(.013,.076,.141),vec3(.026,.243,.297),s);
+        col=mix(col,farLand,shell);
+        if(layer==0||layer==5)coverage*=1.-smoothstep(.37,.79,length(delta)/max(680.,span))*.42;
     }
-    col+=.091*hair(delta/(localScale>4.?10.:50.));
-    col+=.028*hair(delta/(localScale>4.?2.:10.));
+    float spacing=10.*exp2(floor(log2(max(1.,span/110.))));
+    col+=.058*hair(delta/spacing);
+    col+=.021*hair(delta/(spacing*.2));
     return col;
 }
 vec3 stellarItem(int id,vec2 p,vec3 field,bool detail,float radius){
@@ -173,10 +255,26 @@ void main(){
     vec2 p=vec2(uv.x,1.-uv.y)*screen;
     vec2 delta=p-centre;
     vec3 base=vec3(.012,.031,.055)+vec3(.012,.033,.042)*exp(-length(delta)/343.);
-    if(p.x>pane){pixel=vec4(.029,.057,.086,1.);return;}
+    if(p.x>pane){
+        vec3 side=vec3(.029,.057,.086);
+        if(survey>=0.&&survey<1.&&(layer==5||layer==1||layer==0)){
+            vec2 st=(p-vec2(pane+24.,491.))/vec2(269.,134.5);
+            if(all(greaterThanEqual(st,vec2(0.)))&&all(lessThanEqual(st,vec2(1.)))){
+                st.y=1.-st.y;
+                vec2 a=(st-.5)*vec2(2.*PI,PI);
+                vec3 n=vec3(cos(a.x)*cos(a.y),sin(a.y),sin(a.x)*cos(a.y));
+                side=chartedWorld(st,n,survey-passTime(st),false);
+            }
+        }
+        pixel=vec4(side,1.);return;
+    }
     if(layer==1||layer==7){
         if(layer==7&&(p.y>screen.y-313.||p.x>pane*.553)){pixel=vec4(base,1.);return;}
-        pixel=vec4(streets(p),1.);return;
+        float coverage;
+        vec3 map=streets(p,coverage);
+        if(coverage<.999&&layer==1&&systemId==0)
+            base=globeLayer(delta/(6371008.*scale),base);
+        pixel=vec4(mix(base,map,coverage),1.);return;
     }
     if(layer==6||layer==9){
         if(layer==9&&(p.y<72.||p.y>screen.y-106.)){pixel=vec4(base,1.);return;}
@@ -190,11 +288,13 @@ void main(){
         }
     }else if(layer==0||layer==5) {
         base+=vec3(.018,.039,.042)*hair(delta/64.);
-        base=globeLayer(delta/scale,base);
-        if(layer==0&&localBlend.x>0.){
-            float f=smoothstep(.06,.96,localBlend.x*1.31-length(delta)/screen.y*.29);
-            base=mix(base,streets(p),f);
-        }
+        if((layer==0||layer==5)&&localBlend.x>0.){
+            float coverage;
+            vec3 map=streets(p,coverage);
+            float f=localBlend.x*coverage;
+            if(f<.999)base=globeLayer(delta/scale,base);
+            base=mix(base,map,f);
+        }else base=globeLayer(delta/scale,base);
     }else{
         vec3 ray=normalize(vec3(delta.x,-delta.y,-screen.y*.9));
         float mist=fb(ray.xy*.41+.05*fb(ray.xy*.47));

@@ -97,9 +97,9 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     int frames = 0, minTiles = Render::patches, maxTiles = 0;
     auto paint = [&]() {
         r.begin();
-        auto offset=r.lunarTiles.offset;
+        auto offset = r.lunarTiles.offset;
         r.draw(g, width, height);
-        require(r.lunarTiles.offset<=offset+524288,"lunar per-frame byte limit");
+        require(r.lunarTiles.offset <= offset + 524288, "lunar per-frame byte limit");
         if (g.orbit())
             require(r.stats.total == 0 && r.stats.terrainPatches == 0, "ground submissions in orbit");
         if (g.system == 2 && g.mode == Mode::Foot) {
@@ -136,8 +136,11 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         for (int i = 0; i < steps; ++i) {
             if (!app.menu())
                 app.advance(in);
-            else if (app.ui.map)
+            else if (app.ui.map) {
+                app.ui.updateChart(g, tick);
+                app.ui.uiTime += tick;
                 g.stepSatellites(tick);
+            }
             if (i % 36 == 0)
                 paint();
         }
@@ -349,7 +352,8 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(app.ui.map && app.ui.layer(g) == 0, "Earth globe");
     app.ui.zoomChart(g, 6.);
     paint();
-    require(app.ui.blend() > .08 && app.ui.layer(g) == 0, "regional zoom");
+    require(app.ui.globeSpan(g) < 25000. && app.ui.globeSpan(g) > 2000. && app.ui.layer(g) == 0,
+            "regional zoom");
     app.ui.zoomChart(g, 4.);
     paint();
     require(app.ui.layer(g) == 1, "wheel to street view");
@@ -413,22 +417,40 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         press(GLFW_KEY_M);
     }
     clickAction(switchB);
-    require(app.ui.layer(g) == 1, "local port map");
+    require(app.ui.layer(g) == 0 && app.ui.wheel > 0., "marker zoom starts from globe");
+    double highestRatio = 0., lastSpan = app.ui.globeSpan(g);
+    for (int i = 0; i < 90; ++i) {
+        app.ui.updateChart(g, 1. / 60.);
+        double span = app.ui.globeSpan(g);
+        if (i % 4 == 0)
+            paint();
+        require(span < lastSpan + .0001, "zoom reversal");
+        highestRatio = std::max(highestRatio, lastSpan / span);
+        lastSpan = span;
+    }
+    require(app.ui.layer(g) == 1 && std::abs(lastSpan - localSpan(g)) < .001, "local port map");
+    log << "Ground map zoom to " << lastSpan << " m, single frame ratio up to " << highestRatio << "\n";
     {
         int probes = 0;
         for (V p : {V(220., 0., -1980.), V(320., 0., -1856.), V(384., 0., -1920.), V(64., 0., -2048.),
                     V(-1536., 0., 901.), V(-1536., 0., 837.)}) {
-            r.terrainMap(p);
+            r.topo.update(p, 310., 0., true);
+            auto& page = r.topo.pages[0];
             for (int j = 0; j < terrainN; j += 13)
                 for (int i = 0; i < terrainN; i += 17) {
-                    auto q = r.surveyPixels[j * terrainN + i];
-                    double x = r.chartOrigin.x + 4 * (i - terrainN / 2),
-                           z = r.chartOrigin.z + 4 * (j - terrainN / 2);
-                    require(q.y == float(earthKnot(x, z)), "stale terrain after pan");
+                    auto q = page.height[j * terrainN + i];
+                    double x = page.origin.x + 4 * (i - terrainN / 2),
+                           z = page.origin.z + 4 * (j - terrainN / 2);
+                    require(q == float(earthKnot(x, z)), "stale terrain after pan");
                     ++probes;
                 }
         }
-        log << "Elevation cache " << probes << " overlap probes OK\n";
+        r.topo.releaseCold(glfwGetTime() + 7.);
+        require(!r.topo.dem && !r.topo.layers && r.topo.pages[0].height.empty(),
+                "release survey working set when idle");
+        paint();
+        require(r.topo.dem && r.topo.layers, "resume survey after sleep");
+        log << "Elevation cache " << probes << " overlap probes and release OK\n";
     }
     press(GLFW_KEY_2);
     require(app.ui.map && g.route == 1, "route must wait for space");
@@ -460,6 +482,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     }
     press(GLFW_KEY_M);
     press(GLFW_KEY_TAB);
+    advance(162);
     require(app.ui.layer(g) == 1, "mountain relief");
     clickAction(GLFW_KEY_P);
     require(!g.alpine && !app.ui.map, "back to port");
@@ -620,7 +643,8 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         auto q = elements(g.orbitState(), lunarMu);
         require(q.closed && q.eccentricity < .0005 && fabs(q.low - 1737.4 - prediction.floor) < 1.,
                 "lunar parking");
-        log << "lunar residency level " << r.lunarTiles.level << " uploaded bytes " << r.lunarTiles.offset << "\n";
+        log << "lunar residency level " << r.lunarTiles.level << " uploaded bytes " << r.lunarTiles.offset
+            << "\n";
         require(r.lunarTiles.level < 0 && r.lunarTiles.bytes.empty() && r.lunarTiles.handle,
                 "lunar stream did not reach full detail");
         press(GLFW_KEY_O);
@@ -818,11 +842,19 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     press(GLFW_KEY_G);
     require(app.ui.layer(g) == 5 && !app.ui.forecast, "forecast must require a satellite");
     clickAction(GLFW_KEY_H);
-    advance(1008);
+    advance(360);
+    app.ui.zoomChart(g, 16.);
+    paint();
+    require(app.ui.layer(g) == 5 && !app.ui.alternate && !app.ui.siteKnown(g), "no zoom prior to local pass");
+    press(GLFW_KEY_HOME);
+    advance(648);
     require(!g.mapped() && g.satellites[1] > 8., "mapping delay");
     app.ui.zoomChart(g, 16.);
     paint();
-    require(app.ui.layer(g) == 5 && !app.ui.alternate, "no zoom leak before satellite completes");
+    require(app.ui.layer(g) == 1 && app.ui.siteKnown(g) && !g.mapped(),
+            "landing site resolves during partial survey");
+    app.ui.zoomChart(g, -16.);
+    require(app.ui.layer(g) == 5 && !app.ui.alternate, "satellite in progress after local inspection");
     press(GLFW_KEY_HOME);
     advance(1160);
     require(g.mapped() && app.ui.layer(g) == 0, "reveal terrain after survey");
@@ -833,6 +865,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     paint();
     require(app.ui.layer(g) == 0, "coast to surveyed globe");
     clickAction(switchB);
+    advance(166);
     require(app.ui.layer(g) == 1, "island relief");
     clickAction(GLFW_KEY_G);
     require(app.ui.layer(g) == 7, "tide forecast");
@@ -884,6 +917,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     advance(2170);
     press(GLFW_KEY_M);
     press(GLFW_KEY_TAB);
+    advance(162);
     require(app.ui.layer(g) == 1, "red planet relief");
     press(GLFW_KEY_M);
     for (int j = 0; j < 3; j++)

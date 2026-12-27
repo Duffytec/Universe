@@ -87,12 +87,32 @@ struct Render {
     PlanetMaps planets;
     Scene scenes[4];
     Landscape land;
-    GLuint landAtlas = 0, chartTerrain = 0;
-    V chartOrigin{1.e10, 0., 0.};
-    std::vector<float> chartHeights;
-    std::vector<Landscape::Height> surveyPixels;
+    GLuint landAtlas = 0;
+    struct Topography {
+        static constexpr int count = 6;
+        struct Page {
+            V origin{1.e10, 0., 0.};
+            std::vector<float> height;
+            void fill(V centre, int step);
+        };
+        std::array<Page, count> pages;
+        std::array<V, count> uploaded{};
+        std::array<double, count> validAfter{};
+        struct Coordinate {
+            float x, z, pitch, weight;
+        };
+        std::array<Coordinate, count> metadata{};
+        std::future<void> worker;
+        int pending = -1;
+        GLuint layers = 0, dem = 0;
+        double lastUse = 0.;
+        void releaseCold(double wall);
+        void prepareDEM();
+        void update(V centre, double span, double time, bool synchronous);
+        void submit(const Program&);
+        ~Topography();
+    } topo;
     void streamLand(const View&);
-    void terrainMap(V centre);
     void drawLand(const Game&, const View&, int pass, V lx, V ly);
     GLuint landMesh = 0, landIndex = 0, landVao = 0, landOrigins = 0, elevation[3]{};
     GLuint soil[2]{};

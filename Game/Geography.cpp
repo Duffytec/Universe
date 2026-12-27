@@ -92,6 +92,11 @@ void loadRelief(const std::filesystem::path& directory) {
         raster = std::move(data);
     });
 }
+const unsigned char* elevationData(int& w, int& h) {
+    w = width;
+    h = height;
+    return raster.data();
+}
 double relief(Geo p) {
     if (raster.empty())
         return 0.;

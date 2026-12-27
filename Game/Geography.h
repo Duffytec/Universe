@@ -17,6 +17,8 @@ double gridNorth(V local);
 double flightDistance(Geo a, Geo b);
 void loadRelief(const std::filesystem::path& directory);
 double relief(Geo place);
+// Immutable after loadRelief, row 0 is the northernmost latitude.
+const unsigned char* elevationData(int& width, int& height);
 struct Region {
     double mean, roughness, snow, dryness;
 };

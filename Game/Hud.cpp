@@ -90,6 +90,8 @@ void Hud::linkChart() {
     chart.set("skyC", 5);
     chart.set("coast", 6);
     chart.set("elevation", 7);
+    chart.set("regionalLand", 9);
+    chart.set("earthDEM", 4);
     chart.set("earthRaster", 8);
     chart.set("hole", blackHole);
     PlanetMaps::assign(chart);

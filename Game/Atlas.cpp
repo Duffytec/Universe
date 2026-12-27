@@ -1,4 +1,5 @@
 #include "Hud.h"
+#include "Survey.h"
 #include <cstdio>
 #include <array>
 #include <cmath>
@@ -29,16 +30,16 @@ double mapScale(const Game& g, double zoom, double h) {
     return h * zoom / localSpan(g);
 }
 V mapOrigin(const Game& g, const Display& d) {
-    V p = g.site() ? V{} : V(40, 0, -10);
-    if (!g.site() && d.pointAway)
-        p = groundPoint({d.angle, d.incline});
-    else {
-        double f = !g.site() ? smooth((flat(g.active().pos, p) - 61.) / 47.) : 0.;
-        if (d.layer(g) == 1)
-            f = std::max(f, smooth((d.zoom - 1.4) / 1.35));
-        p = mix(p, g.active().pos, f);
-    }
-    return p + V(d.panX, 0, d.panZ);
+    V p = g.site() ? V{} : d.pointAway ? groundPoint({d.angle, d.incline}) : g.active().pos;
+    return p + V(d.panX, 0., d.panZ);
+}
+double surfaceRadius(const Game& g) {
+    return g.system ? bodies[home(g.system)].radiusKm * 1000. : sphereM;
+}
+double orientation(const Game& g, V p, double span) {
+    if (g.system || span >= 700000.)
+        return 0.;
+    return (g.alpine ? gridAngle : gridNorth(p)) * (1. - smooth((span - 130000.) / 570000.));
 }
 struct Rectangle {
     double x, y, w, h;
@@ -397,21 +398,79 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
     }
 }
 
+double Display::globeSpan(const Game& g) const {
+    if (layer(g) == 1)
+        return localSpan(g) / zoom;
+    double px = std::min((canvasX - 318.) * .423, canvasY * .368);
+    double start = surfaceRadius(g) * canvasY / std::max(1., px);
+    if (zoom <= 1. || (layer(g) != 0 && (layer(g) != 5 || !siteKnown(g))) || g.orbit())
+        return start / zoom;
+    // The same metres per pixel drive the sphere radius, relief pages,
+    // pointer motion, overlaid objects and the final street grid.
+    double end = localSpan(g) / .85;
+    double progress = saturate(log(zoom) / log(2.85));
+    return start * std::pow(end / start, progress);
+}
+void Display::slideChart(const Game& g, double dx, double dy) {
+    double span = globeSpan(g);
+    if (layer(g) == 1) {
+        if (g.site()) {
+            double bound = g.site() == 1 ? 200. : 234.;
+            panX = std::clamp(panX + dx * span, -bound, bound);
+            panZ = std::clamp(panZ + dy * span, -bound, bound);
+        } else {
+            V p = mapOrigin(g, *this) + V(dx * span, 0., dy * span);
+            Geo q = geography(p);
+            angle = q.lon;
+            incline = q.lat;
+            panX = panZ = 0.;
+            pointAway = true;
+        }
+    } else if (!g.site() && span < 130000.) {
+        Geo q = geography(mapOrigin(g, *this) + V(dx * span, 0., dy * span));
+        angle = q.lon;
+        incline = q.lat;
+        pointAway = true;
+    } else {
+        if (g.site() && span < 250000.)
+            return;
+        double bearing = orientation(g, mapOrigin(g, *this), span);
+        double tu = cos(bearing) * dx + sin(bearing) * dy;
+        double tv = -sin(bearing) * dx + cos(bearing) * dy;
+        double step = span / surfaceRadius(g);
+        if (!g.site())
+            pointAway = true;
+        angle = wrap(angle + tu * step / std::max(.045, std::cos(incline)));
+        incline = std::clamp(incline - tv * step, -pi * .5 + .000001, pi * .5 - .000001);
+    }
+}
+void Display::updateChart(const Game& g, double dt) {
+    if (std::abs(wheel) < 1.e-7)
+        return;
+    double delta =
+        std::abs(wheel) < .002 ? wheel : std::clamp(wheel * (1. - exp(-dt * 15.)), -dt * 12., dt * 12.);
+    wheel -= delta;
+    zoomChart(g, delta);
+}
 void Display::zoomChart(const Game& g, double steps) {
     int mode = layer(g);
     auto newZoom = zoom * exp(std::clamp(steps, -70., 70.) * .126);
-    if (mode == 0 && g.mapped() && !g.orbit()) {
+    if ((mode == 0 || mode == 5) && siteKnown(g) && !g.orbit()) {
         if (newZoom >= 2.85) {
             alternate = true;
             flatMap = false;
             panX = panZ = 0.;
             zoom = std::min(9., .85 * newZoom / 2.85);
+            if (g.site()) {
+                angle = g.location().lon;
+                incline = g.location().lat;
+            }
             actions.clear();
         } else {
             if (newZoom > 1.25 && steps > 0. && (g.site() || !pointAway)) {
                 auto geo = g.location();
                 double lon = geo.lon, lat = geo.lat;
-                double f = smooth((newZoom - 1.25) / .55);
+                double f = smooth((newZoom - 1.25) / .27);
                 angle = wrap(angle + wrap(lon - angle) * f);
                 incline += (lat - incline) * f;
             }
@@ -421,16 +480,22 @@ void Display::zoomChart(const Game& g, double steps) {
         Geo geo = destination(g);
         bool away = !g.site() && (pointAway || std::abs(panX) + std::abs(panZ) > 1.);
         alternate = flatMap = false;
+        auto remaining = wheel;
         resetView(g);
+        wheel = remaining;
         if (away) {
             angle = geo.lon;
             incline = geo.lat;
             pointAway = true;
         }
-        zoom = std::clamp(newZoom * 2.85 / .85, .55, 2.849);
+        zoom = std::clamp(newZoom * 2.85 / .85, .55, 2.849999);
         actions.clear();
     } else {
-        double high = solarChart(g) && orbitScale == 2 ? 44. : mode == 1 ? 9. : mode == 2 ? 9. : 3.8;
+        double high = mode == 5 && !g.orbit()            ? 1.
+                      : solarChart(g) && orbitScale == 2 ? 44.
+                      : mode == 1                        ? 9.
+                      : mode == 2                        ? 9.
+                                                         : 3.8;
         zoom = std::clamp(newZoom, .55, high);
     }
 }
@@ -438,10 +503,13 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     const int layer = u.layer(g);
     const bool skyChart = layer == 2;
     const double pane = skyChart ? width : width - 318, cx = pane * .5, cy = height * (skyChart ? .486 : .513);
-    double morph = layer == 0 && !g.orbit() ? u.blend() : 0.;
-    double globeRadius = std::min(pane * .423, height * .368) * u.zoom;
-    if (layer == 0 && !g.orbit())
-        globeRadius *= std::exp(5.3 * smooth((u.zoom - 1.39) / 1.04));
+    double span = u.globeSpan(g);
+    bool groundChart = layer == 1 || ((layer == 0 || (layer == 5 && u.siteKnown(g))) && !g.orbit());
+    double morph =
+        groundChart ? 1. - smooth((span - (g.system ? 310. : 90000.)) / (g.system ? 3200. : 430000.)) : 0.;
+    double globeRadius =
+        groundChart ? height * surfaceRadius(g) / span : std::min(pane * .423, height * .368) * u.zoom;
+    V origin = mapOrigin(g, u);
     double x0 = pane + 24, r = width - 24;
     V east(-sin(u.angle), 0, cos(u.angle));
     V north(-cos(u.angle) * sin(u.incline), cos(u.incline), -sin(u.angle) * sin(u.incline));
@@ -533,7 +601,9 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         int j = 4 * (id - start);
         return V(markers[j], markers[j + 1], 0.);
     };
-    V origin = mapOrigin(g, u);
+    double bearing = groundChart ? orientation(g, origin, span) : 0.;
+    V gridEast = east * cos(bearing) + north * sin(bearing),
+      gridUp = north * cos(bearing) - east * sin(bearing);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glDisable(GL_BLEND);
@@ -543,20 +613,23 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     chart.set("centre", float(cx), float(cy));
     chart.set("pane", float(pane));
     chart.set("survey", float(g.system ? std::min(g.satellites[g.system] / scanTime, 1.) : 1.));
-    chart.set("localBlend", float(morph), float(mapScale(g, u.surfaceZoom(), height)));
+    chart.set("localBlend", float(morph), float(height / span));
     chart.set("layer", layer);
     chart.set("site", g.site());
     chart.set("systemId", chartId);
     chart.set("selected", focus);
     chart.set("time", float(std::fmod(g.proper + u.uiTime, 8192.)));
-    bool earthDetail = !g.site() && (layer == 1 || (layer == 0 && morph > 0.));
+    bool earthDetail = !g.system && groundChart && span < 880000.;
+    if ((layer == 0 || layer == 1 || layer == 6) && !g.system)
+        engine->topo.prepareDEM();
     if (earthDetail) {
-        engine->terrainMap(origin);
-        V rel = origin - engine->chartOrigin;
-        chart.set("viewOrigin", float(rel.x), float(rel.z));
-        chart.set("walkOrigin", float(engine->chartOrigin.x), float(engine->chartOrigin.z));
-        auto biome = regionAt(origin.x, origin.z);
-        chart.set("biome", float(biome.snow), float(biome.dryness));
+        V location = g.alpine ? groundPoint(valleyGeo) + origin : origin;
+        engine->topo.update(location, span, u.uiTime, synchronous);
+        engine->topo.submit(chart);
+        chart.set("viewOrigin", 0.f, 0.f);
+        chart.set("walkOrigin", float(origin.x), float(origin.z));
+        auto biome = regionAt(location.x, location.z);
+        chart.set("biome", g.alpine ? 2700.f : float(biome.snow), float(biome.dryness));
     } else
         chart.set("viewOrigin", float(origin.x), float(origin.z));
     double detailRadius = globeRadius * (focus == 9 ? .58 : focus == 6 ? .70 : .85);
@@ -578,7 +651,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         chart.set("viewOrigin", 0.f, 0.f);
         chart.set("seaLevel", float(projected.height));
     }
-    chart.frame("basis", east, north, front);
+    chart.frame("basis", gridEast, gridUp, front);
     if (!g.system) {
         chart.set("noon", earthFrame(g.earth).geographic(unit(-positionOf(3, g.earth))));
     }
@@ -591,9 +664,10 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     glUniform4fv(chart.get("place[0]"), 9, markers.data());
     for (int j = 0; j < 4; ++j)
         sample(j, engine->tex[j]);
+    sample(4, engine->topo.dem);
     sample(5, engine->tex[4]);
     sample(6, engine->tex[5]);
-    sample(7, earthDetail ? engine->chartTerrain : engine->elevation[std::max(0, g.site() - 1)]);
+    sample(7, engine->elevation[std::max(0, g.site() - 1)]);
     sample(8, engine->atlas);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
@@ -696,20 +770,21 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     if (layer == 0 || layer == 1 || layer == 5 || layer == 6) {
         if (layer == 1)
             drawTerrainMap(g, u, cx, cy, pane);
-        if (layer == 0 && morph >= .46) {
+        if ((layer == 0 || layer == 5) && span <= localSpan(g) * 2.4 && !g.orbit()) {
             Display local;
             local.pointAway = u.pointAway;
             local.angle = u.angle;
             local.incline = u.incline;
             local.alternate = true;
-            local.zoom = u.surfaceZoom();
+            local.zoom = localSpan(g) / span;
             drawTerrainMap(g, local, cx, cy, pane);
         }
-        if ((layer == 0 && morph < .46 && !u.surveying) || layer == 6) {
+        if (((layer == 0 || (layer == 5 && u.siteKnown(g))) && span > localSpan(g) * 2.4 && !u.surveying) ||
+            layer == 6) {
             auto here = g.location();
             double lon = here.lon, lat = here.lat;
             V landingSite(cos(lon) * cos(lat), sin(lat), sin(lon) * cos(lat));
-            V p(cx + globeRadius * landingSite.Dot(east), cy - globeRadius * landingSite.Dot(north), 0.);
+            V p(cx + globeRadius * landingSite.Dot(gridEast), cy - globeRadius * landingSite.Dot(gridUp), 0.);
             if (layer == 6) {
                 auto geographic = [&](double x, double y) {
                     return V(cx + flatWidth * wrap(x - u.angle) / (2. * pi),
@@ -759,66 +834,98 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
              x0, 115, 14, mint);
         text(surfaceName, x0, 165, 31, paper);
         rule(202);
-        if (layer == 5) {
+        if (groundChart && span > localSpan(g) * 2.4) {
+            double lim = span * 115. / height;
+            double decade = pow(10., floor(log10(lim)));
+            double step = lim / decade >= 5. ? 5. : lim / decade >= 2. ? 2. : 1.;
+            double x = 36., y = height - 90., metres = step * decade, pixels = metres * height / span;
+            tile(x - 11., y - 35., std::max(100., pixels + 25.), 48., navy);
+            text(metres >= 1000. ? f("%.0f km", metres * .001) : f("%.0f m", metres), x, y - 19., 14, paper);
+            line(x, y, x + pixels, y, 1.75, paper);
+            for (double k : {0., .5, 1.})
+                tile(x + pixels * k - 1., y - 4., 2., 8., paper);
+        }
+        if (layer == 5 || (layer == 1 && !g.mapped())) {
             double age = g.satellites[g.system], progress = saturate(age / scanTime);
-            // Project the centre of the moving swath in the same geographic
-            // frame as the GPU coverage test. The globe hides its far side.
             if (age >= 0.) {
-                auto point = [&](double polar) {
-                    int pass = std::clamp(int(polar * .5), 0, 9);
-                    double phase = polar - 2. * pass;
-                    double lat = phase < 1. ? phase : 2. - phase;
-                    double meridian =
-                        double((pass * 3) % 10) * .05 - .025 * (lat - .5) + (phase >= 1. ? .5 : 0.);
-                    double latR = (lat - .5) * pi, lonR = 2. * pi * meridian;
-                    V n(cos(lonR) * cos(latR), sin(latR), sin(lonR) * cos(latR));
+                auto projected = [&](V n) {
                     return V(cx + globeRadius * n.Dot(east), cy - globeRadius * n.Dot(north), n.Dot(front));
                 };
-                auto a = point(progress * 20.);
-                if (a.z >= -.005) {
-                    dot(a.x, a.y, 15, alpha(mint, .21));
-                    circle(a.x, a.y, 10, paper, 1.4);
-                    dot(a.x, a.y, 4, mint);
-                }
-                double t0 = std::floor(progress * 10.) * 2.;
-                V prev;
-                for (int j = 0; j <= 128; j++) {
-                    double t = t0 + 2. * j / 128.;
-                    V q = point(std::min(t, t0 + 1.999999));
-                    if (j && prev.z > 0 && q.z > 0 && q.x < pane && prev.x < pane && j % 3)
-                        line(prev.x, prev.y, q.x, q.y, 1.5, t < progress * 20. ? mint : alpha(gold, .7));
+                auto inset = [&](V n) {
+                    return V(x0 + 269. * (.5 + atan2(n.z, n.x) / (2. * pi)),
+                             491. + 134.5 * (.5 - asin(std::clamp(n.y, -1., 1.)) / pi), 0.);
+                };
+                auto allowed = [&](V p) {
+                    return p.z > 0. && p.x > 6 && p.x < pane - 6 && p.y > 6 && p.y < height - 6;
+                };
+                V prev, mini;
+                // Keep the complete current revolution visible in the
+                // transmission window even when it runs behind the limb.
+                double t0 = floor(progress * Mapper::turns) / Mapper::turns;
+                for (int j = 0; j <= 180; j++) {
+                    double t = t0 + j / (180. * Mapper::turns);
+                    V n = Mapper::track(t), q = projected(n), m = inset(n);
+                    Color path = t < progress ? alpha(mint, .83) : alpha(gold, .81);
+                    if (j && j % 4) {
+                        if (layer == 5 && allowed(q) && allowed(prev))
+                            line(prev.x, prev.y, q.x, q.y, 1.46, path);
+                        if (std::abs(m.x - mini.x) < 19.)
+                            line(mini.x, mini.y, m.x, m.y, 1.18, path);
+                    }
                     prev = q;
+                    mini = m;
                 }
-                // A folded track inset remains readable while the satellite
-                // moves around the limb.
-                tile(x0, 498., 269., 133., dark);
-                for (int k = 0; k < 20; k++) {
-                    int pass = (k % 10 * 7) % 10;
-                    double f = saturate(progress * 20. - pass * 2. - (k >= 10 ? 1. : 0.));
-                    double x = x0 + 10 + (k % 20) * 12.45, y = 512.;
-                    for (int l = 0; l < 16; l++) {
-                        bool swept = k < 10 ? (15 - l) < f * 16. : l < f * 16.;
-                        tile(x + l * .28, y + l * 6.66, 11.45, 5.7, swept ? alpha(mint, .56) : grid);
+                V here = Mapper::track(progress);
+                V a = projected(here), b = inset(here);
+                if (layer == 5 && allowed(a)) {
+                    // Swept arc and spacecraft directly above the ground track.
+                    double lat = asin(std::clamp(here.y, -1., 1.)), lon = atan2(here.z, here.x);
+                    double arc = Mapper::arc(lat);
+                    V last;
+                    for (int j = 0; j <= 44; ++j) {
+                        V q = projected(Geo{lon + arc * (j / 22. - 1.), lat}.normal());
+                        if (j && allowed(q) && allowed(last))
+                            line(last.x, last.y, q.x, q.y, 2.1, mint);
+                        last = q;
+                    }
+                    double heightRatio = Mapper::altitude / bodies[home(g.system)].radiusKm;
+                    V sat = a + V(a.x - cx, a.y - cy, 0.) * heightRatio;
+                    dot(a.x, a.y, 12, alpha(mint, .23));
+                    dot(a.x, a.y, 4, mint);
+                    if (allowed(sat)) {
+                        line(a.x, a.y, sat.x, sat.y, 1.3, paper);
+                        double x = sat.x, y = sat.y;
+                        dot(x, y, 11., navy);
+                        line(x - 13., y, x + 13., y, 1.7, paper);
+                        tile(x - 13., y - 3., 7., 6., gold);
+                        tile(x + 6., y - 3., 7., 6., gold);
+                        tile(x - 3.4, y - 4.75, 6.8, 9.5, paper);
                     }
                 }
+                circle(b.x, b.y, 5.5, paper, 1.25);
+                dot(b.x, b.y, 3., mint);
             } else {
                 circle(cx, cy, globeRadius + 14., grid, 1., 180);
                 tile(cx - 75, cy - 20., 150, 41, navy);
                 text("尚未测绘", cx, cy, 18, muted, .5);
             }
-            pair(239, "测绘卫星", age < 0 ? "待发射" : "星下点扫掠", gold);
-            if (age >= 0.)
-                pair(278, "扫描轨次", f("%02d  /  10", 1 + int(progress * 10.)), mint);
-            if (!g.orbit()) {
-                pair(317, "距飞船", f("%.0f m", length(g.active().pos - pads[g.system])));
-                pair(356, "本地海拔", f("%+.1f m", g.active().pos.y));
-            } else
-                pair(317, "轨道高度", f("%.0f km", length(g.orbitState().r) - bodies[home(g.system)].radiusKm));
+            double radius = bodies[home(g.system)].radiusKm;
+            double period = 2 * pi * sqrt(std::pow(radius + Mapper::altitude, 3) / gravityKm(g.system));
+            pair(239, "极轨卫星", age < 0 ? "待发射" : f("轨次 %02d   /   10", 1 + int(progress * 10.)), gold);
+            pair(278, "轨道高度", f("%.0f km", Mapper::altitude));
+            pair(317, "轨道周期", f("%.1f min", period / 60.));
+            pair(356, "扫描带宽", f("%.0f km", radius * 2. * Mapper::halfWidth));
             rule(391);
             if (age < 0.)
                 button(x0, 421, 269, 48, "H    发射测绘卫星", GLFW_KEY_H, true);
-            else
-                text(f("余 %.1f s", scanTime - age), x0, 447, 17, mint);
+            else {
+                pair(427, "加速回传", f("余 %.1f s", scanTime - age), mint);
+                if (!g.orbit())
+                    text(u.siteKnown(g) ? "着陆点已覆盖   /   滚轮缩放" : "等待覆盖着陆点", x0, 463, 14,
+                         u.siteKnown(g) ? mint : muted);
+                else
+                    text("星下点航迹", x0, 463, 14, muted);
+            }
         } else if (u.surveying) {
             pair(239, "测绘卫星", "覆盖完成", mint);
             pair(276, "地形图", "已存入飞船");
@@ -1098,15 +1205,20 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         double q = 20.;
         if (!g.system || (!g.orbit() && g.system == 1)) {
             button(q, 20, 139, 37,
-                   g.orbit()  ? "G   地月系"
-                   : g.system ? "G   潮汐预报"
-                              : "G   世界地图",
+                   g.orbit()   ? "G   地月系"
+                   : g.system  ? u.forecast ? "G   地表" : "G   潮汐预报"
+                   : u.flatMap ? "G   地球仪"
+                               : "G   平面地图",
                    GLFW_KEY_G, g.orbit() ? u.lunar : u.flatMap || u.forecast);
             q += 147.;
         }
-        button(q, 20, 108, 37, g.orbit() ? "行星系" : "星球全貌", switchA,
-               !u.alternate && !u.flatMap && !u.lunar && !u.forecast);
-        button(q + 116., 20, 114., 37, g.orbit() ? "邻近恒星" : "当地地形", switchB, u.alternate);
+        if (g.orbit()) {
+            button(q, 20, 108, 37, "行星系", switchA, !u.alternate && !u.lunar);
+            button(q + 116., 20, 114., 37, "邻近恒星", switchB, u.alternate);
+        } else if (u.flatMap || u.forecast)
+            button(q, 20, 102, 37, "地表", switchA);
+        else if (!g.mapped() && u.alternate)
+            button(q, 20, 143, 37, "Tab  卫星轨迹", switchA);
     }
     button(width - 127, 20, 103, 37, "M  返回", GLFW_KEY_M);
     std::string note = layer == 7    ? "拖动曲线或滚轮调整时间"

@@ -1111,7 +1111,17 @@ struct Controller {
                 return;
             }
             if (k == GLFW_KEY_TAB || k == switchA || k == switchB) {
-                if (layer != 5)
+                if (!game.orbit() && ui.siteKnown(game) && (layer == 0 || layer == 1 || layer == 5)) {
+                    bool close = k == switchB || (k == GLFW_KEY_TAB && !ui.alternate);
+                    if (k == switchB) {
+                        ui.pointAway = false;
+                        ui.angle = game.location().lon;
+                        ui.incline = game.location().lat;
+                    }
+                    constexpr double ratio = 2.85 / .85;
+                    ui.wheel = log((close ? ratio : 1.) / (ui.zoom * (ui.alternate ? ratio : 1.))) / .126;
+                    ui.actions.clear();
+                } else if (layer != 5)
                     refreshMap(k == switchB || (k == GLFW_KEY_TAB && !ui.alternate));
                 return;
             }
@@ -1498,12 +1508,12 @@ struct Controller {
                         ui.planDrag(game, dx * ui.canvasX, dy * ui.canvasY);
                     else if (ui.layer(game) == 7)
                         ui.pickTime();
-                    else if (ui.layer(game) == 1) {
-                        double span = localSpan(game);
-                        ui.panX =
-                            std::clamp(ui.panX - dx * span * ui.canvasX / ui.canvasY / ui.zoom, -span, span);
-                        ui.panZ = std::clamp(ui.panZ - dy * span / ui.zoom, -span, span);
-                    } else {
+                    else if (!game.orbit() &&
+                             (ui.layer(game) == 1 || ui.layer(game) == 0 ||
+                              (ui.layer(game) == 5 && ui.siteKnown(game))) &&
+                             (dx || dy))
+                        ui.slideChart(game, -dx * ui.canvasX / ui.canvasY, -dy);
+                    else {
                         if (!game.site() && !game.orbit() && (std::abs(dx) + std::abs(dy) > 1.e-6))
                             ui.pointAway = true;
                         if (ui.layer(game) == 6) {
@@ -1517,8 +1527,6 @@ struct Controller {
                             return;
                         }
                         double speed = ui.zoom;
-                        if (!game.site() && !game.orbit() && ui.layer(game) == 0)
-                            speed *= std::exp(5.3 * smooth((ui.zoom - 1.39) / 1.04));
                         ui.angle = wrap(ui.angle - dx * 4.3 / speed);
                         ui.incline = std::clamp(ui.incline + dy * 3.1 / speed, -1.569, 1.569);
                     }
@@ -1618,7 +1626,14 @@ struct Controller {
                 ui.fraction = saturate(ui.fraction + y / 192.);
             else if (ui.map) {
                 auto& g = static_cast<Controller*>(glfwGetWindowUserPointer(w))->game;
-                ui.zoomChart(g, y);
+                int page = ui.layer(g);
+                if (!g.orbit() && (page == 0 || page == 1 || (page == 5 && ui.siteKnown(g)))) {
+                    if (y * ui.wheel < 0.)
+                        ui.wheel = 0.;
+                    ui.wheel = std::clamp(
+                        ui.wheel + y * ((page == 1 && ui.zoom > 1.18) || ui.zoom < .99 ? .95 : .37), -25., 25.);
+                } else
+                    ui.zoomChart(g, y);
             }
         });
         glfwSetWindowFocusCallback(win, [](GLFWwindow* w, int focused) {
@@ -1718,11 +1733,13 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             }
         } else if (app.ui.map) {
             if (!app.ui.search && !app.ui.planning) {
+                app.ui.updateChart(app.game, dt);
                 if (app.ui.layer(app.game) == 7)
                     app.ui.fraction = saturate(app.ui.fraction + dt * in.turn * .23);
-                else if (app.ui.layer(app.game) == 1) {
-                    app.ui.panX = std::clamp(app.ui.panX + dt * in.turn * 151. / app.ui.zoom, -400., 400.);
-                    app.ui.panZ = std::clamp(app.ui.panZ - dt * in.tilt * 151. / app.ui.zoom, -400., 400.);
+                else if (!app.game.orbit() && (app.ui.layer(app.game) == 1 || app.ui.layer(app.game) == 0 ||
+                                               (app.ui.layer(app.game) == 5 && app.ui.siteKnown(app.game)))) {
+                    if (in.turn || in.tilt)
+                        app.ui.slideChart(app.game, dt * in.turn * .57, -dt * in.tilt * .57);
                 } else {
                     if (!app.game.site() && !app.game.orbit() && (in.turn || in.tilt))
                         app.ui.pointAway = true;
@@ -1794,16 +1811,16 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
     out << "scene,fps,wall50_ms,wall95_ms,wall99_ms,cpu50_ms,cpu95_ms,gpu50_ms,gpu95_ms,calls,visible,total,"
            "working_set_MiB,peak_MiB,present95_ms,present99_ms,frames_over_16_67ms,terrain_patches,celestial_"
            "bodies,cpu99_ms,gpu99_ms,gpu_samples,wall_max_ms\n";
-    for (int n : {0,   1,   3,   5,   7,   8,   14,  22,  26,  30,  33,  35,  38,  39,  41,  42,  48,
-                  68,  70,  83,  85,  93,  96,  99,  108, 114, 117, 126, 127, 136, 141, 142, 150, 156,
-                  158, 160, 165, 174, 193, 199, 204, 207, 216, 221, 229, 244, 253, 266, 275, 276, 280}) {
+    for (int n : {0,   1,   3,   5,   7,   8,   14,  22,  26,  30,  33,  35,  38,  39,  41,  42,  48,  68,
+                  70,  83,  85,  93,  96,  99,  104, 108, 114, 117, 126, 127, 136, 141, 142, 150, 156, 158,
+                  160, 165, 174, 193, 199, 204, 207, 216, 221, 229, 244, 253, 266, 275, 276, 280}) {
         if ((onlyScene == -2 && n < 93) || (onlyScene == -1 && n >= 93) || (onlyScene >= 0 && n != onlyScene))
             continue;
         measured = true;
         auto g = scene(n);
         g.message.clear();
         ui.printer.active = ui.planning = false;
-        ui.map = (n >= 39 && n <= 68) || n == 99 || n == 141;
+        ui.map = (n >= 39 && n <= 68) || n == 99 || n == 104 || n == 141;
         ui.lunar = n == 68;
         ui.alternate = n == 42 || n == 141;
         ui.detail = n == 48;
@@ -1874,7 +1891,15 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 g.step(c);
             } else if (ui.map) {
                 ui.angle = unitTime * 2. * pi;
-                ui.uiTime = i / 60.;
+                ui.uiTime = glfwGetTime();
+                if (n == 104) {
+                    ui.angle = g.location().lon;
+                    ui.incline = g.location().lat;
+                    double drift = .5 - .5 * cos(unitTime * 4. * pi);
+                    double z = std::pow(4.85, drift);
+                    ui.alternate = z >= 2.85;
+                    ui.zoom = ui.alternate ? z * .85 / 2.85 : z;
+                }
                 if (n == 99)
                     g.satellites[g.system] = unitTime * scanTime * .999;
                 if (n == 141)

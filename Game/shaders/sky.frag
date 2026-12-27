@@ -68,21 +68,13 @@ vec3 globe(vec3 d,vec3 p,int side,vec3 ro){
         return bg;
     }
     vec3 n=(d*(t-sqrt(max(0.,rad*rad-b*b)))-rel)/rad;
-    vec3 loc=vec3(n.y*.857167+n.z*.515038,n.y*.515038-n.z*.857167,n.x);
+    vec3 loc=vec3(n.y,-n.z,n.x);
     vec2 q=sphereUV(loc);
-    if(side!=0)q+=vec2(.338889,0.);
-    vec2 warp=textureLod(noiseMap,q*1.4,0.).rg;
-    float a=fb(q*1.09+.039*warp)*.68+.2*fb(q*3.1)+.12*fb(q*9.4);
-    vec2 wind=q*vec2(3.,5.)+vec2(time*.00043,0.)+warp*.044;
+    vec2 wind=q*vec2(3.,5.)+vec2(time*.00043,0.)+.044*textureLod(noiseMap,q*1.4,0.).rg;
     float cloud=.7*fb(wind)+.2*fb(wind*3.7)+.1*fb(wind*11.);
     float l=max(dot(n,ld),0.);
-    vec3 ocean=side==1?vec3(.034,.081,.122):vec3(.048,.205,.363);
-    vec3 land=mix(vec3(.179,.336,.212),vec3(.617,.52,.353),smoothstep(.46,.65,a));
-    if(side!=0)land=vec3(.32,.205,.16)*a;
-    vec3 rgb=mix(ocean,land,smoothstep(.475,.496,a));
-    rgb=mix(rgb,vec3(.887,.91,.94),smoothstep(.57,.67,a+abs(loc.y)*.09));
-    rgb=mix(rgb,vec3(.93),smoothstep(.49,.652,cloud)*(side==0?.88:.4));
-    if(side==2)rgb=mix(vec3(.365,.174,.139),vec3(.98,.58,.29),a)*(.69+fb(q*12.)*.56);
+    vec3 rgb=exoColor(side==2?12:10,exoHeight(loc),loc);
+    rgb=mix(rgb,vec3(.887,.91,.94),smoothstep(.506,.71,cloud)*(side==2?.17:.41));
     rgb*=.21+min(1.,l*1.52);
     rgb+=haze*pow(saturate(b/rad),48.)*(.22+.54*l);
     rgb+=vec3(.87,.67,.5)*pow(max(0.,dot(reflect(d,n),ld)),87.)*.4;

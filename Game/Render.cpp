@@ -461,7 +461,6 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     }
     constexpr int page = Landscape::samples * Landscape::rows;
     landAtlas = texture(GL_RGBA32F, GL_FLOAT, GL_RGBA, page, page, nullptr, false, false);
-    chartTerrain = texture(GL_RGBA32F, GL_FLOAT, GL_RGBA, terrainN, terrainN, nullptr, false, false);
     streamLand(View(seed, 1280, 720));
     glGenVertexArrays(1, &landVao);
     glBindVertexArray(landVao);
@@ -755,6 +754,8 @@ bool Render::MoonTiles::update(bool visible, bool wait) {
     return level < 7;
 }
 void Render::begin() {
+    if (topo.dem)
+        topo.releaseCold(glfwGetTime());
     if (pending[current]) {
         GLint ready = 0;
         glGetQueryObjectiv(queries[current], GL_QUERY_RESULT_AVAILABLE, &ready);
@@ -993,47 +994,6 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     }
     glFrontFace(GL_CCW);
     glDisable(GL_CLIP_DISTANCE0);
-}
-void Render::terrainMap(V centre) {
-    V o{64. * std::round(centre.x / 64.), 0., 64. * std::round(centre.z / 64.)};
-    if (o == chartOrigin)
-        return;
-    constexpr int width = terrainN + 2;
-    int dx = int(std::clamp((o.x - chartOrigin.x) / 4., -double(width), double(width)));
-    int dz = int(std::clamp((o.z - chartOrigin.z) / 4., -double(width), double(width)));
-    chartHeights.resize(width * width);
-    surveyPixels.resize(terrainN * terrainN);
-    auto& heights = chartHeights;
-    auto& tile = surveyPixels;
-    // At a pan boundary keep the overlapping rectangle. Visit the old
-    // rows in a safe order so one reusable buffer covers the whole chart.
-    int i0 = std::max(-dx, 0), i1 = std::min(width, width - dx);
-    for (int row = 0; row < width; ++row) {
-        int j = dz < 0 ? width - row - 1 : row;
-        int in = j + dz;
-        auto* dest = heights.data() + j * width;
-        bool reuse = i1 > i0 && in >= 0 && in < width;
-        if (reuse)
-            std::memmove(dest + i0, heights.data() + in * width + i0 + dx, (i1 - i0) * sizeof(float));
-        auto fill = [&](int first, int last) {
-            for (int i = first; i < last; ++i)
-                dest[i] = float(earthKnot(o.x + 4 * (i - width / 2), o.z + 4 * (j - width / 2)));
-        };
-        if (!reuse)
-            fill(0, width);
-        else {
-            fill(0, i0);
-            fill(i1, width);
-        }
-    }
-    chartOrigin = o;
-    for (int j = 0; j < terrainN; ++j)
-        for (int i = 0; i < terrainN; ++i) {
-            auto p = &heights[(j + 1) * width + i + 1];
-            tile[j * terrainN + i] = {*p, floats(unit({p[-1] - p[1], 8., p[-width] - p[width]}))};
-        }
-    sample(7, chartTerrain);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, terrainN, terrainN, GL_RGBA, GL_FLOAT, tile.data());
 }
 void Render::streamLand(const View& v) {
     sample(2, landAtlas);
@@ -1540,7 +1500,6 @@ void Render::displayPart(const Game& g, int id, Order order, double angle, doubl
 }
 Render::~Render() {
     glDeleteTextures(1, &landAtlas);
-    glDeleteTextures(1, &chartTerrain);
     glDeleteTextures(3, elevation);
     glDeleteTextures(1, &snow);
     glDeleteTextures(2, soil);
