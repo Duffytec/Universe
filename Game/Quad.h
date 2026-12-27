@@ -13,7 +13,7 @@ struct Quad {
     static constexpr double peak = thrustConstant * maxSpeed * maxSpeed;
     enum Mode { Height, Angle, Rates };
     Mode mode = Height;
-    bool live = false, fpv = false;
+    bool live = false, fpv = false, stopped = false;
     int uptilt = 20;
     double cameraPitch() const { return uptilt * pi / 180.; }
     void tilt(int step) { uptilt = std::clamp(uptilt + step, -15, 60); }

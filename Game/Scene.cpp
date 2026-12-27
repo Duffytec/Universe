@@ -83,14 +83,22 @@ void tower(Model& m, double w, double h, double d, Random& rng, bool far) {
         }
         y0 = y1;
     }
-    m.box({0, h + .8, 0}, {w * .44, 2, d * .54}, pewter);
+    bool service = !far && std::abs(m.p.x - 64.) < 67. && fabs(m.p.z + 10.) < 90.;
+    m.box({0, h + .8, 0}, {w * .44, 2, d * .54}, pewter, service ? Dock : Metal);
+    if (service) {
+        for (int i : {-1, 1})
+            for (int j : {-1, 1}) {
+                m.box({i * (w * .22 - .185), h + 1.806, j * (d * .27 - .365)}, {.116, .022, .49}, cyan, Light);
+                m.box({i * (w * .22 - .37), h + 1.806, j * (d * .27 - .18)}, {.48, .022, .11}, cyan, Light);
+            }
+    }
     if (h > 70) {
         m.rod({0, h, 0}, {0, h + 13, 0}, .18, ink);
         m.box({0, h + 13, 0}, {.64, .65, .64}, red, Light);
     }
     if (!far) {
         m.box({0, 1.7, 0}, {w + .45, 3.3, d + .45}, glass, Lobby);
-        if (std::abs(m.p.x - 64.) < 67. && fabs(m.p.z + 10.) < 90.)
+        if (service)
             podium(m, w, h, d, frame);
         m.box({0, 3.55, 0}, {w + 2, .31, d + 2}, frame);
         for (int s : {-1, 1})

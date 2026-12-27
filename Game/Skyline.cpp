@@ -144,6 +144,21 @@ bool cityObstacle(V p, double radius) {
     return skyline().test(
         p, radius, [&](const Solid& s) { return p.y < s.top && p.y + std::min(radius, .24) > s.bottom; });
 }
+// A service bay sits flush on each stepped roof. Resolve its lot by
+// lattice coordinate without projecting or searching every roof.
+int roofCharger(V p, V& centre) {
+    if (p.x < 24. || p.x > 104. || p.z < -88. || p.z > 63. || p.y < 14. || p.y > 84.)
+        return -1;
+    int id = int(std::lround((p.x - 35.) / 29.)) + 3 * int(std::lround((p.z + 77.) / 43.));
+    if (id == 5 || id == 8)
+        return -1;
+    auto site = harbourLot(id);
+    V spot = site.centre + V(0., site.size.y + 1.8, 0.);
+    if (p.y < spot.y - .25 || p.y > spot.y + 19. || flat(p, spot) > 10.6)
+        return -1;
+    centre = spot;
+    return id;
+}
 double citySupport(V p) {
     double h = -1.e6;
     if (!inCity(p, 0.))

@@ -21,7 +21,8 @@ enum Material {
     HullCoat = 16,
     RoadCoat,
     Lobby,
-    Boulevard
+    Boulevard,
+    Dock
 };
 enum Shape {
     Box,

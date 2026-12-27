@@ -185,6 +185,9 @@ struct Game {
     Quad quad;
     void flyQuad(const Control&, double dt);
     void quadMode(bool recover);
+    bool quadTouchdown() const;
+    bool chargingQuad() const;
+    void switchMotors();
     bool canBuild(bool upgrade = false) const {
         return stage < 5 && work.store.can(plans[stage].bill(upgrade));
     }

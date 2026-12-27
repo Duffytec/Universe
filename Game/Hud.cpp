@@ -347,6 +347,26 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         double z = height - 71;
         double w = std::min(228., width - 700.);
 
+        V charge;
+        int bay = g.site() ? -1 : roofCharger(g.drone.pos, charge);
+        if (bay >= 0) {
+            double dx = width - 109., dy = height * .5;
+            V e = charge - g.drone.pos;
+            double lateral = flat(g.drone.pos, charge);
+            auto color = (lateral <= .862 && std::abs(d.velocity.y) < 1.3) ? aqua : gold;
+            V f = forward(g.drone.yaw), side = right(g.drone.yaw);
+            double scale = 32. / std::max(1.63, lateral);
+            circle(dx, dy, 45., fade(ink, .7), 9.);
+            circle(dx, dy, 45., fade(white, .6), 1.);
+            circle(dx, dy, scale * .862, color, 1.3);
+            double sx = dx - e.Dot(side) * scale, sy = dy + e.Dot(f) * scale;
+            line(sx - 5., sy + 2., sx, sy - 5., 2., white);
+            line(sx, sy - 5., sx + 5., sy + 2., 2., white);
+            text(fmt("充电位    %02d", bay + 1), dx, dy - 62., 14., white, .5);
+            text(g.chargingQuad() ? (g.droneCharge < 99.9 ? "补电中" : "已充满")
+                                  : fmt("偏移   %.2f m", lateral),
+                 dx, dy + 64., 14., color, .5);
+        }
         double step = (w - 27.) / 4.;
         for (int i = 0; i < 4; i++) {
             double col = x - w * .5 + 13. + step * i;
@@ -509,7 +529,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             hint = "记录两地时差";
         double w = measure(hint, 16) + 68;
         panel(x - w * .5, y + 62, w, 43);
-        key("E", x - w * .5 + 11, y + 83);
+        key(drone ? "K" : "E", x - w * .5 + 11, y + 83);
         text(hint, x - w * .5 + 48, y + 83, 16, white);
     }
     if (g.phase == Phase::Space)
@@ -532,8 +552,10 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                 next = fmt("FPV   %+.0f°    ", double(g.quad.uptilt)) + next;
             else
                 next = "F   广角    " + next;
-            tip = g.quad.mode == Quad::Height ? "空格上升   Ctrl 下降   Q/E 航向   V 返回"
-                                              : "空格 / Ctrl 油门    X 定高   V 返回";
+            tip = g.quad.stopped                ? "G 启动电机     V 返回"
+                  : g.quadTouchdown()           ? "G 停桨     空格升高     V 返回"
+                  : g.quad.mode == Quad::Height ? "空格上升   Ctrl 下降   Q/E 航向   V 返回"
+                                                : "空格 / Ctrl 油门    X 定高   V 返回";
         } else if (g.swim.wet > .32 && onFoot) {
             next = g.swim.depth > 1.69 ? fmt("水深 %.1f m    氧气 %.0f s", g.swim.depth - 1.69, g.swim.air)
                                        : fmt("水深   %.1f m", g.swim.depth);

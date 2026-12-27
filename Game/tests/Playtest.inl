@@ -275,6 +275,30 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         s.disconnect();
         log << "Pad: drone, mode, recovery and pause edges OK\n";
     }
+    {
+        auto site = harbourLot(0);
+        press(GLFW_KEY_V);
+        g.drone.pos = site.centre + V(0., site.size.y + 1.952, 0.);
+        g.quad.start(g.drone);
+        g.droneCharge = 50.;
+        press(GLFW_KEY_G);
+        advance(120);
+        require(g.chargingQuad() && g.droneCharge > 54., "touch down and idle on the roof charger");
+        press(GLFW_KEY_G);
+        Control in;
+        in.lift = 1.;
+        advance(135, in);
+        require(!g.quad.stopped && g.drone.pos.y > site.size.y + 4., "lift off on collective");
+        g.drone.pos = nodes[1].pos + V(0., 1.75, 0.);
+        g.quad.start(g.drone);
+        g.taken &= ~(1u << 1);
+        press(GLFW_KEY_E);
+        require(!(g.taken & 2), "yaw must not dismantle");
+        press(GLFW_KEY_K);
+        require((g.taken & 2) != 0, "dedicated pickup");
+        press(GLFW_KEY_V);
+        log << "Rooftop charging, manual lift, independent yaw and pickup OK\n";
+    }
     press(GLFW_KEY_P);
     require(g.alpine, "free exploration ski start");
     press(GLFW_KEY_F6);

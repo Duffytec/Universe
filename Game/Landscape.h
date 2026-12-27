@@ -28,6 +28,7 @@ inline V tierSize(V s, int i) {
 }
 // Highest physical landing surface at a probe, excluding decks overhead.
 double citySupport(V);
+int roofCharger(V p, V& centre);
 bool cityObstacle(V p, double radius);
 struct Prop {
     V p{};

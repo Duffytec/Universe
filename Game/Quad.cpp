@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Landscape.h"
 #include <istream>
 #include <ostream>
 
@@ -49,7 +50,39 @@ void Game::quadMode(bool recover) {
         : quad.mode == Quad::Angle ? "自稳   /   手动油门   空格加推力   Ctrl 减推力"
                                    : "角速率   /   松杆保留姿态   X 恢复定高");
 }
+bool Game::quadTouchdown() const {
+    if (mode != Mode::Drone || !quad.live || quad.top().y < .966 || length(quad.velocity) > .544 ||
+        length(quad.omega) > .65)
+        return false;
+    const double h = floorAt(drone.pos);
+    return h > waterAt(drone.pos) && drone.pos.y - h < .235 && drone.pos.y - h > .089;
+}
+bool Game::chargingQuad() const {
+    if (site() || !quad.stopped || quad.rpm() > 320.)
+        return false;
+    V centre;
+    return roofCharger(drone.pos, centre) >= 0 && flat(drone.pos, centre) <= .862 && quadTouchdown();
+}
+void Game::switchMotors() {
+    if (mode != Mode::Drone)
+        return;
+    if (quad.stopped) {
+        quad.stopped = false;
+        quad.select(Quad::Height, drone);
+        say("电机已启动   /   空格起飞");
+    } else if (quadTouchdown()) {
+        quad.stopped = true;
+        quad.collective = 0.;
+        say("电机已停    G 启动");
+    } else
+        say("落地停稳后按 G 停桨");
+}
 void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, double power) {
+    if (stopped) {
+        collective = 0.;
+        plant({}, dt, now);
+        return;
+    }
     V stick = clip({in.move, 0., in.strafe}, 1.);
     V target;
     if (mode == Rates) {
@@ -314,6 +347,8 @@ void Game::flyQuad(const Control& in, double dt) {
                 wake(pos, (1. - near) * d.requested, .36 + .172 * gap);
         }
     }
+    if (chargingQuad())
+        droneCharge = std::min(100., droneCharge + dt * 7.2);
     if (!droneCharge)
         command(Command::Drone);
 }

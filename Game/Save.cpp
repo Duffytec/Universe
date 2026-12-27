@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 23\n"
+    f << std::setprecision(17) << "FARTIDE 24\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -82,6 +82,7 @@ bool Game::save(const fs::path& path) const {
     if (transit())
         passage.save(f);
     traffic.save(f);
+    f << "MOTORS " << quad.stopped << '\n';
     f << "END\n";
     f.close();
     if (!f)
@@ -102,7 +103,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 23))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 24))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -308,6 +309,8 @@ bool Game::load(const fs::path& path) {
         }
     }
     if (v >= 23 && !g.traffic.load(f))
+        return false;
+    if (v >= 24 && (!(f >> tag >> g.quad.stopped) || tag != "MOTORS" || (g.quad.stopped && !g.quad.live)))
         return false;
     if (!(f >> tag) || tag != "END")
         return false;

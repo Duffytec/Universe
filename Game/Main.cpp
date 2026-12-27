@@ -1229,7 +1229,7 @@ Game scene(int n) {
     if (n >= 511 && n <= 516) {
         g = Game();
         g.stage = 5;
-        g.earth = g.proper = (n & 1) ? 9140. : 21840.;
+        g.earth = g.proper = (n & 1) ? 940. : 21840.;
         g.lastDelivery = int(g.proper / 3600.);
         g.command(Command::Drone);
         const auto lot = harbourLot(0);
@@ -1239,8 +1239,14 @@ Game scene(int n) {
         if (n == 515 || n == 516)
             g.drone = {{31.3, 31.4, -97.}, 2.91, -.065};
         g.thirdPerson = n < 513 || n >= 515;
-        g.tiltSurface = n < 513 ? -.06 : -.25;
+        g.tiltSurface = n < 513 ? -.35 : -.25;
         g.quad.start(g.drone);
+        if (n <= 512) {
+            g.switchMotors();
+            g.droneCharge = 61.;
+            for (int i = 0; i < 96; ++i)
+                g.step({});
+        }
         g.toastTime = 0.;
     }
     return g;
@@ -1438,6 +1444,10 @@ struct Controller {
                 cmd = GLFW_KEY_V;
             else if (fire(Stick::RB))
                 cmd = GLFW_KEY_F;
+            else if (fire(Stick::West))
+                cmd = GLFW_KEY_G;
+            else if (fire(Stick::East))
+                cmd = GLFW_KEY_K;
             else if (game.quad.fpv && (fire(Stick::North) || fire(Stick::South)))
                 game.quad.tilt(fire(Stick::North) ? 5 : -5);
         } else if (game.mode == Mode::Foot) {
@@ -2259,7 +2269,7 @@ struct Controller {
                 game.say("切换到步行后使用打印机");
             break;
         case GLFW_KEY_K:
-            game.command(Command::Collect);
+            game.command(game.mode == Mode::Drone ? Command::Use : Command::Collect);
             break;
         case GLFW_KEY_X:
             if (game.mode == Mode::Drone)
@@ -2302,6 +2312,8 @@ struct Controller {
             game.command(Command::Drive);
             break;
         case GLFW_KEY_E:
+            if (game.mode == Mode::Drone)
+                break;
             if (auto hit = game.interact(); hit.type == Target::Part) {
                 ui.printer.begin(game, hit.id);
                 ui.actions.clear();
@@ -2343,7 +2355,10 @@ struct Controller {
                 game.command(Command::Pilot);
             break;
         case GLFW_KEY_G:
-            game.command(Command::Alternate);
+            if (game.mode == Mode::Drone)
+                game.switchMotors();
+            else
+                game.command(Command::Alternate);
             break;
         case GLFW_KEY_R:
             game.command(Command::Recall);

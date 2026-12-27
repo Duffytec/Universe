@@ -28,10 +28,11 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent, double
         impact = .45;
     }
     const double speed = g.deep() ? 100. * std::abs(g.beta()) : std::abs(g.velocity);
-    double freq = g.mode == Mode::Car     ? 42. + speed * 3.
-                  : g.mode == Mode::Drone ? (g.quad.live ? g.quad.rpm() / 36. : 139.) + 1.5 * sin(clock * 4.)
-                  : g.mode == Mode::Ship  ? 51. + speed * .55
-                                          : 0.;
+    double freq = g.mode == Mode::Car ? 42. + speed * 3.
+                  : g.mode == Mode::Drone
+                      ? (g.quad.live ? g.quad.rpm() / 36. : 139.) * (1. + .008 * sin(clock * 4.))
+                  : g.mode == Mode::Ship ? 51. + speed * .55
+                                         : 0.;
     double air = g.orbit() ? 0. : g.system == 2 ? .35 : .4 + std::max(0., 1. - std::abs(g.eye().x + 7) * .073);
     if (g.system == 1 && !g.orbit()) {
         auto t = g.ocean();

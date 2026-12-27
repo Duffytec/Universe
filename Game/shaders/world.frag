@@ -464,6 +464,29 @@ void main(){
         }
     }
     if(kind==1)result=mat.rgb*1.21+.12;
+#ifndef HEIGHTFIELD
+    if(kind==20 && n.y>.83){
+        vec2 p=modelPos.xy;
+        float r=length(p), aa=max(.002,fwidth(r)), near=1.-smoothstep(48.,121.,dist);
+        vec2 a=abs(p), q=abs(fract(p*.5)-.5);
+        float grid=smoothstep(.494-aa*.25,.5,max(q.x,q.y));
+        result*=.788-.266*grid*near;
+        float disk=1.-smoothstep(2.-aa,2.+aa,r);
+        result=mix(result,result*.689+vec3(.011,.036,.047),disk);
+        float ring=1.-smoothstep(.064-aa,.064+aa,abs(r-1.732));
+        float outer=1.-smoothstep(.09-aa,.09+aa,abs(r-2.011));
+        float cuts=step(.085,min(a.x,a.y));
+        float foot=1.-smoothstep(.045-aa,.045+aa,abs(r-.862));
+        float cross=1.-smoothstep(-aa,aa,max(min(a.x,a.y)-.055,max(a.x,a.y)-.355));
+        float bar=1.-smoothstep(-aa,aa,max(min(a.x,a.y)-.082,abs(max(a.x,a.y)-2.382)-.325));
+        vec2 z=abs(a-vec2(.486,.319));
+        float coil=(1.-smoothstep(.025-aa,.025+aa,abs(length(z)-.183)))*near;
+        float glow=exp(-abs(r-1.74)*4.)*.228+max(foot*.76,max(coil,cross));
+        vec3 led=vec3(.142,.83,1.);
+        result+=led*(glow+.65*ring*cuts)*(.78+.25*day);
+        result+=vec3(1.,.689,.28)*bar+vec3(.53,.63,.69)*outer*cuts*near;
+    }
+#endif
     float h=max(0.,P.y);
     float inland=world==0?smoothstep(210.,451.,max(abs(eye.x),abs(eye.z))):0.;
     float fog=1.-exp(-dist*(world==0?mix(.00365,.00151,inland):.0024)*exp(-.0031*h));
