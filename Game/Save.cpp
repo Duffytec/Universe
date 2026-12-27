@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 8\n"
+    f << std::setprecision(17) << "FARTIDE 9\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -37,6 +37,10 @@ bool Game::save(const fs::path& path) const {
     if (powered())
         launch.save(f);
     flight.saveSequence(f);
+    vec(earthPad);
+    f << "\n";
+    if (entering())
+        descent.save(f);
     f << "END\n";
     f.close();
     if (!f)
@@ -57,7 +61,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 8))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 9))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -78,7 +82,8 @@ bool Game::load(const fs::path& path) {
         !bounded(g.duration, p == 4 ? transitTime : 7.) ||
         !bounded(std::abs(g.velocity), p == 5 ? lightSpeed * .950001 : 200.) ||
         !bounded(std::abs(g.vertical), 128) || !bounded(m, 3) ||
-        !bounded(p, v >= 7   ? 6
+        !bounded(p, v >= 9   ? 7
+                    : v >= 7 ? 6
                     : v >= 4 ? 5
                              : 3) ||
         ((m == 3) != (p != 0)) || ((g.system || m == 3) && g.stage != 5) || (m == 2 && g.stage < 2) ||
@@ -137,6 +142,20 @@ bool Game::load(const fs::path& path) {
     }
     if (v >= 8 && (!g.flight.loadSequence(f, g.boost) || (g.flight.plan.continuous && p != 2)))
         return false;
+    if (v >= 9) {
+        if (!(f >> g.earthPad.x >> g.earthPad.y >> g.earthPad.z) || !bounded(length(g.earthPad), 2.003e7) ||
+            !bounded(std::abs(g.earthPad.y), 12500.))
+            return false;
+        if (flat(g.earthPad, pads[0]) > 1. && (p != 0 || g.system || g.stage < 5))
+            return false;
+        if (p == 7) {
+            if (g.system || !g.flight.valid || !g.descent.loadFrom(f) || g.autoNav || g.flight.plan.count ||
+                g.flight.epoch > g.earth + .001)
+                return false;
+            g.external = true;
+            g.syncEntry();
+        }
+    }
     if (!(f >> tag) || tag != "END")
         return false;
     g.mode = Mode(m);

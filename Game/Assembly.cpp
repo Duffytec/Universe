@@ -80,13 +80,14 @@ const char* Game::prepare(const Order& a, Piece& p) const {
     p.pitch = p.bank = p.wet = p.rest = 0.;
     p.yaw = wrap(body.yaw + a.yaw);
     if (a.socket == Hull) {
-        if (alpine || stage != 5 || flat(pads[system], body.pos) > 11.)
+        if (alpine || stage != 5 || flat(pad(), body.pos) > 11.)
             return "靠近飞船再装载";
         if (!available(0, Hull))
             return "飞船货架已占用";
         if (r.size.x > 3.8 || r.size.z > 4.6 || r.size.y > 2.3 || p.kg > 6200.)
             return "超出货架尺寸或承重";
         snap(p, nullptr, system);
+        p.p += pad() - pads[system];
     } else if (a.socket >= Roof) {
         auto* q = work.find(a.parent);
         if (!q || q->id == p.id || q->site != site() || !q->root() || length(body.pos - q->p) > 10.)
@@ -108,7 +109,7 @@ const char* Game::prepare(const Order& a, Piece& p) const {
             for (auto& b : blocks)
                 if (inside(b, p.p, p.radius()))
                     return "前方有建筑或泊位";
-        if (system && inside({pads[system], {2., 0., 3.2}}, p.p, p.radius()))
+        if ((system || outpost()) && inside({pad(), {2., 0., 3.2}}, p.p, p.radius()))
             return "请避开飞船";
         for (auto& q : work.pieces)
             if (p.id != q.id && q.site == site() && q.root() && flat(p.p, q.p) < p.radius() + q.radius() &&
@@ -186,6 +187,8 @@ void Game::attach() {
             continue;
         if (p.order.socket == Hull || p.site == site())
             snap(p, work.find(p.order.parent), system);
+        if (p.order.socket == Hull)
+            p.p += pad() - pads[system];
     }
     flight.cargo = work.payload();
 }
@@ -237,7 +240,7 @@ std::vector<int> Game::inspectable() const {
     for (auto& p : work.pieces)
         if (p.site == site() && length(p.p - body.pos) < 9.5)
             choices.push_back(p.id);
-    if (!alpine && stage == 5 && flat(body.pos, pads[system]) < 10.)
+    if (!alpine && stage == 5 && flat(body.pos, pad()) < 10.)
         choices.push_back(scanHull);
     if (!site()) {
         if (!work.stripped && length(car.pos - body.pos) < 6.)

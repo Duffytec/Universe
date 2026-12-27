@@ -198,7 +198,7 @@ bool Ascent::load(std::istream& f) {
 }
 
 void Game::startLaunch() {
-    if (system || alpine || stage < 5 || phase != Phase::Ground || mode != Mode::Foot)
+    if (system || alpine || outpost() || stage < 5 || phase != Phase::Ground || mode != Mode::Foot)
         return;
     attach();
     if (work.payload() > 22000.) {
@@ -318,6 +318,14 @@ Game::Tracking Game::trackingView() const {
         side = front.Cross(up);
         angle = 1.14 - .16 * smooth(launch.age / 300.);
         tilt = -.14 - .195 * smooth(launch.age / 64.);
+    }
+    if (entering()) {
+        up = V(0., 1., 0.);
+        front = forward(ship.yaw);
+        side = front.Cross(up);
+        distance = 13. + descent.canopy * 51.;
+        angle = .87;
+        tilt = -.30 + descent.canopy * .13;
     }
     angle += panShip;
     tilt = std::clamp(tilt + tiltShip, -1.50, 1.50);

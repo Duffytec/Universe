@@ -384,6 +384,50 @@ Game scene(int n) {
             g.focus = 9;
         }
     }
+    if (n >= 196 && n <= 218) {
+        const bool land = n >= 209;
+        g = scene(167);
+        if (!land && n != 208) {
+            // Start this flight at local dawn to keep the descent inside daylight.
+            g = Game{};
+            g.stage = 5;
+            g.boost = true;
+            g.earth = g.proper = 15. * 3600.;
+            g.startLaunch();
+            g.fireStage();
+            g.launch.warp = 3;
+            while (g.powered())
+                g.step({});
+        }
+        g.flight.plan.insert(land ? 1450. : 15., {land ? -180. : -210., 0., 0.});
+        if (!g.armPlan())
+            throw std::runtime_error("entry program");
+        for (int j = 0; j < 12000 && g.phase == Phase::Space; ++j) {
+            if (!g.flight.plan.armed)
+                g.flight.warp = 5;
+            g.step({});
+        }
+        if (!g.entering())
+            throw std::runtime_error("no entry");
+        g.descent.warp = 3;
+        double heights[] = {98500., 72000., 54000., 44800., 33000., 24900., 14000., 5600., 3460., 411., 79., 0.,
+                            49500., 80500., 45000., 14500., 4500.,  2900.,  750.,   400.,  165.,  44.,  0.};
+        for (int j = 0; g.entering() && j < 11000 && g.descent.clearance > heights[n - 196]; ++j)
+            g.step({});
+        if (n == 200 || n == 205 || n == 214)
+            g.external = false;
+        if (n == 197 || n == 211)
+            g.tiltShip = -.67;
+        if (n == 198 || n == 199 || n == 210)
+            g.panShip = .56;
+        if (n == 203 || n == 204 || n == 213)
+            g.panShip = .96;
+        if (n == 202 || n == 215)
+            g.tiltShip = -.6;
+        if (n == 208)
+            g.panShip = 1.63;
+        g.toastTime = 0.;
+    }
     if (n >= 188 && n <= 195) {
         g = scene(n == 194 ? 4 : 167);
         if (n == 191 || n == 192) {
@@ -1003,6 +1047,17 @@ struct Controller {
                 cursor();
             return;
         }
+        if (game.entering()) {
+            if (k == GLFW_KEY_SPACE) {
+                game.descent.deploy = true;
+                game.say(game.descent.canopy > 0. ? "减速伞已释放" : "减速伞待命   /   低于 212 m/s 释放");
+                return;
+            }
+            if (k == GLFW_KEY_COMMA || k == GLFW_KEY_PERIOD) {
+                game.descent.warp = std::clamp(game.descent.warp + (k == GLFW_KEY_COMMA ? -1 : 1), 0, 3);
+                return;
+            }
+        }
         if (game.powered()) {
             auto& l = game.launch;
             if (!l.running &&
@@ -1101,7 +1156,8 @@ struct Controller {
             game.command(Command::Battery);
             break;
         case GLFW_KEY_V:
-            if (game.mode == Mode::Ship && (game.powered() || game.deep() || game.phase == Phase::Space)) {
+            if (game.mode == Mode::Ship &&
+                (game.powered() || game.entering() || game.deep() || game.phase == Phase::Space)) {
                 game.observe(false);
                 game.external = !game.external;
                 game.zoomShip = 1.;
@@ -1498,8 +1554,9 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
     out << "scene,fps,wall50_ms,wall95_ms,wall99_ms,cpu50_ms,cpu95_ms,gpu50_ms,gpu95_ms,calls,visible,total,"
            "working_set_MiB,peak_MiB,present95_ms,present99_ms,frames_over_16_67ms,terrain_patches,celestial_"
            "bodies,cpu99_ms,gpu99_ms,gpu_samples,wall_max_ms\n";
-    for (int n : {0,  1,  3,  5,  7,  8,   14,  22,  26,  30,  33,  35,  38,  39,  41,  42,  48,  68,  70,
-                  83, 85, 93, 96, 99, 108, 114, 117, 126, 127, 136, 141, 142, 150, 156, 158, 160, 165, 174}) {
+    for (int n : {0,   1,   3,   5,   7,   8,   14,  22,  26,  30,  33,  35,  38,  39,  41,
+                  42,  48,  68,  70,  83,  85,  93,  96,  99,  108, 114, 117, 126, 127, 136,
+                  141, 142, 150, 156, 158, 160, 165, 174, 193, 199, 204, 207, 216}) {
         if ((onlyScene == -2 && n < 93) || (onlyScene == -1 && n >= 93) || (onlyScene >= 0 && n != onlyScene))
             continue;
         measured = true;
@@ -1511,6 +1568,11 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         ui.alternate = n == 42 || n == 141;
         ui.detail = n == 48;
         ui.resetView(g);
+        if (n == 193) {
+            ui.beginPlan(g, true);
+            ui.planAction(g, GLFW_KEY_4);
+            ui.planAction(g, GLFW_KEY_G);
+        }
         if (n == 93)
             ui.beginPlan(g, true);
         if (n == 108) {
@@ -1537,6 +1599,10 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             double unitTime = double(std::max(0, i)) / frames;
             if (ui.printer.active) {
                 ui.printer.spin = unitTime * 2. * pi;
+            } else if (g.entering()) {
+                g.descent.warp = 0;
+                g.panShip = sin(unitTime * 2. * pi) * 1.2;
+                g.step({});
             } else if (n >= 156 && n <= 174) {
                 if (n != 156)
                     g.launch.warp = 0;
@@ -1919,6 +1985,7 @@ int main(int argc, char** argv) {
                     Adaptive{}.update(r.stats, ui);
                     r.begin();
                     r.draw(g, width, height);
+                    hud.synchronous = true;
                     hud.render(g, cat, ui, r.stats, width, height);
                     r.finish();
                     checkGL("frame");

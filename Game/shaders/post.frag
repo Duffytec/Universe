@@ -11,7 +11,7 @@ float ambientPair(vec2 d,float z){
     float range=max(abs(delta.x),abs(delta.y));
     return h/(h+.064*z)*(1.-smoothstep(.22,1.6,range));
 }
-uniform float flash;
+uniform float flash,glow;
 uniform vec3 immersion;
 float droplet(vec2 p) {
     vec2 id=floor(p);
@@ -48,6 +48,12 @@ void main(){
         }
     }
     vec2 xy=uv*2.-1.;
+    if(glow>.001){
+        vec2 p=xy+vec2(0.,.146);
+        float r=length(p),a=atan(p.y,p.x);
+        float f=sin(27.*a+2.*sin(r*6.-immersion.z*11.))+sin(74.*a-r*4.+immersion.z*8.);
+        c+=glow*(.07+smoothstep(.37,1.21,r)*(.68+.084*f))*vec3(1.,.25,.066);
+    }
     if(immersion.x>.001) {
         // Red light is absorbed first. Preserve near objects against the
         // distant scattering colour, even when the view is below the crest.

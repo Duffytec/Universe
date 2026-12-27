@@ -25,6 +25,7 @@ enum Shape {
     Tube,
     Stone,
     Fir,
+    Gore,
     Sedan,
     Suv,
     Van,

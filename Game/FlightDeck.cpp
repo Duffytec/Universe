@@ -136,8 +136,7 @@ void Display::planAction(Game& g, int k) {
         return;
     }
     if (k == GLFW_KEY_4) {
-        plan.reset();
-        plan.insert(15., {-430., 0., 0.});
+        g.planReturn();
         node = 0;
         return;
     }
@@ -367,6 +366,8 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
         int marks = 0;
         double best = 13.;
         V target{};
+        bool showForecast = false, computing = false;
+        double onset = 0.;
         auto groundArc = [&](KeplerState q, double base, double span, Color c, bool editable,
                              bool flags = true) {
             span = std::min(span, 604800. - base);
@@ -380,6 +381,35 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
                 V h = drawPos(state.r, base + dt);
                 bool hit = length(state.r) < cutoff,
                      through = !editable && pred.gateAt > 0. && base + dt >= pred.gateAt;
+                if (hit && !through && flags) {
+                    // Refine the crossing before passing the state to the
+                    // atmospheric model. A screen sample can be tens of km late.
+                    double t;
+                    if (interceptHeight(q, mu, cutoff, span, t)) {
+                        dt = t;
+                        state = kepler(q, dt, mu);
+                        onset = base + dt;
+                        h = drawPos(state.r, onset);
+                        double used = (valid && !editable) ? route.cost() : 0.;
+                        double fuel = ship.propellant - ship.mass() * (1. - exp(-used / ship.exhaust(g.boost)));
+                        if (fuel >= 0. && (!u.continuous || realistic)) {
+                            EntryCourse job{state, ship.epoch, g.earth + onset, fuel, ship.cargo, g.boost};
+                            if (coastJob.valid() &&
+                                coastJob.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready)
+                                footprint = coastJob.get();
+                            if (!footprint.source.matches(job) && !coastJob.valid() && !u.drag) {
+                                // A single outstanding projection bounds the
+                                // memory and CPU cost even when dragging fast.
+                                if (synchronous)
+                                    footprint = forecast(job);
+                                else
+                                    coastJob = std::async(std::launch::async, forecast, job);
+                            }
+                            showForecast = footprint.source.matches(job) && !footprint.locations.empty();
+                            computing = !showForecast;
+                        }
+                    }
+                }
                 connect(last, h, through ? violet : hit ? danger : c, 1.73);
                 if (hit || through) {
                     if (flags && seen(h) && marks < int(pins.size()))
@@ -430,6 +460,33 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
                     groundArc(q, from, span, amber, false);
                     u.timeSpan = std::max(u.timeSpan, from + span);
                 }
+            }
+        }
+        if (computing) {
+            tile(32., height - 145., 126., 26., slate);
+            text("推演着陆轨迹", 95., height - 132., 14., quiet, .5);
+        }
+        if (showForecast) {
+            bool okay = footprint.result == Entry::Contact;
+            auto tone = okay ? link : danger;
+            V previous{};
+            for (V q : footprint.locations) {
+                auto target = screen(atan2(q.z, q.x), asin(std::clamp(q.y, -1., 1.)));
+                if (previous.x != 0.)
+                    connect(previous, target, tone, 2.16);
+                previous = target;
+            }
+            if (seen(previous)) {
+                double x = std::clamp(previous.x, 104., pane - 104.);
+                double y = std::clamp(previous.y - 45., 108., height - 144.);
+                dot(previous.x, previous.y, 3.1, tone);
+                circle(previous.x, previous.y, 8., tone, 1.6);
+                tile(x - 94., y - 24., 188., 48., slate);
+                std::string tag = okay ? (footprint.height < -1.9 ? "溅落" : "着陆")
+                                       : (footprint.result == Entry::Skip ? "跳出" : "过载");
+                text(tag + "   +" + deltaTime(onset + footprint.duration), x, y - 11., 14., tone, .5);
+                text(number("%.1f g   %.2f MW/m²", footprint.peak, footprint.heat * 1.e-6), x, y + 11., 13.,
+                     ivory, .5);
             }
         }
         for (int i = 0; i < marks; i++) {

@@ -3,6 +3,7 @@
 #include "Geography.h"
 #include "Orbit.h"
 #include "Ascent.h"
+#include "Entry.h"
 #include "Relay.h"
 #include "Workshop.h"
 #include "Spatial.h"
@@ -96,7 +97,7 @@ struct Control {
     bool rcs = false;
 };
 enum class Mode { Foot, Car, Drone, Ship };
-enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise, Ascent };
+enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise, Ascent, Entry };
 enum class Target { Node, Station, Ship, Beacon, Gate, Land, Survey, Part, None };
 struct Goal {
     Target type;
@@ -164,9 +165,23 @@ struct Game {
     void moveSurface(V& p, V diff, Mode type);
     Orbit flight;
     Ascent launch;
+    Entry descent;
+    V earthPad = pads[0];
+    V pad() const { return system ? pads[system] : earthPad; }
+    bool outpost() const { return !system && flat(earthPad, pads[0]) > 1.; }
+    bool entering() const { return phase == Phase::Entry; }
+    void planReturn();
+    void startEntry(KeplerState);
+    void syncEntry();
+    void stepEntry(const Control&, double dt);
+    void touchDown();
+    Entry::Result advanceEntry(const Control&, double dt);
+    void returnPad();
     bool powered() const { return phase == Phase::Ascent; }
     bool external = false;
-    bool tracking() const { return external && !freeLook && (powered() || phase == Phase::Space || deep()); }
+    bool tracking() const {
+        return external && !freeLook && (powered() || entering() || phase == Phase::Space || deep());
+    }
     struct Tracking {
         V x, y, z;
         double distance, offset;
@@ -192,7 +207,7 @@ struct Game {
     void manualAttitude(const Control&, double dt);
     bool orbitContact(V prev, V q, bool managed);
     double parkingEpoch() const {
-        return (phase == Phase::Space || powered()) && flight.valid ? flight.epoch : earth;
+        return (phase == Phase::Space || powered() || entering()) && flight.valid ? flight.epoch : earth;
     }
     V course() const {
         if (deep() && length(cruiseVector) > .000001)
@@ -240,7 +255,9 @@ struct Game {
     Geo location() const {
         return system   ? Geo{0., 0.}
                : alpine ? valleyGeo
-                        : geography(phase == Phase::Ground ? active().pos : initial);
+                        : geography(phase == Phase::Ground ? active().pos
+                                    : entering()           ? ship.pos
+                                                           : initial);
     }
     bool expedition(Geo site);
     int64_t lastDelivery = 0;

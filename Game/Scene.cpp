@@ -643,8 +643,8 @@ void Scene::update(const Game& g) {
         launch.gem(Y * .67, {.37, .47, .39}, ink);
         launch.rod(-Y * .65, -Y * (.9 + 1.1 * std::abs(sin(t * 37.))), .14, amber, Light);
     }
-    if (system != 3 && g.phase == Phase::Ground && g.stage >= 3 && flat(eye, pads[system]) < 500.) {
-        Model hull(moving, pads[system]);
+    if (system != 3 && g.phase == Phase::Ground && g.stage >= 3 && flat(eye, g.pad()) < 500.) {
+        Model hull(moving, g.pad());
         if (g.stage < 5)
             craft(hull, g.stage, g.boost);
         else {
@@ -746,7 +746,36 @@ void Scene::vehicleView(const Game& g) {
                 part(a, p, 1., 0.);
             }
     };
+    if (g.entering())
+        m.p -= m.axis(q.local(Y)) * (10. * g.descent.canopy);
     hull(m);
+    if (g.entering() && g.descent.canopy > .002) {
+        // Each of the three reefing canopies shares one curved cloth panel.
+        // Cords use the same edge points as the opening hem.
+        double opened = g.descent.canopy, span = smooth(opened);
+        V vertical = q.local(Y), base = vertical * (24. * smooth(opened * 3.4) + 2.);
+        Model cloth = m;
+        for (int i = 0; i < 3; ++i) {
+            double bearing = 2. * pi * i / 3. + .22 + .017 * sin(g.proper * .32);
+            V split = q.local(right(bearing)), tangent = split.Cross(vertical);
+            V up = unit(vertical + split * (span * .34));
+            V radial = up.Cross(tangent);
+            V pivot =
+                base + split * (.96 + span * 14.24) + vertical * (i == 0 ? .85 : .24 * sin(g.proper * 1.8 + i));
+            double size = (.73 + span * 11.6) * smooth(opened * 5.);
+            double depth = (3.2 + span * 5.68) * smooth(opened * 6.);
+            for (int k = 0; k < 24; ++k) {
+                double phi = 2. * pi * k / 24.;
+                V a = radial * cos(phi) + tangent * sin(phi);
+                V b = tangent * cos(phi) - radial * sin(phi);
+                V color = k % 8 < 3 ? V(.982, .17, .04) : k % 8 == 3 ? V(.996, .52, .14) : V(.96, .946, .827);
+                cloth.put(pivot, a * size, up * depth, b * size, color, Paint, Gore);
+                V line = vertical * 1.14 + split * .94;
+                if (k % 2 == 0)
+                    cloth.rod(line, pivot + a * size, .024, white, Paint, Box);
+            }
+        }
+    }
     if (!g.powered())
         return;
     const V coat(.917, .915, .855), blackBand(.064, .082, .102), tile(.81, .821, .783);
@@ -925,6 +954,24 @@ std::array<std::vector<Vertex>, Count> meshes() {
                     for (double j : {-1., 1.})
                         for (double h : {-1., 1.})
                             tri({i * .5, j * b, h * b}, {i * b, j * .5, h * b}, {i * b, j * b, h * .5});
+        } else if (k == Gore) {
+            // Open central vent, three subdivisions per gore and double-sided
+            // fabric. No cloth simulation outside the visible descent view.
+            auto shell = [](int i, int j) {
+                double angle = i * pi / 36., a = j * (1.458 / 9.);
+                double s = cos(a) * (1. + .017 * sin(i * pi / 3.));
+                return V(s * cos(angle), sin(a), s * sin(angle));
+            };
+            for (int j = 0; j < 9; ++j)
+                for (int i = 0; i < 3; ++i) {
+                    quad(shell(i, j), shell(i + 1, j), shell(i + 1, j + 1), shell(i, j + 1));
+                    size_t end = out[k].size();
+                    for (int k0 = 1; k0 <= 6; k0++) {
+                        auto vertex = out[k][end - k0];
+                        vertex.n = -vertex.n;
+                        out[k].push_back(vertex);
+                    }
+                }
         } else if (k == Fir) {
             // Low-poly sprays: stagger long and short branch tips around each
             // whorl. Snow settles on the top-facing triangles only.

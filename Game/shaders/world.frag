@@ -8,6 +8,7 @@ uniform float seaLevel;
 uniform vec2 climate,geoShift;
 uniform vec3 eye,sun;
 uniform int pass,world,ascending;
+uniform float clearance;
 out vec4 pixel;
 float hash(vec2 s){
     vec3 p=fract(vec3(s.xyx)*vec3(.1031,.1030,.0973));
@@ -306,9 +307,9 @@ void main(){
     if(world==2)fog*=.69;
     float opacity=1.;
     if(ascending!=0&&pass==0){
-        float lift=smoothstep(97.,622.,eye.y);
-        opacity=1.-max(lift,smoothstep(597.,1693.,dist)*smoothstep(94.,345.,eye.y));
-        fog*=mix(1.,.13,smoothstep(60.,289.,eye.y));
+        float lift=smoothstep(97.,622.,clearance);
+        opacity=1.-max(lift,smoothstep(597.,1693.,dist)*smoothstep(94.,345.,clearance));
+        fog*=mix(1.,.13,smoothstep(60.,289.,clearance));
     }
     result=mix(result,haze,fog);
     pixel=vec4(result,opacity);

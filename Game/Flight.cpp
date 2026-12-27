@@ -1,6 +1,8 @@
 #include "World.h"
 namespace tide {
 KeplerState Game::orbitState() const {
+    if (entering())
+        return descent.p;
     if (powered())
         return launch.p;
     KeplerState p{(ship.pos - core) * orbitalScale(system), flight.velocity};
@@ -251,6 +253,10 @@ void Game::coast(const Control& in, double dt) {
         return;
     ship.pos = q;
     double altitude = length(p.r) - bodies[home(system)].radiusKm;
+    if (!system && !autoNav && altitude <= safeHeight(0)) {
+        startEntry(p);
+        return;
+    }
     if (altitude <= safeHeight(system)) {
         ship.pos = core + unit(p.r) * (radius + safeHeight(system) / scale);
         toGate = false;

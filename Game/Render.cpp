@@ -233,7 +233,7 @@ View::View(const Game& g, int w, int h) {
     x = right(p.yaw);
     z = forward(p.yaw, p.pitch);
     y = x.Cross(z);
-    if ((g.powered() || g.phase == Phase::Space) && g.flight.valid) {
+    if ((g.powered() || g.entering() || g.phase == Phase::Space) && g.flight.valid) {
         x = g.flight.attitude.turn({1, 0, 0});
         y = g.flight.attitude.turn({0, 1, 0});
         z = g.flight.attitude.turn({0, 0, -1});
@@ -706,15 +706,17 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 pr.set("cabinLight", V(key.Dot(v.x), key.Dot(v.y), -key.Dot(v.z)));
                 double illumination = 1.;
                 if (g.tracking() && !g.deep()) {
-                    V r = g.orbitState().r;
+                    V r = g.entering() ? V(0., bodies[3].radiusKm + g.descent.altitude * .001, 0.)
+                                       : g.orbitState().r;
                     double t = r.Dot(key), b = length(r - key * t);
                     if (t < 0.)
                         illumination = smooth((b - bodies[home(g.system)].radiusKm + 33.) / 66.);
                 }
                 pr.set("eclipse", float(illumination));
-                double power = g.powered() ? (g.launch.running ? g.launch.throttle : 0.)
-                               : g.deep()  ? g.beta()
-                                           : saturate(std::abs(g.velocity) / (g.boost ? 110. : 72.));
+                double power = g.entering()  ? g.descent.throttle
+                               : g.powered() ? (g.launch.running ? g.launch.throttle : 0.)
+                               : g.deep()    ? g.beta()
+                                             : saturate(std::abs(g.velocity) / (g.boost ? 110. : 72.));
                 pr.set(
                     "dial",
                     V(power, g.transit() ? g.pathPhase() : std::clamp(.5 + g.ship.pitch / pi, 0., 1.), strain));
@@ -727,7 +729,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         if (pass != 2) {
             pr.set("sun", light);
             pr.set("world", g.site());
-            pr.set("ascending", int(g.powered()));
+            pr.set("ascending", int(g.powered() || g.entering()));
+            pr.set("clearance", float(g.entering() ? g.descent.clearance : v.pos.y));
         }
     };
     bindPass(pass == 2 ? shadow : world);
@@ -954,7 +957,8 @@ void Render::draw(const Game& g, int width, int height) {
         shade.resize(dim, dim, true);
         lastSystem = -1;
     }
-    double level = g.powered()                            ? smooth((g.launch.altitude() - .08) / .65)
+    double level = g.entering()                           ? smooth((g.descent.clearance - 105.) / 610.)
+                   : g.powered()                          ? smooth((g.launch.altitude() - .08) / .65)
                    : (!g.orbit() && g.mode == Mode::Ship) ? smooth((v.pos.y - 160) / 4800.)
                                                           : 0;
     stats.tiles = stats.uploaded = 0;
@@ -968,7 +972,7 @@ void Render::draw(const Game& g, int width, int height) {
     bool ground = !g.orbit() && level < .999;
     const bool earthView = !g.system || g.mode == Mode::Ship;
     EarthFrame earth = earthView ? earthFrame(g.earth, g.alpine) : EarthFrame{};
-    if (!g.site() && g.phase == Phase::Ground)
+    if (!g.site() && (g.entering() || g.phase == Phase::Ground))
         earth = earthFrame(g.earth, g.location(), gridNorth(v.pos));
     if (earthView && !g.system && (g.powered() || g.phase == Phase::Space) && g.flight.valid) {
         auto inertial = earthFrame(g.parkingEpoch());
@@ -1110,7 +1114,7 @@ void Render::draw(const Game& g, int width, int height) {
         if (!g.system && !g.deep()) {
             V eyeKm = g.powered() ? g.launch.p.r
                       : g.orbit() ? (v.pos - core) * (bodies[3].radiusKm / radius)
-                                  : v.pos * .001 + V(0, bodies[3].radiusKm, 0);
+                                  : V(0, bodies[3].radiusKm + v.pos.y * .001, 0);
             V moon = earth.local(moonOffset(g.earth)) - eyeKm;
             V normal = unit(moon);
             glUniform4f(sky.get("groundMoon"), float(normal.x), float(normal.y), float(normal.z),
@@ -1128,6 +1132,10 @@ void Render::draw(const Game& g, int width, int height) {
                 orbitalScale(0);
     if (g.phase == Phase::Descending)
         localCamera = mix(landing + g.entryNormal * landingRange, localCamera, smooth(g.duration / 2.17));
+    if (g.entering())
+        localCamera = core + V(0., (bodies[3].radiusKm + std::max(.001, v.pos.y * .001)) / orbitalScale(0), 0.);
+    sky.set("mouth",
+            g.entering() ? core + earth.local(earthFrame(g.parkingEpoch()).global(gate - core)) : gate);
     sky.set("localObserver", localCamera);
     sky.set("inCruise", int(g.deep()));
     const V beta = g.course() * g.beta();
@@ -1183,7 +1191,7 @@ void Render::draw(const Game& g, int width, int height) {
     glDepthMask(GL_FALSE);
     // Blend the already depth-resolved town over the four ground caches.
     // Destination alpha stores the fade of the closest visible surface.
-    bool coastBlend = g.powered() && ground && level > 0.;
+    bool coastBlend = (g.powered() || g.entering()) && ground && level > 0.;
     if (coastBlend) {
         glDisable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);
@@ -1215,10 +1223,12 @@ void Render::draw(const Game& g, int width, int height) {
         else
             scenes[g.site()].console(g);
         geometry(g, v, 3);
-        double power = g.powered() ? (g.launch.running ? g.launch.throttle : 0.)
-                       : g.deep()  ? g.beta()
-                                   : g.flight.burn;
-        if (g.tracking() && power > .002) {
+        double power = g.entering()  ? g.descent.throttle
+                       : g.powered() ? (g.launch.running ? g.launch.throttle : 0.)
+                       : g.deep()    ? g.beta()
+                                     : g.flight.burn;
+        double plasma = g.entering() ? smooth((g.descent.heat - 40000.) / 1.37e6) : 0.;
+        if (g.tracking() && (power > .002 || plasma > .002)) {
             glDisable(GL_CULL_FACE);
             glDepthMask(GL_FALSE);
             glEnable(GL_BLEND);
@@ -1243,7 +1253,28 @@ void Render::draw(const Game& g, int width, int height) {
                 glDrawArrays(GL_TRIANGLES, 0, 6);
                 ++stats.calls;
             };
-            if (!g.powered()) {
+            if (g.entering()) {
+                V up = g.vessel().local(V(0., 1., 0.));
+                center -= cam(up) * (10. * g.descent.canopy);
+                if (plasma > .002) {
+                    V flow = {0., sin(g.descent.attack * pi / 180.), cos(g.descent.attack * pi / 180.)};
+                    jet.set("axis", cam(flow));
+                    jet.set("power", V(fmod(g.proper * 1.032, 64.), sqrt(plasma), -1.));
+                    power = 1.;
+                    // The bow sheath and six streamers share the thrust draw
+                    // path. Each trail is occluded by the physical vessel.
+                    for (int s : {1, -1}) {
+                        flame({s * .85, -1.14, -2.47}, 14.6, 1.27, 2.13);
+                        flame({s * 1.86, -.58, -1.67}, 21., .89, 1.76);
+                        flame({s * 2.88, -.06, .12}, 16., .42, .86);
+                    }
+                } else {
+                    jet.set("axis", cam(-up));
+                    for (int s : {1, -1})
+                        for (int k : {-1, 1})
+                            flame({s * 1.24, -.93, k * 1.64}, 5.1, .35, .65);
+                }
+            } else if (!g.powered()) {
                 for (int s : {-1, 1})
                     flame({s * 1.71, -.015, 3.01}, 5.5, .63, 1.1);
             } else if (g.launch.level)
@@ -1270,6 +1301,7 @@ void Render::draw(const Game& g, int width, int height) {
     sample(1, primary.depth);
     post.set("surface", int(ground));
     post.set("flash", float(g.flash));
+    post.set("glow", float(g.entering() && !g.tracking() ? smooth((g.descent.heat - 40000.) / 1.37e6) : 0.));
     post.set("immersion",
              V(g.immersed(), g.mode == Mode::Foot ? g.swim.splash : 0., std::fmod(g.proper, 512.)));
     post.set("quality", stats.quality);

@@ -140,6 +140,11 @@ Pilot& Game::active() {
 V Game::eye() const {
     if (orbit())
         return ship.pos;
+    if (entering()) {
+        auto mount = trackingView();
+        V cabin = ship.pos + V(0., 1.38, 0.);
+        return tracking() ? cabin + V(0., 10. * descent.canopy, 0.) - mount.z * mount.distance : cabin;
+    }
     if (powered()) {
         auto mount = trackingView();
         // The stack point follows the engines. Move the eye to the command module.
@@ -189,6 +194,8 @@ Goal Game::goal() const {
     }
     if (phase != Phase::Ground)
         return {Target::None, {}, phase == Phase::Climbing ? "爬升中" : "着陆中"};
+    if (outpost())
+        return {Target::Ship, pad(), "登船"};
     if (!system && flat(active().pos, initial) > 420.)
         return {Target::None, {}, "地表勘探"};
     if (system == 2 && survey < 3)
@@ -256,7 +263,7 @@ Goal Game::interact() const {
     } else if (mode == Mode::Foot)
         offer(Target::Beacon, beacon, "测定时差");
     if (stage == 5 && mode == Mode::Foot)
-        offer(Target::Ship, pads[system], "登船", -1, 2);
+        offer(Target::Ship, pad(), "登船", -1, outpost() ? 5.6 : 2.);
     return result;
 }
 void Game::board() {
@@ -267,7 +274,8 @@ void Game::board() {
     flight.reset();
     swim = {};
     water = {};
-    flight.propellant = 9600.;
+    if (!outpost())
+        flight.propellant = 9600.;
     cruiseVector = {};
     mode = Mode::Ship;
     phase = Phase::Climbing;
@@ -277,9 +285,28 @@ void Game::board() {
     autoNav = false;
     velocity = 0;
     factory = false;
+    if (outpost()) {
+        // A transfer service keeps the current position under the orbit.
+        // Only the harbour fills tanks for free.
+        auto location = geography(earthPad);
+        V up = earthFrame(earth).local(earthFrame(earth, location, gridAngle).y);
+        V east = unit(groundSpin().Cross(up));
+        if (length(east) < .5)
+            east = unit(up.Cross({0., 0., 1.}));
+        phase = Phase::Space;
+        ship = {core + up * (radius + orbitEntry), azimuth(east), asin(std::clamp(east.y, -1., 1.))};
+        setParking();
+        flight.velocity = east * sqrt(gravityKm(0) / (orbitalScale(0) * (radius + orbitEntry)));
+        velocity = length(flight.velocity);
+        earthPad = pads[0];
+        attach();
+        say("轨道接驳完成   /   O 规划变轨");
+        return;
+    }
     say("升空序列启动   /   已锁定虫洞坐标");
 }
 void Game::dock() {
+    earthPad = pads[0];
     external = false;
     mode = Mode::Foot;
     phase = Phase::Ground;
@@ -295,6 +322,18 @@ void Game::dock() {
                     : "昼岸   /   已返回太阳系");
 }
 void Game::command(Command c) {
+    if (entering()) {
+        if (c == Command::Pilot) {
+            descent.guide = !descent.guide;
+            descent.warp = 0;
+            say(descent.guide ? "自动再入" : "手动再入   /   方向键调整攻角和倾侧");
+        }
+        if (c == Command::Recall) {
+            dock();
+            say("再入中止   /   回收逃逸舱");
+        }
+        return;
+    }
     if (powered()) {
         if (c == Command::Pilot) {
             launch.guided = !launch.guided;
@@ -307,7 +346,7 @@ void Game::command(Command c) {
         }
         return;
     }
-    if (c == Command::Alternate && !system && stage == 5 && mode == Mode::Foot && !alpine &&
+    if (c == Command::Alternate && !system && !outpost() && stage == 5 && mode == Mode::Foot && !alpine &&
         flat(body.pos, pads[0]) < 6.) {
         startLaunch();
         return;
@@ -416,6 +455,8 @@ void Game::command(Command c) {
     if (phase != Phase::Ground)
         return;
     if (c == Command::Recall) {
+        if (outpost())
+            returnPad();
         if (work.pilot)
             car = roadCar;
         work.pilot = 0;
@@ -593,6 +634,9 @@ void Game::moveSurface(V& p, V diff, Mode mode) {
             return (mode == Mode::Drone && v.y > 4.) || !inside({pads[system], {2, 0, 3.2}}, v, .4);
         }
         double clearance = mode == Mode::Car ? 1.15 : .32;
+        if (outpost() && (mode != Mode::Drone || v.y < earthPad.y + 4.) &&
+            inside({earthPad, {2., 0., 3.2}}, v, clearance))
+            return false;
         if (cityObstacle(v, clearance) || fieldObstacle(v, clearance))
             return false;
         if (mode != Mode::Drone && floorAt(v) > v.y + (mode == Mode::Car ? .57 : .32))
@@ -754,6 +798,10 @@ void Game::fly(const Control& in, double dt) {
     ship.pos = q;
 }
 void Game::step(const Control& in, double dt) {
+    if (entering()) {
+        stepEntry(in, dt);
+        return;
+    }
     if (powered()) {
         stepLaunch(in, dt);
         return;
@@ -769,6 +817,17 @@ void Game::step(const Control& in, double dt) {
         // warp step can otherwise spend almost 20 s beyond the mouth.
         double gap = (length(ship.pos - gate) - throat) * orbitalScale(system);
         bool firing = flight.plan.armed && flight.plan.continuous && flight.plan.program[0].wait <= 1.e-9;
+        // Split warped coast exactly at the atmospheric interface. A shallow
+        // orbit can dip below it and rise back above in one display frame.
+        if (!system && !autoNav && !firing && flight.throttle == 0. && !in.rcs && elapsed > 0.) {
+            auto p = orbitState();
+            double edge = bodies[3].radiusKm + safeHeight(0), mu = gravityKm(0);
+            if (length(p.r) - edge < elapsed * (length(p.v) + .012 * elapsed) && p.r.Dot(p.v) < 0.) {
+                double hit;
+                if (interceptHeight(p, mu, edge, elapsed, hit))
+                    elapsed = std::min(elapsed, hit + 1.e-7);
+            }
+        }
         if (!firing && flight.throttle == 0. && !in.rcs && (!autoNav || flight.approach) &&
             gap < elapsed * (length(flight.velocity) + elapsed * .012) + .0001) {
             double t = 0.;
@@ -796,7 +855,11 @@ void Game::step(const Control& in, double dt) {
         if ((system == 1 && (body.pos.z > 0. || body.pos.y < -4.)) || swim.wet > .02) {
             // A 30-second wait step can skip the crest entirely. Move to
             // the same refuge used by the tide planner before advancing.
-            body.pos = pads[system] + V(0, 0, 6);
+            if (outpost() && earthPad.y < -1.99) {
+                say("海上无法等待   /   E 登船    R 回收");
+                return;
+            }
+            body.pos = pad() + V(0, 0, 6);
             swim = {};
             body.pos.y = floorAt(body.pos);
             vertical = 0.;

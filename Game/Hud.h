@@ -1,4 +1,5 @@
 #pragma once
+#include <future>
 #include "Render.h"
 #include <string_view>
 namespace tide {
@@ -154,6 +155,9 @@ struct Hud {
         std::array<V, 9> points;
     };
     EphemerisCache tracks;
+    std::future<Footprint> coastJob;
+    Footprint footprint;
+    bool synchronous = false;
     struct StarCandidate {
         V offset;
         Color color;
@@ -178,6 +182,7 @@ struct Hud {
     bool hotspot(double x, double y, double w, double h, int code);
     void dot(double x, double y, double r, Color color, int steps = 20);
     void drawTransfer(const Game&, const Display&);
+    void drawEntry(const Game&, const Display&);
     void drawLaunch(const Game&, const Display&);
     void drawPilot(const Game&, const View&, const Display&);
     void glowLine(V a, V b, double size, Color c);

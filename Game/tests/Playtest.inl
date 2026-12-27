@@ -154,7 +154,46 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     press(GLFW_KEY_HOME);
     clickAction(GLFW_KEY_G);
     require(!app.ui.groundTrack && app.ui.trackMag == 1., "orbit view");
-    press(GLFW_KEY_ESCAPE);
+    clickAction(GLFW_KEY_4);
+    clickAction(GLFW_KEY_G);
+    require(g.flight.plan.count == 1 && g.flight.plan.cost() < 100., "perigee preset");
+    if (hud.coastJob.valid())
+        hud.coastJob.wait();
+    paint();
+    require(hud.footprint.result == Entry::Contact && hud.footprint.locations.size() > 5, "async prediction");
+    V site = hud.footprint.locations.back();
+    clickAction(GLFW_KEY_ENTER);
+    for (int it = 0; g.phase == Phase::Space && it < 4800; ++it) {
+        if (!g.flight.plan.armed && g.flight.warp == 0)
+            for (int j = 0; j < 5; ++j)
+                app.key(GLFW_KEY_PERIOD);
+        app.advance({});
+        if (it % 80 == 0)
+            paint();
+    }
+    require(g.entering() && g.tracking(), "entry event");
+    press(GLFW_KEY_F);
+    require(!g.descent.guide, "entry hand control");
+    press(GLFW_KEY_F);
+    press(GLFW_KEY_V);
+    require(!g.tracking() && g.descent.guide, "interior camera");
+    for (int i = 0; i < 3; ++i)
+        press(GLFW_KEY_PERIOD);
+    advance(450);
+    require(g.descent.heat > 50000. && r.stats.terrainPatches == 0, "visible thermal load");
+    press(GLFW_KEY_V);
+    for (int it = 0; g.entering() && it < 5000; ++it) {
+        app.advance({});
+        if (it % 55 == 0 || g.descent.clearance < 10.)
+            paint();
+    }
+    require(g.outpost() && g.interact().type == Target::Ship &&
+                length(site - geography(g.pad()).normal()) < .000021,
+            "touchdown forecast");
+    log << "Glide and splashdown " << g.descent.age << "s, " << g.descent.peakLoad << "g peak, "
+        << g.descent.speed << "m/s. Miss " << length(site - geography(g.pad()).normal()) * sphereM << "m\n";
+    press(GLFW_KEY_E);
+    require(g.phase == Phase::Space, "splashdown recovery");
     press(GLFW_KEY_F6);
     require(app.ui.title && !fs::exists(app.path), "staged flight isolation");
     clickAction(GLFW_KEY_F12);

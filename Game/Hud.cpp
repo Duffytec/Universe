@@ -156,6 +156,56 @@ void Hud::key(const char* s, double x, double y) {
     tile(x, y - 11, w, 22, white);
     text(s, x + w * .5, y - .6, 13, solid, .5);
 }
+void Hud::drawEntry(const Game& g, const Display& u) {
+    const auto& a = g.descent;
+    double x = width * .5, b = height - 141., v = width - 302.;
+    auto c = a.canopy > 0. ? aqua : a.heat > 3.e5 ? gold : white;
+    tile(24, 22, 218, 38, ink);
+    tile(24, 22, 3, 38, c);
+    text(a.throttle > .01 ? "反推" : a.canopy > 0. ? "伞降" : a.speed > 850. ? "再入" : "减速", 40, 40, 17, c);
+    text("T + " + elapsed(a.age), 225, 40, 15, white, 1.);
+    if (u.trial)
+        text("F6   退出试飞", 39, 80, 14, gold);
+    tile(width - 218, 22, 194, 38, ink);
+    text(a.guide ? "自动制导" : "手动", width - 201, 40, 16, a.guide ? aqua : gold);
+    text(fmt("%.0fx", Entry::rates[a.warp]), width - 40, 40, 16, white, 1.);
+    if (g.toastTime > 0.) {
+        double w = measure(g.message, 16) + 38;
+        tile(x - .5 * w, 26, w, 34, ink);
+        text(g.message, x, 42, 16, aqua, .5);
+    }
+    panel(24, b, 278, 121);
+    text(a.clearance > 1000. ? fmt("%.2f km", a.clearance * .001) : fmt("%.1f m", a.clearance), 41, b + 25, 21,
+         white);
+    text(fmt("%+.1f m/s", -a.down), 285, b + 25, 15, c, 1.);
+    tile(41, b + 44, 244, 1, lineColor);
+    text(fmt("空速  %.0f m/s", a.speed), 41, b + 66, 14, white);
+    text(fmt("%.1f kPa", a.pressure * .001), 285, b + 66, 14, a.pressure > 71000. ? gold : faint, 1.);
+    auto p = g.location();
+    text(fmt(p.lat < 0 ? "%.3f° S" : "%.3f° N", fabs(p.lat) * 180 / pi), 41, b + 98, 14, aqua);
+    text(fmt(p.lon < 0 ? "%.3f° W" : "%.3f° E", fabs(p.lon) * 180 / pi), 285, b + 98, 14, aqua, 1.);
+    panel(v, b, 278, 121);
+    bool shield = a.canopy <= 0.;
+    text(shield ? fmt("热流   %.2f MW/m²", a.heat * .000001) : fmt("推进剂   %.0f kg", g.flight.propellant),
+         v + 17, b + 24, 16, c);
+    text(fmt("%.2f g", a.load), width - 41, b + 24, 15, a.load > 6. ? gold : white, 1.);
+    tile(v + 17, b + 42, 244, 3, lineColor);
+    tile(v + 17, b + 42, 244 * saturate(shield ? a.heat / 5.75e6 : g.flight.propellant / 9600.), 3, c);
+    if (shield)
+        tile(v + 17 + 244 * saturate(a.peakHeat / 5.75e6), b + 39, 1, 9, gold);
+    text(shield ? fmt("攻角   %.1f°", a.attack) : fmt("伞面   %.0f%%", 100. * a.canopy), v + 17, b + 66, 14,
+         white);
+    text(shield ? fmt("倾侧   %+.1f°", a.bank) : fmt("反推   %.0f%%", a.throttle * 100.), width - 41, b + 66,
+         14, white, 1.);
+    text(fmt("峰值   %.2f g", a.peakLoad), v + 17, b + 98, 14, faint);
+    text(fmt("%.1f MJ/m²", a.heatLoad * 1.e-6), width - 41, b + 98, 14, faint, 1.);
+    double w = std::min(405., width - 630.);
+    tile(x - w * .5, b + 38, w, 83, ink);
+    text(a.guide ? "T 快进     ,  .  倍速     F 手动" : "方向键 姿态     F 制导", x, b + 63, w < 311 ? 13 : 15,
+         white, .5);
+    text(a.deploy ? "减速伞已就绪    V 视角    R 逃逸" : "空格 预置伞     V 视角    R 逃逸", x, b + 99, 14,
+         faint, .5);
+}
 void Hud::drawLaunch(const Game& g, const Display& u) {
     auto& l = g.launch;
     double x = width * .5, y = height * .5;
@@ -241,6 +291,10 @@ void Hud::drawLaunch(const Game& g, const Display& u) {
 }
 void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats) {
     double x = width * .5, y = height * .5;
+    if (g.entering()) {
+        drawEntry(g, ui);
+        return;
+    }
     if (g.powered()) {
         drawLaunch(g, ui);
         return;
@@ -487,7 +541,9 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         } else if (near.type == Target::Station)
             hint = g.stage < 5 ? "使用制造台" : g.sampled && !g.returned ? "提交观测记录" : "补充生命维持";
         else if (near.type == Target::Ship)
-            hint = g.system ? "登船并升空" : "快速升空       G   分级发射";
+            hint = g.outpost() ? "登船返回轨道    R   回收至港区"
+                   : g.system  ? "登船并升空"
+                               : "快速升空       G   分级发射";
         else if (near.type == Target::Beacon)
             hint = "记录两地时差";
         double w = measure(hint, 16) + 68;
@@ -754,7 +810,8 @@ void Hud::drawTitle(const Game& g, const Display& ui) {
     row(5, "操作与设置", "F1", GLFW_KEY_F1);
     row(6, "退出游戏", "Q", GLFW_KEY_Q);
     if (ui.hasSave) {
-        const char* place = g.powered()     ? "分级发射"
+        const char* place = g.entering()    ? "大气再入"
+                            : g.powered()   ? "分级发射"
                             : g.transit()   ? "虫洞内部"
                             : g.deep()      ? "深空"
                             : g.orbit()     ? "近轨"
