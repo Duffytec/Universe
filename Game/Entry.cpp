@@ -218,6 +218,7 @@ void Game::touchDown() {
     velocity = vertical = 0.;
     swim = {};
     water = {};
+    ripples.stop();
     flight.reset();
     external = false;
     attach();

@@ -6,32 +6,39 @@ constexpr double dry = -1.e7, gravity = 9.81;
 struct Sea {
     int site;
     Tide tide;
+    const Ripples& ring;
+    WindSea wind;
     double t;
-    Sea(const Game& g) : site(g.site()), tide(site == 1 ? g.ocean() : Tide{}), t(std::fmod(g.proper, 8192.)) {}
+    Sea(const Game& g)
+        : site(g.site()), tide(site == 1 ? g.ocean() : Tide{}), ring(g.ripples), wind({}, g.proper),
+          t(std::fmod(g.proper, 8192.)) {}
     double level(double x, double z) const {
         if (site > 1)
             return dry;
+        double d = ring.site == site ? ring.sample(x, z) : 0.;
         if (!site)
-            return -2. + .073 * sin(.64 * x + .32 * z - 2.65 * t) + .043 * sin(-.43 * x + 1.43 * z - 3.82 * t);
+            return d - 2. + wind.height(x, z);
         double h = tide.level(x, z);
         double crest = saturate((h - tide.height) / tide.amplitude);
         double a = sin(x * .131 + z * .092 - t * 1.26);
         double b = .55 * sin(-.072 * x + .237 * z - t * 1.58);
         double scallop = sin(.4 * x + .11 * z - .46 * t + .24 * a) + .38 * sin(1.15 * x - t * .75);
-        return h + (a + b) * (.146 + .54 * crest) + crest * (.94 * scallop + .27 * sin(z * .971 + t));
+        return h + d + (a + b) * (.146 + .54 * crest) + crest * (.94 * scallop + .27 * sin(z * .971 + t));
     }
     // Depth-averaged velocity from mass continuity in a translating bore.
     // The damped return flow is a local approximation on the shallow shelf.
     V current(V p, double h) const {
+        double rate = ring.site == site ? ring.sample(p.x, p.z, true) : 0.;
         if (!site)
-            return {.13 + .1 * cos(t * .91 + p.x * .4), .19 * sin(t * 2.65 + p.z), .09 * sin(t + p.z * .31)};
+            return {.13 + .1 * cos(t * .91 + p.x * .4), rate + wind.speed(p.x, p.z), .09 * sin(t + p.z * .31)};
         double eta = std::max(0., h - tide.height);
         double q = tide.speed * eta / (88. + eta);
         Tide next = tide;
         next.centre -= tide.speed * .025;
         double dy = (next.level(p.x, p.z) - tide.level(p.x, p.z)) / .025;
         double returnFlow = std::clamp(-.22 * dy, 0., 4.);
-        return {-.18 * q * cos(.059 * p.x) + .09 * sin(t), std::clamp(.62 * dy, -11., 14.), -q + returnFlow};
+        return {-.18 * q * cos(.059 * p.x) + .09 * sin(t), std::clamp(rate + .62 * dy, -11., 14.),
+                -q + returnFlow};
     }
 };
 struct Probe {
@@ -40,7 +47,7 @@ struct Probe {
 };
 Probe sample(const Sea& sea, V center, V size, double heading) {
     Probe r;
-    if (sea.site > 1 || (!sea.site && center.y - .5 * size.y > -1.82))
+    if (sea.site > 1 || (!sea.site && center.y - .5 * size.y > -1.61))
         return r;
     double h = r.surface = sea.level(center.x, center.z);
     if (h < center.y - size.y * .5 - std::max(size.x, size.z) * 1.2)
@@ -199,7 +206,7 @@ void Game::groundForces(const Control& in, double dt) {
         double r = p.radius(), half = p.size.y * .5;
         V old = p.p, extent(r, half, r);
         if (p.fixed() || (!pilot && p.rest > .7 &&
-                          (sea.site > 1 || (sea.site == 0 && p.p.y - half > -1.82) ||
+                          (sea.site > 1 || (sea.site == 0 && p.p.y - half > -1.61) ||
                            (sea.site == 1 && p.p.y - half > sea.tide.height + sea.tide.amplitude + 2.7)))) {
             ++water.sleeping;
             nearby.add(i, old, old, extent);

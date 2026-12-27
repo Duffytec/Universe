@@ -384,6 +384,30 @@ Game scene(int n) {
             g.focus = 9;
         }
     }
+    if (n >= 219 && n <= 226) {
+        g = scene(207);
+        g.work.store = components(3840., 740.);
+        g.body = {g.pad() + V(8., 0., 10.), .13, -.15};
+        g.body.pos.y = g.waterAt(g.body.pos) - 1.32;
+        Order a;
+        a.feed = Feed::Foam;
+        g.print(a);
+        g.body.pos.x += 3.14;
+        a.product = Plate;
+        g.print(a);
+        g.body.pos.x -= 1.625;
+        Control control;
+        control.move = .94;
+        control.sprint = true;
+        int seconds[] = {3, 18, 85, 134, 234, 305, 381, 514};
+        for (int i = 0; i < seconds[n - 219]; ++i)
+            g.step(control);
+        if (n != 223 && n != 224) {
+            g.mode = Mode::Drone;
+            g.drone = {g.body.pos + V(1.84, 4.25, 4.61), -.35, -.53};
+        }
+        g.toastTime = 0.;
+    }
     if (n >= 196 && n <= 218) {
         const bool land = n >= 209;
         g = scene(167);
@@ -1556,7 +1580,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
            "bodies,cpu99_ms,gpu99_ms,gpu_samples,wall_max_ms\n";
     for (int n : {0,   1,   3,   5,   7,   8,   14,  22,  26,  30,  33,  35,  38,  39,  41,
                   42,  48,  68,  70,  83,  85,  93,  96,  99,  108, 114, 117, 126, 127, 136,
-                  141, 142, 150, 156, 158, 160, 165, 174, 193, 199, 204, 207, 216}) {
+                  141, 142, 150, 156, 158, 160, 165, 174, 193, 199, 204, 207, 216, 221}) {
         if ((onlyScene == -2 && n < 93) || (onlyScene == -1 && n >= 93) || (onlyScene >= 0 && n != onlyScene))
             continue;
         measured = true;
@@ -1762,9 +1786,9 @@ int main(int argc, char** argv) {
         if (arg == "--benchmark")
             bench = true;
         if (arg == "--from" && i + 1 < argc)
-            firstShot = std::clamp(atoi(argv[++i]), 0, 220);
+            firstShot = std::clamp(atoi(argv[++i]), 0, 420);
         if (arg == "--to" && i + 1 < argc)
-            lastShot = std::clamp(atoi(argv[++i]), 0, 220);
+            lastShot = std::clamp(atoi(argv[++i]), 0, 420);
         if (arg == "--frames" && i + 1 < argc)
             frames = std::clamp(atoi(argv[++i]), 60, 10000);
         if (arg == "--width" && i + 1 < argc)

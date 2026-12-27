@@ -6,7 +6,7 @@
 #include "Entry.h"
 #include "Relay.h"
 #include "Workshop.h"
-#include "Spatial.h"
+#include "Ripples.h"
 
 namespace tide {
 // Metres on the ground, kilometres in local flight, parsecs on the map.
@@ -144,6 +144,7 @@ struct Game {
     Neighbours nearby;
     Immersion swim;
     WaterFrame water;
+    Ripples ripples;
     Pilot roadCar{{14, 0, 11}};
     V streetSpeed{};
     bool canBuild(bool upgrade = false) const {

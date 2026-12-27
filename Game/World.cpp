@@ -274,6 +274,7 @@ void Game::board() {
     flight.reset();
     swim = {};
     water = {};
+    ripples.stop();
     if (!outpost())
         flight.propellant = 9600.;
     cruiseVector = {};
@@ -314,6 +315,7 @@ void Game::dock() {
     charge = 100;
     swim = {};
     water = {};
+    ripples.stop();
     attach();
     body = {pads[system] + V(0, 0, 6), system ? pi : 0, system == 1 ? .29 : .035};
     body.pos.y = floorAt(body.pos);
@@ -462,6 +464,7 @@ void Game::command(Command c) {
         work.pilot = 0;
         swim = {};
         water = {};
+        ripples.stop();
         mode = Mode::Foot;
         velocity = vertical = 0;
         charge = 100;
@@ -880,6 +883,7 @@ void Game::step(const Control& in, double dt) {
     if (mode != Mode::Drone)
         droneCharge = std::min(100., droneCharge + dt * 3.);
     groundForces(in, dt);
+    ripples.update(eye(), site(), water, dt);
     if (mode == Mode::Drone) {
         V delta = forward(drone.yaw) * in.move + right(drone.yaw) * in.strafe;
         if (length(delta) > 1)

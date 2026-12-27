@@ -31,7 +31,8 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
             s.insert(s.find('\n') + 1, "#define HEIGHTFIELD\n");
         if (type == GL_FRAGMENT_SHADER && std::string(vs) == "water.vert")
             s.insert(s.find('\n') + 1, "#define TIDAL_GRID\n");
-        for (const std::string include : {"stellar.glsl", "optics.glsl", "waves.glsl", "air.glsl"}) {
+        for (const std::string include :
+             {"stellar.glsl", "optics.glsl", "waves.glsl", "ocean.glsl", "air.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -482,6 +483,14 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
                 sea.push_back(GLushort(v));
         }
     oceanIndices = int(sea.size());
+    for (int z = 0; z < 96; z++)
+        for (int x = 0; x < 96; x++) {
+            int p = z * 97 + x;
+            for (int v : {p, p + 97, p + 1, p + 1, p + 97, p + 98})
+                sea.push_back(GLushort(v));
+        }
+    localIndices = int(sea.size()) - oceanIndices;
+    rippleField = texture(GL_R16F, GL_FLOAT, GL_RED, Ripples::side, Ripples::side, nullptr, false, false);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sea.size() * sizeof(GLushort), sea.data(), GL_STATIC_DRAW);
     progress(3);
     auto raster = [&](const char* name, int w, int h, int n, bool repeat) {
@@ -557,7 +566,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
             throw std::runtime_error("Inconsistent mesh index count");
     };
     verifyMesh(landVao, landIndex, int(index.size()));
-    verifyMesh(oceanVAO, oceanIndex, oceanIndices);
+    verifyMesh(oceanVAO, oceanIndex, oceanIndices + localIndices);
     glBindVertexArray(blank);
     progress(4);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -648,6 +657,8 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         backdrop.set("spectrumTable", 9);
         PlanetMaps::assign(backdrop);
     }
+    swell.use();
+    swell.set("rippleField", 9);
     post.use();
     post.set("image", 0);
     post.set("depthMap", 1);
@@ -984,6 +995,7 @@ void Render::draw(const Game& g, int width, int height) {
     groundLight = g.system ? lightSource(g.system) : localSun;
     Tide tide = g.system == 1 ? g.ocean() : Tide{};
     waterline = g.system == 1 ? tide.height : -2.;
+    bool patchVisible = g.site() == 0 && ground && v.pos.y < 25. && v.pos.y > -2.5 && v.z.y < v.sy + .43;
     bool mirrored = g.site() < 2 && ground && stats.quality && v.pos.y < 200 && v.z.y < v.sy + .12;
     // Below the skyline, the inland blocks occlude the waterfront.
     if (!g.system && v.pos.x > 2. && v.pos.x < 96 && v.pos.y < 4 && v.z.x > std::abs(v.x.x) * v.sx + .2 &&
@@ -996,9 +1008,13 @@ void Render::draw(const Game& g, int width, int height) {
             streamLand(v);
             stats.tiles = int(land.active.size());
             stats.uploaded = land.generated;
+            bool wet = false;
             bool oceanVisible = flat(v.pos, initial) < 297.;
             for (int slot : land.active) {
                 auto& tile = land.cache[slot];
+                if (patchVisible && !wet && tile.bottom < waterline + .4 &&
+                    flat(tile.centre, v.pos) < tile.radius + 24.)
+                    wet = true;
                 if (mirrored && !oceanVisible && tile.bottom < waterline) {
                     V shore(tile.centre.x, waterline, tile.centre.z);
                     if (v.visible(shore, tile.radius) && length(shore - v.pos) - tile.radius < 585.)
@@ -1011,6 +1027,7 @@ void Render::draw(const Game& g, int width, int height) {
                     s.scatter(tile, v.pos, stats.quality);
             }
             mirrored = mirrored && oceanVisible;
+            patchVisible = patchVisible && wet;
         }
         stats.total = int(s.staticObjects.size() + s.plants.size());
         for (auto& a : s.moving)
@@ -1072,6 +1089,14 @@ void Render::draw(const Game& g, int width, int height) {
         prog.set("sun", groundLight);
         prog.set("site", g.site());
         prog.set("seaLevel", float(waterline));
+        WindSea wind(shift, g.proper);
+        prog.set("oceanPhase", wind.phase);
+        prog.set("oceanWarp", wind.warp);
+        prog.set("localPatch", int(patchVisible));
+        auto& wave = g.ripples;
+        bool dynamic = wave.site == g.site();
+        prog.set("field", V(wave.center.x - shift.x, wave.center.z - shift.z,
+                            dynamic ? 1. / (Ripples::spacing * Ripples::side) : 0.));
         prog.set("tide", V(tide.centre, tide.amplitude, tide.speed));
         prog.set("resolution", float(w), float(h));
         int n = ground ? std::min(g.water.count, stats.quality ? 8 : 3) : 0;
@@ -1092,10 +1117,33 @@ void Render::draw(const Game& g, int width, int height) {
         }
     };
     const bool waterVisible = ground && g.system == 1 && level < .25 && v.z.y < v.sy + .47;
-    if (waterVisible) {
+    if (waterVisible || patchVisible) {
+        sample(9, rippleField);
+        const auto& ring = g.ripples;
+        if (ring.site == g.site() &&
+            (rippleUpdate != ring.sequence || std::abs(rippleTime - g.proper) > .053)) {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, Ripples::side, Ripples::side, GL_RED, GL_FLOAT,
+                            ring.h.data());
+            rippleUpdate = ring.sequence;
+            rippleTime = g.proper;
+        }
         viewSky(swell);
+        if (patchVisible) {
+            swell.set("solarAxis", localSun);
+            auto phase = [&](double rate) { return float(std::fmod(rate * g.earth, 1.)); };
+            glUniform4f(swell.get("weather"), phase(.00086), phase(.00086 * .56), phase(.00033),
+                        phase(.00086 * 2.51));
+            swell.set("fogDrift", phase(.00064));
+            swell.frame("starBasis", catalogueRay(earth.x), catalogueRay(earth.y), catalogueRay(earth.z));
+            V moon = earth.local(moonOffset(g.earth)) - V(0, bodies[3].radiusKm + v.pos.y * .001, 0);
+            V n = unit(moon);
+            glUniform4f(swell.get("groundMoon"), float(n.x), float(n.y), float(n.z),
+                        float(bodies[moonId].radiusKm / length(moon)));
+        }
         glBindVertexArray(oceanVAO);
-        glDrawElements(GL_TRIANGLES, oceanIndices, GL_UNSIGNED_SHORT, nullptr);
+        glDrawElements(GL_TRIANGLES, patchVisible ? localIndices : oceanIndices, GL_UNSIGNED_SHORT,
+                       patchVisible ? reinterpret_cast<void*>(sizeof(GLushort) * oceanIndices) : nullptr);
+        sample(9, spectrum);
         stats.calls++;
     }
     glBindVertexArray(blank);
@@ -1358,6 +1406,7 @@ Render::~Render() {
     glDeleteTextures(1, &night);
     glDeleteTextures(1, &atlas);
     glDeleteTextures(1, &spectrum);
+    glDeleteTextures(1, &rippleField);
     glDeleteBuffers(1, &oceanIndex);
     glDeleteVertexArrays(1, &oceanVAO);
     glDeleteBuffers(1, &landOrigins);

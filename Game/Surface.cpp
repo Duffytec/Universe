@@ -240,6 +240,7 @@ void Game::waitOnShore(double seconds) {
     stepSatellites(delay);
     swim = {};
     water = {};
+    ripples.stop();
     body = {pads[1] + V(0, 0, 6), pi - .12, .29};
     body.pos.y = floorAt(body.pos);
     vertical = 0.;
@@ -280,6 +281,7 @@ bool Game::expedition(Geo destination) {
         body = {trial, gridNorth(trial), .013};
         swim = {};
         water = {};
+        ripples.stop();
         alpine = false;
         vertical = velocity = 0.;
         charge = 100.;
@@ -296,6 +298,7 @@ void Game::enterPeaks() {
         return;
     swim = {};
     water = {};
+    ripples.stop();
     alpine = !alpine;
     body = alpine ? Pilot{{0, 0, 0}, 0., .035} : Pilot{initial, -.35, .046};
     vertical = velocity = 0.;

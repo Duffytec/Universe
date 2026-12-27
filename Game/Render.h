@@ -77,7 +77,10 @@ struct Render {
     Program world, shadow, sky, post, terrainProgram, terrainShadow, swell, mist, leaves, jet;
     Grove grove;
     GLuint oceanVAO = 0, oceanIndex = 0;
-    int oceanIndices = 0;
+    int oceanIndices = 0, localIndices = 0;
+    GLuint rippleField = 0;
+    uint64_t rippleUpdate = 0;
+    double rippleTime = -1.;
     TargetBuffer primary, reflection, shade;
     PlanetMaps planets;
     Scene scenes[4];

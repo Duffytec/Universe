@@ -3,12 +3,41 @@ uniform vec3 eye,tide;
 uniform mat3 camera;
 uniform vec2 fov;
 uniform float seaLevel,time;
+#include "ocean.glsl"
+uniform int localPatch;
+uniform vec3 field;
+uniform sampler2D rippleField;
+float displacement(vec2 pos){
+    return textureLod(rippleField,(pos-field.xy)*field.z+.5,0.).r;
+}
+vec3 ripple(vec2 pos){
+    if(field.z<=0.) return vec3(0.);
+    vec2 d=(pos-field.xy)*field.z;
+    if(max(abs(d.x),abs(d.y))>.5)return vec3(0.);
+    const vec2 stepX=vec2(.28125,0);
+    float x=displacement(pos-stepX)-displacement(pos+stepX);
+    float y=displacement(pos-stepX.yx)-displacement(pos+stepX.yx);
+    return vec3(x/.5625,y/.5625,displacement(pos));
+}
 out vec3 wavePos;
 out vec3 waveNormal;
 out vec2 breaker;
 // Explicit vertices and a depth test put real occlusion between shore, sea and sky.
 #include "waves.glsl"
 void main(){
+    if(localPatch!=0){
+        vec2 id=vec2(gl_VertexID%97,gl_VertexID/97)-48.;
+        vec2 p=(round(eye.xz/.28125)+id)*.28125;
+        vec3 r=ripple(p);
+        float h=dot(vec3(.073,.043,.071),sin(surfacePhases(p)));
+        h+=r.z;
+        wavePos=vec3(p.x,seaLevel+h,p.y);
+        waveNormal=vec3(r.x,1.,r.y);
+        breaker=vec2(0.);
+        vec3 c=transpose(camera)*(wavePos-eye);
+        gl_Position=vec4(c.xy/fov,c.z*1.00007273-.160006,c.z);
+        return;
+    }
     vec2 id=vec2(gl_VertexID%193,gl_VertexID/193);
     vec2 a=(id-vec2(96.,80.))/vec2(96.,144.);
     vec2 p=a*(vec2(102.,181.)+vec2(1210.,1360.)*a*a);
@@ -17,9 +46,10 @@ void main(){
     float gx=tide.y*(coast(p+vec2(.6,0))-m)/.6;
     float h=seaLevel+tide.y*m;
     float brk=smoothstep(.47,.993,m)*smoothstep(2.,32.,tide.y);
-    h+=windWave(p,brk);
+    vec3 r=ripple(p);
+    h+=windWave(p,m)+r.z;
     wavePos=vec3(p.x,h,p.y);
-    waveNormal=normalize(vec3(-gx,1.,-gradient));
+    waveNormal=normalize(vec3(r.x-gx,1.,r.y-gradient));
     breaker=vec2(brk,m);
     vec3 c=transpose(camera)*(wavePos-eye);
     gl_Position=vec4(c.xy/fov,c.z*1.00007273-.160006,c.z);

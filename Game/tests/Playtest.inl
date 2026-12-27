@@ -13,7 +13,8 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     };
     {
         // Read back the actual GLSL wave envelope on the render GPU.
-        // The decorative wind ripples added to wavePos.y do not affect rescue.
+        // The same local h field is uploaded once and sampled by both
+        // the water vertex shader and the live buoyancy probes.
         Program grid;
         grid.submit(base / "shaders", "water.vert", "sky.frag", false, true);
         grid.link();
@@ -52,6 +53,38 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             }
             require(values.front() < -1000 && values[vertices * 5 - 3] > 1500, "ocean mesh extent");
         }
+        Game ripple;
+        V world(13776592.6, -2., -474847.21);
+        V offset(std::round(world.x / 4096.) * 4096., 0., std::round(world.z / 4096.) * 4096.);
+        ripple.proper = 7138920.26;
+        WaterFrame push;
+        push.add(world, world, .6, 1., {2.3, .9, -1.4});
+        for (int i = 0; i < 59; ++i)
+            ripple.ripples.update(world, 0, push, 1. / 40.);
+        auto& ring = ripple.ripples;
+        sample(9, r.rippleField);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, Ripples::side, Ripples::side, GL_RED, GL_FLOAT, ring.h.data());
+        grid.set("seaLevel", -2.f);
+        grid.set("eye", world - offset);
+        grid.set("localPatch", 1);
+        grid.set("rippleField", 9);
+        WindSea wind(offset, ripple.proper);
+        grid.set("oceanPhase", wind.phase);
+        grid.set("oceanWarp", wind.warp);
+        grid.set("field", V(ring.center.x - offset.x, ring.center.z - offset.z,
+                            1. / (Ripples::spacing * Ripples::side)));
+        glBeginTransformFeedback(GL_POINTS);
+        glDrawArrays(GL_POINTS, 0, Ripples::total);
+        glEndTransformFeedback();
+        glGetBufferSubData(GL_TRANSFORM_FEEDBACK_BUFFER, 0, Ripples::total * 5 * sizeof(float), values.data());
+        double deltaH = 0.;
+        for (int i = 0; i < Ripples::total; ++i) {
+            auto p = values.data() + 5 * i;
+            double h = ripple.waterAt(V(p[0], 0., p[2]) + offset);
+            deltaH = std::max(deltaH, std::abs(h - p[1]));
+        }
+        log << "Local Earth wake " << Ripples::total << " GPU probes, maximum height error " << deltaH << "m\n";
+        require(deltaH < .00025, "Earth ripple GPU mismatch");
         glDisable(GL_RASTERIZER_DISCARD);
         glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
         glDeleteBuffers(1, &feedback);

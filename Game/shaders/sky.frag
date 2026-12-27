@@ -393,11 +393,82 @@ float disturbance(vec2 p, float distanceToEye, inout vec2 slope){
     }
     return clamp(foam,0.,1.);
 }
+#include "ocean.glsl"
+// Estimate the metres spanned by a pixel at this grazing angle. Components
+// finer than the footprint transition to rough specular rather than aliasing.
+vec3 water(vec3 d,vec2 coord,vec2 patchPos,vec2 localGradient){
+#ifdef TIDAL_GRID
+    float t=length(wavePos-eye);
+    vec2 p=patchPos;
+#else
+    float t=(seaLevel-eye.y)/min(-.0001,d.y);
+    vec2 p=(eye+d*t).xz;
+#endif
+    float extent=2.*fov.y*max(1.,t)/(resolution.y*max(.085,abs(d.y)));
+    float gravityA=1.-smoothstep(.84,5.1,extent);
+    float gravityB=1.-smoothstep(.38,2.17,extent);
+    float ripples=1.-smoothstep(.18,1.35,extent);
+    vec3 phases=surfacePhases(p);
+    float phase1=phases.x,phase2=phases.y;
+    float gravityC=1.-smoothstep(3.,17.,extent);
+    float elevation=.073*sin(phase1)*gravityA+.043*sin(phase2)*gravityB+.071*sin(phases.z)*gravityC;
+#ifndef TIDAL_GRID
+    p+=d.xz*elevation/min(-.085,d.y);
+#endif
+    vec2 wind=time*vec2(.034,.016);
+    float falloff=1.-smoothstep(21.,420.,t);
+    vec2 drift=texture(noiseMap,p*.00198+vec2(time*.00057,.123)).gb-.5;
+    vec2 q=p+drift*1.32;
+    const mat2 yaw=mat2(.831,.556,-.556,.831);
+    vec2 sw=texture(noiseMap,q*.014+wind*.21).ba-.5;
+    sw+=.56*ripples*(texture(noiseMap,yaw*q*.058-wind*.66).ba-.5);
+    if(quality>0)sw+=.26*falloff*ripples*(texture(noiseMap,q*.146+wind*1.2).ba-.5);
+    sw+=ripples*vec2(.089*sin(q.x*1.35+q.y*.77+time*1.18),.113*sin(q.y*2.32+q.x*.6+time*1.63));
+    sw*=.283*(.44+.56*falloff);
+    sw+=.115*(texture(noiseMap,q*.0046+wind*.145).ba-.5);
+    sw+=.133*(1.-.72*falloff)*(texture(noiseMap,yaw*p*.00078+wind*.014).ba-.5);
+    sw-=(gravityA*.073*cos(phase1)*vec2(.64,.32)+gravityB*.043*cos(phase2)*vec2(-.43,1.43))*(.58+.42*falloff);
+    sw-=gravityC*.071*cos(phases.z)*vec2(.17,.06);
+    sw+=localGradient;
+    float churn=disturbance(p,t,sw);
+    vec3 n=normalize(vec3(sw.x,1.,sw.y));
+    vec3 reflected=reflect(d,n);
+    reflected.y=abs(reflected.y);
+    vec3 sky=openSky(reflected);
+    if(quality>0){
+        vec4 above=texture(mirrorMap,clamp(coord+sw*vec2(.09,.34),.001,.999));
+        sky=sky*(1.-above.a)+above.rgb;
+    }
+    vec3 deep=world==0?vec3(.016,.261,.30):vec3(.013,.057,.092);
+    float strength=world==0?mix(.245,1.,solarDay()):1.;
+    deep*=strength;
+    float f=.105+.875*pow(1.-saturate(-dot(d,n)),world==1?1.7:3.6);
+    vec3 waterColor=mix(deep*(1.+.31*sw.y),sky,f);
+    float glint=pow(max(0.,dot(reflected,sun)),mix(94.,465.,ripples))*(.35+.65*ripples);
+    waterColor+=vec3(1.,.832,.587)*glint*(world==0?.87*smoothstep(-.005,.11,sun.y):.17);
+    if(world==0){
+        waterColor+=vec3(.015,.083,.088)*strength*falloff*fb(p*.044+wind);
+        float lunar=.5*(1.-dot(solarAxis,groundMoon.xyz));
+        float shine=pow(max(0.,dot(reflected,groundMoon.xyz)),820.);
+        waterColor+=vec3(.52,.679,.925)*shine*lunar*(1.-solarDay())*smoothstep(-.03,.12,groundMoon.y);
+    }
+    waterColor=mix(waterColor,vec3(.67,.82,.79)*strength,churn);
+    float edge=world==0?(portDistance>310.?100.:abs(p.x+7.)):max(abs(p.x)-8.,abs(p.y)-22.);
+    if(edge<1.43 && t<90.){
+        float foam=smoothstep(.52,.77,fb(p*.16+wind)+elevation)*exp(-max(.0,edge)*2.8);
+        waterColor+=strength*foam*(world==0?vec3(.58,.66,.69):vec3(.24,.18,.11));
+    }
+    vec3 haze=world==0?mix(vec3(.081,.122,.218),vec3(.80,.87,.89),solarDay())+dusk()*vec3(.512,.194,.078):vec3(.246,.238,.27);
+    return mix(waterColor,haze,smoothstep(550.,2800.,t));
+}
 #ifdef TIDAL_GRID
 void main() {
     vec3 ray=wavePos-eye;
     float dist=length(ray);
     ray/=dist;
+    if(world==0){
+        pixel=vec4(water(ray,gl_FragCoord.xy/resolution,wavePos.xz,waveNormal.xz),1.);return;
+    }
     vec2 p=wavePos.xz;
     vec2 wind=time*vec2(.026,.016);
     float nearField=1.-smoothstep(25.,291.,dist);
@@ -449,56 +520,6 @@ void main() {
     pixel=vec4(color,1.);
 }
 #else
-vec3 water(vec3 d){
-    float t=(seaLevel-eye.y)/min(-.0001,d.y);
-    vec2 p=(eye+d*t).xz;
-    // Refine the planar hit with two travelling gravity waves, then add
-    // shorter filtered ripples. Avoid long shallow-ray corrections at the horizon.
-    vec2 shape=texture(noiseMap,p*.00243+vec2(time*.00163,.123)).gb-.5;
-    float phase1=dot(p,vec2(.64,.32))-2.65*time+3.1*shape.r;
-    float phase2=dot(p,vec2(-.43,1.43))-3.82*time+3.11*shape.g;
-    float elevation=.073*sin(phase1)+.043*sin(phase2);
-    p+=d.xz*elevation/min(-.085,d.y);
-    vec2 wind=time*vec2(.034,.016);
-    float falloff=1.-smoothstep(21.,420.,t);
-    vec2 sw=texture(noiseMap,p*.014+wind*.21).ba-.5;
-    sw+=.56*(texture(noiseMap,p*.058-wind*.66).ba-.5);
-    if(quality>0)sw+=.26*falloff*(texture(noiseMap,p*.146+wind*1.2).ba-.5);
-    sw+=vec2(.103*sin(p.x*1.35+p.y*.77+time*1.18),.148*sin(p.y*2.32+p.x*.6+time*1.63));
-    sw*=.29*(.46+.54*falloff);
-    sw+=.135*(texture(noiseMap,p*.0046+wind*.145).ba-.5);
-    sw-=(.053*cos(phase1)*vec2(.64,.32)+.035*cos(phase2)*vec2(-.43,1.43))*(.45+.55*falloff);
-    float churn=disturbance(p,t,sw);
-    vec3 n=normalize(vec3(sw.x,1.,sw.y));
-    vec3 reflected=reflect(d,n);
-    reflected.y=abs(reflected.y);
-    vec3 sky=openSky(reflected);
-    if(quality>0){
-        vec4 above=texture(mirrorMap,clamp(uv+sw*vec2(.09,.34),.001,.999));
-        sky=sky*(1.-above.a)+above.rgb;
-    }
-    vec3 deep=world==0?vec3(.016,.261,.30):vec3(.013,.057,.092);
-    float strength=world==0?mix(.245,1.,solarDay()):1.;
-    deep*=strength;
-    float f=.105+.875*pow(1.-saturate(-dot(d,n)),world==1?1.7:3.6);
-    vec3 waterColor=mix(deep*(1.+.31*sw.y),sky,f);
-    float glint=pow(max(0.,dot(reflected,sun)),465.);
-    waterColor+=vec3(1.,.832,.587)*glint*(world==0?.87*smoothstep(-.005,.11,sun.y):.17);
-    if(world==0){
-        waterColor+=vec3(.015,.083,.088)*strength*falloff*fb(p*.044+wind);
-        float lunar=.5*(1.-dot(solarAxis,groundMoon.xyz));
-        float shine=pow(max(0.,dot(reflected,groundMoon.xyz)),820.);
-        waterColor+=vec3(.52,.679,.925)*shine*lunar*(1.-solarDay())*smoothstep(-.03,.12,groundMoon.y);
-    }
-    waterColor=mix(waterColor,vec3(.67,.82,.79)*strength,churn);
-    float edge=world==0?abs(p.x+7.):max(abs(p.x)-8.,abs(p.y)-22.);
-    if(edge<1.43 && t<90.){
-        float foam=smoothstep(.52,.77,fb(p*.16+wind)+elevation)*exp(-max(.0,edge)*2.8);
-        waterColor+=strength*foam*(world==0?vec3(.58,.66,.69):vec3(.24,.18,.11));
-    }
-    vec3 haze=world==0?mix(vec3(.081,.122,.218),vec3(.80,.87,.89),solarDay())+dusk()*vec3(.512,.194,.078):vec3(.246,.238,.27);
-    return mix(waterColor,haze,smoothstep(550.,2800.,t));
-}
 void main(){
     vec3 ray=normalize(camera*vec3((uv*2.-1.)*fov,1.));
     vec3 base=vec3(0.);
@@ -514,7 +535,7 @@ void main(){
             weight=0.;
         }
     }else{
-        if(alt<.999)base=site<2&&ray.y<0.?water(ray):openSky(ray);
+        if(alt<.999)base=site<2&&ray.y<0.?water(ray,uv,vec2(0.),vec2(0.)):openSky(ray);
         weight=alt;origin=localObserver;
     }
     if(weight>.001)base=mix(base,flight(direction,origin),weight);

@@ -53,7 +53,7 @@ void main(){
 #endif
     vec3 sh=transpose(lightFrame)*(P-lightCenter)/shadowExtent;
     // Keep unused distances inside the clip volume on software drivers too.
-    gl_ClipDistance[0]=(world<2 && pass<2)?P.y-seaLevel:1.;
+    gl_ClipDistance[0]=(world<2 && pass<2)?P.y-seaLevel+(world==0&&pass==0&&length(eye.xz-P.xz)<12.?.39:0.):1.;
     if(pass==2){gl_Position=vec4(sh,1);return;}
     shadowPos=sh*.5+.5;
 #ifdef HEIGHTFIELD
