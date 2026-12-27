@@ -295,6 +295,8 @@ void Hud::drawStars(const Game& g, const Catalog& cat, const Display& u, double 
     } else {
         button(x0, 456, 269, 39, "/    搜索星名或 HYG 编号", GLFW_KEY_SLASH);
         button(x0, 505, 269, 39, "Home    回到当前星域", GLFW_KEY_HOME);
+        if (!g.system && u.star > 0)
+            button(x0, 554, 269, 39, "X    舷窗观测所选恒星", GLFW_KEY_X, true);
     }
     text("HYG 4.1   ·   David Nash   ·   CC BY-SA 4.0", x0, height - 84, 12.2, muted);
 }

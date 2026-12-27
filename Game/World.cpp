@@ -710,8 +710,16 @@ void Game::command(Command c) {
 }
 void Game::look(double dx, double dy) {
     if (orbit() && freeLook) {
-        gazeYaw = wrap(gazeYaw + dx);
-        gazePitch = std::clamp(gazePitch + dy, -1.564, 1.564);
+        if (dx == 0. && dy == 0.)
+            return;
+        if (!sightLabel.empty()) {
+            auto angles = sightAngles();
+            gazeYaw = angles.first;
+            gazePitch = angles.second;
+            sightLabel.clear();
+        }
+        gazeYaw = wrap(gazeYaw + dx / magnification);
+        gazePitch = std::clamp(gazePitch + dy / magnification, -1.564, 1.564);
         return;
     }
     if (factory || (phase != Phase::Ground && !orbit()) || (orbit() && autoNav))

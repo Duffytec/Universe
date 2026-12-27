@@ -64,6 +64,57 @@ const V eqY(0, -sin(obliquity), -cos(obliquity)), eqNorth(0, cos(obliquity), -si
 V catalogueRay(V ray) {
     return V(ray.x, ray.Dot(eqNorth), ray.Dot(eqY));
 }
+// Solar observer: aberration acts on the physical ray before the chart
+// conversion. The permutation used by catalogueRay is its own inverse.
+V Game::catalogueAxis(V measured) const {
+    V d = sourceRay(measured, course() * beta());
+    if (system)
+        return d;
+    return catalogueRay(deep() ? d : earthFrame(parkingEpoch()).global(d));
+}
+V Game::observedAxis(V eq) const {
+    V d = system ? eq : catalogueRay(eq);
+    if (!system && !deep())
+        d = earthFrame(parkingEpoch()).local(d);
+    return sourceRay(d, -course() * beta());
+}
+void Game::pointScope(V eq, const std::string& label) {
+    if (system || !orbit() || transit() || length(eq) < .001)
+        return;
+    if (!freeLook)
+        observe(true);
+    sightTarget = unit(eq);
+    sightLabel = label;
+}
+void Game::nextField(int step) {
+    if (system || !orbit() || transit())
+        return;
+    struct Field {
+        const char* title;
+        double ra, dec;
+    };
+    constexpr Field fields[] = {{"银心   /   人马座", 266.41683, -29.00781},
+                                {"天鹅座   /   银河暗带", 314.8214, 44.52878},
+                                {"M 31   /   仙女座星系", 10.68479, 41.26906},
+                                {"M 33   /   三角座星系", 23.46204, 30.66022},
+                                {"大麦哲伦云", 84.6765, -69.10089},
+                                {"小麦哲伦云", 13.1866, -72.82861},
+                                {"猎户座", 83.81867, -5.38967},
+                                {"银河北极", 192.85948, 27.12825}};
+    if (!freeLook)
+        observe(true);
+    const int n = int(std::size(fields));
+    sightIndex = (sightIndex < 0 ? (step < 0 ? n - 1 : 0) : (sightIndex + step + n) % n);
+    auto& field = fields[sightIndex];
+    double a = field.ra * deg, d = field.dec * deg;
+    pointScope({cos(a) * cos(d), sin(d), sin(a) * cos(d)}, field.title);
+}
+std::pair<double, double> Game::sightAngles() const {
+    if (sightLabel.empty())
+        return {gazeYaw, gazePitch};
+    V d = vessel().local(observedAxis(sightTarget));
+    return {azimuth(d), asin(std::clamp(d.y, -1., 1.))};
+}
 EarthFrame earthFrame(double elapsed, bool alpine) {
     return earthFrame(elapsed, alpine ? valleyGeo : harbour, gridAngle);
 }

@@ -252,6 +252,7 @@ struct Hud {
     void drawLaunch(const Game&, const Display&);
     void drawCurve(const Game&, const Display&);
     void drawHangar(const Game&, const Display&);
+    void drawScope(const Game&, const View&, const Display&, const Stats&);
     void drawPilot(const Game&, const View&, const Display&);
     void drawConsole(const Game&, const Display&);
     void drawAttitude(double x, double y, Quaternion q, V up, V velocity, V north, V aim, bool mark);

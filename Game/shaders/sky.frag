@@ -10,6 +10,8 @@ uniform mat3 camera,starBasis,earthBasis,toGeo;
 uniform vec4 groundMoon,weather;
 uniform float fogDrift;
 uniform vec3 solarAxis;
+uniform vec4 flareSource;  // direction and sine of the geometric half-angle
+uniform vec2 metering;     // unocculted area, on-axis exposure weight
 vec3 moonDisc(vec3 d,vec3 background,float scale);
 uniform vec2 fov;
 uniform vec3 eye,sun,hole,mouth,planet;
@@ -35,13 +37,84 @@ vec2 sphereUV(vec3 d){return vec2(atan(d.z,d.x)*(.5/PI)+.5,asin(clamp(d.y,-1.,1.
 float fb(vec2 p){return textureLod(noiseMap,p,0.).g;}
 #include "stellar.glsl"
 #include "optics.glsl"
+// The scene uses a limited-range display. Meter the visible solar disc,
+// suppress dim stars near it and add the visor's veiling scatter. This
+// affects the background only. Direct lighting and the map stay legible.
+vec3 visor(vec3 d, vec3 catalog){
+    vec3 diff=d-flareSource.xyz;
+    float gap=length(diff);
+    float radius=flareSource.w;
+    float spill=metering.x;
+    float local=1.-smoothstep(radius,radius+.54,gap);
+    float dim=max(.954*metering.y,local*spill);
+    vec3 color=catalog*(1.-dim);
+    if(spill<.0001||gap>1.4)return color;
+    float energy=sqrt(spill)*sqrt(min(1.,radius/.00465));
+    float edge=max(0.,gap-radius);
+    float halo=energy*(.137*exp(-3.74*edge)+.317*exp(-13.6*edge)+.77*exp(-57.*edge));
+    halo+=(1.-smoothstep(.0,.0055,edge))*.62*energy;
+    if(edge<.45){
+        // Low amplitude diffraction from the six edges of the optics.
+        // Tangents use the observer frame so roll doesn't rotate the sky.
+        vec3 tangent=d*dot(flareSource.xyz,camera[2])-flareSource.xyz*dot(d,camera[2]);
+        vec2 p=vec2(dot(tangent,camera[0]),dot(tangent,camera[1]));
+        vec3 e=abs(vec3(p.y,.8660254*p.x+.5*p.y,.8660254*p.x-.5*p.y));
+        float q=min(min(e.x,e.y),e.z);
+        float rays=exp2(-q/(.00061+edge*.019)-edge*11.4);
+        float ribbon=exp2(-e.x/(.00033+edge*.0031)-edge*5.73);
+        halo+=energy*(.56*rays+.23*ribbon)*(1.-smoothstep(.25,.45,edge));
+    }
+    float protect=1.-smoothstep(.015,.12,radius);
+    float fade=mix(.19,1.,protect);
+    vec3 warm=mix(vec3(1.,.814,.623),vec3(1.,.981,.949),smoothstep(.28,1.3,halo));
+    return color+warm*(halo*fade*(1.-smoothstep(1.,1.4,gap)));
+}
+// Resolve individual HYG sources to an angular point-spread function.
+// Reuse the reflection texture slot as a cell map only in space. The
+// low-frequency wings carry the unresolved pairs and extreme aberration.
+vec3 opticalField(vec3 eq,vec3 d){
+    if(space==0 || inThroat>=0.)return stars(eq,0);
+    vec2 coord=sphereUV(eq);
+    vec4 chart=textureLod(skyA,coord,0.);
+    vec3 black=vec3(.0052,.0095,.0197);
+    float D=inversesqrt(max(.0001,1.-dot(boostVelocity,boostVelocity)))*(1.+dot(d,boostVelocity));
+    float sharp=smoothstep(.13,.47,length(eq.xz))*(1.-smoothstep(1.18,2.53,D*fov.y));
+    sharp*=1.-smoothstep(.71,.945,metering.y);
+    if(sharp<=.003)return chart.rgb+black;
+    float gain=clamp(.74/fov.y,1.,6.);
+    float retain=mix(.45,.082,smoothstep(1.,2.5,gain))*sharp+(1.-sharp);
+    vec3 soft=chart.rgb*min(1.,chart.a/max(.001,dot(chart.rgb,vec3(.25,.5,.25))));
+    vec3 col=mix(soft,chart.rgb,retain);
+    const vec2 cells=vec2(1024.,512.);
+    vec2 uv=coord*cells;
+    ivec2 base=ivec2(floor(uv-.5));
+    vec2 span=vec2(length(eq.xz),1.)*(2.*PI/1024.);
+    float px=max(.000095,fov.y*2./resolution.y*D);
+    float zoom=1.+.21*log2(gain);
+    for(int j=0;j<4;++j){
+        ivec2 cell=base+ivec2(j&1,j>>1);
+        vec4 star=texelFetch(mirrorMap,cell & ivec2(1023,511),0);
+        if(star.z==0.)continue;
+        vec2 offset=(vec2(cell)+star.xy-uv)*span;
+        float dist2=dot(offset,offset)/(px*px);
+        if(dist2>39.)continue;
+        float mag=8.5-(star.z*255.-1.)*(10.5/254.);
+        float ci=star.w*2.8-.4;
+        float light=min(3.5,.104*exp2(.723*(8.-mag))*zoom);
+        vec3 rgb=mix(vec3(.61,.77,1.),vec3(1.,.978,.932),saturate((ci+.25)/.89));
+        rgb=mix(rgb,vec3(1.,.54,.268),saturate((ci-.64)/1.52));
+        float weight=exp2(-dist2/(.53+.181*light))+.027*light*exp2(-.21*dist2);
+        col+=rgb*(sharp*light*weight);
+    }
+    return black+col;
+}
 vec3 solar(vec3 d){
-    float a=max(0.,dot(d,solarAxis));
-    vec3 c=stars(starBasis*d,0)+vec3(1.,.84,.6)*(.026*pow(a,6.)+.16*pow(a,390.));
-    if(a>.998){
-        vec3 x=normalize(cross(solarAxis,vec3(0,1,0)));
-        vec2 p=vec2(dot(x,d),dot(cross(x,solarAxis),d))/.00465;
-        c+=stellarDisc(p,false,x,cross(x,solarAxis),solarAxis);
+    vec3 c=visor(d,opticalField(starBasis*d,d));
+    vec3 axis=flareSource.xyz;
+    if(dot(d,axis)>.998){
+        vec3 x=normalize(cross(axis,vec3(0,1,0)));
+        vec2 p=vec2(dot(x,d),dot(cross(x,axis),d))/flareSource.w;
+        c+=stellarDisc(p,false,x,cross(x,axis),axis);
     }
     return world==0?moonDisc(d,c,1.):c;
 }
@@ -357,7 +430,8 @@ vec3 shifted(vec3 rgb,float D,float temp){
 }
 vec3 deepFlight(vec3 d,out float temperature) {
     temperature=0.;
-    vec3 col=stars(world==0?vec3(d.x,.917482*d.y-.397777*d.z,-.397777*d.y-.917482*d.z):d,world);
+    vec3 eq=vec3(d.x,.917482*d.y-.397777*d.z,-.397777*d.y-.917482*d.z);
+    vec3 col=world==0?visor(d,opticalField(eq,d)):stars(d,world);
     if(world==1){
         // Rotate the optical chart into the current observer frame.
         vec3 src=systemBody[0].xyz;
@@ -392,6 +466,8 @@ vec3 deepFlight(vec3 d,out float temperature) {
             x=f*x;y=f*y;light=f*light;northern=f*northern;
         }
         vec4 c=bodyDisc(planetID,p,light,x,y,northern,r*px);
+        if(planetID==0 && length(p)<1.)
+            c.rgb=mix(c.rgb,vec3(1.235,1.167,1.116),1.-smoothstep(.016,.117,r));
         if(star&&length(p)<1.47)temperature=world==0?5772.:3040.;
         else if(c.a>.5)temperature=0.;
         col=col*(1.-c.a)+c.rgb;
@@ -571,7 +647,12 @@ void main(){
     }else if(space!=0){
         direction=restDirection(ray,D);
         if(inCruise!=0){
-            base=world==0?approachGate(direction,temperature):deepFlight(direction,temperature);
+            float rim=0.;
+            bool through=false;
+            if(world==0)direction=approachGate(direction,through,rim);
+            if(through)base=beyond(direction,other,-saturnGate.xyz);
+            else base=deepFlight(direction,temperature);
+            base+=vec3(.69,.844,.96)*rim;
             weight=0.;
         }
     }else{

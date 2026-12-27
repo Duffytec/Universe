@@ -301,11 +301,27 @@ struct Game {
     // Transient camera offsets in the accelerating ship's orthonormal frame.
     // Looking out a side or aft window never alters the vessel's velocity.
     bool freeLook = false;
-    double gazeYaw = 0, gazePitch = 0;
+    // Transient inertial optical axis. Never forms part of guidance or the save state.
+    int sightIndex = -1;
+    V sightTarget{};
+    std::string sightLabel;
+    V catalogueAxis(V measured) const;
+    V observedAxis(V sidereal) const;
+    void pointScope(V eq, const std::string& label);
+    void nextField(int step);
+    std::pair<double, double> sightAngles() const;
+    double gazeYaw = 0, gazePitch = 0, magnification = 1.;
+    void magnify(double turns) {
+        if (freeLook)
+            magnification = std::clamp(magnification * exp(.159 * turns), 1., 6.);
+    }
     void observe(bool enable, bool aft = false) {
         freeLook = enable && (phase == Phase::Space || deep());
+        sightIndex = -1;
+        sightLabel.clear();
         gazeYaw = freeLook && aft ? pi : 0.;
         gazePitch = 0.;
+        magnification = 1.;
     }
     int focus = 0;
     // A planet keeps orbiting while the player is travelling elsewhere.

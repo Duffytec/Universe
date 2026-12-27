@@ -1,4 +1,6 @@
 #include "Optics.h"
+#include <fstream>
+#include <stdexcept>
 namespace tide {
 // In the plane of each null geodesic, u = M/r obeys u'' + u = 3 u².
 // RK4 over azimuth. Stop at the horizon (u=1/2) or infinity (u=0).
@@ -32,10 +34,69 @@ std::vector<float> opticalTable() {
     }
     return table;
 }
-// The two local charts are fixed over a short flight. Reproject the same catalogue
+// The Gaia background can be shared by all three paths at this resolution.
+// The orbital views keep their own nearby star colours and parallax.
+Sidereal loadSidereal(const std::filesystem::path& folder) {
+    std::ifstream src(folder / "milky.bin", std::ios::binary);
+    Sidereal field(skyWidth * skyHeight * 9 / 8);
+    if (!src.read(reinterpret_cast<char*>(field.data()), field.size()) ||
+        src.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("Invalid Milky Way data");
+    return field;
+}
+static void diffuse(const Sidereal& field, int w, int h, uint8_t* pixels, bool luminance) {
+    constexpr int stride = skyWidth / 4;
+    auto chroma = reinterpret_cast<const int8_t*>(field.data() + skyWidth * skyHeight);
+    auto clip = [](int n) { return uint8_t(std::clamp(n, 0, 255)); };
+    for (int y = 0; y < h; ++y) {
+        int v = (y * 2 + 1) * skyHeight / (2 * h);
+        const uint8_t* line = field.data() + v * skyWidth;
+        const int8_t* uv = chroma + (v / 4) * stride * 2;
+        for (int x = 0; x < w; ++x) {
+            int u = w == skyWidth ? x : (x * 2 + 1) * skyWidth / (2 * w);
+            int l = line[u];
+            int r = uv[(u / 4) * 2], b = uv[(u / 4) * 2 + 1];
+            *pixels++ = clip(l + r);
+            *pixels++ = clip(l - ((r + b) / 2));
+            *pixels++ = clip(l + b);
+            if (luminance)
+                *pixels++ = uint8_t(l);
+        }
+    }
+}
+// A sparse bright-source layer for optical zoom in the Solar System. Keep
+// subpixel direction, magnitude and B-V in the most luminous entry per
+// cell. Close doubles remain in the filtered chart used for the wings.
+Sidereal sharpSources(const Catalog& catalog) {
+    Sidereal grid(cellCount * (cellCount / 2) * 4);
+    for (auto& s : catalog.stars) {
+        V p(s.x, s.z, s.y);
+        double d = length(p);
+        if (d < .001)
+            continue;
+        double mag = s.absmag + 5. * log10(d) - 5.;
+        if (mag > 8.5)
+            continue;
+        double u = (atan2(p.z, p.x) / (2. * pi) + .5) * cellCount;
+        double v = (asin(p.y / d) / (2. * pi) + .25) * cellCount;
+        int ix = int(u) % cellCount, iy = std::min(cellCount / 2 - 1, int(v));
+        auto* cell = grid.data() + (iy * cellCount + ix) * 4;
+        int intensity = 1 + int(std::round(saturate((8.5 - mag) / 10.5) * 254.));
+        if (intensity <= cell[2])
+            continue;
+        cell[0] = uint8_t(std::round((u - floor(u)) * 255.));
+        cell[1] = uint8_t(std::round((v - iy) * 255.));
+        cell[2] = uint8_t(intensity);
+        cell[3] = uint8_t(std::round(saturate((s.ci + .4) / 2.8) * 255.));
+    }
+    return grid;
+}
+// Reproject the same catalogue
 // once per observer, including the change in apparent magnitude with distance.
-std::vector<uint8_t> celestial(const Catalog& catalog, int side, int w, int h) {
-    std::vector<uint8_t> pixels(w * h * 3);
+std::vector<uint8_t> celestial(const Catalog& catalog, int side, int w, int h, const Sidereal& field) {
+    int channels = side == 0 ? 4 : 3;
+    std::vector<uint8_t> pixels(w * h * channels);
+    diffuse(field, w, h, pixels.data(), side == 0);
     for (const Star& s : catalog.stars) {
         V p = V(s.x, s.z, s.y) - V(origin[side].x, origin[side].z, origin[side].y);
         double d = length(p);
@@ -46,7 +107,7 @@ std::vector<uint8_t> celestial(const Catalog& catalog, int side, int w, int h) {
             continue;
         double u = (atan2(p.z, p.x) / pi * .5 + .5) * w - .5;
         double v = (asin(p.y / d) / pi + .5) * h - .5;
-        double lum = std::min(3., .106 * pow(1.56, 8. - mag));
+        double lum = std::min(3.52, .066 * pow(1.73, 8. - mag));
         V col = mix(V(.61, .77, 1), V(1, .978, .932), saturate((s.ci + .25) / .89));
         col = mix(col, V(1, .54, .268), saturate((s.ci - .64) / 1.52));
         int extent = mag < 3 ? 7 : 2;
@@ -55,13 +116,66 @@ std::vector<uint8_t> celestial(const Catalog& catalog, int side, int w, int h) {
                 if (j < 0 || j >= h)
                     continue;
                 double r = (u - i) * (u - i) + (v - j) * (v - j);
-                double value = lum * (exp(-r / (.46 + .25 * lum)) + (mag < 3 ? .092 * exp(-r * .098) : 0.));
-                int k = 3 * (j * w + (i + w) % w);
+                double value = lum * (exp(-r / (.345 + .149 * lum)) + (mag < 3 ? .061 * exp(-r * .122) : 0.));
+                int k = channels * (j * w + (i + w) % w);
                 for (int m = 0; m < 3; m++)
                     pixels[k + m] = uint8_t(std::min(255., pixels[k + m] + value * col[m] * 255));
             }
     }
     return pixels;
+}
+// Fraction of a uniformly lit source left after a circular occultation.
+// Disc overlap in the tangent plane, including total and annular eclipses.
+double unobscured(double gap, double light, double screen) {
+    if (gap >= light + screen)
+        return 1.;
+    if (gap <= std::abs(screen - light))
+        return screen >= light ? 0. : 1. - screen * screen / (light * light);
+    auto sector = [](double r, double other, double d) {
+        double u = std::clamp((r * r + d * d - other * other) / (2. * r * d), -1., 1.);
+        return r * r * (acos(u) - u * sqrt(std::max(0., 1. - u * u)));
+    };
+    return saturate(1. - (sector(light, screen, gap) + sector(screen, light, gap)) / (pi * light * light));
+}
+Sunlight meterSun(const Game& g, const EarthFrame& earth, V localEyeKm, V x, V y, V z, double sx, double sy,
+                  V beta) {
+    // All occultation tests are in the rest frame, before frustum culling.
+    // An off-screen foreground planet can still attenuate stray light.
+    V home = positionOf(3, g.earth);
+    V eye = g.deep() ? g.cruisePos : home + earth.global(localEyeKm);
+    double range = length(eye);
+    double solar = std::clamp(bodies[0].radiusKm / std::max(1., range), 1.e-9, 1.);
+    V dir = -unit(eye);
+    double amount = 1.;
+    const double alpha = asin(solar);
+    for (int i = 0; i < systemSize(0); ++i) {
+        int id = systemMember(0, i);
+        if (!id)
+            continue;
+        V other = (id == 3 ? home : positionOf(id, g.earth)) - eye;
+        double r = length(other);
+        if (r > range || r < 1.e-6)
+            continue;
+        double b = std::min(1., bodies[id].radiusKm / r);
+        double co = dir.Dot(other) / r;
+        if (co < sqrt(std::max(0., (1. - b * b) * (1. - solar * solar))) - b * solar)
+            continue;
+        amount *= unobscured(acos(std::clamp(co, -1., 1.)), alpha, asin(b));
+        if (amount == 0.)
+            break;
+    }
+    V axis = g.deep() ? dir : earth.local(dir);
+    const auto frame = observedCone(axis, cos(alpha), beta);
+    // Meter the actual rectangular visor. Roll and relativistic aberration
+    // change which portion of the Sun falls in the view. Soft shoulders
+    // avoid an abrupt jump at the boundary of the window.
+    double fwd = z.Dot(frame.axis);
+    double edge = std::max((std::abs(x.Dot(frame.axis)) - sx * fwd) / sqrt(1. + sx * sx),
+                           (std::abs(y.Dot(frame.axis)) - sy * fwd) / sqrt(1. + sy * sy));
+    double disk = sqrt(std::max(0., 1. - frame.cosine * frame.cosine));
+    double fill = smooth(saturate((.335 + disk - edge) / .445));
+    double strength = std::clamp(pow(std::max(1.e-8, disk) / .00465, .47), .014, 1.);
+    return {axis, solar, amount, fill * strength * sqrt(amount)};
 }
 std::vector<uint8_t> waves(int w) {
     Random rng{96543u};

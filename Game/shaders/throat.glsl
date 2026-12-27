@@ -31,29 +31,27 @@ vec3 beyond(vec3 d,int side,vec3 normal){
 }
 // Local gravity lens in heliocentric space. The apparent disc is computed
 // in double precision on the CPU before aberrating individual rays.
-vec3 approachGate(vec3 d, out float temp) {
+vec3 approachGate(vec3 d, out bool through, out float rim) {
+    through=false; rim=0.;
     vec3 axis=saturnGate.xyz;
     float co=dot(axis,d);
-    if(co<0.||saturnGate.w<=0.)return deepFlight(d,temp);
+    if(co<0.||saturnGate.w<=0.)return d;
     vec3 v=d-axis*co;
     float b=length(v)/saturnGate.w;
-    if(b>5.)return deepFlight(d,temp);
+    if(b>5.)return d;
     float a=acos(clamp(co,-1.,1.));
     vec3 t=normalize(v+vec3(1.e-10));
     float gap=abs(b-1.);
-    vec3 col;
-    temp=0.;
+    rim=.081*exp(-gap*34.)+.42*exp(-gap*331.);
     if(b<1.){
+        through=true;
         float k=smoothstep(1.,1.85,1./saturnGate.w);
         vec3 ex=normalize(cross(axis,abs(axis.y)<.995?vec3(0,1,0):vec3(1,0,0)));
         float angle=mix(a,2.*b*elliptic(b)-a,k);
-        vec3 path=(t-2.*dot(ex,t)*ex)*sin(angle)-axis*cos(angle);
-        col=beyond(path,other,-axis);
-    }else{
-        float theta=a-(2.*elliptic(1./b)-PI)*(1.-smoothstep(2.,5.,b));
-        col=deepFlight(axis*cos(theta)+t*sin(theta),temp);
+        return (t-2.*dot(ex,t)*ex)*sin(angle)-axis*cos(angle);
     }
-    return col+vec3(.69,.844,.96)*(.081*exp(-gap*34.)+.42*exp(-gap*331.));
+    float theta=a-(2.*elliptic(1./b)-PI)*(1.-smoothstep(2.,5.,b));
+    return axis*cos(theta)+t*sin(theta);
 }
 // Incomplete elliptic integral F(phi,k) via symmetric Carlson RF. The
 // duplication steps converge even close to a ray's turning point. Reciprocal

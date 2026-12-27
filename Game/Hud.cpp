@@ -325,7 +325,73 @@ void Hud::drawLaunch(const Game& g, const Display& u) {
                     : "T 快进    F 制导    Tab 座舱    R 逃逸",
          x, b + 104, 14, faint, .5);
 }
+void Hud::drawScope(const Game& g, const View& v, const Display& u, const Stats& stats) {
+    // A finder overlay has no nav axes or engine controls. Its own readout
+    // follows the direction of the photons rather than the ship nose.
+    double x = width * .5, y = height * .5;
+    auto c = g.sightLabel.empty() ? faint : aqua;
+    auto eq = g.catalogueAxis(v.z);
+    double ra = atan2(eq.z, eq.x) * 12. / pi;
+    int sec = int(std::round((ra + 24.) * 3600.)) % 86400;
+    double dec = asin(std::clamp(eq.y, -1., 1.)) * 180. / pi;
+    const char* clipped = nullptr;
+    if (!g.system) {
+        auto eye = g.positionKm(), dir = unit(catalogueRay(eq));
+        double nearest = 1.;
+        for (int i = 0; i < systemSize(0); i++) {
+            int id = systemMember(0, i);
+            double t;
+            if (hitSphere(eye, eye + dir * (au * 128.), positionOf(id, g.earth), bodies[id].radiusKm, t) &&
+                t < nearest) {
+                nearest = t;
+                clipped = bodies[id].name;
+            }
+        }
+    }
+    for (double j : {-1., 1.}) {
+        line(x + 12 * j, y, x + 30 * j, y, 1, fade(c, .69));
+        line(x, y + 12 * j, x, y + 30 * j, 1, fade(c, .69));
+        for (int k = 0; k < 5; k++) {
+            double q = 24.;
+            double yy = y + (k - 2) * 16.;
+            double xx = j < 0 ? q : width - q;
+            line(xx, yy, xx - j * (k == 2 ? 16 : 6), yy, 1, fade(c, k == 2 ? .9 : .42));
+        }
+    }
+    if (!g.sightLabel.empty()) {
+        circle(x, y, 19, fade(aqua, .4), .95, 56);
+        text(g.sightLabel, x + 31, y - 37, 16, white);
+        if (clipped)
+            text(std::string(clipped) + "遮挡", x + 31, y - 16, 13, gold);
+    }
+    std::string sky =
+        g.system ? "舷窗"
+                 : fmt("J2000    %02dh %02dm %02ds    %+.3f°", sec / 3600, sec / 60 % 60, sec % 60, dec);
+    text(sky, 35, 39, 14, white);
+    text(fmt("%.1fx      %.2f°", g.magnification, atan(v.sy) * 360. / pi), width - 35, 39, 16, aqua, 1.);
+    double D = doppler(g.beta(), g.course().Dot(v.z));
+    text(fmt("%s    %.3f",
+             D < .999    ? "红移"
+             : D > 1.001 ? "蓝移"
+                         : "频率比",
+             D),
+         35, height - 38, 15, D < .999 ? gold : white);
+    text(g.system ? "滚轮 变焦     X 返回驾驶" : "[   ]   观测目标       滚轮 变焦       X 返回驾驶", x,
+         height - 38, 14, faint, .5);
+    text(fmt("%s     %.1f km/s",
+             g.autoNav  ? "领航"
+             : g.deep() ? "巡航"
+                        : "近轨",
+             g.velocity),
+         width - 35, height - 38, 15, white, 1.);
+    if (u.perf)
+        text(fmt("%.1f ms", stats.gpu), width - 35, 68, 13, faint, 1.);
+}
 void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats) {
+    if (g.freeLook && !g.transit() && g.orbit() && !ui.guided) {
+        drawScope(g, v, ui, stats);
+        return;
+    }
     double x = width * .5, y = height * .5;
     if (g.entering()) {
         drawEntry(g, ui);
@@ -563,7 +629,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                                         : "惯性",
                  g.drive.active),
              sx + 322, b + 56, 15, aqua, 1.);
-        text(g.system ? " , . 倍速    R 返航    X 后视" : "G 土星虫洞    , . 倍速    R 返航    X 后视", x,
+        text(g.system ? " , . 倍速    R 返航    X 后视" : "G 土星虫洞    , . 倍速    R 返航    X 观测", x,
              b + 75, 12, faint, .5);
     }
     if (g.system && (g.phase == Phase::Ground || g.phase == Phase::Space) && !g.mapped()) {

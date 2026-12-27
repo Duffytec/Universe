@@ -892,6 +892,51 @@ Game scene(int n) {
         g.cruiseVector = forward(g.ship.yaw, g.ship.pitch) * g.velocity;
         g.flight.attitude = Quaternion::view(g.ship.yaw, g.ship.pitch);
     }
+    if (n >= 354 && n <= 366) {
+        g = scene(33);
+        g.cruisePos = {0., 0., au};
+        g.velocity = 0.;
+        g.cruiseVector = {};
+        g.autoNav = false;
+        g.flight.valid = true;
+        auto gal = [](double ra, double dec) {
+            double a = ra * pi / 180., b = dec * pi / 180.;
+            return catalogueRay({cos(a) * cos(b), sin(b), sin(a) * cos(b)});
+        };
+        V d = gal(266.4, -28.94);
+        if (n == 354)
+            d = {0., 0., -1.};
+        if (n == 355)
+            d = unit({.79, .56, -1.});
+        if (n == 356)
+            d = {0., 0., 1.};
+        if (n == 358)
+            d = gal(305., 41.);
+        if (n == 359)
+            d = gal(10.6848, 41.2691);
+        if (n == 360)
+            d = gal(81., -69.);
+        if (n == 361) {
+            d = gal(83.822, -5.39);
+            g.cruisePos = d * au;
+        }
+        if (n == 362)
+            d = gal(192.858, 27.128);
+        if (n == 363 || n == 364) {
+            g.cruisePos = positionOf(3, g.earth) +
+                          unit(positionOf(3, g.earth) + V(n == 364 ? .062 * au : 0., 0., 0.)) * 120000.;
+            d = unit(-g.cruisePos);
+        }
+        if (n == 365)
+            g.cruisePos = -d * au;
+        g.flight.attitude = Quaternion::view(azimuth(d), asin(std::clamp(d.y, -1., 1.)));
+        g.observe(true);
+        if (n == 366)
+            g.nextField(1);
+        if (n == 359)
+            g.magnification = 5.;
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -1408,6 +1453,22 @@ struct Controller {
                 closeMap();
                 return;
             }
+            if (layer == 3 && !game.system && k == GLFW_KEY_X) {
+                int id = ui.star;
+                if (id > 0 && id < int(catalog.stars.size())) {
+                    auto& s = catalog.stars[id];
+                    std::string label = "HYG " + std::to_string(s.id);
+                    for (auto& a : catalog.names)
+                        if (int(a.index) == id) {
+                            const char* cn = Catalog::localName(a.name);
+                            label = cn[0] ? cn : a.name;
+                            break;
+                        }
+                    closeMap();
+                    game.pointScope({s.x, s.z, s.y}, label);
+                }
+                return;
+            }
             if (layer == 2 && ui.solarChart(game)) {
                 if (k == pickMouth || k == GLFW_KEY_K) {
                     ui.gatePlot = true;
@@ -1619,6 +1680,10 @@ struct Controller {
                 ui.resetView(game);
             }
             cursor();
+            break;
+        case GLFW_KEY_RIGHT_BRACKET:
+        case GLFW_KEY_LEFT_BRACKET:
+            game.nextField(k == GLFW_KEY_RIGHT_BRACKET ? 1 : -1);
             break;
         case GLFW_KEY_H:
             game.command(Command::Satellite);
@@ -1942,6 +2007,8 @@ struct Controller {
                 ui.hangar.magnify = std::clamp(ui.hangar.magnify * exp(y * .13), .42, 3.6);
             else if (ui.curve.active)
                 ui.curve.action(ctl.game, y > 0. ? GLFW_KEY_W : GLFW_KEY_S);
+            else if (!ctl.menu() && ctl.game.orbit() && ctl.game.freeLook)
+                ctl.game.magnify(y);
             else if (!ctl.menu() && ctl.game.following()) {
                 auto& g = ctl.game;
                 g.distanceFactor = std::clamp(g.distanceFactor * exp(-y * .107), .54, 2.7);
@@ -2645,6 +2712,8 @@ int main(int argc, char** argv) {
                         if (i == 95)
                             ui.planAction(g, GLFW_KEY_4);
                     }
+                    if (i >= 354 && i <= 365)
+                        ui.hidden = true;
                     ui.perf = false;
                     ui.quality = quality;
                     ui.automatic = false;

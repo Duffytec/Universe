@@ -786,6 +786,15 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     paint();
     press(GLFW_KEY_ENTER);
     require(app.ui.star >= 0 && cat.stars[app.ui.star].id == 70666, "HYG ID lookup");
+    clickAction(GLFW_KEY_X);
+    auto target = cat.stars[cat.lookup("70666")];
+    require(g.freeLook && !app.ui.map &&
+                length(g.catalogueAxis(View(g, width, height).z) - unit({target.x, target.z, target.y})) <
+                    1.e-6,
+            "view the searched source");
+    press(GLFW_KEY_X);
+    press(GLFW_KEY_M);
+    clickAction(switchB);
     clickAction(switchA);
     clickAction(pickBody);
     clickAction(GLFW_KEY_F);
@@ -807,6 +816,21 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             "looking changed velocity");
     press(GLFW_KEY_X);
     require(!g.freeLook, "pilot view");
+    press(GLFW_KEY_RIGHT_BRACKET);
+    g.magnify(60.);
+    auto forwardView = View(g, width, height);
+    require(g.autoNav && g.sightIndex == 0 && g.magnification == 6. &&
+                std::abs(forwardView.sy * 6. - aft.sy) < 1.e-10 &&
+                length(g.catalogueAxis(forwardView.z) - g.sightTarget) < 1.e-5,
+            "inertial scope compensates for aberration");
+    advance(2, warp);
+    require(g.autoNav && length(g.catalogueAxis(View(g, width, height).z) - g.sightTarget) < 1.e-5,
+            "independent flight guidance");
+    g.look(.25, 0.);
+    require(g.sightLabel.empty(), "release optical lock");
+    press(GLFW_KEY_X);
+    require(!g.freeLook && g.magnification == 1., "leave scope");
+    log << "Star finder, aberration, named targets and optical zoom OK\n";
     advance(600, warp);
     require(!g.autoNav && g.deep() && length(g.cruisePos) < bodies[0].radiusKm * 4., "arrive at Sun");
     press(GLFW_KEY_R);

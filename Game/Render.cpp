@@ -260,9 +260,10 @@ View::View(const Game& g, int w, int h) {
         z = t.z;
     }
     if (g.orbit() && g.freeLook) {
-        V horizontal = x * sin(g.gazeYaw) + z * cos(g.gazeYaw);
-        x = x * cos(g.gazeYaw) - z * sin(g.gazeYaw);
-        z = horizontal * cos(g.gazePitch) + y * sin(g.gazePitch);
+        auto [yaw, tilt] = g.sightAngles();
+        V horizontal = x * sin(yaw) + z * cos(yaw);
+        x = x * cos(yaw) - z * sin(yaw);
+        z = horizontal * cos(tilt) + y * sin(tilt);
         y = x.Cross(z);
     }
     if (g.atPanel()) {
@@ -279,6 +280,8 @@ View::View(const Game& g, int w, int h) {
     double ground = g.system == 1 ? 41. : 33.;
     double orbit = g.orbit() ? 1. : g.mode == Mode::Ship ? smooth((pos.y - 160.) / 4800.) : 0.;
     sy = tan(pi / 180. * (ground + (35. - ground) * orbit));
+    if (g.orbit() && g.freeLook)
+        sy /= g.magnification;
     sx = sy * double(w) / h;
     nx = sqrt(1 + sx * sx);
     ny = sqrt(1 + sy * sy);
@@ -589,11 +592,17 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     progress(4);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     tex[0] = texture(GL_RGBA8, GL_UNSIGNED_BYTE, GL_RGBA, 512, 512, waves(512).data(), true, true);
-    for (int i = 0; i < 2; i++)
-        tex[i + 1] = texture(GL_RGB8, GL_UNSIGNED_BYTE, GL_RGB, 3072, 1536,
-                             celestial(catalog, i, 3072, 1536).data(), true, false);
-    tex[4] = texture(GL_RGB8, GL_UNSIGNED_BYTE, GL_RGB, 2048, 1024, celestial(catalog, 2, 2048, 1024).data(),
-                     true, false);
+    {
+        const auto field = loadSidereal(assets / "data");
+        for (int i = 0; i < 3; i++) {
+            int w = i == 2 ? 2048 : skyWidth;
+            tex[i == 2 ? 4 : i + 1] =
+                texture(i ? GL_RGB8 : GL_RGBA8, GL_UNSIGNED_BYTE, i ? GL_RGB : GL_RGBA, w, w / 2,
+                        celestial(catalog, i, w, w / 2, field).data(), true, false);
+        }
+    }
+    tex[6] = texture(GL_RGBA8, GL_UNSIGNED_BYTE, GL_RGBA, cellCount, cellCount / 2,
+                     sharpSources(catalog).data(), true, false);
     tex[3] = texture(GL_R16F, GL_FLOAT, GL_RED, columns, angles + 1, opticalTable().data(), false, false);
     {
         std::vector<uint8_t> land(2048 * 1024);
@@ -1213,7 +1222,8 @@ void Render::draw(const Game& g, int width, int height) {
     glDisable(GL_CULL_FACE);
     for (int i = 0; i < 4; ++i)
         sample(i, tex[i]);
-    sample(4, mirrored ? reflection.tex : 0);
+    // Water reflections and the orbital optical finder are mutually exclusive.
+    sample(4, mirrored ? reflection.tex : g.orbit() && !g.system && !g.transit() ? tex[6] : 0);
     sample(5, tex[4]);
     sample(6, tex[5]);
     sample(7, landscape);
@@ -1384,6 +1394,13 @@ void Render::draw(const Game& g, int width, int height) {
     sky.set("inCruise", int(g.deep()));
     const V beta = g.course() * g.beta();
     sky.set("boostVelocity", beta);
+    if (!g.system && !g.transit() && (!ground || level > .001 || g.entering())) {
+        V eyeKm = ((g.orbit() ? v.pos : localCamera) - core) * orbitalScale(0);
+        auto m = meterSun(g, earth, eyeKm, v.x, v.y, v.z, v.sx, v.sy, beta);
+        glUniform4f(sky.get("flareSource"), float(m.axis.x), float(m.axis.y), float(m.axis.z),
+                    float(m.angular));
+        sky.set("metering", float(m.visible), float(m.glare));
+    }
     stats.celestialBodies = 0;
     if (g.deep()) {
         struct Body {
@@ -1620,7 +1637,7 @@ Render::~Render() {
     glDeleteBuffers(1, &landMesh);
     glDeleteBuffers(1, &landIndex);
     glDeleteVertexArrays(1, &landVao);
-    glDeleteTextures(6, tex);
+    glDeleteTextures(7, tex);
     glDeleteBuffers(Count, mesh);
     glDeleteBuffers(Count, faces);
     glDeleteBuffers(Count, instances);
