@@ -28,7 +28,7 @@ Game orbit(int n) {
         g.ship.pos = landing;
         g.setParking();
     } else {
-        g.startLaunch();
+        g.startLaunch(true);
         g.fireStage();
         g.launch.warp = 3;
         while (g.powered())

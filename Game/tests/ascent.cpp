@@ -54,6 +54,8 @@ int main() {
     g.body.pos = pads[0] + V(0, 0, 3.);
     g.command(Command::Alternate);
     check(g.powered() && !g.launch.running && g.launch.reachable, "on pad");
+    check(!g.launch.guided && g.launch.throttle == 0., "pilot at launch");
+    g.command(Command::Pilot);
     g.fireStage();
     g.launch.warp = 3;
     while (g.powered() && g.launch.age < 172.)
@@ -81,7 +83,7 @@ int main() {
               << length(final.v) << " km/s, no impulse" << std::endl;
     Game c;
     c.stage = 5;
-    c.startLaunch();
+    c.startLaunch(true);
     c.fireStage();
     c.command(Command::Pilot);
     for (int i = 0; i < 100; i++)

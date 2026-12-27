@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 15\n"
+    f << std::setprecision(17) << "FARTIDE 16\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -57,7 +57,16 @@ bool Game::save(const fs::path& path) const {
     vec(valleyCar.pos);
     f << valleyCar.yaw << " " << valleyCar.pitch << " ";
     vec(valleyDrift);
-    f << "\nEND\n";
+    f << "\n";
+    if (powered())
+        launch.savePilot(f);
+    else {
+        Ascent prefs;
+        prefs.turn = launch.turn;
+        prefs.customTurn = launch.customTurn;
+        prefs.savePilot(f);
+    }
+    f << "END\n";
     f.close();
     if (!f)
         return false;
@@ -77,7 +86,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 15))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 16))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -225,6 +234,10 @@ bool Game::load(const fs::path& path) {
         g.car.pos.y = g.floorAt(g.car.pos);
         g.body.pos.y = std::max(g.body.pos.y, g.floorAt(g.body.pos));
     }
+    if (v >= 16 && !g.launch.loadPilot(f))
+        return false;
+    if (p == 6 && !g.launch.running)
+        g.launch.forecast = g.launch.predictTurn(g.flight.mass(), g.launch.turn);
     if (!(f >> tag) || tag != "END")
         return false;
     g.mode = Mode(m);

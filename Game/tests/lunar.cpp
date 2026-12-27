@@ -28,7 +28,7 @@ int main(int argc, char** argv) {
             g.ship = {landing, 0, asin(unit(gate - landing).y)};
             g.setParking();
         } else {
-            g.startLaunch();
+            g.startLaunch(true);
             g.fireStage();
             g.launch.warp = 3;
             while (g.powered())

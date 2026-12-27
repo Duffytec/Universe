@@ -10,12 +10,56 @@ V groundSpin();
 // A launch begins in the inertial frame whose axes coincide with the
 // rotating harbour at ignition. p uses the orbital integrator's km, km/s.
 // UI angles, target altitude and the force model use degrees, km and SI.
+struct TurnProgram {
+    static constexpr int count = 11;
+    struct Knot {
+        double km, pitch;
+    };
+    std::array<Knot, count> points{{{.8, 90.},
+                                    {4., 77.},
+                                    {11., 65.},
+                                    {22., 55.},
+                                    {40., 43.},
+                                    {60., 36.},
+                                    {85., 28.},
+                                    {120., 13.},
+                                    {166., 6.},
+                                    {220., -1.},
+                                    {290., -9.}}};
+    double at(double km) const;
+    int next(double km) const;
+    void adjust(int i, double height, double angle);
+    bool valid() const;
+};
 struct Ascent {
     KeplerState p{};
     static constexpr double tank[] = {334000., 108000.}, dry[] = {28000., 7300.};
     static constexpr double rate[] = {1., 5., 15., 40.};
     int level = 0, warp = 0;
     bool guided = true, running = false;
+    bool armed = false, program = false;
+    TurnProgram turn{};
+    double pitchRate = 0., yawRate = 0.;
+    bool customTurn = false;
+    struct Trial {
+        double h = 0., vr = 0., elapsed = 0., maximum = 0., fuel = 0., low = 0., high = 0., speed = 0.;
+        bool closed = false;
+    } forecast;
+    Trial predictTurn(double orbiter, const TurnProgram& law) const;
+    void tune(double orbiter);
+    double cutoff() const;
+    double activeWarp = 1.;
+    double twr(double orbiter) const;
+    void setPower(double value);
+    const char* mode() const { return guided ? "自动制导" : program ? "高度俯仰" : "手动"; }
+    void manual(bool curve = false) {
+        guided = false;
+        program = curve;
+    }
+    void enableGuide(bool yes);
+    void configure(double orbiter, double km, double az);
+    void savePilot(std::ostream&) const;
+    bool loadPilot(std::istream&);
     double fuel = tank[0], age = 0, pitch = 90, heading = 90, throttle = 1, target = 300, maxQ = 0, q = 0,
            acceleration = 0, since = 0, airSpeed = 0;
     // A one-shot preview, integrated only when the pad settings change.

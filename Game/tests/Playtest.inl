@@ -170,8 +170,27 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     clickAction(GLFW_KEY_V);
     require(!g.atPanel() && g.tracking() && !app.pointer(), "pad remote");
     require(g.launch.heading == 105 && g.launch.target == 320, "launch configuration");
-    press(GLFW_KEY_LEFT);
-    press(GLFW_KEY_DOWN);
+    require(!g.launch.guided && g.launch.throttle == 0., "no default full power");
+    press(GLFW_KEY_O);
+    require(app.menu() && app.ui.curve.active && app.pointer(), "editable height curve");
+    clickAction(knotId + 2);
+    clickAction(GLFW_KEY_D);
+    require(app.ui.curve.path.points[2].km == 12., "change turn height");
+    clickAction(GLFW_KEY_ENTER);
+    require(g.launch.program && g.launch.customTurn && g.launch.turn.points[2].km == 12. && !g.launch.guided,
+            "activate curve");
+    press(GLFW_KEY_SPACE);
+    require(!g.launch.running && g.launch.armed, "armed under pad restraint");
+    press(GLFW_KEY_TAB);
+    clickAction(thrustKey + 4);
+    advance(96);
+    require(g.launch.running && g.launch.throttle == 1. && g.launch.altitude() > .0008 && !g.launch.guided,
+            "pilot liftoff");
+    press(GLFW_KEY_TAB);
+    press(GLFW_KEY_F6);
+    clickAction(GLFW_KEY_F7);
+    press(GLFW_KEY_F);
+    require(g.launch.target == 300. && g.launch.heading == 90., "fresh trial pad");
     for (int i = 0; i < 3; ++i)
         press(GLFW_KEY_PERIOD);
     press(GLFW_KEY_SPACE);
@@ -481,30 +500,39 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         checkGL("alpine depth");
     }
     {
-        Game original=g;
+        Game original = g;
         press(GLFW_KEY_Y);
-        require(g.alpine&&g.ski.on&&g.thirdPerson,"ski lift");
-        advance(996);paint();
-        require(r.trackField&&g.snowField.resident()>4,"alpine tracks uploaded");
-        auto sent=r.snowTransfers;
-        paint();paint();
-        require(sent==r.snowTransfers,"unchanged snow upload");
-        using S=SnowField;
-        std::vector<int8_t> cells(size_t(S::dim)*S::dim);
-        sample(15,r.trackField);
-        glGetTexImage(GL_TEXTURE_2D,0,GL_RED,GL_BYTE,cells.data());
-        int covered=0,raised=0;
-        for(int j=0;j<S::dim;++j)for(int i=0;i<S::dim;++i){
-            auto& t=g.snowField.pages[(j/S::side)*S::width+i/S::side];
-            int cpu=t.version?t.cell[j%S::side*S::side+i%S::side]:0;
-            int gpu=cells[j*S::dim+i];
-            if(std::abs(gpu-cpu)>1)require(false,"snow surface GPU mismatch");
-            if(cpu>16)++covered;else if(cpu<-4)++raised;
-        }
-        require(covered>910&&raised>600,"blade depth and loose ridges");
-        log<<"Snow CPU/GPU "<<cells.size()<<" samples, "<<covered<<" compressed, "<<raised<<" ridges, "<<sent<<" uploads, idle 0\n";
-        g=std::move(original);paint();
-        require(!r.trackField,"release snow GPU pages");
+        require(g.alpine && g.ski.on && g.thirdPerson, "ski lift");
+        advance(996);
+        paint();
+        require(r.trackField && g.snowField.resident() > 4, "alpine tracks uploaded");
+        auto sent = r.snowTransfers;
+        paint();
+        paint();
+        require(sent == r.snowTransfers, "unchanged snow upload");
+        using S = SnowField;
+        std::vector<int8_t> cells(size_t(S::dim) * S::dim);
+        sample(15, r.trackField);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RED, GL_BYTE, cells.data());
+        int covered = 0, raised = 0;
+        for (int j = 0; j < S::dim; ++j)
+            for (int i = 0; i < S::dim; ++i) {
+                auto& t = g.snowField.pages[(j / S::side) * S::width + i / S::side];
+                int cpu = t.version ? t.cell[j % S::side * S::side + i % S::side] : 0;
+                int gpu = cells[j * S::dim + i];
+                if (std::abs(gpu - cpu) > 1)
+                    require(false, "snow surface GPU mismatch");
+                if (cpu > 16)
+                    ++covered;
+                else if (cpu < -4)
+                    ++raised;
+            }
+        require(covered > 910 && raised > 600, "blade depth and loose ridges");
+        log << "Snow CPU/GPU " << cells.size() << " samples, " << covered << " compressed, " << raised
+            << " ridges, " << sent << " uploads, idle 0\n";
+        g = std::move(original);
+        paint();
+        require(!r.trackField, "release snow GPU pages");
     }
     press(GLFW_KEY_M);
     press(GLFW_KEY_TAB);

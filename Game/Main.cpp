@@ -575,7 +575,7 @@ Game scene(int n) {
             g.stage = 5;
             g.boost = true;
             g.earth = g.proper = 15. * 3600.;
-            g.startLaunch();
+            g.startLaunch(true);
             g.fireStage();
             g.launch.warp = 3;
             while (g.powered())
@@ -624,7 +624,7 @@ Game scene(int n) {
     if (n >= 178 && n <= 187) {
         double seconds[] = {3., 8., 11., 13., 16., 18., 22., 29., 35., 68.};
         g.stage = 5;
-        g.startLaunch();
+        g.startLaunch(true);
         g.fireStage();
         g.launch.warp = 2;
         while (g.powered() && g.launch.age < seconds[n - 178])
@@ -636,7 +636,7 @@ Game scene(int n) {
         double hours[] = {0., .86, 3., 5., 8., 10., 11., 15.};
         g.earth = g.proper = hours[n - 170] * 3600.;
         g.stage = 5;
-        g.startLaunch();
+        g.startLaunch(true);
         g.fireStage();
         g.launch.warp = 3;
         while (g.powered() && g.launch.age < 215.)
@@ -648,7 +648,7 @@ Game scene(int n) {
     if (n >= 156 && n <= 169) {
         g.stage = 5;
         g.boost = true;
-        g.startLaunch();
+        g.startLaunch(true);
         double sec[] = {0., 3., 12., 27., 54., 82., 123., 134., 150., 206., 373., 440., 242., 451.};
         if (n > 156) {
             g.fireStage();
@@ -771,6 +771,43 @@ Game scene(int n) {
         }
         g.toastTime = 0.;
     }
+    if (n >= 317 && n <= 325) {
+        g = Game();
+        g.stage = 5;
+        g.boost = true;
+        g.taken = 31;
+        g.startLaunch();
+        if (n >= 318 && n != 319)
+            g.launch.manual(true);
+        if (n == 318 || n == 319) {
+            g.fireStage();
+            g.launch.throttle = .51;
+        }
+        if (n == 319) {
+            g.external = false;
+            g.lookDown = true;
+        }
+        if (n >= 321) {
+            g.launch.setPower(1.);
+            g.fireStage();
+            Control fast;
+            fast.wait = true;
+            double target = n == 321 ? 22. : n == 322 ? 118. : n == 323 ? 211. : n == 324 ? 427.6 : 429.;
+            for (int i = 0; i < 23000 && g.powered() && g.launch.age < target; i++) {
+                if (!g.launch.level && g.launch.fuel < 1.e-7) {
+                    g.fireStage();
+                    g.launch.setPower(1.);
+                }
+                if (g.launch.level && g.launch.cutoff() < 0.) {
+                    g.launch.setPower(0.);
+                    g.fireStage();
+                    break;
+                }
+                g.step(fast);
+            }
+        }
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -878,7 +915,9 @@ struct Controller {
             ui.query += char(0x80 | (code & 63));
         }
     }
-    bool menu() const { return ui.printer.active || ui.title || ui.map || ui.paused || game.factory; }
+    bool menu() const {
+        return ui.curve.active || ui.printer.active || ui.title || ui.map || ui.paused || game.factory;
+    }
     void loadDesign(const fs::path& file) {
         if (ui.title)
             key(GLFW_KEY_F12);
@@ -998,6 +1037,14 @@ struct Controller {
         cursor();
     }
     void key(int k) {
+        if (ui.curve.active) {
+            ui.curve.action(game, k);
+            if (!ui.curve.active) {
+                ui.actions.clear();
+                cursor();
+            }
+            return;
+        }
         if (game.atPanel() && !menu()) {
             if (k >= lever && k < cruiseKey + 16) {
                 ui.deck.action(game, k, ui.pointerY * ui.canvasY, ui.canvasY);
@@ -1391,15 +1438,31 @@ struct Controller {
         }
         if (game.powered()) {
             auto& l = game.launch;
+            if (k == GLFW_KEY_O && !l.running) {
+                ui.curve.begin(game);
+                ui.actions.clear();
+                cursor();
+                return;
+            }
+            if (k == GLFW_KEY_G) {
+                l.manual(!l.program);
+                l.warp = 0;
+                game.say(l.program ? "按高度调整俯仰    上下键可接手" : "手动俯仰");
+                return;
+            }
+            if (k == GLFW_KEY_X || k == GLFW_KEY_Z) {
+                if (l.guided)
+                    l.enableGuide(false);
+                l.setPower(k == GLFW_KEY_X ? 0. : 1.);
+                if (k == GLFW_KEY_X)
+                    l.armed = false;
+                return;
+            }
             if (!l.running &&
                 (k == GLFW_KEY_LEFT || k == GLFW_KEY_RIGHT || k == GLFW_KEY_UP || k == GLFW_KEY_DOWN)) {
                 double h = l.target + 20. * ((k == GLFW_KEY_UP) - (k == GLFW_KEY_DOWN));
                 double heading = l.heading + 15. * ((k == GLFW_KEY_RIGHT) - (k == GLFW_KEY_LEFT));
-                bool guidance = l.guided;
-                int warp = l.warp;
-                l.setup(game.flight.mass(), h, heading);
-                l.guided = guidance;
-                l.warp = warp;
+                l.configure(game.flight.mass(), h, heading);
                 game.syncLaunch();
                 return;
             }
@@ -1560,6 +1623,12 @@ struct Controller {
     void click(int action) {
         if (!pointer())
             return;
+        if (action == GLFW_RELEASE && ui.curve.active) {
+            ui.curve.held = false;
+            if (ui.curve.dirty)
+                ui.curve.project(game);
+            return;
+        }
         if (action == GLFW_RELEASE)
             ui.deck.pressed = 0;
         if (action == GLFW_PRESS) {
@@ -1610,6 +1679,8 @@ struct Controller {
                 ui.pointerY = y / h;
                 if (game.atPanel() && !menu() && ui.deck.pressed == lever)
                     ui.deck.action(game, lever, ui.pointerY * ui.canvasY, ui.canvasY);
+                if (ui.curve.active && ui.curve.held)
+                    ui.curve.drag(ui.pointerX * ui.canvasX, ui.pointerY * ui.canvasY, ui.canvasX, ui.canvasY);
                 if (ui.printer.active && ui.drag) {
                     auto& p = ui.printer;
                     p.spin = wrap(p.spin - (x - ui.dragX) / w * 7.1);
@@ -1730,7 +1801,9 @@ struct Controller {
         glfwSetScrollCallback(win, [](GLFWwindow* w, double, double y) {
             auto& ctl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
             auto& ui = ctl.ui;
-            if (!ctl.menu() && ctl.game.following()) {
+            if (ui.curve.active)
+                ui.curve.action(ctl.game, y > 0. ? GLFW_KEY_W : GLFW_KEY_S);
+            else if (!ctl.menu() && ctl.game.following()) {
                 auto& g = ctl.game;
                 g.distanceFactor = std::clamp(g.distanceFactor * exp(-y * .107), .54, 2.7);
             } else if (!ctl.menu() && ctl.game.tracking()) {
@@ -2366,6 +2439,8 @@ int main(int argc, char** argv) {
                         if (i == 195)
                             ui.planAction(g, GLFW_KEY_3);
                     }
+                    if (i == 320)
+                        ui.curve.begin(g);
                     if (i == 280) {
                         ui.beginPlan(g, false);
                         ui.planAction(g, GLFW_KEY_6);

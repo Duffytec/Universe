@@ -39,6 +39,180 @@ Air atmosphere(double z) {
     double p = l.p * (l.lapse == 0. ? exp(-g0 * dh / (R * T)) : pow(l.T / T, g0 / (R * l.lapse)));
     return {p / (R * T), p, sqrt(1.4 * R * T)};
 }
+int TurnProgram::next(double km) const {
+    int n = 0;
+    while (n < count && points[n].km < km)
+        ++n;
+    return n;
+}
+double TurnProgram::at(double km) const {
+    int i = next(km);
+    if (i == count)
+        return points.back().pitch;
+    Knot a = i ? points[i - 1] : Knot{0., 90.};
+    Knot b = points[i];
+    double u = saturate((km - a.km) / (b.km - a.km));
+    return a.pitch + (b.pitch - a.pitch) * u;
+}
+void TurnProgram::adjust(int i, double delta, double tilt) {
+    if (i < 0 || i >= count)
+        return;
+    auto& p = points[i];
+    p.km = std::clamp(p.km + delta, (i ? points[i - 1].km : 0.) + .1,
+                      (i + 1 < count ? points[i + 1].km - .1 : 720.));
+    p.pitch = std::clamp(p.pitch + tilt, -28., 90.);
+}
+bool TurnProgram::valid() const {
+    double prev = 0.;
+    for (auto& p : points) {
+        if (!(p.km >= prev + .09999 && p.km <= 720. && p.pitch >= -28. && p.pitch <= 90.))
+            return false;
+        prev = p.km;
+    }
+    return true;
+}
+double Ascent::twr(double orbiter) const {
+    double r = length(p.r);
+    double F = level ? 1460000. : 8400000. - 600000. * atmosphere(altitude() * 1000.).pressure / 101325.;
+    return F * throttle / (mass(orbiter) * gravityKm(0) * 1000. / (r * r));
+}
+void Ascent::setPower(double v) {
+    throttle = saturate(v);
+    warp = 0;
+}
+void Ascent::enableGuide(bool yes) {
+    guided = yes;
+    program = false;
+    warp = 0;
+    if (!running) {
+        armed = false;
+        throttle = yes ? 1. : 0.;
+    }
+    pitchRate = yawRate = 0.;
+}
+void Ascent::configure(double m, double km, double az) {
+    if (running)
+        return;
+    Ascent old = *this;
+    setup(m, km, az);
+    if (old.customTurn) {
+        turn = old.turn;
+        customTurn = true;
+        forecast = predictTurn(m, turn);
+    } else
+        tune(m);
+    guided = old.guided;
+    program = old.program;
+    throttle = old.throttle;
+    warp = old.warp;
+}
+double Ascent::cutoff() const {
+    auto up = unit(p.r);
+    return (sqrt(gravityKm(0) / length(p.r)) - length(p.v - up * p.v.Dot(up))) * 1000.;
+}
+// Reference trajectory at full throttle and immediate staging. It is a
+// preview: it never applies a force, triggers separation or cuts the engine.
+Ascent::Trial Ascent::predictTurn(double m, const TurnProgram& law) const {
+    Ascent s = *this;
+    s.running = true;
+    s.armed = false;
+    s.manual(true);
+    s.turn = law;
+    s.throttle = 1.;
+    double gap = s.cutoff();
+    auto done = Flying;
+    while (done == Flying && s.age < 790.) {
+        double dt = gap < 120. ? .044 : .17;
+        if (!s.level && s.fuel < 640.) {
+            double P = atmosphere(s.altitude() * 1000.).pressure / 101325.;
+            dt = std::min(dt, s.fuel * g0 * (321. - 26. * P) / (8400000. - 600000. * P));
+            dt = std::max(.0001, dt);
+        }
+        KeplerState old = s.p;
+        done = s.integrate({}, dt, m);
+        if (done == Flying && !s.level && s.fuel < 1e-7) {
+            s.separate();
+            s.throttle = 1.;
+        }
+        double next = s.cutoff();
+        if (next < .001 && gap > 0.) {
+            double f = saturate(gap / std::max(.00001, gap - next));
+            s.p = {mix(old.r, s.p.r, f), mix(old.v, s.p.v, f)};
+            s.age -= (1. - f) * dt;
+            gap = 0.;
+            break;
+        }
+        gap = next;
+    }
+    double r = bodies[3].radiusKm;
+    auto e = elements(s.p, gravityKm(0));
+    Trial t;
+    t.maximum = s.maxQ;
+    t.elapsed = s.age;
+    t.h = s.altitude();
+    t.vr = 1000. * unit(s.p.r).Dot(s.p.v);
+    t.speed = length(s.p.v) * 1000.;
+    t.fuel = s.fuel;
+    t.low = e.low - r;
+    t.high = e.closed ? e.high - r : 1.e6;
+    t.closed = done != Abort && e.closed && t.low > safeHeight(0) && fabs(gap) < .01;
+    return t;
+}
+// Solve only the two broad pitch trims of a nominal gravity turn on
+// the pad. Both the knot altitudes and their angles then belong to the pilot.
+void Ascent::tune(double m) {
+    customTurn = false;
+    auto shape = [&](double lo, double hi) {
+        TurnProgram path;
+        for (int i = 2; i < TurnProgram::count; i++) {
+            auto& k = path.points[i];
+            double w = smooth((k.km - 86.) / 154.);
+            k.pitch = std::clamp(k.pitch + lo * (1. - w) + hi * w, -25., 88.);
+        }
+        return path;
+    };
+    double lo = 5.5 + (target - 300.) * .082, hi = 7.8 + (target - 300.) * .018;
+    double best = 1.e12;
+    for (int i = 0; i < 6; ++i) {
+        auto path = shape(lo, hi);
+        auto p = predictTurn(m, path);
+        double x = p.h - target, y = p.vr;
+        double error = hypot(x, y * .16);
+        if (error < best) {
+            best = error;
+            turn = path;
+            forecast = p;
+        }
+        if (error < .12 || p.elapsed < 275.)
+            break;
+        double d = .12;
+        auto a = predictTurn(m, shape(lo + d, hi));
+        auto b = predictTurn(m, shape(lo, hi + d));
+        double xx = (a.h - p.h) / d, xy = (b.h - p.h) / d, yx = (a.vr - y) / d, yy = (b.vr - y) / d;
+        double det = xx * yy - xy * yx;
+        if (fabs(det) < .01)
+            break;
+        lo += std::clamp((xy * y - x * yy) / det, -7., 7.);
+        hi += std::clamp((x * yx - xx * y) / det, -8., 8.);
+    }
+}
+void Ascent::savePilot(std::ostream& f) const {
+    f << "TURN " << armed << " " << program << " " << customTurn << " " << pitchRate << " " << yawRate;
+    for (auto v : turn.points)
+        f << " " << v.km << " " << v.pitch;
+    f << "\n";
+}
+bool Ascent::loadPilot(std::istream& f) {
+    std::string tag;
+    if (!(f >> tag >> armed >> program >> customTurn >> pitchRate >> yawRate) || tag != "TURN" ||
+        !(fabs(pitchRate) < 12. && fabs(yawRate) < 12.) || (armed && (running || guided)) ||
+        (program && guided))
+        return false;
+    for (auto& v : turn.points)
+        if (!(f >> v.km >> v.pitch))
+            return false;
+    return turn.valid();
+}
 double Ascent::altitude() const {
     return length(p.r) - bodies[3].radiusKm;
 }
@@ -82,7 +256,9 @@ bool Ascent::separate() {
     level = 1;
     fuel = tank[1];
     since = 0.;
-    throttle = 1.;
+    if (guided)
+        throttle = 1.;
+    warp = guided ? warp : 0;
     return true;
 }
 Ascent::Result Ascent::integrate(const Control& in, double dt, double orbiter) {
@@ -105,9 +281,22 @@ Ascent::Result Ascent::integrate(const Control& in, double dt, double orbiter) {
     double a = thrust / m;
     double cmd = pitch;
     if (!guided) {
-        throttle = saturate(throttle + in.move * dt * .38);
-        heading = bearing(heading + (in.turn + in.strafe) * dt * 5.);
-        pitch = std::clamp(pitch + in.tilt * dt * 5., -89., 90.);
+        throttle = saturate(throttle + in.move * dt * (in.sprint ? .086 : .38));
+        if (in.tilt)
+            program = false;
+        double input = in.sprint ? 1.52 : 6.4;
+        double targetRate =
+            program ? std::clamp((turn.at(h * .001) - pitch) * 4.7, -3.46, 3.46) : in.tilt * input;
+        double maxRate = level ? 18.6 : 11.4;
+        auto slew = [&](double& rate, double want) {
+            rate += std::clamp((want - rate) * (1. - exp(-dt * 9.1)), -dt * maxRate, dt * maxRate);
+        };
+        slew(pitchRate, targetRate);
+        slew(yawRate, std::clamp(in.turn + in.strafe, -1., 1.) * input);
+        heading = bearing(heading + yawRate * dt);
+        pitch = std::clamp(pitch + pitchRate * dt, -89., 90.);
+        if (pitch >= 90. || pitch <= -89.)
+            pitchRate = 0.;
     } else {
         a = std::min(cap, a);
         if (!level) {
@@ -197,7 +386,7 @@ bool Ascent::load(std::istream& f) {
            (running || (!level && age == 0. && length(p.r - V(0., bodies[3].radiusKm, 0.)) < 1e-5));
 }
 
-void Game::startLaunch() {
+void Game::startLaunch(bool guided) {
     if (system || alpine || outpost() || stage < 5 || phase != Phase::Ground || mode != Mode::Foot)
         return;
     attach();
@@ -207,7 +396,9 @@ void Game::startLaunch() {
     }
     board();
     external = true;
-    launch.setup(flight.mass());
+    launch.running = false;
+    launch.configure(flight.mass(), 300., 90.);
+    launch.enableGuide(guided);
     phase = Phase::Ascent;
     flight.epoch = earth;
     flight.valid = true;
@@ -250,9 +441,17 @@ void Game::fireStage() {
     if (!powered())
         return;
     if (!launch.running) {
+        if (!launch.guided && launch.twr(flight.mass()) < 1.04) {
+            launch.armed = !launch.armed;
+            launch.warp = 0;
+            say(launch.armed ? "已接通点火    W 推油门    推重比 1.04 离架" : "已撤销点火");
+            return;
+        }
         launch.running = true;
+        launch.armed = false;
         flight.epoch = earth;
-        launch.throttle = 1.;
+        if (launch.guided)
+            launch.throttle = 1.;
         say("点火   /   离架");
     } else if (launch.guided) {
         launch.guided = false;
@@ -261,13 +460,19 @@ void Game::fireStage() {
         say("发动机关机   /   W 加速    F 恢复制导");
     } else if (!launch.level) {
         launch.separate();
-        say("一级分离   /   二级点火");
+        say(launch.throttle > .0001 ? "一级分离   /   二级点火" : "分级完成   W 推油门点燃二级");
     } else
         releaseStage();
 }
 void Game::stepLaunch(const Control& in, double dt) {
     toastTime = std::max(0., toastTime - dt);
     flash = std::max(0., flash - dt * .86);
+    if (!launch.running && !launch.guided) {
+        if (in.move)
+            launch.setPower(launch.throttle + in.move * dt * (in.sprint ? .10 : .48));
+        if (launch.armed && launch.twr(flight.mass()) >= 1.04)
+            fireStage();
+    }
     if (!launch.running) {
         earth += dt;
         proper += dt;
@@ -275,15 +480,32 @@ void Game::stepLaunch(const Control& in, double dt) {
         stepSatellites(dt);
         return;
     }
-    if (!launch.guided && (in.strafe || in.tilt || in.turn || in.move))
+    bool operating = !launch.guided && (in.strafe || in.tilt || in.turn || in.move);
+    if (operating)
         launch.warp = 0;
-    double elapsed = dt * (in.wait && launch.guided ? 35. : Ascent::rate[launch.warp]);
+    double factor = Ascent::rate[launch.warp];
+    if (in.wait && !operating)
+        factor = launch.guided ? 35. : 18.;
+    // A held fast-forward must not carry the pilot past a staging point.
+    if (!launch.guided) {
+        if (!launch.level && launch.fuel < 6100.)
+            factor = 1.;
+        if (launch.level && length(launch.p.v) > 7.19 && launch.throttle > .01)
+            factor = 1.;
+    }
+    launch.activeWarp = factor;
+    double elapsed = dt * factor;
     int n = std::max(1, int(ceil(elapsed / .05)));
     double step = elapsed / n;
     for (int i = 0; i < n; ++i) {
         int prior = launch.level;
         double start = launch.age;
+        double beforeFuel = launch.fuel;
         auto outcome = launch.integrate(in, step, flight.mass());
+        if (beforeFuel > 1e-7 && launch.fuel <= 1e-7 && !launch.guided && !launch.level) {
+            launch.warp = 0;
+            say("一级燃尽   空格 分级");
+        }
         double used = launch.age - start;
         proper += used;
         earth += used;

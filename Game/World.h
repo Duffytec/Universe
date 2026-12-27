@@ -205,7 +205,7 @@ struct Game {
     bool atPanel() const { return lookDown && hasDeck() && !external && !freeLook; }
     double engineSetting() const {
         if (powered())
-            return launch.running ? launch.throttle : 0.;
+            return launch.throttle;
         if (entering())
             return descent.throttle;
         if (deep())
@@ -229,7 +229,7 @@ struct Game {
     Tracking trackingView() const;
     double panShip = 0., tiltShip = 0., zoomShip = 1., released = 0.;
     Quaternion vessel() const { return deep() ? Quaternion::view(ship.yaw, ship.pitch) : flight.attitude; }
-    void startLaunch();
+    void startLaunch(bool guided = false);
     void syncLaunch();
     void stepLaunch(const Control&, double dt);
     void fireStage();

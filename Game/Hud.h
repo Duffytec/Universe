@@ -54,7 +54,20 @@ struct Console : DeckPlate {
     void action(Game&, int key, double y, double h);
     void input(Control&) const;
 };
+constexpr int knotId = 7000;
+struct CurveEditor {
+    bool active = false, held = false, dirty = false, edited = false;
+    int index = 3;
+    double span = 400.;
+    TurnProgram path;
+    Ascent::Trial result;
+    void begin(const Game&);
+    void action(Game&, int);
+    void drag(double, double, double, double);
+    void project(const Game&);
+};
 struct Display {
+    CurveEditor curve;
     Console deck;
     Printer printer;
     bool surveying = false, pointAway = false;
@@ -222,6 +235,7 @@ struct Hud {
     void drawTransfer(const Game&, const Display&);
     void drawEntry(const Game&, const Display&);
     void drawLaunch(const Game&, const Display&);
+    void drawCurve(const Game&, const Display&);
     void drawPilot(const Game&, const View&, const Display&);
     void drawConsole(const Game&, const Display&);
     void drawAttitude(double x, double y, Quaternion q, V up, V velocity, V north, V aim, bool mark);

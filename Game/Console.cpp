@@ -31,7 +31,7 @@ void Console::action(Game& g, int key, double y, double h) {
     }
     if (key == engineCut) {
         if (g.powered()) {
-            if (g.launch.running) {
+            if (g.launch.running || !g.launch.guided) {
                 g.launch.guided = false;
                 g.launch.throttle = 0.;
                 g.launch.warp = 0;
@@ -63,7 +63,7 @@ void Console::action(Game& g, int key, double y, double h) {
         if (g.phase == Phase::Space) {
             drive.throttle = drive.propellant > .0001 ? value : 0.;
             drive.warp = 0;
-        } else if (g.powered() && !g.launch.guided && g.launch.running) {
+        } else if (g.powered() && !g.launch.guided) {
             g.launch.throttle = value;
             g.launch.warp = 0;
         } else
@@ -240,7 +240,7 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     bool orbit = g.phase == Phase::Space, pad = g.powered(), fall = g.entering(), deep = g.deep();
     bool sequence = orbit && route.armed && route.count;
     bool locked = sequence || (orbit && g.autoNav);
-    bool manual = orbit ? !locked : pad && !l.guided && l.running;
+    bool manual = orbit ? !locked : pad && !l.guided;
     double power = g.engineSetting();
     V pole = g.system ? V(-1., 0., 0.) : unit(groundSpin());
     V up = deep ? V(0., 1., 0.) : unit(state.r);
@@ -303,7 +303,7 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         keycap(112, 298, 90, 47, "减速", cruiseKey + 1);
         keycap(210, 298, 94, 47, "制动", cruiseKey + 2, false, amber);
     } else {
-        pair(77, "推力", val("%.1f kN", thrust), power > .01 ? amber : bright);
+        pair(77, pad && !l.running ? "预置推力" : "推力", val("%.1f kN", thrust), power > .01 ? amber : bright);
         pair(112, "总质量", val("%.2f t", mass * .001));
         pair(147, "推进剂", val("%.0f kg", fuel));
         double fraction = saturate(fuel / (pad ? Ascent::tank[l.level] : 9600.));
@@ -312,7 +312,10 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         pair(194, "Δv", val("%.0f m/s", pad ? l.reserve(f.mass()) : f.budget(g.boost)), cyan);
         if (fall || pad) {
             pair(231, "动压", val("%.1f kPa", (pad ? l.q : a.pressure) * .001));
-            pair(266, "过载", val("%.2f g", pad ? l.acceleration : a.load), amber);
+            if (pad && !l.running)
+                pair(266, "推重比", val("%.2f / 1.04", l.twr(f.mass())), amber);
+            else
+                pair(266, "过载", val("%.2f g", pad ? l.acceleration : a.load), amber);
         } else {
             pair(231, "载荷", val("%.1f kg", f.cargo));
             pair(266, "流量", val("%.2f kg/s", f.flow(g.boost) * power + f.jets));
@@ -324,7 +327,9 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
                                  : "展开减速伞",
                    GLFW_KEY_SPACE, a.deploy, amber);
         } else if (pad && !l.running) {
-            keycap(15, 298, 289, 47, "点火", GLFW_KEY_SPACE, false, amber);
+            keycap(15, 298, 130, 47, l.armed ? "撤销点火" : "点火", GLFW_KEY_SPACE, l.armed, amber);
+            keycap(153, 298, 151, 47, manual ? "满推" : "自动节流", manual ? thrustKey + 4 : 0,
+                   manual && power >= .999);
         } else {
             keycap(15, 298, 95, 47, locked ? "中止" : "关机", engineCut, false, red);
             if (manual)
@@ -432,9 +437,13 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
             pairKeys(0, "降低轨道", "升高轨道", GLFW_KEY_DOWN, GLFW_KEY_UP);
             pairKeys(1, "方位  -15°", "方位  +15°", GLFW_KEY_LEFT, GLFW_KEY_RIGHT);
             label(878., 203., val("高度  %.0f km    方位  %03.0f°", l.target, l.heading), 17., bright, .5);
-            label(878., 243., l.reachable ? val("预计余量  %.1f kg", l.predicted) : "推力或燃料不足", 15.,
-                  l.reachable ? cyan : red, .5);
-            keycap(721., 288., 313., 54., "返回泊位", GLFW_KEY_R);
+            label(878., 243.,
+                  guide       ? (l.reachable ? val("预计余量  %.1f kg", l.predicted) : "推力或燃料不足")
+                  : l.program ? "高度俯仰  /  手动节流"
+                              : "手动  /  自由俯仰",
+                  15., !guide || l.reachable ? cyan : red, .5);
+            keycap(721., 288., 150., 54., "高度曲线", GLFW_KEY_O, l.program);
+            keycap(881., 288., 153., 54., "返回泊位", GLFW_KEY_R);
         } else {
             if (!guide) {
                 pairKeys(0, fall ? "增大攻角" : "抬头", fall ? "减小攻角" : "低头", stickKey, stickKey + 1);

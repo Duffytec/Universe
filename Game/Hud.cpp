@@ -218,13 +218,13 @@ void Hud::drawLaunch(const Game& g, const Display& u) {
     double b = height - 147.;
     tile(24, 22, 215, 38, ink);
     tile(24, 22, 3, 38, c);
-    text(l.running ? (l.level ? "二级" : "一级") : "待发", 40, 40, 17, c);
+    text(l.running ? (l.level ? "二级" : "一级") : l.armed ? "已接通" : "待发", 40, 40, 17, c);
     text("T + " + elapsed(l.age), 221, 40, 15, white, 1.);
     if (u.trial)
         text("F6   退出试飞", 39, 80, 14, gold);
     tile(width - 214, 22, 190, 38, ink);
-    text(l.guided ? "自动制导" : "手动", width - 199, 40, 16, l.guided ? aqua : gold);
-    text(fmt("%.0fx", Ascent::rate[l.warp]), width - 40, 40, 16, white, 1.);
+    text(l.mode(), width - 199, 40, 16, l.guided ? aqua : gold);
+    text(fmt("%.0fx", l.running ? l.activeWarp : Ascent::rate[l.warp]), width - 40, 40, 16, white, 1.);
     if (g.toastTime > 0) {
         double w = measure(g.message, 16) + 38;
         tile(x - .5 * w, 26, w, 34, ink);
@@ -245,11 +245,16 @@ void Hud::drawLaunch(const Game& g, const Display& u) {
         text("船载货物", 41, a + 120, 15, faint);
         text(fmt("%.1f kg", g.flight.cargo), 288, a + 120, 16, white, 1.);
         tile(41, a + 140, 248, 1, lineColor);
-        text(l.reachable ? "预计二级余量" : "预计推力或燃料不足", 41, a + 165, 15, l.reachable ? faint : gold);
-        if (l.reachable)
-            text(fmt("%.0f kg", l.predicted), 288, a + 165, 16, aqua, 1.);
-        text(l.reachable ? ("预计入轨    " + elapsed(l.estimate)) : "可降低高度或向东发射", 41, a + 197, 15,
-             l.reachable ? aqua : gold);
+        text("推重比", 41, a + 165, 15, faint);
+        auto twr = l.twr(g.flight.mass());
+        text(fmt("%.2f / 1.04", twr), 288, a + 165, 17, twr >= 1.04 ? aqua : gold, 1.);
+        if (l.guided)
+            text(l.reachable ? ("预计入轨    " + elapsed(l.estimate)) : "可降低高度或向东发射", 41, a + 197, 15,
+                 l.reachable ? aqua : gold);
+        else
+            text(l.forecast.closed ? fmt("全推演算   %.0f × %.0f km", l.forecast.low, l.forecast.high)
+                                   : "全推预演未入轨",
+                 41, a + 197, 15, l.forecast.closed ? aqua : gold);
         text("上下调高度     左右调方位", 41, a + 229, 14, faint);
     } else {
         tile(24, 101, 215, 85, ink);
@@ -276,20 +281,48 @@ void Hud::drawLaunch(const Game& g, const Display& u) {
     tile(v + 17, b + 42, 249 * l.fuel / Ascent::tank[l.level], 3, c);
     text(fmt("Δv  %.0f m/s", l.reserve(g.flight.mass())), v + 17, b + 66, 14, faint);
     text(fmt("总重  %.1f t", l.mass(g.flight.mass()) * .001), width - 41, b + 66, 14, white, 1.);
-    text(fmt("油门  %02.0f%%", l.running ? 100 * l.throttle : 0.), v + 17, b + 101, 14, aqua);
+    text(fmt("油门  %02.0f%%", 100 * l.throttle), v + 17, b + 101, 14, aqua);
     text(fmt("俯仰   %+.1f°", l.pitch), width - 41, b + 101, 14, white, 1.);
     double w = std::min(440., width - 642.);
     tile(x - w * .5, b + 40, w, 87, ink);
     if (!l.running) {
-        text("空格    点火", x, b + 65, 20, white, .5);
-        tile(x - 42, b + 83, 84, 1, aqua);
+        text(l.guided  ? "空格   点火"
+             : l.armed ? "W 推油门离架    空格 取消"
+                       : "W/S 油门    Z 满推    空格 点火",
+             x, b + 65, 17, white, .5);
+        tile(x - 52, b + 83, 104, 1, aqua);
     } else {
+        if (!l.guided) {
+            double rx = width - 280., ry = 112.;
+            tile(rx, ry, 256., l.program ? 135. : 96., ink);
+            text(l.level ? "圆轨切向速度差" : "燃料余时", rx + 16., ry + 24, 15, white);
+            if (l.level)
+                text(fmt("%+.0f m/s", l.cutoff()), rx + 240, ry + 24, 18, fabs(l.cutoff()) < 80. ? gold : aqua,
+                     1.);
+            else
+                text(l.throttle > .001
+                         ? fmt("%.1f s", l.fuel * 9.80665 *
+                                             (321. - 26. * atmosphere(h * 1000.).pressure / 101325.) /
+                                             ((8400000. - 600000. * atmosphere(h * 1000.).pressure / 101325.) *
+                                              l.throttle))
+                         : "待机",
+                     rx + 240., ry + 24., 18, aqua, 1.);
+            text(l.level ? "X 关机    Z 满推" : "G 高度俯仰    X 关机", rx + 16, ry + 60, 14, faint);
+            if (l.program) {
+                int k = std::min(l.turn.next(h), TurnProgram::count - 1);
+                auto node = l.turn.points[k];
+                text(fmt("%.1f km     %+.1f°", node.km, node.pitch), rx + 16., ry + 106., 17, aqua);
+            }
+        }
         text(l.guided  ? "T 快进     ,  .  倍速     空格 关机"
              : l.level ? "W/S 油门    方向键 姿态    空格 释放"
                        : "W/S 油门    方向键 姿态    空格 分级",
              x, b + 65, w < 315 ? 13 : 15, white, .5);
     }
-    text(l.guided ? "F 手动    V 视角    R 逃逸" : "F 制导    V 视角    R 逃逸", x, b + 104, 14, faint, .5);
+    text(!l.running ? "O 俯仰曲线    F 制导    Tab 座舱"
+         : l.guided ? "F 手动    V 视角    R 逃逸"
+                    : "T 快进    F 制导    Tab 座舱    R 逃逸",
+         x, b + 104, 14, faint, .5);
 }
 void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats) {
     double x = width * .5, y = height * .5;
@@ -963,7 +996,8 @@ void Hud::drawMap(const Game& g, const Catalog& c, const Display& d) {
 void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Stats& stats, int w, int h) {
     panelState = &ui;
     ui.actions.clear();
-    if (ui.hidden && !g.atPanel() && !ui.printer.active && !ui.title && !ui.paused && !ui.map && !g.factory)
+    if (ui.hidden && !ui.curve.active && !g.atPanel() && !ui.printer.active && !ui.title && !ui.paused &&
+        !ui.map && !g.factory)
         return;
     scale = std::min(h / 720., w / 1160.);
     width = w / scale;
@@ -971,7 +1005,9 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
     ui.canvasX = width;
     ui.canvasY = height;
     points.clear();
-    if (ui.printer.active)
+    if (ui.curve.active)
+        drawCurve(g, ui);
+    else if (ui.printer.active)
         drawPrinter(g, ui);
     else if (ui.map)
         drawMap(g, cat, ui);

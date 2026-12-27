@@ -412,8 +412,7 @@ void Game::command(Command c) {
     }
     if (powered()) {
         if (c == Command::Pilot) {
-            launch.guided = !launch.guided;
-            launch.warp = 0;
+            launch.enableGuide(!launch.guided);
             say(launch.guided ? "自动制导" : "手动控制");
         }
         if (c == Command::Recall) {
