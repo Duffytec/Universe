@@ -558,6 +558,15 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                   : g.quadTouchdown()           ? "G 停桨     空格升高     V 返回"
                   : g.quad.mode == Quad::Height ? "空格上升   Ctrl 下降   Q/E 航向   V 返回"
                                                 : "空格 / Ctrl 油门    X 定高   V 返回";
+        } else if (onFoot && !g.site() && ShuttleBoat::atPier(g.body.pos)) {
+            double wait = ShuttleBoat::schedule(g.earth);
+            next = wait > 0. ? fmt("渡船    %.0f s 后到港", ceil(wait))
+                             : fmt("靠岸    %.0f s 后离港", ceil(-wait));
+            tip = "走到栈桥尽头登船    T 六倍速";
+        } else if (onFoot && near.type == Target::Ferry && g.swim.wet < .3) {
+            auto ship = g.nearFerry(g.body.pos);
+            next = fmt("渡船    %.1f km/h", ship ? ship->speed * 3.6 : 0.);
+            tip = "E 离船    Tab 切换视角    T 六倍速";
         } else if (g.swim.wet > .32 && onFoot) {
             next = g.swim.depth > 1.69 ? fmt("水深 %.1f m    氧气 %.0f s", g.swim.depth - 1.69, g.swim.air)
                                        : fmt("水深   %.1f m", g.swim.depth);

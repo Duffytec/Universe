@@ -269,6 +269,11 @@ double Game::floorAt(V p) const {
             (p.y >= .315 * (p.x + 7.) - 1.86 || p.x < -18.))
             return std::max(surfaceHeight(0, p.x, p.z), .315 * (p.x + 7.));
         double h = surfaceHeight(0, p.x, p.z);
+        if (p.x >= -28.32 && p.x < -7. && std::abs(p.z - ShuttleBoat::dockZ) < 1.925 &&
+            p.y >= ShuttleBoat::pierHeight(p.x) - .34)
+            h = std::max(h, ShuttleBoat::pierHeight(p.x));
+        if (auto boat = nearFerry(p))
+            h = std::max(h, boat->surface(p));
         if (p.y >= 6.5 && p.x >= -199.5 && p.x <= 5.5 && std::abs(p.z + 81.) < 3.)
             h = std::max(h, 8.68);
         if (p.y > .024 || (p.x > -9. && p.x < 52. && p.z > -88. && p.z < 38.))

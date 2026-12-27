@@ -487,6 +487,52 @@ vec3 deepFlight(vec3 d,out float temperature) {
 
 // A bounded set of sources transferred by the contact solver. Branch away
 // before evaluating trigonometry for all but the nearest few fragment groups.
+// The two hulls leave breaking shoulders, narrow jet wash and an outer
+// gravity-wave envelope. Compress the path to a tangent and signed
+// curvature so the visible trail bends through the turns.
+uniform int boatCount;
+uniform vec4 launches[3]; // XZ waterline centre, direction of travel
+uniform vec4 runout[3];   // signed across-track offsets at 10, 20, 30 m
+float shipWake(vec2 p,float distanceToEye,inout vec2 slope){
+    if(boatCount==0 || distanceToEye>258.)return 0.;
+    float foam=0.;
+    for(int j=0;j<boatCount;++j){
+        vec4 item=launches[j];
+        vec2 d=p-item.xy;
+        if(dot(d,d)>1260.)continue;
+        vec2 side=vec2(-item.w,item.z);
+        float s=-dot(d,item.zw);
+        if(s< -6.4 || s>30.)continue;
+        float age=max(0.,s*.1);
+        vec3 off=runout[j].xyz;
+        float a=clamp(age,0.,1.);
+        float bend=a*a*off.x;
+        if(age>1.)bend=mix(off.x,off.y,clamp(age-1.,0.,1.));
+        if(age>2.)bend=mix(off.y,off.z,age-2.);
+        float x=dot(d,side)-bend;
+        if(abs(x)>4.7+.37*s) continue;
+        float taper=runout[j].w*(1.-smoothstep(12.,30.,s))*smoothstep(-5.9,-4.26,s);
+        vec2 noise=textureLod(noiseMap,p*.041+vec2(.049,-.067)*time,0.).bg-.5;
+        float froth=textureLod(noiseMap,p*.121+noise*.13+vec2(.085,.112)*time,0.).r;
+        float v=abs(x);
+        // The 0.354 slope is tan(asin(1/3)). The thin shoulder crests
+        // emerge from the bow. The aerated jets start at the transoms.
+        float edge=v-1.55-.354*(s+4.5)+noise.y*.45;
+        float fromProp=s-4.44;
+        float wash=abs(v-1.55+noise.x*(.52+.04*s))/(.58+max(0.,fromProp)*.053);
+        float bow=exp(-abs(edge)*1.91);
+        float jet=smoothstep(-.76,.2,fromProp)*exp(-wash*wash);
+        float ridge=smoothstep(-3.55,0.,edge)*(1.-smoothstep(.13,.88,edge));
+        float front=taper*(.75*bow+.214*ridge+.625*jet);
+        float crest=cos(edge*6.32+noise.x*.77);
+        slope+=front*(.18*noise+.214*crest*side*sign(x)-.077*item.zw);
+        float bubbles=smoothstep(.25,.887,noise.y*.56+froth+.11*noise.x);
+        float broken=textureLod(noiseMap,p*.48-noise*.281-vec2(.019,.048)*time,0.).b;
+        bubbles*=smoothstep(.007,.912,broken+.134*crest);
+        foam+=taper*max(0.,(.091+1.17*bubbles)*(.899*jet+.72*bow)+.159*ridge*crest);
+    }
+    return min(1.,foam*(1.-smoothstep(155.,258.,distanceToEye)));
+}
 float disturbance(vec2 p, float distanceToEye, inout vec2 slope){
     if(wakeCount==0||distanceToEye>92.)return 0.;
     float foam=0.;
@@ -579,6 +625,7 @@ vec3 water(vec3 d,vec2 coord,vec2 patchPos,vec2 localGradient){
     sw-=gravityC*.071*cos(phases.z)*vec2(.17,.06);
     sw+=localGradient;
     float churn=disturbance(p,t,sw);
+    churn=max(churn,shipWake(p,t,sw));
     vec3 n=normalize(vec3(sw.x,1.,sw.y));
     vec3 reflected=reflect(d,n);
     reflected.y=abs(reflected.y);

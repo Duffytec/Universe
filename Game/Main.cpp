@@ -1309,6 +1309,61 @@ Game scene(int n) {
         g.lastDelivery = int(g.proper / 3600.);
         g.toastTime = 0.;
     }
+    if (n >= 564 && n <= 579) {
+        g = Game();
+        g.stage = 5;
+        g.earth = g.proper = n == 565 || n == 568 || n == 574 ? 21888. : n == 569 ? 19. : 823.;
+        g.lastDelivery = int(g.proper / 3600.);
+        int id = (n == 573 || n == 574) ? 2 : 0;
+        auto v = g.ferries().ships[id];
+        if (n <= 569 || n == 573 || n == 574) {
+            g.command(Command::Drone);
+            V offset[] = {{-5.45, 3.84, -8.1}, {-7.9, 3.7, 8.48}, {7.8, 2.91, -6.28},
+                          {-5.06, 16., 12.7},  {0., 8.1, 20.3},   {-7.1, 2.43, 6.03}};
+            V camera = v.toWorld(offset[(n - 564) % 6]);
+            V toward = v.centre + V(0., 1.05, 0.) - camera;
+            g.drone = {camera, azimuth(toward), atan2(toward.y, flat(camera, v.centre))};
+            g.quad.start(g.drone);
+        } else {
+            g.body = {v.toWorld({0., -1.52, 6.22}), v.course, .12};
+            if (n >= 571)
+                g.boardFerry();
+            if (n == 572 || n == 576)
+                g.thirdPerson = true;
+            if (n >= 575) {
+                for (int k = 0; k < 482; k++)
+                    g.step({});
+                g.body.yaw = wrap(g.body.yaw + pi * (n == 575 ? 1. : .404));
+            }
+        }
+        g.toastTime = 0.;
+    }
+    if (n >= 580 && n <= 589) {
+        g = Game();
+        g.stage = 5;
+        g.earth = g.proper = n == 580 ? 1. : n == 585 ? 21895. : n == 587 ? 20. : 10.;
+        g.lastDelivery = int(g.proper / 3600.);
+        g.body = {{-6., 0., 32.}, -pi * .5, -.137};
+        if (n == 581 || n == 585)
+            g.body = {{-19.26, ShuttleBoat::pierHeight(-19.26), 32.}, -pi * .47, -.088};
+        if (n == 582 || n == 583 || n == 588 || n == 589)
+            g.body = {{-26.62, ShuttleBoat::pierHeight(-26.62), 32.}, -1.164, -.169};
+        if (n == 583 || n == 588 || n == 589)
+            g.boardFerry();
+        if (n == 588 || n == 589) {
+            for (int i = 0; i < 2900; ++i)
+                g.step({});
+            g.thirdPerson = n == 589;
+        }
+        if (n == 584 || n == 586 || n == 587) {
+            g.command(Command::Drone);
+            V camera = n == 584 ? V(-38., 7.31, 40.58) : n == 586 ? V(-16.36, 20.1, 12.63) : V(-23., 2., 46.);
+            V dir = V(-28., -.412, 31.) - camera;
+            g.drone = {camera, azimuth(dir), atan2(dir.y, flat(dir, {}))};
+            g.quad.start(g.drone);
+        }
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -2916,8 +2971,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
     if (onlyScene == -4)
         cases.clear();
     if (onlyScene == -4 || onlyScene == -2)
-        cases.insert(cases.end(), {449, 452, 455, 459, 462, 465, 468, 472, 476, 478, 480,
-                                   482, 484, 487, 489, 494, 496, 497, 499, 507, 511, 516});
+        cases.insert(cases.end(), {449, 452, 455, 459, 462, 465, 468, 472, 476, 478, 480, 482, 484,
+                                   487, 489, 494, 496, 497, 499, 507, 511, 516, 549, 565, 582, 588});
     if (onlyScene >= 0 && onlyScene <= 640)
         cases = {onlyScene};
     for (int n : cases) {

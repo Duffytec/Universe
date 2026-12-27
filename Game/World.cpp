@@ -214,6 +214,14 @@ Pilot Game::observer() const {
     double pitch = std::clamp(tiltSurface - (seat ? .269 : .212) + (seat ? 0. : a.pitch * .81), -1.32, .76);
     if (ski.on && mode == Mode::Foot)
         pitch = std::clamp(tiltSurface - .213 + .56 * ski.pitch * cos(panSurface), -1.3, .66);
+    // Lift the follow camera over the cabin as the passenger looks aft.
+    // The boom still tests the actual roof and any bridge overhead.
+    if (mode == Mode::Foot) {
+        if (auto vessel = nearFerry(a.pos); vessel && vessel->aboard(a.pos)) {
+            double aft = smooth((vessel->Z.Dot(forward(yaw)) - .084) / .627);
+            pitch += (std::min(pitch, -.715) - pitch) * aft;
+        }
+    }
     V center = a.pos + V(0., seat ? 1.38 : mode == Mode::Foot ? 1.42 : .1, 0.);
     double lengthM = (seat ? 7.85 : mode == Mode::Foot ? 3.96 : 2.27) * distanceFactor;
     V end = center - forward(yaw, pitch) * lengthM;
@@ -227,6 +235,8 @@ Pilot Game::observer() const {
         V probe = mix(center, end, i / double(steps));
         bool blocked = false;
         if (!site()) {
+            if (auto boat = nearFerry(probe); boat && boat->blocked(probe, .16))
+                blocked = true;
             if (cityObstacle(probe, .16) || fieldObstacle(probe, .14))
                 blocked = true;
             if (!blocked && blockedByDonor(probe, .14, .15, taken))
@@ -359,6 +369,15 @@ Goal Game::interact() const {
             offer(Target::Part, p->p, "查看与装配", p->id, p->radius());
     if (alpine)
         return result;
+    if (mode == Mode::Foot && result.type == Target::None)
+        if (auto ship = nearFerry(p)) {
+            if (ship->aboard(p))
+                return {Target::Ferry, p, ship->moored() ? "下船到渡口" : "下水"};
+            if (ship->moored() && ShuttleBoat::atPier(p) && p.x < -25.62)
+                return {Target::Ferry, p, "登上渡船"};
+            if (ship->ladder(p))
+                return {Target::Ferry, p, "从尾梯登船"};
+        }
     if (!system) {
         for (int i = 0; i < int(nodes.size()); ++i)
             if (!(taken >> i & 1)) {
@@ -744,6 +763,9 @@ void Game::command(Command c) {
         scanned = earth - proper;
         say("记录已写入   /   返回昼岸提交时差数据");
         break;
+    case Target::Ferry:
+        boardFerry();
+        break;
     case Target::Survey:
         ++survey;
         charge = 100;
@@ -837,6 +859,8 @@ void Game::moveSurface(V& p, V diff, Mode mode) {
         double clearance = mode == Mode::Car ? 1.15 : .32;
         if (outpost() && (mode != Mode::Drone || v.y < earthPad.y + 4.) &&
             inside({earthPad, {2., 0., 3.2}}, v, clearance))
+            return false;
+        if (auto boat = nearFerry(v); boat && boat->blocked(v, clearance))
             return false;
         if (cityObstacle(v, clearance) || fieldObstacle(v, clearance))
             return false;
@@ -982,7 +1006,16 @@ void Game::step(const Control& in, double dt) {
         cruise(in, dt);
         return;
     }
+    // Large clock jumps would skip both the docking and the contact surface.
+    // On the deck keep steering, hydrostatics and contact at their normal rate.
     const bool fast = in.wait && mode == Mode::Foot && !ski.on;
+    if (fast && !site() && (ShuttleBoat::atPier(body.pos) || nearFerry(body.pos))) {
+        Control accelerated = in;
+        accelerated.wait = false;
+        for (int j = 0; j < 6; ++j)
+            step(accelerated, dt);
+        return;
+    }
     double elapsed = dt * (fast ? 3600. : 1.);
     if (phase == Phase::Space) {
         if (!system && toGate && autoNav && !flight.lunar) {

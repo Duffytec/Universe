@@ -79,6 +79,12 @@ const char* Game::prepare(const Order& a, Piece& p, std::vector<Piece>* draft) c
         return reason;
     auto& item = trial[target];
     if (item.root()) {
+        if (auto boat = nearFerry(item.p); boat) {
+            if (item.fixed())
+                return "请在固定地面上锚固";
+            if (boat->blocked(item.p, item.radius()))
+                return "请避开渡船上层建筑";
+        }
         double floor = floorAt(item.p);
         item.p.y = item.foot + (item.fixed() ? floor : std::max(floor, waterAt(item.p)) + .045);
         if (!site() &&

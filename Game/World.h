@@ -12,6 +12,7 @@
 #include "Relay.h"
 #include "Workshop.h"
 #include "Ripples.h"
+#include "Marine.h"
 #include "Snow.h"
 
 namespace tide {
@@ -118,7 +119,7 @@ struct Control {
 };
 enum class Mode { Foot, Car, Drone, Ship };
 enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise, Ascent, Entry, Lander };
-enum class Target { Node, Station, Ship, Beacon, Gate, Land, Survey, Part, None };
+enum class Target { Node, Station, Ship, Beacon, Gate, Land, Survey, Part, Ferry, None };
 struct Goal {
     Target type;
     V pos;
@@ -180,6 +181,11 @@ struct Game {
     Immersion swim;
     WaterFrame water;
     Ripples ripples;
+    mutable SeaTraffic boats;
+    const SeaTraffic& ferries() const;
+    const ShuttleBoat* nearFerry(V p) const;
+    void boardFerry();
+    void moveDeck(double dt);
     Pilot roadCar{{14, 0, 11}};
     V streetSpeed{};
     Quad quad;

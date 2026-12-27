@@ -75,10 +75,11 @@ enum Shape {
     CargoPod,
     ParcelVan,
     Carrier,
+    Shuttle,
     FirstDesign,
     Count = FirstDesign + maxBlueprints
 };
-static_assert(FirstDesign - Sedan == 42);
+static_assert(FirstDesign - Sedan == 43);
 inline Shape designShape(int k) {
     return Shape(FirstDesign + k);
 }

@@ -156,6 +156,23 @@ int main(int argc, char** argv) {
     g.drone.pos.y = 6.;
     g.quad.start(g.drone);
     run(g, {}, 4.6);
+    // The approaching ferry can now keep this exact stretch of water awake.
+    // No rotor impulse should remain after a climb to six metres.
+    CHECK(g.ripples.active() && g.water.count > 0);
+    for (int j = 0; j < g.water.count; ++j)
+        CHECK(!g.water.wakes[j].wash);
+    run(g, {}, 6.7);
+    CHECK(!g.ripples.active() && !g.water.count);
+    // Independent rotor-only case, away from the service channel.
+    g.drone.pos = {-76., -1.531, 6.};
+    g.quad.start(g.drone);
+    run(g, {}, 1.);
+    CHECK(g.ripples.active() && g.water.count == 4);
+    for (int j = 0; j < g.water.count; ++j)
+        CHECK(g.water.wakes[j].wash);
+    g.drone.pos.y = 6.;
+    g.quad.start(g.drone);
+    run(g, {}, 4.6);
     CHECK(!g.ripples.active());
     // At 70 degrees of bank the lower propeller reaches the pad before
     // the skids. Its disc, not the centre, sets the clearance.

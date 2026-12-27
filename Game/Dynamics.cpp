@@ -167,6 +167,7 @@ void Game::groundForces(const Control& in, double dt) {
     const Sea sea(*this);
     water = {};
     nearby.clear();
+    moveDeck(dt);
     bool walking = mode == Mode::Foot, driving = mode == Mode::Car;
     V start = body.pos;
     auto& s = swim;
@@ -208,6 +209,8 @@ void Game::groundForces(const Control& in, double dt) {
     integrate(s.v, person, 91., 111., {.51, 1.82, .44}, dt);
     moveSurface(body.pos, {s.v.x * dt, 0., s.v.z * dt}, Mode::Foot);
     if (!site()) {
+        if (auto boat = nearFerry(body.pos); boat && boat->contact(body.pos, s.v, .32, 1.82))
+            ++water.contacts;
         V pace = (body.pos - start) / dt;
         if (traffic.contact(body.pos, body.yaw, .302, .302, 1.8, 91., pace) > 0.)
             ++water.contacts;
@@ -313,6 +316,11 @@ void Game::groundForces(const Control& in, double dt) {
                 nearby.add(j, child.p, child.p + d, {radius, child.size.y * .5, radius});
             }
         };
+        // A deck can sail out from under an inactive piece when the player
+        // leaves the area or advances time. Keep its sleep state only while
+        // a support still exists there. Static quays need no extra updates.
+        if (!sea.site && p.rest > .7 && SeaTraffic::channel(p.p) && p.p.y - half > floorAt(p.p) + .035)
+            p.rest = 0.;
         if (p.fixed() || (!pilot && p.rest > .7 &&
                           (sea.site > 1 || (sea.site == 0 && p.p.y - half > -1.61) ||
                            (sea.site == 1 && p.p.y - half > sea.tide.height + sea.tide.amplitude + 2.7)))) {
@@ -375,6 +383,13 @@ void Game::groundForces(const Control& in, double dt) {
             if (q.surface - p.p.y < half + .39)
                 water.add(viewer, p.p, r, std::min(1., .09 + length(p.v - q.flow) * .17 + length(p.v) * .071),
                           p.v - q.flow + p.v * .17);
+        }
+        if (auto boat = nearFerry(p.p)) {
+            V keel = p.p - V(0., half, 0.);
+            if (boat->contact(keel, p.v, p.radius(), p.foot + p.top)) {
+                p.p = keel + V(0., half, 0.);
+                ++water.contacts;
+            }
         }
         double ground = floorAt(p.p) + half;
         restOn(p.p, p.v, ground, dt, 4.6);

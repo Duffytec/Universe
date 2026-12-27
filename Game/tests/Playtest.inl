@@ -324,6 +324,36 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         press(GLFW_KEY_V);
         log << "Rooftop charging, manual lift, independent yaw and pickup OK\n";
     }
+    {
+        auto earlier = g;
+        g = Game{};
+        g.stage = 5;
+        Control in;
+        in.move = 1.;
+        g.body.yaw = pi;
+        advance(457, in);
+        g.body.yaw = -pi * .5;
+        advance(769, in);
+        require(ShuttleBoat::atPier(g.body.pos) && g.interact().type == Target::Ferry, "walk to gangway");
+        press(GLFW_KEY_E);
+        require(g.ferries().ships[0].aboard(g.body.pos), "walk onto moving vessel");
+        press(GLFW_KEY_E);
+        require(ShuttleBoat::atPier(g.body.pos), "return to gangway");
+        press(GLFW_KEY_E);
+        auto time = g.earth;
+        auto start = g.body.pos;
+        in = {};
+        in.wait = true;
+        advance(360, in);
+        require(g.ferries().ships[0].aboard(g.body.pos) && std::abs(g.earth - time - 18.) < .002 &&
+                    flat(start, g.body.pos) > 29.,
+                "6x ferry clock");
+        press(GLFW_KEY_E);
+        advance(103);
+        require(g.swim.wet > .45 && g.mode == Mode::Foot, "leave ferry in water");
+        log << "Walk from spawn to ferry, board, fast travel and disembark OK\n";
+        g = std::move(earlier);
+    }
     press(GLFW_KEY_P);
     require(g.alpine, "free exploration ski start");
     press(GLFW_KEY_F6);

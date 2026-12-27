@@ -201,3 +201,100 @@ def postal(cargo_bed):
     dump(True)
 postal(False)
 postal(True)
+
+
+# A ten-metre electric passenger shuttle. Nominal waterline y=0.
+# Two separate wave-piercing hulls, open boarding deck, rescue ladder and
+# handrails. Coordinates are shared with the deck contacts in Marine.cpp.
+start('Shuttle',(16.,0.,-24.))
+chines=((-1.,.48),(-1.,.03),(-.76,-.61),(-.316,-.959),(0.,-1.),
+        (.316,-.959),(.76,-.61),(1.,.03),(1.,.48),(.88,1.),(-.88,1.))
+for s in (-1,1):
+    x=s*1.55
+    def lines(sec,mat):
+        shell([[(x+u*w,y+r*v,z) for u,v in chines] for z,w,y,r in sec],mat,False)
+    lines([(-5.26,.018,.285,.396),(-4.61,.254,.077,.578),
+           (-3.25,.462,-.06,.676),(-1.47,.528,-.085,.684),
+           (1.16,.535,-.084,.664),(3.56,.508,-.019,.63),(4.94,.455,.066,.517)],'Porcelain')
+    lines([(-5.17,.055,.31,.061),(-4.58,.288,.228,.077),
+           (-3.18,.472,.187,.077),(-1.44,.564,.184,.077),
+           (1.21,.565,.184,.077),(3.56,.538,.184,.077),(4.947,.467,.189,.077)],'Sea')
+    pipe([(x+s*.105,.479,-4.96),(x+s*.497,.421,-3.6),(x+s*.569,.428,3.38),
+          (x+s*.461,.428,4.916)],.081,'Rubber')
+    cylinder((x,-.333,3.843),(x,-.332,4.87),.274,'Alloy',.184,12)
+    annulus((x,-.335,0),2,[(4.81,.224),(5.025,.247),(5.027,.184),(4.795,.121)],'Titanium',14)
+    cylinder((x,-.337,4.887),(x,-.337,4.96),.097,'Graphite',n=8)
+    plate((s*1.724,.66,-.326),(.476,.12,8.421),'Ceramic',.055)
+    plate((s*1.962,.564,.125),(.141,.115,7.813),'Graphite',.03)
+    # Rail, bollards, fenders.
+    for a,b in ((-3.751,-2.723),(1.498,4.384)):
+        for z in (a,(a+b)*.5,b):
+            cylinder((s*1.946,.718,z),(s*1.946,1.536,z),.027,'Titanium',n=6)
+        for y in (1.098,1.54):
+            strut((s*1.946,y,a),(s*1.946,y,b),.029,'Porcelain')
+    for z in (-3.56,3.82):
+        cylinder((s*1.766,.719,z),(s*1.766,.828,z),.057,'Titanium',n=6)
+        strut((s*1.766,.831,z-.134),(s*1.766,.831,z+.134),.034,'Titanium')
+        cylinder((s*2.079,.231,z),(s*2.079,.797,z),.109,'Graphite',n=9)
+        cylinder((s*2.081,.54,z),(s*2.081,.599,z),.112,'Amber',n=9)
+        strut((s*1.946,1.539,z),(s*2.079,.769,z),.016,'Alloy')
+    plate((s*1.35,.68,4.51),(1.13,.09,.699),'Ceramic',.041)
+    # A line of soft orange aft seating, a rated 2.8 m opening at the stern.
+    plate((s*1.612,.877,2.86),(.37,.316,2.044),'Titanium',.049)
+    plate((s*1.58,1.089,2.86),(.475,.172,2.122),'Amber',.052)
+    plate((s*1.852,1.268,2.86),(.097,.514,2.104),'Sea',.048)
+    strut((s*.504,.791,4.279),(s*.504,.791,4.908),.038,'Titanium')
+    strut((s*.504,.791,4.905),(s*.504,-.462,5.103),.041,'Titanium')
+    plate((s*.572,.735,4.258),(.086,.031,.571),'Amber')
+plate((0.,.549,0.),(3.937,.342,9.561),'Porcelain',.123)
+plate((0.,.717,2.966),(3.76,.025,3.195),'Alloy')
+for j in range(12):
+    plate((0.,.736,1.501+j*.259),(3.42,.012,.215),'Titanium')
+for j in range(4):
+    strut((-.522,.453-.255*j,4.967+.038*j),(.522,.453-.255*j,4.967+.038*j),.041,'Hatch')
+plate((0.,.727,4.48),(1.132,.026,.12),'Amber')
+# Section loft around full-height windows and silver pillars.
+def chamfer(x,front,aft,y,corner=.256):
+    return [(x-corner,y,front),(x,y,front+corner),(x,y,aft-corner),(x-corner,y,aft),
+            (-x+corner,y,aft),(-x,y,aft-corner),(-x,y,front+corner),(-x+corner,y,front)]
+shell([chamfer(1.642,-3.311,1.461,.716),chamfer(1.688,-3.207,1.504,1.318)],'Porcelain',False)
+shell([chamfer(1.68,-3.228,1.497,1.213),chamfer(1.709,-3.218,1.511,1.371)],'Sea',False)
+low=chamfer(1.702,-3.181,1.511,1.362)
+high=chamfer(1.426,-2.454,1.359,2.768)
+shell([low,high],'Canopy',False)
+for a,b in zip(low,high):
+    tube(a,b,.043,'Ceramic',box=True)
+for s in (-1,1):
+    for z in (-2.136,-1.189,-.248,.697):
+        tube((s*1.699,1.349,z),(s*1.442,2.818,z+.228),.042,'Ceramic',box=True)
+    plate((s*1.693,1.067,-.665),(.038,.117,4.12),'Amber')
+    tube((s*.717,1.341,-3.193),(s*.678,2.771,-2.482),.041,'Graphite',box=True)
+    plate((s*.899,1.07,-3.281),(.581,.161,.05),'Glass')
+    plate((s*.525,1.574,1.497),(.088,1.754,.114),'Titanium')
+    plate((s*.224,1.608,1.521),(.433,1.727,.083),'Graphite')
+    plate((s*.224,1.908,1.572),(.362,.924,.02),'Glass')
+    plate((s*.225,1.077,1.578),(.432,.177,.017),'Amber')
+    annulus((s*1.085,1.692,0.),2,[(1.555,.333),(1.625,.379),(1.708,.312),
+              (1.708,.248),(1.632,.211),(1.555,.259)],'Burn',18)
+    for j in (-1,1):
+        plate((s*1.085+j*.299,1.692,1.683),(.16,.084,.063),'Porcelain',.016)
+    strut((s*1.801,.718,-3.75),(s*1.801,1.547,-3.75),.029,'Titanium')
+    pipe([(s*1.945,1.54,-3.75),(s*1.69,1.49,-4.371),(0.,1.461,-4.416)],.037,'Titanium')
+shell([chamfer(1.754,-2.806,1.578,2.747),chamfer(1.781,-2.84,1.598,2.872),
+       chamfer(1.66,-2.72,1.467,2.967)],'Porcelain',False)
+plate((0.,2.985,-.64),(2.864,.048,3.785),'Alloy',.015)
+for u in range(5):
+    for w in range(6):
+        plate((.557*(u-2),3.016,.609*(w-2.5)-.643),(.522,.021,.577),'Solar')
+# Low radar mast and dual optical units clear the guideway below its cables.
+for s in (-1,1):
+    tube((s*1.536,2.94,-2.28),(s*1.265,3.582,-2.16),.067,'Alloy',box=True)
+    cylinder((s*1.538,2.891,-1.2),(s*1.538,3.091,-1.2),.081,'Graphite',n=8)
+    plate((s*1.79,2.813,-.65),(.047,.056,3.74),'Sea')
+plate((0.,3.573,-2.16),(2.614,.119,.263),'Ceramic',.047)
+cylinder((0.,3.627,-2.16),(0.,3.729,-2.16),.182,'Graphite',n=12)
+cylinder((0.,3.729,-2.16),(0.,3.911,-2.16),.355,'Porcelain',.303,16)
+plate((.0,3.96,-2.16),(.91,.094,.16),'Alloy',.035)
+plate((.0,3.384,-2.16),(.436,.292,.243),'Rubber',.059)
+cylinder((0.,3.404,-2.245),(0.,3.402,-2.362),.101,'Glass',n=10)
+dump(True)

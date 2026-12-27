@@ -1513,6 +1513,33 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     if (lunarDraw && moonMesh.rows == lolaRows)
         drawSelene(g, v);
     const auto shift = ground ? scenes[g.site()].moving.origin : V{};
+    int vessels = 0;
+    GLfloat launches[12], tracks[12];
+    if (ground && !g.site() && !below && stats.quality && v.pos.y < 143. &&
+        flat(v.pos, {-70, 0, -7.5}) < 366.) {
+        auto& sea = g.ferries();
+        for (int j = 0; j < SeaTraffic::count; ++j) {
+            const auto& ship = sea.ships[j];
+            V p = ship.centre - shift;
+            if (ship.speed < .15 || length(ship.centre - v.pos) > 283. ||
+                !v.visible(ship.centre + ship.Z * 9., 27.))
+                continue;
+            auto xy = launches + vessels * 4;
+            xy[0] = float(p.x);
+            xy[1] = float(p.z);
+            xy[2] = float(-ship.Z.x);
+            xy[3] = float(-ship.Z.z);
+            // Recent waterline points lie on the analytic route. No wake
+            // histories, particles, vertex allocation or readback.
+            for (int k = 0; k < 3; ++k) {
+                ShuttleBoat old;
+                old.steer(j, g.earth - 10. * (k + 1) / ShuttleBoat::cruise);
+                tracks[vessels * 4 + k] = float((old.centre - ship.centre).Dot(ship.R));
+            }
+            tracks[vessels * 4 + 3] = float(ship.speed / ShuttleBoat::cruise);
+            ++vessels;
+        }
+    }
     auto viewSky = [&](const Program& prog) {
         prog.use();
         prog.set("eye", v.pos - shift);
@@ -1541,6 +1568,11 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         prog.set("tide", V(tide.centre, tide.amplitude, tide.speed));
         prog.set("resolution", float(w), float(h));
         int n = ground ? std::min(g.water.count, stats.quality ? 8 : g.mode == Mode::Drone ? 5 : 3) : 0;
+        prog.set("boatCount", vessels);
+        if (vessels && prog.get("launches[0]") >= 0) {
+            glUniform4fv(prog.get("launches[0]"), vessels, launches);
+            glUniform4fv(prog.get("runout[0]"), vessels, tracks);
+        }
         prog.set("wakeCount", n);
         if (n && prog.get("wake[0]") >= 0) {
             GLfloat foam[32], velocities[16];

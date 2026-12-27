@@ -405,6 +405,7 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
             if (!(g.taken & (1 << i)))
                 symbol(nodes[i].pos, scale > (i >= 8 && i <= 11 ? 36. : 13.) ? nodes[i].name : "",
                        nodes[i].pos.y > 10. ? mint : gold, false);
+        symbol({-27., 0., ShuttleBoat::dockZ}, "渡口", mint, false);
         symbol(fabricator, "制造台", paper);
         symbol(g.pad(), g.stage == 5 ? "飞船" : "船坞", paper);
         if (g.stage >= 1 && !g.work.stripped)

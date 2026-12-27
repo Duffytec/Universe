@@ -893,7 +893,52 @@ void Scene::build(int id) {
         Model r(all, {-6.8, 0, -110});
         rail(r, 31);
         Model south(all, {-6.8, 0, 18.});
-        rail(south, 18);
+        rail(south, 3);
+        Model jettyExit(all, {-6.8, 0., 34.});
+        rail(jettyExit, 14);
+        // A separate passenger gangway, clear of the swimming slipway.
+        auto plank = [](double x, double dz) {
+            return V(x, ShuttleBoat::pierHeight(x), ShuttleBoat::dockZ + dz);
+        };
+        for (int n = 0; n < 2; ++n) {
+            auto a = plank(n ? -28.32 : -22.7368, 0.);
+            auto b = plank(n ? -22.7368 : -7., 0.);
+            V up = unit(Z.Cross(b - a));
+            m.put((a + b) * .5 - up * .157, b - a, up * .314, Z * 3.85, V(.543, .612, .593), Concrete, Box);
+            for (int s : {-1, 1}) {
+                m.put((a + b) * .5 + Z * (s * 1.788) + up * .013, b - a, up * .025, Z * .087, amber, Paint,
+                      Box);
+                for (double h : {.542, .996})
+                    m.rod(a + Z * (1.854 * s) + Y * h, b + Z * (1.854 * s) + Y * h, .036,
+                          h > .7 ? white : pewter);
+            }
+        }
+        for (int k = 0; k <= 11; ++k) {
+            double x = -7. - 21.23 * k / 11.;
+            for (int s : {-1, 1}) {
+                V anchor = plank(x, s * 1.854);
+                m.rod(anchor - Y * .181, anchor + Y * .996, .044, ink);
+                if (!(k % 2)) {
+                    m.rod(anchor + Y * .793, anchor + Y * .964, .061, k != 10 ? cyan : amber, Light);
+                    if (k > 0)
+                        m.rod(anchor - Y * 3.3, anchor - Y * .164, .177, pewter);
+                }
+            }
+            m.box(plank(x, 0.) + Y * .006, {.069, .014, 3.41}, ink, Panel);
+        }
+        for (int s : {-1, 1}) {
+            V f = plank(-28.23, 1.51 * s);
+            m.rod(f - Y * 1.16, f + Y * .231, .191, ink);
+            m.rod(f + Y * .126, f + Y * .191, .198, amber, Light);
+        }
+        for (int i = 0; i < 9; ++i)
+            m.box(plank(-27.994, (i - 4) * .296) + Y * .015, {.311, .031, .151}, amber, Paint);
+        for (int s : {-1, 1}) {
+            V p = plank(-7.52, 1.721 * s);
+            m.rod(p, p + Y * 2.43, .096, pewter);
+            m.gem(p + Y * 2.47, {.355, .491, .62}, ink);
+            m.box(p + Y * 2.49, {.365, .248, .66}, mint, Light);
+        }
         // A shallow concrete slipway cut into a four-metre rail opening.
         V along(1., .315, 0.), up = unit(V(-.315, 1., 0.));
         V edge(-7., 0., 16.);
@@ -1301,18 +1346,20 @@ void Scene::update(const Game& g, bool exterior) {
                 walker(robot, t * 5.6 + i);
             }
         }
-        for (int j = 0; j < 3; j++) {
-            double phase = std::fmod(t + j * 54., 145.);
-            V pos(-48. - j * 32., -1.92 + .1 * sin(2.37 * t + j), 85. - phase * 1.33);
-            Model ferry(moving, pos);
-            ferry.gem({0, .23, 0}, {3.8, 1.2, 9.9}, ink);
-            ferry.gem({0, .92, .2}, {3.5, .36, 8.9}, white);
-            ferry.gem({0, 1.65, -.2}, {2.95, 1.24, 6.2}, glass, Glass);
-            ferry.gem({0, 2.32, -.2}, {3.12, .18, 6.54}, white);
-            ferry.rod(Y * 2.3, Y * 3.6, .062, ink);
-            ferry.box({0, 3.6, 0}, {.16, .16, .16}, amber, Light);
-            for (int k : {-1, 1})
-                ferry.box({k * 1.75, .94, 0}, {.08, .11, 8}, cyan, Light);
+        for (const auto& v : g.ferries().ships) {
+            Model ferry(moving, v.centre);
+            ferry.u = v.x;
+            ferry.v = v.y;
+            ferry.w = v.z;
+            ferry.box({0., 1.619, -.05825}, {4.39593, 4.776, 10.4035}, V(1.), RoadCoat, Shuttle);
+            if (flat(v.centre, eye) < 190.) {
+                for (int s : {-1, 1}) {
+                    ferry.box({s * 1.794, 2.815, -.65}, {.046, .036, 3.762}, cyan, Light);
+                    ferry.box({s * 1.532, 3.118, -1.2}, {.159, .066, .151}, s > 0 ? mint : red, Light);
+                    ferry.box({s * .899, 1.07, -3.309}, {.44, .082, .037}, V(.917, .957, 1.), Light);
+                    ferry.box({s * .58, .764, 4.29}, {.067, .035, .534}, amber, Light);
+                }
+            }
         }
         for (int j = 0; j < 3; j++) {
             V p(-57. - j * 43., 34, 58. - j * 18.);
