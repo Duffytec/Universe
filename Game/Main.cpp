@@ -1148,6 +1148,60 @@ Game scene(int n) {
         }
         g.toastTime = 0.;
     }
+    if (n >= 478 && n <= 495) {
+        g = Game();
+        g.stage = 5;
+        g.earth = g.proper = 73050.;
+        g.lastDelivery = 20;
+        if (n < 484 || (n >= 488 && n <= 491)) {
+            g.enterPeaks();
+            g.changeSkis(true, n == 481 || n == 482 ? 1 : 2);
+            int ticks = n == 478   ? 72
+                        : n == 479 ? 1863
+                        : n == 480 ? 7203
+                        : n == 481 ? 460
+                        : n == 482 ? 5251
+                        : n == 483 ? 12833
+                                   : 4191;
+            for (int i = 0; i < ticks; i++) {
+                Control c;
+                if (n == 479 || n == 481 || n == 483)
+                    c.strafe = .173 * sin(i * .01134);
+                g.step(c);
+            }
+            g.tiltSurface = 0.;
+            if (n == 480) {
+                g.thirdPerson = false;
+                g.body.pitch = -.23;
+            }
+            if (n == 481)
+                g.panSurface = -2.71;
+            if (n == 483)
+                g.panSurface = .894;
+        } else {
+            g.system = 2;
+            g.trips = 3;
+            g.dock();
+            g.satellites[2] = scanTime;
+            g.body = {{n == 485   ? 661.
+                       : n == 486 ? -1582.
+                                  : 2057.,
+                       0.,
+                       n == 486   ? 725.
+                       : n == 485 ? -1032.
+                                  : -3081.},
+                      n == 485   ? 1.2
+                      : n == 486 ? 1.94
+                                 : -.79,
+                      -.095};
+            g.body.pos.y = g.floorAt(g.body.pos);
+            if (n == 487) {
+                g.command(Command::Drone);
+                g.drone = {{-1561., 230., -1973.}, 2.61, -.4};
+            }
+        }
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -2004,6 +2058,10 @@ struct Controller {
                 cursor();
             return;
         }
+        if (game.alpine && game.mode == Mode::Foot && k >= GLFW_KEY_1 && k <= GLFW_KEY_3) {
+            game.changeSkis(true, k - GLFW_KEY_1);
+            return;
+        }
         if (ui.lunarPractice && game.onMoon() && k >= GLFW_KEY_1 && k <= GLFW_KEY_3) {
             seat(false);
             game.moonPractice(k - GLFW_KEY_1);
@@ -2721,6 +2779,11 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
     if (onlyScene == -2)
         cases.insert(cases.end(),
                      {354, 357, 363, 366, 386, 392, 401, 405, 406, 409, 412, 414, 417, 433, 435, 438});
+    if (onlyScene == -4)
+        cases.clear();
+    if (onlyScene == -4 || onlyScene == -2)
+        cases.insert(cases.end(),
+                     {449, 452, 455, 459, 462, 465, 468, 472, 476, 478, 480, 482, 484, 487, 489, 494});
     if (onlyScene >= 0 && onlyScene <= 640)
         cases = {onlyScene};
     for (int n : cases) {
@@ -2730,7 +2793,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         auto g = scene(n);
         g.message.clear();
         ui.curve.active = ui.hangar.active = ui.printer.active = ui.planning = false;
-        ui.map = (n >= 39 && n <= 68) || n == 99 || n == 104 || n == 141 || (n >= 431 && n <= 438);
+        ui.map = (n >= 39 && n <= 68) || n == 99 || n == 104 || n == 141 || (n >= 431 && n <= 438) ||
+                 (n >= 488 && n <= 495);
         ui.lunar = n == 68;
         ui.alternate = n == 42 || n == 141;
         ui.detail = n == 48;
@@ -2795,6 +2859,16 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 }
                 g.step(in);
                 g.step(in);
+            } else if (n >= 462 && n <= 487) {
+                Control c;
+                if (g.mode == Mode::Car)
+                    c.move = unitTime < .66 ? .89 : 0.;
+                if (g.mode == Mode::Drone)
+                    c.move = n == 476 ? 0. : .075;
+                if (g.ski.on)
+                    c.strafe = .091 * cos(unitTime * pi * 4.);
+                g.step(c);
+                g.step(c);
             } else if (n >= 338 && n <= 351) {
                 g.proper += tick;
                 if (g.transit())
@@ -2842,7 +2916,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             } else if (ui.map) {
                 ui.angle = unitTime * 2. * pi;
                 ui.uiTime = glfwGetTime();
-                if (n == 104) {
+                if (n == 104 || (n >= 488 && n <= 495)) {
                     ui.angle = g.location().lon;
                     ui.incline = g.location().lat;
                     double drift = .5 - .5 * cos(unitTime * 4. * pi);
@@ -2969,6 +3043,8 @@ int main(int argc, char** argv) {
             directDemo = true;
         if (arg == "--timings")
             timings = true;
+        if (arg == "--ground-bench")
+            onlyScene = -4;
         if (arg == "--lunar-bench")
             onlyScene = -3;
         if (arg == "--foundry")
@@ -3265,6 +3341,14 @@ int main(int argc, char** argv) {
                             p.select(g, 0, scanEV);
                         if (i == 121)
                             p.select(g, 0, 2);
+                    }
+                    if (i >= 488 && i <= 495) {
+                        ui.map = true;
+                        ui.resetView(g);
+                        int k = (i - 488) % 4;
+                        ui.zoom = k == 0 ? 1.44 : k == 1 ? 2.205 : k == 2 ? 2.663 : 1.62;
+                        if (k == 3)
+                            ui.alternate = true;
                     }
                     if (i >= 98 && i <= 107) {
                         ui.map = true;

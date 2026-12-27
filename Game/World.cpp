@@ -209,14 +209,14 @@ Pilot Game::observer() const {
     }
     if (!following() && mode == Mode::Foot && ski.on)
         return {eye(), wrap(a.yaw + panSurface),
-                std::clamp(a.pitch + tiltSurface + ski.pitch * .74, -1.32, 1.32)};
+                std::clamp(.47 * a.pitch + tiltSurface + ski.pitch * .76 * cos(panSurface), -1.32, 1.32)};
     if (!following())
         return {eye(), a.yaw, a.pitch};
     const bool seat = mode == Mode::Car;
     double yaw = wrap(a.yaw + panSurface);
     double pitch = std::clamp(tiltSurface - (seat ? .269 : .212) + (seat ? 0. : a.pitch * .81), -1.32, .76);
     if (ski.on && mode == Mode::Foot)
-        pitch = std::clamp(pitch + .63 * ski.pitch, -1.3, .66);
+        pitch = std::clamp(tiltSurface - .213 + .56 * ski.pitch * cos(panSurface), -1.3, .66);
     V center = a.pos + V(0., seat ? 1.38 : mode == Mode::Foot ? 1.42 : .1, 0.);
     double lengthM = (seat ? 7.85 : mode == Mode::Foot ? 3.96 : 2.27) * distanceFactor;
     V end = center - forward(yaw, pitch) * lengthM;
@@ -814,7 +814,7 @@ void Game::moveSurface(V& p, V diff, Mode mode) {
             return floorAt(v) < v.y + (mode == Mode::Car ? .48 : .31);
         }
         if (site()) {
-            if (site() != 1 && (std::abs(v.x) > 205 || std::abs(v.z) > 205))
+            if (streaming() && highlandObstacle(site(), v, mode == Mode::Car ? 1.12 : .31))
                 return false;
             if (mode == Mode::Foot) {
                 double support = floorAt(v);

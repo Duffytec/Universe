@@ -540,10 +540,11 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             tip = "WASD 划水   空格 上浮   Ctrl 下潜   R 回收";
         } else if (g.ski.on) {
             next = fmt("滑行 %.0f m    落差 %.0f m", g.ski.run, g.ski.drop);
-            tip = g.alpine ? "Y 上山   S 制动   空格 起跳   G 卸板" : "S 制动   空格 起跳   G 卸板";
+            tip = g.alpine ? "1 / 2 / 3 上山   S 制动   空格 起跳   G 卸板" : "S 制动   空格 起跳   G 卸板";
         } else if (g.alpine) {
             next = "雪岭   /   山谷探索";
-            tip = g.stage >= 1 ? "Y 缆车    G 滑雪    C 车辆    P 返回" : "Y 缆车    G 滑雪    P 返回";
+            tip = g.stage >= 1 ? "1 雪脊   2 中站   3 主峰   G 滑雪   C 车辆   P 返回"
+                               : "1 雪脊   2 中站   3 主峰   G 滑雪   P 返回";
         } else if (g.system == 2) {
             next = g.survey == 3 ? "光谱已集齐，可返航" : fmt("采集光谱    %d / 3", g.survey);
             tip = "E 采样    I 打印    C 勘探车    V 无人机";

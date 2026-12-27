@@ -4,9 +4,6 @@
 
 namespace tide {
 namespace {
-constexpr int pitch(int layer) {
-    return 4 << (2 * layer);
-}
 static_assert(terrainN == 257, "atlas.frag needs the same chart tile edge");
 } // namespace
 void Render::Topography::releaseCold(double wall) {
@@ -40,7 +37,7 @@ void Render::Topography::prepareDEM() {
 // One page for each 4x change in scale. All levels are anchored on the
 // simulation lattice and the signed heights include the same road cuttings,
 // islands and biome variation that the ground collision system sees.
-void Render::Topography::Page::fill(V centre, int step) {
+void Render::Topography::Page::fill(V centre, int step, int zone) {
     constexpr int n = terrainN;
     height.resize(n * n);
     int dx = int(std::clamp((centre.x - origin.x) / step, -double(n), double(n)));
@@ -52,8 +49,11 @@ void Render::Topography::Page::fill(V centre, int step) {
         float* out = height.data() + j * n;
         bool reuse = i1 > i0 && in >= 0 && in < n;
         auto line = [&](int from, int to) {
-            for (int i = from; i < to; i++)
-                out[i] = float(earthKnot(centre.x + step * (i - n / 2), centre.z + step * (j - n / 2)));
+            double z = centre.z + step * (j - n / 2);
+            for (int i = from; i < to; i++) {
+                double x = centre.x + step * (i - n / 2);
+                out[i] = float(zone ? surfaceHeight(zone, x, z) : earthKnot(x, z));
+            }
         };
         if (!reuse)
             line(0, n);
@@ -65,7 +65,21 @@ void Render::Topography::Page::fill(V centre, int step) {
     }
     origin = centre;
 }
-void Render::Topography::update(V centre, double span, double time, bool synchronous) {
+void Render::Topography::update(V centre, double span, double time, bool synchronous, int zone) {
+    if (zone != site) {
+        // Coordinates on different planets can be numerically identical.
+        // Reuse texture storage but never reuse a sample from another site.
+        if (worker.valid())
+            worker.get();
+        pending = -1;
+        for (auto& page : pages)
+            page.origin = {1.e10, 0., 0.};
+        validAfter = {};
+        uploaded = {};
+        metadata = {};
+        site = zone;
+    }
+    auto pitch = [zone](int layer) { return (zone ? 2 : 4) << (2 * layer); };
     lastUse = glfwGetTime();
     glActiveTexture(GL_TEXTURE9);
     if (!layers) {
@@ -92,7 +106,7 @@ void Render::Topography::update(V centre, double span, double time, bool synchro
         upload(pending);
         pending = -1;
     }
-    double target = std::clamp(log2(std::max(1., span / 240.)) * .5, 0., double(count - 1));
+    double target = std::clamp(log2(std::max(1., span / (zone ? 120. : 240.))) * .5, 0., double(count - 1));
     int best = -1;
     V next;
     double cost = 100.;
@@ -108,7 +122,7 @@ void Render::Topography::update(V centre, double span, double time, bool synchro
             double grid = pitch(i) * 32.;
             V aligned(grid * round(centre.x / grid), 0., grid * round(centre.z / grid));
             if (synchronous) {
-                pages[i].fill(aligned, pitch(i));
+                pages[i].fill(aligned, pitch(i), zone);
                 upload(i);
                 dx = centre.x - aligned.x;
                 dz = centre.z - aligned.z;
@@ -128,7 +142,8 @@ void Render::Topography::update(V centre, double span, double time, bool synchro
     }
     if (best >= 0) {
         pending = best;
-        worker = std::async(std::launch::async, [this, best, next] { pages[best].fill(next, pitch(best)); });
+        worker = std::async(std::launch::async,
+                            [this, best, next, pitch, zone] { pages[best].fill(next, pitch(best), zone); });
     }
 }
 void Render::Topography::submit(const Program& program) {

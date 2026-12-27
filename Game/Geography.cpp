@@ -66,6 +66,17 @@ V groundPoint(Geo place) {
         return c >= 0. ? initial : initial + V(pi * sphereM, 0., 0.);
     return initial + p * (sphereM * atan2(s, c) / s);
 }
+V valleyOrigin() {
+    // Align the lift to an even-metre lattice node in the global grid.
+    static const V origin = [] {
+        V v = groundPoint(valleyGeo);
+        return V(2. * round(v.x * .5), 0., 2. * round(v.z * .5));
+    }();
+    return origin;
+}
+double valleyDatum() {
+    return relief(valleyGeo) - 2.;
+}
 double gridNorth(V local) {
     if (flat(local, initial) < 100.)
         return gridAngle;

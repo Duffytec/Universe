@@ -279,7 +279,8 @@ void main(){
         base*=1.-edge(vec2(P.x+P.z,P.y)/vec2(.28,1.),1.4)*.48;
     }else if(kind==0){spec=.26;shine=67.;}
     if(world>0 && (kind==12 || kind==7)){
-        vec2 coord=P.xz+P.y*vec2(.32,.21);
+        vec2 rock=P.xz+((world==2||world==3)?mod(geoShift,1000.):vec2(0.));
+        vec2 coord=rock+P.y*vec2(.32,.21);
         float bands=texture(noiseMap,coord*.018).g;
         float fine=texture(noiseMap,coord*.092).g;
         if(world==1){
@@ -308,13 +309,13 @@ void main(){
             float snow=cap*settle;
             if(world==2){
                 // Frost in sheltered gullies and across high, wind-scoured ridges.
-                float drift=texture(noiseMap,vec2(.015*P.x-.023*P.z,.16*P.y)+.036*bands).g;
+                float drift=texture(noiseMap,vec2(.015*rock.x-.023*rock.y,.16*P.y)+.036*bands).g;
                 snow=cap*mix(.23,.99,smoothstep(.216,.61,n.y+.72*(drift-.52)+.312*(bands-.51)));
                 base*=vec3(.73,.87,1.04)*(.77+.43*drift);
             }
             if(world==3){
-                float striae=texture(noiseMap,vec2(P.x*.013-P.z*.021,P.y*.016+P.z*.007)+.052*bands).g;
-                float fracture=texture(noiseMap,vec2(P.x*.029+P.z*.042,P.y*.166+P.z*.012)+.078*striae).g;
+                float striae=texture(noiseMap,vec2(rock.x*.013-rock.y*.021,P.y*.016+rock.y*.007)+.052*bands).g;
+                float fracture=texture(noiseMap,vec2(rock.x*.029+rock.y*.042,P.y*.166+rock.y*.012)+.078*striae).g;
                 striae=mix(striae,fracture,.35);
                 base=mix(vec3(.097,.11,.145),vec3(.483,.453,.419),.42*bands+.35*fine+.23*striae);
                 base*=.43+.69*striae+.16*fine;
@@ -422,7 +423,7 @@ void main(){
     if(world==0)fog=max(max(fog,smoothstep(1510.,2170.,dist)),1.-exp(-dist*.00044));
     vec3 haze=world==2?vec3(.755,.39,.24):world==0?vec3(.738,.829,.865):vec3(.258,.304,.38);
     haze+=key*pow(max(0.,dot(ray,sun)),6.)*(world==0?.24:.13);
-    if(world==3){haze=vec3(.682,.794,.904);fog=1.-exp(-dist*.00165);}
+    if(world==3){haze=vec3(.574,.689,.838);fog=1.-exp(-dist*.00103);}
     if(terra&&day<1.){
         float s=pow(max(0.,dot(ray,sun)),3.);
         haze=mix(vec3(.027,.062,.124),haze,day);
@@ -431,7 +432,7 @@ void main(){
     }
     if(world==2)fog*=.69;
     if(world==4)fog=0.;
-    float opacity=1.;
+    float opacity=(world==2||world==3)?1.-smoothstep(980.,2060.,dist):1.;
     if(ascending!=0&&pass==0){
         float lift=smoothstep(97.,622.,clearance);
         opacity=1.-max(lift,smoothstep(597.,1693.,dist)*smoothstep(94.,345.,clearance));

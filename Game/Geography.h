@@ -13,6 +13,8 @@ constexpr Geo harbour{122. * pi / 180., 31. * pi / 180.};
 constexpr Geo valleyGeo{100.18 * pi / 180., 27.26 * pi / 180.};
 Geo geography(V local);
 V groundPoint(Geo place);
+V valleyOrigin();
+double valleyDatum();
 double gridNorth(V local);
 double flightDistance(Geo a, Geo b);
 void loadRelief(const std::filesystem::path& directory);

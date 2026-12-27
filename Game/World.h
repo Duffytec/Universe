@@ -365,6 +365,7 @@ struct Game {
     double nightTime() const { return earth * std::sqrt(1. - 3. / orbitM); }
     Tide ocean() const { return tideAt(nightTime()); }
     int site() const { return onMoon() ? 4 : alpine ? 3 : system; }
+    bool streaming() const { return site() == 0 || site() == 2 || site() == 3; }
     bool mapped() const { return (onMoon() ? lunarSurvey : satellites[system]) >= scanTime; }
     bool transit() const { return phase == Phase::Transit; }
     bool deep() const { return phase == Phase::Cruise; }
@@ -404,18 +405,30 @@ struct Game {
     SkiState ski;
     SnowField snowField;
     bool powder(V p) const;
-    void changeSkis(bool lift = false);
+    void changeSkis(bool lift = false, int route = 0);
     void stepSki(const Control& in, double dt, double floor);
     void snowStep(V start, V startCar, double dt);
+    Geo mapGeo(V p) const {
+        if (alpine)
+            return geography(valleyOrigin() + p);
+        if (system == 2) {
+            double r = bodies[home(system)].radiusKm * 1000.;
+            return {wrap(p.x / r), std::clamp(-p.z / r, -.5 * pi, .5 * pi)};
+        }
+        return system ? Geo{0., 0.} : geography(p);
+    }
+    V mapPoint(Geo p) const {
+        if (alpine)
+            return groundPoint(p) - valleyOrigin();
+        if (system == 2)
+            return V(p.lon, 0., -p.lat) * (bodies[home(system)].radiusKm * 1000.);
+        return system ? V{} : groundPoint(p);
+    }
     Geo location() const {
         if (onMoon())
             return moonGeo(landingMoon() ? luna.radar.normal
                                          : MoonGround(luna.anchor).normal(active().pos.x, active().pos.z));
-        return system   ? Geo{0., 0.}
-               : alpine ? valleyGeo
-                        : geography(phase == Phase::Ground ? active().pos
-                                    : entering()           ? ship.pos
-                                                           : initial);
+        return mapGeo(phase == Phase::Ground ? active().pos : entering() ? ship.pos : initial);
     }
     bool expedition(Geo site);
     int64_t lastDelivery = 0;

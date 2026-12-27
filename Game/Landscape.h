@@ -8,6 +8,7 @@
 namespace tide {
 double highway(double z);
 double earthKnot(double x, double z);
+double earthBase(double x, double z);
 bool portDeck(double x, double z);
 bool fieldObstacle(V p, double radius);
 struct CityLot {
@@ -23,6 +24,7 @@ struct Prop {
     float cs = 1., sn = 0.;
 };
 Prop vegetation(int x, int z);
+bool highlandObstacle(int site, V p, double radius);
 
 // CPU-produced patches, uploaded into an atlas once on moving into a region.
 // A stationary observer touches no tile data, even while looking around.
@@ -57,12 +59,12 @@ class Landscape {
     };
     using Upload = std::function<void(int, const Pixels&)>;
     explicit Landscape();
-    void update(V eye, const Upload& upload);
+    void update(V eye, const Upload& upload, int site = 0);
     V anchor{};
     std::vector<Tile> cache;
     std::vector<int> active;
     int generated = 0, peak = 0;
-    static Pixels build(Tile& tile);
+    static Pixels build(Tile& tile, int site = 0);
     static std::vector<Key> cover(V centre);
 
   private:
@@ -74,7 +76,9 @@ class Landscape {
         V centre;
         std::vector<Key> keys;
         std::vector<Page> pages;
+        int zone = 0;
     };
+    int zone = 0;
     unsigned generation = 0;
     std::unordered_map<uint64_t, int> table;
     std::future<Batch> job;

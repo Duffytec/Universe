@@ -44,7 +44,7 @@ void Hud::drawCompass(const Game& g, const View& v, bool regional) {
     double x = width * .5;
     double d = azimuth(v.z);
     if (!g.orbit() && !g.system && !g.onMoon())
-        d -= regional ? gridNorth(v.pos) : gridAngle;
+        d -= g.alpine ? gridNorth(valleyOrigin() + v.pos) : regional ? gridNorth(v.pos) : gridAngle;
     double deg = fmod(d * 180. / pi + 1080., 360.);
     // Azimuth graduations scroll beneath a fixed line of sight.
     for (int i = -9; i <= 9; ++i) {

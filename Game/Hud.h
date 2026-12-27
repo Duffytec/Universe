@@ -106,9 +106,9 @@ struct Display {
     bool surveying = false, pointAway = false, gatePlot = false;
     double refusedAt = -100.;
     Geo destination(const Game& g) const {
-        if (layer(g) == 1 && !g.site()) {
-            V p = pointAway ? groundPoint({angle, incline}) : g.active().pos;
-            return geography(p + V(panX, 0., panZ));
+        if (layer(g) == 1 && g.streaming()) {
+            V p = pointAway ? g.mapPoint({angle, incline}) : g.active().pos;
+            return g.mapGeo(p + V(panX, 0., panZ));
         }
         return {angle, incline};
     }
@@ -194,7 +194,7 @@ struct Display {
     mutable double canvasX = 1280., canvasY = 720.;
     mutable int starMatch = -1;
     bool siteKnown(const Game& g) const {
-        return !g.system || g.satellites[g.system] >= scanTime * (Mapper::firstImage({0., 0.}) + .00001);
+        return !g.system || g.satellites[g.system] >= scanTime * (Mapper::firstImage(g.location()) + .00001);
     }
     double moonScale() const { return canvasY * .393 * (zoom <= 1. ? zoom : std::pow(zoom, 8.55)); }
     int layer(const Game& g) const {

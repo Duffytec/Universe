@@ -106,7 +106,7 @@ struct Render {
         struct Page {
             V origin{1.e10, 0., 0.};
             std::vector<float> height;
-            void fill(V centre, int step);
+            void fill(V centre, int step, int zone);
         };
         std::array<Page, count> pages;
         std::array<V, count> uploaded{};
@@ -116,18 +116,18 @@ struct Render {
         };
         std::array<Coordinate, count> metadata{};
         std::future<void> worker;
-        int pending = -1;
+        int pending = -1, site = 0;
         GLuint layers = 0, dem = 0;
         double lastUse = 0.;
         void releaseCold(double wall);
         void prepareDEM();
-        void update(V centre, double span, double time, bool synchronous);
+        void update(V centre, double span, double time, bool synchronous, int zone = 0);
         void submit(const Program&);
         ~Topography();
     } topo;
-    void streamLand(const View&);
+    void streamLand(const View&, int site = 0);
     void drawLand(const Game&, const View&, int pass, V lx, V ly);
-    GLuint landMesh = 0, landIndex = 0, landVao = 0, landOrigins = 0, elevation[3]{};
+    GLuint landMesh = 0, landIndex = 0, landVao = 0, landOrigins = 0, elevation[1]{};
     GLuint soil[2]{};
     void surfaceMaterials(const fs::path& assets);
     GLuint airTable = 0, night = 0, overflight = 0;
@@ -151,7 +151,7 @@ struct Render {
         double radius;
         GridPoint base;
     };
-    std::array<Patch, patches> terrainBounds[3];
+    std::array<Patch, patches> terrainBounds[1];
     std::vector<Instance> batch[Count];
     GLuint mesh[Count]{}, instances[Count]{}, vao[Count]{}, blank = 0;
     int meshCount[Count]{};

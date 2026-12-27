@@ -132,7 +132,7 @@ vec3 streets(vec2 p,out float coverage){
     vec2 delta=(p-centre)/localScale+viewOrigin;
     float x=delta.x,z=delta.y;
     vec3 col;
-    if(site==0||site==3){
+    if(site==0||site==3||site==2){
         vec4 t=regional(delta,coverage);
         float v=clamp(dot(t.yzw,normalize(vec3(-.63,.62,-.47))),-.46,1.);
         float h=t.x;
@@ -154,14 +154,14 @@ vec3 streets(vec2 p,out float coverage){
         soil*=.67+.67*v;
         soil+=.105*contour;
         col=mix(water,soil,land)+vec3(.082,.272,.243)*exp(-abs(h+2.)*.81);
-        if(site==3) {
-            vec2 q=delta+walkOrigin;
-            float fine=(1.-smoothstep(118.,255.,length(q)))*(1.-smoothstep(628.,2750.,span));
-            vec4 e=texture(elevation,(q*.5+128.5)/257.);
-            float light=.62+.57*max(0.,dot(e.yzw,normalize(vec3(-.54,.48,-.53))));
-            vec3 snow=vec3(.592,.712,.793)*light+.092*hair(vec2(e.x/4.,.5));
-            col=mix(col,snow,fine);
-            coverage=max(coverage,fine);
+        if(site==3||site==2) {
+            float rim=clamp(.68+.59*v,.18,1.3);
+            vec3 ice=mix(vec3(.217,.286,.377),vec3(.629,.749,.824),smoothstep(.57,.978,t.z));
+            if(site==2) {
+                vec3 plain=mix(vec3(.419,.161,.095),vec3(.737,.426,.248),smoothstep(-181.,27.,h));
+                col=mix(plain,ice*.883,.71*smoothstep(18.,45.,h)*smoothstep(.44,.862,t.z))*rim;
+            }else col=ice*rim;
+            col+=.081*contour;
         }else if(span<18000.){
         x+=walkOrigin.x;
         z+=walkOrigin.y;
@@ -214,6 +214,12 @@ vec3 streets(vec2 p,out float coverage){
                         :mix(vec3(.013,.076,.141),vec3(.026,.243,.297),s);
         col=mix(col,farLand,shell);
         if(layer==0||layer==5)coverage*=1.-smoothstep(.37,.79,length(delta)/max(680.,span))*.42;
+    }
+    if(site==2 && survey<1.){
+        // Never uncover an unscanned swath by dragging or zooming in.
+        vec2 unit=(walkOrigin+(p-centre)/localScale)*vec2(1.,-1.)/6850000.;
+        vec2 uv=unit/vec2(2.*PI,PI)+.5;
+        coverage*=step(passTime(uv),survey);
     }
     float spacing=10.*exp2(floor(log2(max(1.,span/110.))));
     col+=.058*hair(delta/spacing);
@@ -292,8 +298,8 @@ void main(){
         if(layer==7&&(p.y>screen.y-313.||p.x>pane*.553)){pixel=vec4(base,1.);return;}
         float coverage;
         vec3 map=streets(p,coverage);
-        if(coverage<.999&&layer==1&&systemId==0)
-            base=globeLayer(delta/(6371008.*scale),base);
+        if(coverage<.999&&layer==1&&site!=1)
+            base=globeLayer(delta/((site==2?6850000.:6371008.)*scale),base);
         pixel=vec4(mix(base,map,coverage),1.);return;
     }
     if(layer==6||layer==9){

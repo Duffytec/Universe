@@ -137,7 +137,8 @@ V Game::localLight() const {
         return moonTangent(luna.anchor).local(moonFrame(earth).local(unit(-positionOf(moonId, earth))));
     if (system)
         return lightSource(system);
-    auto frame = alpine ? earthFrame(earth, true) : earthFrame(earth, location(), gridNorth(active().pos));
+    auto frame =
+        earthFrame(earth, location(), gridNorth(alpine ? valleyOrigin() + active().pos : active().pos));
     return frame.local(unit(-positionOf(3, earth)));
 }
 double Game::panelFlux(const Piece& p, V light) const {

@@ -865,7 +865,9 @@ void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
             continue;
         if (item.type == Prop::Boulder) {
             m.box(p - Y * (.134 * h), {1.59 * h, 1.1 * h, 1.23 * h},
-                  mix(V(.202, .213, .24), V(.45, .408, .34), item.tone), Rock, Stone, angle);
+                  (system == 2 ? mix(V(.307, .129, .081), V(.632, .39, .293), item.tone)
+                               : mix(V(.202, .213, .24), V(.45, .408, .34), item.tone)),
+                  Rock, Stone, angle);
         } else {
             float type = item.type == Prop::Pine ? 0.f : item.type == Prop::Aspen ? 1.f : 2.f;
             plants.push_back(
@@ -910,7 +912,7 @@ void Scene::update(const Game& g, bool exterior) {
     // Rebase before converting metres to GPU floats, including at sites
     // on the other side of the Earth.
     auto eye = g.eye();
-    moving.origin = system ? V{} : V(round(eye.x / 4096.) * 4096., 0., round(eye.z / 4096.) * 4096.);
+    moving.origin = g.streaming() ? V(round(eye.x / 4096.) * 4096., 0., round(eye.z / 4096.) * 4096.) : V{};
     for (auto& l : moving)
         l.clear();
     if (g.onMoon()) {

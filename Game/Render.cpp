@@ -454,7 +454,8 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     for (int j = 0; j <= side; ++j)
         for (int i = 0; i <= side; ++i)
             local[j * (side + 1) + i] = {GLushort(i), GLushort(j)};
-    for (int site = 1; site <= 3; ++site) {
+    {
+        constexpr int site = 1;
         std::vector<Sample> terrain(terrainN * terrainN);
         // Sample the extra border once, so normals match at shared edges.
         {
@@ -793,7 +794,7 @@ bool Render::MoonTiles::update(bool visible, bool wait) {
     return level < 7;
 }
 void Render::begin() {
-    if (topo.dem)
+    if (topo.dem || topo.layers)
         topo.releaseCold(glfwGetTime());
     if (pending[current]) {
         GLint ready = 0;
@@ -866,6 +867,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         pr.set("lightCenter", lightCenter - shift);
         pr.set("shadowExtent", shadowExtent);
         pr.set("seaLevel", float(waterline));
+        if (g.site() == 2 || g.site() == 3)
+            pr.set("geoShift", float(shift.x), float(shift.z));
         // The shadow-only link may optimize away all non-depth uniforms.
         if (pr.uniforms.count("pass"))
             pr.set("pass", pass);
@@ -1008,7 +1011,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             stats.visible += int(b.size());
         stats.calls++;
     }
-    if (g.site() == 0 && pass != 3) {
+    if (g.streaming() && pass != 3) {
         bindPass(pass == 2 ? terrainShadow : terrainProgram);
         drawLand(g, v, pass, lx, ly);
         if (!s.plants.empty()) {
@@ -1020,10 +1023,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             grove.draw(v, s, pass, stats, leaves, lightCenter, shadowExtent.x, waterline);
         }
     }
-    if (g.site() != 0 && !g.onMoon() && pass != 3) {
+    if (g.site() == 1 && pass != 3) {
         std::array<GridPoint, patches> base;
         int count = 0;
-        for (const auto& patch : terrainBounds[g.site() - 1]) {
+        for (const auto& patch : terrainBounds[0]) {
             if (pass == 2) {
                 // Off-camera terrain can cast a shadow. Cull against the
                 // light's orthographic volume independently of the viewer.
@@ -1040,7 +1043,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         if (count) {
             bindPass(pass == 2 ? terrainShadow : terrainProgram);
             (pass == 2 ? terrainShadow : terrainProgram).set("streamed", 0);
-            sample(2, elevation[g.site() - 1]);
+            sample(2, elevation[0]);
             glBindVertexArray(landVao);
             glVertexAttrib4f(6, .62f, .34f, .206f, float(Dust));
             glBindBuffer(GL_ARRAY_BUFFER, landOrigins);
@@ -1087,22 +1090,25 @@ void Render::syncSnow(const SnowField& field, V shift, const Program& surface) {
     surface.set("trackOffset", float(std::remainder(shift.x, double(S::span))),
                 float(std::remainder(shift.z, double(S::span))));
 }
-void Render::streamLand(const View& v) {
+void Render::streamLand(const View& v, int site) {
     sample(2, landAtlas);
     constexpr int d = Landscape::samples;
-    land.update(v.pos, [&](int slot, const Landscape::Pixels& tile) {
-        glTexSubImage2D(GL_TEXTURE_2D, 0, (slot % Landscape::rows) * d, (slot / Landscape::rows) * d, d, d,
-                        GL_RGBA, GL_FLOAT, tile.data());
-    });
+    land.update(
+        v.pos,
+        [&](int slot, const Landscape::Pixels& tile) {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, (slot % Landscape::rows) * d, (slot / Landscape::rows) * d, d, d,
+                            GL_RGBA, GL_FLOAT, tile.data());
+        },
+        site);
 }
-void Render::drawLand(const Game&, const View& v, int pass, V lx, V ly) {
+void Render::drawLand(const Game& g, const View& v, int pass, V lx, V ly) {
     using Address = std::array<float, 4>;
     std::array<Address, Landscape::capacity> patches;
     int count = 0;
     for (int slot : land.active) {
         auto& tile = land.cache[slot];
         auto p = tile.centre;
-        if (tile.top < waterline - .24 && v.pos.y >= waterline)
+        if (!g.site() && tile.top < waterline - .24 && v.pos.y >= waterline)
             continue;
         if (pass == 2) {
             V delta = p - lightCenter;
@@ -1117,7 +1123,7 @@ void Render::drawLand(const Game&, const View& v, int pass, V lx, V ly) {
                 continue;
         }
         auto [x, z, step] = tile.origin;
-        const auto origin = scenes[0].moving.origin;
+        const auto origin = scenes[g.site()].moving.origin;
         patches[count++] = {float(x - origin.x), float(z - origin.z), float(step), float(slot)};
     }
     if (!pass)
@@ -1126,15 +1132,18 @@ void Render::drawLand(const Game&, const View& v, int pass, V lx, V ly) {
         return;
     auto& pr = pass == 2 ? terrainShadow : terrainProgram;
     pr.set("streamed", 1);
-    V relative = land.anchor - scenes[0].moving.origin;
+    V relative = land.anchor - scenes[g.site()].moving.origin;
     pr.set("terrainCentre", float(relative.x), float(relative.z));
     auto region = regionAt(v.pos.x, v.pos.z);
     pr.set("climate", float(region.snow), float(region.dryness));
-    auto shift = scenes[0].moving.origin;
+    auto shift = scenes[g.site()].moving.origin;
     pr.set("geoShift", float(shift.x), float(shift.z));
     sample(2, landAtlas);
     glBindVertexArray(landVao);
-    glVertexAttrib4f(6, .5f, .48f, .3f, 15.f);
+    if (g.site())
+        glVertexAttrib4f(6, .62f, .34f, .206f, float(Dust));
+    else
+        glVertexAttrib4f(6, .5f, .48f, .3f, 15.f);
     glBindBuffer(GL_ARRAY_BUFFER, landOrigins);
     glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(Address), nullptr);
     glBufferData(GL_ARRAY_BUFFER, count * sizeof(Address), patches.data(), GL_STREAM_DRAW);
@@ -1166,8 +1175,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     bool ground = !g.orbit() && level < .999;
     const bool earthView = !g.system || g.mode == Mode::Ship;
     EarthFrame earth = earthView ? earthFrame(g.earth, g.alpine) : EarthFrame{};
-    if (!g.site() && (g.entering() || g.phase == Phase::Ground))
-        earth = earthFrame(g.earth, g.location(), gridNorth(v.pos));
+    if (!g.system && g.streaming() && (g.entering() || g.phase == Phase::Ground))
+        earth = earthFrame(g.earth, g.location(), gridNorth(g.alpine ? valleyOrigin() + v.pos : v.pos));
     if (earthView && !g.system && (g.powered() || g.phase == Phase::Space) && g.flight.valid) {
         auto inertial = earthFrame(g.parkingEpoch());
         earth.x = inertial.x;
@@ -1200,8 +1209,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     if (ground) {
         auto& s = scenes[g.site()];
         s.update(g, v.exterior);
-        if (!g.site()) {
-            streamLand(v);
+        if (g.streaming()) {
+            streamLand(v, g.site());
             stats.tiles = int(land.active.size());
             stats.uploaded = land.generated;
             bool wet = false;
@@ -1371,6 +1380,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     }
     glBindVertexArray(blank);
     viewSky(sky);
+    sky.set("skyPosition", float(v.pos.x), float(v.pos.z));
     V dive(0., eyeDepth, 0.);
     if (eyeDepth > -.2) {
         auto slope = [&](V d) {
@@ -1517,14 +1527,23 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     // Blend the already depth-resolved town over the four ground caches.
     // Destination alpha stores the fade of the closest visible surface.
     bool coastBlend = (g.powered() || g.entering()) && ground && level > 0.;
-    if (coastBlend) {
-        glDisable(GL_DEPTH_TEST);
+    // Source alpha fades the last rings into the distant panorama. Stop the
+    // fullscreen triangle against nearby opaque geometry before sky shading.
+    bool mountainBlend = ground && (g.site() == 2 || g.site() == 3);
+    if (coastBlend || mountainBlend) {
+        if (mountainBlend)
+            glDepthRange(0., .99986);
+        else
+            glDisable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE_MINUS_DST_ALPHA, GL_DST_ALPHA);
     }
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    if (coastBlend) {
-        glEnable(GL_DEPTH_TEST);
+    if (coastBlend || mountainBlend) {
+        if (mountainBlend)
+            glDepthRange(0., 1.);
+        else
+            glEnable(GL_DEPTH_TEST);
         glDisable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }
@@ -1705,7 +1724,7 @@ void Render::displayPart(const Game& g, int id, Order order, const std::vector<P
 }
 Render::~Render() {
     glDeleteTextures(1, &landAtlas);
-    glDeleteTextures(3, elevation);
+    glDeleteTextures(1, elevation);
     glDeleteTextures(1, &snow);
     glDeleteTextures(2, soil);
     glDeleteTextures(1, &landscape);

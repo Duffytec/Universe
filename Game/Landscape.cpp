@@ -3,6 +3,8 @@
 #include <chrono>
 #include <stdexcept>
 #include <utility>
+#include <thread>
+#include <atomic>
 
 namespace tide {
 namespace {
@@ -75,6 +77,13 @@ bool portDeck(double x, double z) {
     return x >= -7. && x <= 126. && z >= -110.5 && z <= 90.5;
 }
 double earthKnot(double x, double z) {
+    auto centre = valleyOrigin();
+    if (std::abs(x - centre.x) < 8900. && std::abs(z - centre.z) < 8900. &&
+        std::hypot(x - centre.x, z - centre.z) < 8900.)
+        return valleyDatum() + surfaceHeight(3, x - centre.x, z - centre.z);
+    return earthBase(x, z);
+}
+double earthBase(double x, double z) {
     if (portDeck(x, z))
         return 0.;
     double boundary = rangeToCity(x, z);
@@ -185,6 +194,47 @@ bool fieldObstacle(V p, double r) {
         }
     return false;
 }
+// Sparse solids use the same 8 m cells as the landscape. No global list
+// or all-pairs collision pass is needed, even far from the base camp.
+Prop highlandProp(int site, int i, int j) {
+    Random rng{hash2(i, j) ^ (site == 2 ? 0xa67d0921u : 0x43b6db8du)};
+    double x = (i + rng.range(.12, .88)) * 8., z = (j + rng.range(.12, .88)) * 8.;
+    Prop p{{x, 0., z}, 0., 0., Prop::None, 0.f};
+    if (x * x + z * z < 225. * 225.)
+        return p;
+    const bool valley = site == 3;
+    if (valley && z >= -3610. && z < 184. && std::abs(x) < 28.)
+        return p;
+    if (valley && z >= -2120. && z < -342. && std::abs(x - 48. - 129. * sin(-z * .00141)) < 20.)
+        return p;
+    const double woods = noise(.0125 * x, .0139 * z);
+    if (rng.next() > (valley ? .54 : .345) + woods * (valley ? .44 : .265))
+        return p;
+    bool trees = valley && rng.next() < .84 * (1. - smooth((-z - 1380.) / 2110.));
+    p.type = trees ? Prop::Pine : Prop::Boulder;
+    double size = rng.next();
+    p.height = trees ? (5.1 + size * 8.65) : (.22 + size * size * size * (valley ? 2.82 : 2.35));
+    p.angle = rng.next() * 2. * pi;
+    p.tone = float(rng.next());
+    return p;
+}
+bool highlandObstacle(int site, V p, double radius) {
+    if (p.x * p.x + p.z * p.z < 220. * 220.)
+        return false;
+    const double pad = radius + 2.13;
+    for (int j = int(floor((p.z - pad) / 8.)); j <= int(floor((p.z + pad) / 8.)); ++j)
+        for (int i = int(floor((p.x - pad) / 8.)); i <= int(floor((p.x + pad) / 8.)); ++i) {
+            auto q = highlandProp(site, i, j);
+            if (q.type == Prop::None || q.height < .67)
+                continue;
+            double r = radius + q.height * (q.type == Prop::Pine ? .024 : .663);
+            double x = q.p.x - p.x, z = q.p.z - p.z;
+            if (x * x + z * z < r * r &&
+                p.y < surfaceHeight(site, q.p.x, q.p.z) + q.height * (q.type == Prop::Pine ? 1. : .44))
+                return true;
+        }
+    return false;
+}
 Landscape::Landscape() : cache(capacity) {
     table.reserve(capacity * 2);
     active.reserve(capacity);
@@ -212,7 +262,7 @@ std::vector<Landscape::Key> Landscape::cover(V center) {
             visit(visit, x + i * span, z + j * span, 64);
     return keys;
 }
-Landscape::Pixels Landscape::build(Tile& tile) {
+Landscape::Pixels Landscape::build(Tile& tile, int site) {
     auto [x, z, step] = tile.origin;
     const int width = step * edge;
     constexpr int stride = samples + 2;
@@ -221,7 +271,9 @@ Landscape::Pixels Landscape::build(Tile& tile) {
         for (int i = -1; i <= samples; ++i) {
             double u = x + i * step, v = z + j * step;
             // The harbour is an authored solid quay with its own walls.
-            height[(j + 1) * stride + i + 1] = float(portDeck(u, v) ? -.14 : earthKnot(u, v));
+            height[(j + 1) * stride + i + 1] = float(site             ? surfaceHeight(site, u, v)
+                                                     : portDeck(u, v) ? -.14
+                                                                      : earthKnot(u, v));
         }
     Pixels data;
     float lo = 1.e9f, hi = -1.e9f;
@@ -239,13 +291,13 @@ Landscape::Pixels Landscape::build(Tile& tile) {
     tile.bottom = lo;
     tile.centre = {x + .5 * width, .5 * (lo + hi), z + .5 * width};
     tile.radius = length({.5 * width, .5 * (hi - lo), .5 * width}) + .12;
-    if (step <= 8 && hi > -.4f) {
+    if (step <= 8 && (site || hi > -.4f)) {
         for (int j = z / 8; j < (z + width) / 8; ++j)
             for (int i = x / 8; i < (x + width) / 8; ++i) {
-                auto prop = vegetation(i, j);
+                auto prop = site ? highlandProp(site, i, j) : vegetation(i, j);
                 if (prop.type == Prop::None)
                     continue;
-                if (step > 2) {
+                if (site || step > 2) {
                     // Set distant roots on the coarser mesh, not several
                     // metres above a slope that no longer exists at this LOD.
                     double u = (prop.p.x - x) / step, v = (prop.p.z - z) / step;
@@ -262,7 +314,7 @@ Landscape::Pixels Landscape::build(Tile& tile) {
                 tile.props.push_back(prop);
             }
     }
-    if (step == 2 && hi > .45f && rangeToCity(x + 16., z + 16.) > 11.) {
+    if (!site && step == 2 && hi > .45f && rangeToCity(x + 16., z + 16.) > 11.) {
         Random r{hash2(x + 17, z - 53)};
         Region area = regionAt(x + 16., z + 16.);
         if (area.dryness < .94 && lo < area.snow) {
@@ -291,8 +343,36 @@ Landscape::Pixels Landscape::build(Tile& tile) {
     return data;
 }
 Landscape::Batch Landscape::compute(Batch batch) {
-    for (auto& q : batch.pages)
-        q.surface = build(q.tile);
+    // Walking and flying refresh only a narrow ring on one background
+    // thread. A long-distance transfer has no overlap with the old pages:
+    // use up to four cores during that one blocking refill, including this
+    // thread. Small interleaved batches avoid concentrating the dense LODs.
+    const size_t count = batch.pages.size();
+    const unsigned width = count < 112 ? 1u : std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
+    std::atomic<size_t> next{0};
+    auto run = [&] {
+        for (;;) {
+            const size_t start = next.fetch_add(6, std::memory_order_relaxed);
+            if (start >= count)
+                break;
+            for (size_t i = start; i < std::min(count, start + 6); ++i) {
+                auto& q = batch.pages[i];
+                q.surface = build(q.tile, batch.zone);
+            }
+        }
+    };
+    std::array<std::future<void>, 3> others;
+    for (unsigned i = 1; i < width; i++) {
+        try {
+            others[i - 1] = std::async(std::launch::async, run);
+        } catch (const std::system_error&) {
+            break;
+        }
+    }
+    run();
+    for (auto& job : others)
+        if (job.valid())
+            job.get();
     return batch;
 }
 void Landscape::commit(Batch batch, const Upload& upload) {
@@ -328,7 +408,17 @@ void Landscape::commit(Batch batch, const Upload& upload) {
         active.push_back(slot);
     }
 }
-void Landscape::update(V p, const Upload& upload) {
+void Landscape::update(V p, const Upload& upload, int site) {
+    if (zone != site) {
+        if (job.valid())
+            (void)job.get();
+        table.clear();
+        for (auto& t : cache)
+            t = Tile{};
+        active.clear();
+        generation = 0;
+        zone = site;
+    }
     generated = 0;
     V q(8. * round(p.x / 8.), 0., 8. * round(p.z / 8.));
     if (job.valid()) {
@@ -338,7 +428,7 @@ void Landscape::update(V p, const Upload& upload) {
     }
     if (generation && q == anchor)
         return;
-    Batch batch{q, cover(q), {}};
+    Batch batch{q, cover(q), {}, zone};
     for (auto k : batch.keys)
         if (!table.count(k.tag())) {
             batch.pages.emplace_back();

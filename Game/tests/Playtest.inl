@@ -158,7 +158,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         checkGL("LOLA transform feedback");
     }
     auto& g = app.game;
-    int frames = 0, minTiles = Render::patches, maxTiles = 0;
+    int frames = 0, minTiles = Landscape::capacity, maxTiles = 0, maxActive = 0;
     auto paint = [&]() {
         r.begin();
         auto offset = r.lunarTiles.offset;
@@ -166,7 +166,10 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         require(r.lunarTiles.offset <= offset + 524288, "lunar per-frame byte limit");
         if (g.orbit())
             require(r.stats.total == 0 && r.stats.terrainPatches == 0, "ground submissions in orbit");
-        if (g.system == 2 && g.mode == Mode::Foot) {
+        if (g.system == 2 && g.mode == Mode::Foot && g.phase == Phase::Ground) {
+            require(r.stats.terrainPatches < r.stats.tiles && r.stats.tiles <= Landscape::capacity,
+                    "terrain view budget");
+            maxActive = std::max(maxActive, r.stats.tiles);
             minTiles = std::min(minTiles, r.stats.terrainPatches);
             maxTiles = std::max(maxTiles, r.stats.terrainPatches);
         }
@@ -839,6 +842,14 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     }
     {
         Game original = g;
+        press(GLFW_KEY_3);
+        require(g.alpine && g.ski.on && g.body.pos.z < -3400., "upper lift");
+        paint();
+        require(r.stats.terrainPatches > 0 && r.stats.tiles > r.stats.terrainPatches, "open valley near crest");
+        advance(378);
+        press(GLFW_KEY_2);
+        require(g.body.pos.z > -1350. && g.body.pos.z < -1300., "middle lift");
+        g = original;
         press(GLFW_KEY_Y);
         require(g.alpine && g.ski.on && g.thirdPerson, "ski lift");
         advance(996);
@@ -876,6 +887,34 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     press(GLFW_KEY_TAB);
     advance(162);
     require(app.ui.layer(g) == 1, "mountain relief");
+    auto verifyPanning = [&]() {
+        auto& u = app.ui;
+        u.slideChart(g, .17, -2.61);
+        Geo pin = u.destination(g);
+        V mapped = g.mapPoint(pin);
+        require(flat(mapped, g.active().pos) > 900., "unbounded map cursor");
+        u.zoomChart(g, -3.);
+        require(u.layer(g) == 0 && flat(g.mapPoint(u.destination(g)), mapped) < .00001, "map zoom out pin");
+        u.zoomChart(g, 3.);
+        require(u.layer(g) == 1 && flat(g.mapPoint(u.destination(g)), mapped) < .00001, "map zoom in pin");
+        paint();
+        auto& t = r.topo;
+        t.update(mapped, 148., 0., true, g.site());
+        auto& page = t.pages[0];
+        double worst = 0.;
+        for (int i = 0; i < terrainN; i += 7)
+            for (int j = 0; j < terrainN; j += 5) {
+                double h = surfaceHeight(g.site(), page.origin.x + 2. * (i - terrainN / 2),
+                                         page.origin.z + 2. * (j - terrainN / 2));
+                worst = std::max(worst, std::abs(h - page.height[i + j * terrainN]));
+            }
+        log << "Map page zone " << g.site() << " error " << worst << " m at " << mapped.x << "," << mapped.z
+            << "\n";
+        require(worst < .001, "local atlas does not match active physics");
+        u.resetView(g);
+        paint();
+    };
+    verifyPanning();
     clickAction(GLFW_KEY_P);
     require(!g.alpine && !app.ui.map, "back to port");
     before = g.earth;
@@ -1468,6 +1507,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     press(GLFW_KEY_TAB);
     advance(162);
     require(app.ui.layer(g) == 1, "red planet relief");
+    verifyPanning();
     press(GLFW_KEY_M);
     for (int j = 0; j < 3; j++)
         walk(surveySite(j));
@@ -1476,9 +1516,9 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     press(GLFW_KEY_F5);
     Game restored;
     require(restored.load(app.path) && restored.trips == 4 && restored.survey == 3, "final save");
-    require(minTiles > 0 && maxTiles > 0 && maxTiles < Render::patches, "terrain culling");
+    require(minTiles > 0 && maxTiles > 0 && maxTiles < maxActive, "terrain culling");
     require(restored.scanned == g.scanned && restored.scanned > 556., "lost clock survey");
-    log << "Red Plain terrain " << minTiles << "-" << maxTiles << "/" << Render::patches
+    log << "Red Plain terrain " << minTiles << "-" << maxTiles << "/" << maxActive
         << " patches on foot, none in orbit\n";
     auto clockBefore = g.earth;
     press(GLFW_KEY_ESCAPE);

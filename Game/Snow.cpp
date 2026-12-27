@@ -133,15 +133,17 @@ void SnowField::stamp(V p, double yaw, Contact type, double depth, double sweep)
 bool Game::powder(V p) const {
     return available(site(), p);
 }
-void Game::changeSkis(bool lift) {
+void Game::changeSkis(bool lift, int route) {
     if (mode != Mode::Foot || phase != Phase::Ground || factory)
         return;
     if (lift && alpine) {
-        double trip = 92. + .42 * std::abs(body.pos.z + 178.);
+        constexpr double stations[] = {-178., -1320., -3450.};
+        const double stop = stations[std::clamp(route, 0, 2)];
+        double trip = 92. + .42 * hypot(body.pos.x, body.pos.z - stop);
         proper += trip;
         earth += trip;
         stepSatellites(trip);
-        body = {{0., 0., -178.}, pi, -.128};
+        body = {{0., 0., stop}, pi, -.128};
         body.pos.y = floorAt(body.pos);
         swim = {};
         vertical = 0.;
@@ -168,7 +170,10 @@ void Game::changeSkis(bool lift) {
     ski.on = true;
     panSurface = tiltSurface = 0.;
     snowField.connected = false;
-    say(lift ? "雪脊上站    W 撑杖   A / D 刻滑   S 刹车" : "穿好双板    W 撑杖    S 制动    空格 起跳");
+    say(lift ? (route == 2   ? "主峰   3.5 km     A / D 刻滑   S 制动"
+                : route == 1 ? "中站   1.4 km     A / D 刻滑   S 制动"
+                             : "雪脊    W 撑杖   A / D 刻滑   S 刹车")
+             : "穿好双板    W 撑杖    S 制动    空格 起跳");
 }
 void Game::stepSki(const Control& in, double dt, double floor) {
     auto& s = ski;

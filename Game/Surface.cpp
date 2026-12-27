@@ -14,6 +14,71 @@ double noise(double x, double z) {
     return (hash(i, j) * (1. - u) + u * hash(i + 1, j)) * (1. - v) +
            (hash(i, j + 1) * (1. - u) + u * hash(i + 1, j + 1)) * v;
 }
+// The near saddle keeps the authored lift and small training slope.
+// The surrounding drainage network continues across streaming boundaries.
+double massif(double x, double z, double d) {
+    double real = smooth((d - 4200.) / 4700.);
+    auto survey = [&] {
+        auto base = valleyOrigin();
+        return earthBase(base.x + x, base.z + z) - valleyDatum();
+    };
+    if (real >= 1.)
+        return survey();
+    double a = std::min(3950., std::max(-z, -140.));
+    double centre = (5.4 * sin(z * .0065) + 3.7 * sin(z * .0153)) * smooth((-z - 240.) / 460.);
+    double lateral = x - centre;
+    double across = std::abs(lateral);
+    double grade = .248 * a + 1.23 * sin(z * .044) + 2.08 * sin(z * .015) + 4.92 * sin(z * .0068);
+    // A long run with a shallow concave cross-section and linked rollers.
+    double terrain = grade + .0024 * std::min(3400., lateral * lateral);
+    if (across > 18. || z > 114. || z < -3580.) {
+        double basin = noise(x * .0018, z * .0024);
+        double coarse = noise(x * .0056 - .002 * z, z * .0038 + .0029 * x);
+        double fault = noise(x * .00135 + .00074 * z + 1.04 * basin, z * .00145 - .00033 * x + .52 * coarse);
+        double ridge = 1. - sqrt(fault * fault + .0034);
+        double relief = noise(x * .019 + coarse * .36, z * .016 + basin * .55);
+        double ribs = std::abs(noise(x * .039 - .016 * z + .54 * relief, z * .035 + .017 * x + .26 * coarse));
+        double grains = noise(.092 * x, .094 * z);
+        double cut = std::abs(noise(.014 * x + .001 * z + .35 * coarse, z * .009 + .31 * basin));
+        double edge = std::min(1060., across + std::max({z - 135., -z - 3550., 0.}));
+        double rise = .436 * edge + smooth((edge - 85.) / 542.) *
+                                        (241. * ridge * ridge + 86. * basin + 32. * coarse - 19.1 * cut);
+        double roughness = smooth((edge - 18.) / 85.);
+        double ground = grade + rise + roughness * (6.1 * relief - 4. * ribs + 1.26 * grains);
+        // A gentler secondary chute on the east shoulder.
+        double path = std::abs(x - 48. - 129. * sin(-z * .00141));
+        double fork =
+            (1. - smooth((path - 19.) / 61.)) * smooth((-z - 235.) / 490.) * smooth((2130. + z) / 385.);
+        ground += fork * (grade + 25. + .0093 * path * path + 1.76 * relief - ground);
+        double share = smooth((edge - 18.) / 78.);
+        terrain += share * (ground - terrain);
+    }
+    return real == 0. ? terrain : terrain + (survey() - terrain) * real;
+}
+double uplands(double x, double z) {
+    // Wind-carved plateau, a broad rift and a deterministic field of
+    // irregular rimmed craters. A 3x3 test is unnecessary: each ring
+    // fits inside its 512 metre parent cell with room to spare.
+    double base = noise(x * .00138, z * .00172);
+    double warped = noise(.0049 * x - .0024 * z + base * .59, .0038 * z + .0021 * x);
+    double fold = std::abs(noise(.013 * x + .008 * z + .58 * warped, .018 * z - .004 * x));
+    double rift = std::abs(noise(.00271 * x + .00098 * z + .35 * warped, .00164 * z - .0009 * x));
+    double mesa = smooth((rift - .078) / .32);
+    double fine = noise(.054 * x, .05 * z);
+    double h = 3. + 147. * base + 31. * warped + mesa * (53. - 13. * fold) + 2.76 * fine +
+               .56 * noise(.178 * x, .163 * z);
+    int i = int(floor(x / 512.)), j = int(floor(z / 512.));
+    double a = hash(i, j);
+    if (a > .03) {
+        double r = 46. + a * 98.;
+        double dx = x - (i + .5) * 512. - 50. * hash(4 * j, 2 * i);
+        double dz = z - (j + .5) * 512. - 48. * hash(2 * j + 1, 3 * i);
+        double t = hypot(dx, dz) / r + .026 * fine;
+        double rim = std::max(0., 1. - std::abs(t - .91) * 4.5);
+        h += r * (.108 * rim * rim - .247 * (1. - smooth((t - .32) / .579)));
+    }
+    return h;
+}
 double knot(int site, double x, double z) {
     if (site == 0)
         return earthKnot(x, z);
@@ -29,6 +94,8 @@ double knot(int site, double x, double z) {
         return (coast + strata + bank) * smooth((hypot(x, z + 12.) - 4.) / 11.);
     }
     if (site == 3) {
+        if (d >= 329.)
+            return massif(x, z, d);
         double lateral = std::abs(x + .134 * z + 11. * sin(z * .021));
         double ridge = 1. - std::abs(noise(x * .016 + 4, z * .019));
         double h =
@@ -44,10 +111,14 @@ double knot(int site, double x, double z) {
         double lane = 1. - smooth((fabs(x) - 7.) / 24.);
         double roll = 1.12 * sin(.051 * z) + .47 * sin(.133 * z);
         double course = -.267 * z + roll + .011 * x * x + .33 * sin(.24 * x) * sin(.052 * z) +
-                        1.58 * exp(-.006 * (z + 85.) * (z + 85.)) + .009 * std::pow(std::max(0., z - 151.), 2.);
+                        1.58 * exp(-.006 * (z + 85.) * (z + 85.)) +
+                        .009 * std::pow(std::clamp(z - 151., 0., 66.), 2.);
         double y = val * smooth(d / 19.);
-        return y + (course - y) * lane - 52. * smooth((d - 213.) / 43.);
+        y += (course - y) * lane;
+        return d <= 209. ? y : y + (massif(x, z, d) - y) * smooth((d - 209.) / 120.);
     }
+    if (d >= 486.)
+        return uplands(x, z);
     double h = 4.8 * sin(x * .041 + .3) * cos(z * .058) + 2.8 * sin(z * .034 + .07 * x) +
                .67 * sin(x * .185) * cos(z * .21) + .24 * sin(x * .47 - z * .34);
     h += noise(x * .069, z * .041) * 1.76 + .38 * noise(x * .177, z * .124);
@@ -55,7 +126,8 @@ double knot(int site, double x, double z) {
                   (5.6 * noise(x * .116, z * .085) + 12. * (1. - std::abs(noise(x * .062, z * .038))));
     double rim = smooth((d - 120.) / 109.) * (30. + 14. * sin(x * .072 + z * .03) + 13. * cos(z * .085) +
                                               26. * noise(x * .017, z * .021) + 6. * noise(x * .071, z * .054));
-    return smooth((d - 19.) / 24.) * (h + rim + ribs) - 62. * smooth((d - 235.) / 21.);
+    double low = smooth((d - 19.) / 24.) * (h + rim + ribs);
+    return d <= 217. ? low : low + (uplands(x, z) - low) * smooth((d - 217.) / 269.);
 }
 constexpr double gmTime = 492.54909476; // GM/c^3 in seconds
 constexpr double gravity = 9.81, planetMetres = 6371000., ecc = .00029;
@@ -200,7 +272,8 @@ double Game::floorAt(V p) const {
             return 8.68;
         return surfaceHeight(0, p.x, p.z);
     }
-    return siteScenery(site()).support(p.x, p.z, surfaceHeight(site(), p.x, p.z));
+    double y = surfaceHeight(site(), p.x, p.z);
+    return std::max(std::abs(p.x), std::abs(p.z)) > 272. ? y : siteScenery(site()).support(p.x, p.z, y);
 }
 
 Tide tideAt(double t) {
@@ -282,7 +355,13 @@ bool Game::expedition(Geo destination) {
         if (flat(trial, initial) < 427.)
             trial = initial;
         trial.y = surfaceHeight(0, trial.x, trial.z);
-        if (trial.y < -.7 || fieldObstacle(trial, .89))
+        V local = trial - valleyOrigin();
+        bool ridge = flat(trial, valleyOrigin()) < 5900.;
+        if (ridge)
+            local.y -= valleyDatum();
+        if (trial.y < -.7 || (ridge ? (highlandObstacle(3, local, .89) ||
+                                       siteScenery(3).support(local.x, local.z, local.y) > local.y + .045)
+                                    : fieldObstacle(trial, .89)))
             continue;
         double variation = 0.;
         for (int k = 0; k < 4; ++k) {
@@ -292,11 +371,11 @@ bool Game::expedition(Geo destination) {
         if (variation > .87)
             continue;
         double trip = 134. + flightDistance(location(), geography(trial)) / 1650.;
-        body = {trial, gridNorth(trial), .013};
+        body = {ridge ? local : trial, gridNorth(trial), .013};
         swim = {};
         water = {};
         ripples.stop();
-        if (alpine)
+        if (alpine != ridge)
             switchValley();
         ski = {};
         snowField.clear();
@@ -305,7 +384,7 @@ bool Game::expedition(Geo destination) {
         proper += trip;
         earth += trip;
         stepSatellites(trip);
-        say("接驳舱着陆    /    R 返回昼岸港");
+        say(ridge ? "接驳舱着陆    /    P 雪岭列车" : "接驳舱着陆    /    R 返回昼岸港");
         return true;
     }
     return false;
@@ -333,6 +412,6 @@ void Game::enterPeaks() {
     proper += 420.;
     earth += 420.;
     stepSatellites(420.);
-    say(alpine ? "雪岭    Y 缆车上山    G 双板    P 列车返回" : "昼岸港   /   列车到站");
+    say(alpine ? "雪岭    1 雪脊   2 中站   3 主峰   P 列车返回" : "昼岸港   /   列车到站");
 }
 } // namespace tide

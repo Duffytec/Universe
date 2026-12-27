@@ -15,6 +15,7 @@ uniform vec2 metering;     // unocculted area, on-axis exposure weight
 vec3 moonDisc(vec3 d,vec3 background,float scale);
 uniform vec2 fov;
 uniform vec3 eye,sun,hole,mouth,planet;
+uniform vec2 skyPosition;
 uniform float portDistance;
 uniform float time,rad,throat,alt;
 uniform int world,space,quality,other,site,inCruise;
@@ -334,14 +335,18 @@ vec3 air(vec3 d){
 }
 vec3 mountain(vec3 sky,vec3 d){
     float slope=d.y/max(.01,length(d.xz));
-    float scale=site==3?.94:world==0?.39:world==2?.83:.23;
+    float scale=site==3?mix(.94,.42,smoothstep(74.,479.,eye.y)):world==0?.39:world==2?.83:.23;
     if(world==1)scale*=.23+.76*smoothstep(.24,.96,abs(d.x));
-    float pitch=(slope/scale+.19+.00031*max(0.,eye.y))/.99;
-    if(pitch>1. || pitch<.01 || eye.y>910.)return sky;
+    float altitude=max(0.,eye.y);
+    if(site==3)altitude*=.386;
+    else if(site==2)altitude*=.56;
+    float pitch=(slope/scale+.19+.00031*altitude)/.99;
+    if(site==3)pitch+=.227*smoothstep(119.,799.,eye.y);
+    if(pitch>1. || pitch<.01 || altitude>910.)return sky;
     float heading=site==3?.504:site==2?.773:.31+.23*float(site);
     vec2 st=vec2(sphereUV(d).x+heading,pitch);
     // A cylindrical horizon at a few kilometres with limited parallax.
-    st.x+=dot(eye.xz,vec2(-d.z,d.x))*.000027;
+    st.x+=dot((site==2||site==3)?skyPosition:eye.xz,vec2(-d.z,d.x))*.000027;
     vec4 m=textureLod(relief,st,clamp(log2(2060./resolution.x),0.,1.7));
     if(m.a<.001)return sky;
     vec3 t=m.rgb/max(m.a,.04);
@@ -355,7 +360,7 @@ vec3 mountain(vec3 sky,vec3 d){
     float cap=world==2?smoothstep(.073,.212,slope/scale+.126*ribs):1.;
     vec3 color=mix(stone,snowC,saturate(t.g*1.13+ribs)*cap)*(1.+ribs*.38);
     float fog=clamp((.12+.29*t.b+.23*(1.-smoothstep(.06,.44,slope/scale)))*(site==3?.69:1.),0.,.69);
-    if(world==2)fog*=.56;
+    if(world==2)fog=.18+fog*.65;
     if(site==3){
         fog=clamp(.059+.42*t.b+.31*(1.-smoothstep(-.065,.37,slope)),.0,.75);
         float layer=fb(vec2(st.x*7.43,st.y*.85)+vec2(-fogDrift,.25));
@@ -369,7 +374,9 @@ vec3 mountain(vec3 sky,vec3 d){
         tint=mix(vec3(.069,.103,.197),tint,day);
         tint+=vec3(.613,.275,.131)*warmth;
     }
-    return mix(sky,mix(color,tint,min(.89,fog)),m.a*(1.-smoothstep(250.,910.,eye.y)));
+    float extent=m.a*(1.-smoothstep(250.,910.,altitude));
+    if(site==2 || site==3)extent*=smoothstep(.012,.118,pitch);
+    return mix(sky,mix(color,tint,min(.89,fog)),extent);
 }
 vec3 openSky(vec3 d){
     return mountain(air(d),d);
