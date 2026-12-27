@@ -28,7 +28,7 @@ float edge(vec2 coord,float thickness){
 }
 uniform vec3 cabinLight,dial;
 vec3 panelColor(){
-    vec2 q=(P.xy-vec2(sign(P.x)*.8,-.586))/vec2(.083,.0445);
+    vec2 q=(P.xy-vec2(sign(P.x)*.8,-.436))/vec2(.083,.0445);
     // Aspect compensation for a physical panel in cockpit coordinates.
     vec2 st=vec2(q.x*3.22,q.y);
     float value=P.x<0.?dial.x:dial.y;
@@ -53,6 +53,19 @@ vec3 panelColor(){
     return glass+c;
 }
 void main(){
+    if(pass==4){
+        vec3 n=normalize(N),view=normalize(eye-P);
+        vec3 rim=normalize(vec3(.63,.77,-.81));
+        vec3 key=normalize(vec3(-.68,.83,.43));
+        float wrap=max(0.,dot(n,key)*.8+.22);
+        float spec=pow(max(0.,dot(reflect(-view,n),key)),39.);
+        float edge=pow(1.-abs(dot(view,n)),3.);
+        vec3 paint=mat.rgb*(.39+.54*wrap+.17*n.y);
+        paint+=vec3(.29,.59,.81)*pow(max(0.,dot(n,rim)),2.)*.73;
+        paint+=vec3(.19,.42,.55)*edge*.81+vec3(.97,.88,.67)*spec*.44;
+        pixel=vec4(mat.w==1.?mat.rgb*1.2:paint,1.);
+        return;
+    }
     if(pass==3){
         vec3 normal=normalize(N),ray=normalize(P);
         vec3 warm=mix(world==1?vec3(1.,.489,.186):vec3(1.,.795,.537),vec3(.52,.789,1.),dial.z);

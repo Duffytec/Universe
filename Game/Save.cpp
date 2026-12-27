@@ -10,13 +10,13 @@ namespace fs = std::filesystem;
 bool Game::save(const fs::path& path) const {
     auto tmp = path;
     tmp += ".tmp";
-    std::ofstream f(tmp, std::ios::trunc);
+    std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 5\n"
-      << system << ' ' << stage << ' ' << metal << ' ' << cell << ' ' << taken << ' ' << trips << ' ' << sampled
-      << ' ' << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' '
-      << lastDelivery << '\n'
+    f << std::setprecision(17) << "FARTIDE 6\n"
+      << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
+      << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
+      << '\n'
       << earth << ' ' << proper << ' ' << charge << ' ' << droneCharge << ' ' << scanned << '\n'
       << int(mode) << ' ' << int(phase) << ' ' << duration << ' ' << velocity << ' ' << vertical << '\n';
     for (auto p : {body, car, drone, ship})
@@ -27,6 +27,13 @@ bool Game::save(const fs::path& path) const {
       << cruisePos.x << ' ' << cruisePos.y << ' ' << cruisePos.z << '\n';
     flight.save(f);
     f << cruiseVector.x << " " << cruiseVector.y << " " << cruiseVector.z << "\n";
+    work.save(f);
+    auto vec = [&](V p) { f << p.x << " " << p.y << " " << p.z << " "; };
+    vec(swim.v);
+    f << swim.air << " ";
+    vec(streetSpeed);
+    vec(roadCar.pos);
+    f << roadCar.yaw << " " << roadCar.pitch << "\n";
     f << "END\n";
     f.close();
     if (!f)
@@ -40,13 +47,16 @@ bool Game::save(const fs::path& path) const {
 #endif
 }
 bool Game::load(const fs::path& path) {
-    std::ifstream f(path);
+    std::error_code error;
+    if (fs::file_size(path, error) > 16000000 || error)
+        return false;
+    std::ifstream f(path, std::ios::binary);
     Game g;
     std::string tag;
-    int v, m, p;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 5))
+    int v, m, p, metal, cells;
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 6))
         return false;
-    if (!(f >> g.system >> g.stage >> g.metal >> g.cell >> g.taken >> g.trips >> g.sampled >> g.returned >>
+    if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
         return false;
     if (v >= 2 && !(f >> g.route >> g.survey))
@@ -58,15 +68,15 @@ bool Game::load(const fs::path& path) {
         return false;
     auto bounded = [](double x, double hi) { return x >= 0 && x <= hi; };
     if (!bounded(g.system, 2) || (g.route != 1 && g.route != 2) || !bounded(g.survey, 3) ||
-        (g.system && g.route != g.system) || !bounded(g.stage, 5) || !bounded(g.metal, 32) ||
-        !bounded(g.cell, 32) || g.taken > 255 || !bounded(g.trips, 100000000) || !bounded(g.earth, 1e13) ||
+        (g.system && g.route != g.system) || !bounded(g.stage, 5) || !bounded(metal, 32) ||
+        !bounded(cells, 32) || g.taken > 255 || !bounded(g.trips, 100000000) || !bounded(g.earth, 1e13) ||
         g.lastDelivery < 0 || g.lastDelivery > g.earth / 3600. || !bounded(g.proper, g.earth) ||
         !bounded(g.scanned, g.earth) || !bounded(g.charge, 100) || !bounded(g.droneCharge, 100) ||
         !bounded(g.duration, p == 4 ? transitTime : 7.) ||
         !bounded(std::abs(g.velocity), p == 5 ? lightSpeed * .950001 : 200.) ||
-        !bounded(std::abs(g.vertical), 20) || !bounded(m, 3) || !bounded(p, v >= 4 ? 5 : 3) ||
+        !bounded(std::abs(g.vertical), 128) || !bounded(m, 3) || !bounded(p, v >= 4 ? 5 : 3) ||
         ((m == 3) != (p != 0)) || ((g.system || m == 3) && g.stage != 5) || (m == 2 && g.stage < 2) ||
-        (m == 1 && g.stage < 1))
+        (m == 1 && g.stage < 1 && v < 6))
         return false;
     for (auto a : {&g.body, &g.car, &g.drone, &g.ship}) {
         if (!(f >> a->pos.x >> a->pos.y >> a->pos.z >> a->yaw >> a->pitch) ||
@@ -79,7 +89,7 @@ bool Game::load(const fs::path& path) {
               g.entryNormal.y >> g.entryNormal.z >> g.entryYaw >> g.entryPitch >> g.entrySpeed >>
               g.cruisePos.x >> g.cruisePos.y >> g.cruisePos.z))
             return false;
-        if (g.alpine && (g.system || p != 0 || m == 1))
+        if (g.alpine && (g.system || p != 0 || (m == 1 && v < 6)))
             return false;
         if (g.focus < 0 || g.focus > moonId || (p == 5 && !inSystem(g.system, g.focus)))
             return false;
@@ -100,6 +110,18 @@ bool Game::load(const fs::path& path) {
     if (v >= 5 && (!g.flight.load(f) || !(f >> g.cruiseVector.x >> g.cruiseVector.y >> g.cruiseVector.z) ||
                    !bounded(length(g.cruiseVector), lightSpeed)))
         return false;
+    if (v >= 6) {
+        auto vec = [&](V& a, double bound) { return bool(f >> a.x >> a.y >> a.z) && length(a) < bound; };
+        if (!g.work.load(f) || !vec(g.swim.v, 200.) || !(f >> g.swim.air) || !bounded(g.swim.air, 36.) ||
+            !vec(g.streetSpeed, 200.) || !vec(g.roadCar.pos, 1.e8) ||
+            !(f >> g.roadCar.yaw >> g.roadCar.pitch) || std::abs(g.roadCar.yaw) > 2 * pi ||
+            std::abs(g.roadCar.pitch) > 2.)
+            return false;
+        if ((g.work.pilot && (m != 1 || g.work.find(g.work.pilot)->site != g.site())) ||
+            (m == 1 && g.site() != 0 && !g.work.pilot))
+            return false;
+    } else
+        g.work.migrate(metal, cells, g.stage);
     if (!(f >> tag) || tag != "END")
         return false;
     g.mode = Mode(m);

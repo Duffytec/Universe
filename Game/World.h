@@ -2,6 +2,8 @@
 #include "Basis.h"
 #include "Orbit.h"
 #include "Relay.h"
+#include "Workshop.h"
+#include "Spatial.h"
 
 namespace tide {
 // Metres on the ground, kilometres in local flight, parsecs on the map.
@@ -83,25 +85,6 @@ V surveySite(int index);
 struct Body {
     V center, half;
 };
-struct Node {
-    V pos;
-    int metal, cell;
-    const char* name;
-};
-inline const std::array<Node, 8> nodes{{{{-1.6, 0, 10}, 2, 0, "合金箱"},
-                                        {{2.3, 0, 4}, 0, 2, "储能箱"},
-                                        {{-2., 0, -2}, 2, 1, "维修箱"},
-                                        {{-3.8, 0, -18}, 2, 1, "航材箱"},
-                                        {{5.2, 0, -23}, 1, 2, "能源箱"},
-                                        {{-3.8, 10, -43}, 0, 2, "空中信标"},
-                                        {{4, 0, -54}, 3, 1, "运载箱"},
-                                        {{14, 0, 8}, 1, 1, "补给箱"}}};
-struct Plan {
-    const char* name;
-    int metal, cell;
-};
-inline constexpr Plan plans[] = {
-    {"道路接管器", 2, 1}, {"勘探无人机", 1, 1}, {"飞船骨架", 2, 0}, {"密封舱", 1, 1}, {"推进器", 1, 2}};
 struct Control {
     double move = 0, strafe = 0, lift = 0, turn = 0, tilt = 0;
     bool sprint = false, jump = false, wait = false;
@@ -110,7 +93,7 @@ struct Control {
 };
 enum class Mode { Foot, Car, Drone, Ship };
 enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise };
-enum class Target { Node, Station, Ship, Beacon, Gate, Land, Survey, None };
+enum class Target { Node, Station, Ship, Beacon, Gate, Land, Survey, Part, None };
 struct Goal {
     Target type;
     V pos;
@@ -130,7 +113,9 @@ enum class Command {
     Satellite,
     Peaks,
     Drive,
-    TideWait
+    TideWait,
+    Collect,
+    Reclaim
 };
 struct Pilot {
     V pos;
@@ -150,6 +135,29 @@ struct Traffic {
 struct Game {
     Game();
     Relay relay;
+    Workshop work;
+    Neighbours nearby;
+    Immersion swim;
+    WaterFrame water;
+    Pilot roadCar{{14, 0, 11}};
+    V streetSpeed{};
+    bool canBuild(bool upgrade = false) const {
+        return stage < 5 && work.store.can(plans[stage].bill(upgrade));
+    }
+    const Piece* closestPart(bool rootsOnly = false, bool roversOnly = false, double distance = 5.) const;
+    const char* prepare(const Order&, Piece& out) const;
+    bool print(const Order&);
+    bool dismantle(int piece);
+    bool relocate(int piece, Socket socket, int parent, double yaw);
+    void attach();
+    void collect();
+    std::vector<int> inspectable() const;
+    Part inspect(int id) const;
+    bool reclaim(int id);
+    void groundForces(const Control&, double dt);
+    double waterAt(V p) const;
+    double immersed() const;
+    void moveSurface(V& p, V diff, Mode type);
     Orbit flight;
     V cruiseVector{};
     KeplerState orbitState() const;
@@ -207,7 +215,7 @@ struct Game {
     void enterPeaks();
     int64_t lastDelivery = 0;
     int pendingCells() const { return int(std::clamp<int64_t>(int64_t(earth / 3600.) - lastDelivery, 0, 4)); }
-    int system = 0, route = 1, survey = 0, stage = 0, metal = 0, cell = 0, trips = 0;
+    int system = 0, route = 1, survey = 0, stage = 0, trips = 0;
     uint32_t taken = 0;
     bool sampled = false, returned = false, boost = false, autoNav = false, toGate = true, factory = false;
     double earth = 0, proper = 0, charge = 100, droneCharge = 100;

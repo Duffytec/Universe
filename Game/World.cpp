@@ -1,5 +1,6 @@
 #include "World.h"
 #include <cctype>
+#include <cstdio>
 #include <string_view>
 #include <fstream>
 #include <iomanip>
@@ -189,18 +190,23 @@ Goal Game::goal() const {
             return {Target::Station, fabricator, "提交观测记录"};
         return {Target::Ship, pads[system], "登船"};
     }
-    auto plan = plans[stage];
-    if (metal >= plan.metal && cell >= plan.cell)
+    auto needed = plans[stage].bill();
+    if (work.store.can(needed))
         return {Target::Station, fabricator, "制造台"};
     int best = -1;
-    double dist = 1e8;
-    for (int i = 0; i < int(nodes.size()); i++) {
+    double dist = 1.e20;
+    for (int i = 0; i < int(nodes.size()); ++i) {
         auto& n = nodes[i];
         if ((taken >> i & 1) || (n.pos.y > 0 && stage < 2))
             continue;
-        if (!(metal < plan.metal && n.metal) && !(cell < plan.cell && n.cell))
-            continue;
-        double d = length(n.pos - active().pos);
+        Matter after = work.store;
+        after.add(n.yield());
+        // Prefer an accessible donor that fills this bill, then minimize the
+        // remaining mass shortage, then choose the closest.
+        double gap = 0.;
+        for (int e = 0; e < Elements; ++e)
+            gap += std::max(0., needed.kg[e] - after.kg[e]);
+        double d = length(n.pos - active().pos) + gap * 2.;
         if (d < dist) {
             dist = d;
             best = i;
@@ -221,12 +227,17 @@ Goal Game::interact() const {
             result = {type, pos, name, id};
         }
     };
-    if (phase != Phase::Ground || alpine)
+    if (phase != Phase::Ground)
+        return result;
+    if (mode == Mode::Foot)
+        if (auto p = closestPart(false, false, 3.3))
+            offer(Target::Part, p->p, "查看与装配", p->id, p->radius());
+    if (alpine)
         return result;
     if (!system) {
         for (int i = 0; i < int(nodes.size()); ++i)
             if (!(taken >> i & 1))
-                offer(Target::Node, nodes[i].pos, nodes[i].name, i);
+                offer(Target::Node, nodes[i].pos, nodes[i].name, i, nodes[i].clearance * .42);
         if (mode == Mode::Foot)
             offer(Target::Station, fabricator, "制造台");
     } else if (system == 2) {
@@ -239,7 +250,10 @@ Goal Game::interact() const {
     return result;
 }
 void Game::board() {
+    attach();
     flight.reset();
+    swim = {};
+    water = {};
     flight.propellant = 9600.;
     cruiseVector = {};
     mode = Mode::Ship;
@@ -257,6 +271,9 @@ void Game::dock() {
     phase = Phase::Ground;
     velocity = vertical = 0;
     charge = 100;
+    swim = {};
+    water = {};
+    attach();
     body = {pads[system] + V(0, 0, 6), system ? pi : 0, system == 1 ? .29 : .035};
     body.pos.y = floorAt(body.pos);
     say(system == 2 ? "比邻星 b   /   赤原勘探区"
@@ -283,6 +300,12 @@ void Game::command(Command c) {
         return;
     }
     if (c == Command::TideWait && system == 1 && mode == Mode::Foot) {
+        if (body.pos.z > 2. || swim.wet > .02) {
+            body.pos = pads[1] + V(0, 0, 6);
+            body.pos.y = floorAt(body.pos);
+            vertical = 0.;
+            swim = {};
+        }
         double interval = nextBreaker(nightTime());
         earth += interval * ratio();
         proper += interval;
@@ -321,13 +344,12 @@ void Game::command(Command c) {
         if ((c == Command::Build || c == Command::BoostBuild) && stage < 5) {
             const auto& p = plans[stage];
             bool fast = stage == 4 && c == Command::BoostBuild;
-            if (metal < p.metal || cell < p.cell + int(fast)) {
-                say("材料不足   /   在港区寻找补给箱");
+            if (!work.store.take(p.bill(fast))) {
+                say("元素不足   /   拆解设备或在野外采矿");
                 return;
             }
-            metal -= p.metal;
-            cell -= p.cell + int(fast);
             boost = fast;
+            work.turbo = fast;
             ++stage;
             if (stage == 1)
                 say("道路接管已解锁   /   按 C 连接无人车");
@@ -339,7 +361,7 @@ void Game::command(Command c) {
                 say("密封舱已安装");
             if (stage == 5)
                 say("组装完成   /   前往海边泊位");
-            factory = stage < 5 && metal >= plans[stage].metal && cell >= plans[stage].cell;
+            factory = canBuild();
         }
         return;
     }
@@ -363,6 +385,11 @@ void Game::command(Command c) {
     if (phase != Phase::Ground)
         return;
     if (c == Command::Recall) {
+        if (work.pilot)
+            car = roadCar;
+        work.pilot = 0;
+        swim = {};
+        water = {};
         mode = Mode::Foot;
         velocity = vertical = 0;
         charge = 100;
@@ -373,34 +400,48 @@ void Game::command(Command c) {
         say("应急回收完成   /   物资已保留");
         return;
     }
+    if (c == Command::Collect) {
+        collect();
+        return;
+    }
+    if (c == Command::Reclaim) {
+        auto p = closestPart();
+        if (!p || !dismantle(p->id))
+            if (!p)
+                say("靠近打印件再回收");
+        return;
+    }
     if (c == Command::Battery) {
         double& level = mode == Mode::Drone ? droneCharge : charge;
         if (level > 95) {
             say("当前无需充电");
             return;
         }
-        if (cell < 1) {
-            say("电芯不足   /   昼岸制造台每地球时产出一枚");
+        if (!work.store.take(battery())) {
+            say("电芯材料不足   /   每地球时补充一组");
             return;
         }
-        --cell;
         level = std::min(100., level + 55.);
         say("电芯已接入   /   恢复 55% 电量");
         return;
     }
     if (c == Command::Car || c == Command::Drone) {
         const bool wantCar = c == Command::Car;
+        if (work.pilot)
+            car = roadCar;
+        work.pilot = 0;
         if (mode == (wantCar ? Mode::Car : Mode::Drone)) {
             mode = Mode::Foot;
             velocity = 0;
             say("已断开遥控   /   返回本体");
             return;
         }
-        if (wantCar && site()) {
+        const Piece* rover = wantCar ? closestPart(true, true, 45.) : nullptr;
+        if (wantCar && (site() || work.stripped) && !rover) {
             say("接管范围内没有车辆");
             return;
         }
-        if (stage < (wantCar ? 1 : 2)) {
+        if (!rover && stage < (wantCar ? 1 : 2)) {
             say("请先在制造台解锁");
             return;
         }
@@ -410,6 +451,13 @@ void Game::command(Command c) {
         }
         velocity = 0;
         mode = wantCar ? Mode::Car : Mode::Drone;
+        if (rover) {
+            roadCar = car;
+            work.pilot = rover->id;
+            car = {rover->p - V(0., rover->size.y * .5, 0.), rover->yaw};
+            say("已接入勘探车   /   C 返回");
+            return;
+        }
         if (!wantCar)
             drone = {body.pos + V(0, 3, 0), body.yaw, -.23};
         say(wantCar ? "已连接 07 号无人车   /   C 返回" : "无人机在线   /   空格上升   Ctrl 下降");
@@ -422,17 +470,18 @@ void Game::command(Command c) {
     case Target::Node: {
         auto n = nodes[g.id];
         taken |= 1u << g.id;
-        metal += n.metal;
-        cell = std::min(32, cell + n.cell);
+        work.store.add(n.yield());
         charge = std::min(100., charge + 12.);
-        say("物资已回收");
+        char s[160];
+        std::snprintf(s, sizeof(s), "%s    %.1f L    /    + %.1f kg", n.name, n.litres(), n.yield().mass());
+        say(s);
         break;
     }
     case Target::Station: {
         charge = 100;
         int supply = pendingCells();
         if (supply) {
-            cell = std::min(32, cell + supply);
+            work.store.add(material(Feed::Circuit, .5 * supply));
             lastDelivery = int64_t(earth / 3600.);
             say("已领取港区储能站的电芯");
         }
@@ -459,6 +508,9 @@ void Game::command(Command c) {
             say("光谱已集齐   /   加力引擎校准完成");
         } else
             say("光谱已采集   /   已标记下一处露头");
+        break;
+    case Target::Part:
+        say("I 查看与装配   /   X 回收打印件");
         break;
     case Target::Ship:
         board();
@@ -490,16 +542,16 @@ void Game::look(double dx, double dy) {
     p.pitch = std::clamp(p.pitch + dy, -1.54, 1.54);
 }
 void Game::moveGround(V diff) {
-    auto& p = active().pos;
+    moveSurface(active().pos, diff, mode);
+}
+void Game::moveSurface(V& p, V diff, Mode mode) {
     auto valid = [&](V v) {
         if (site()) {
-            if (std::abs(v.x) > 205 || std::abs(v.z) > 205)
+            if (site() != 1 && (std::abs(v.x) > 205 || std::abs(v.z) > 205))
                 return false;
             if (mode == Mode::Foot) {
                 double support = floorAt(v);
                 if (support > v.y + .294)
-                    return false;
-                if (system == 1 && support < ocean().height + .65)
                     return false;
                 if (alpine && support > v.y + 1.21 * flat(v, p) + .002)
                     return false;
@@ -509,17 +561,15 @@ void Game::moveGround(V diff) {
                 return true;
             return (mode == Mode::Drone && v.y > 4.) || !inside({pads[system], {2, 0, 3.2}}, v, .4);
         }
-        if (mode == Mode::Drone) {
-            if (std::abs(v.x) > 145 || std::abs(v.z) > 114)
-                return false;
-        } else if (v.x < -6.4 || v.x > 125 || v.z < -110 || v.z > 89)
+        if (mode != Mode::Drone && floorAt(v) > v.y + (mode == Mode::Car ? .57 : .32))
             return false;
         if (mode == Mode::Foot) {
             if (v.y < .8)
                 for (int i = 0; i < int(nodes.size()); ++i)
-                    if (!(taken >> i & 1) && nodes[i].pos.y == 0 && flat(v, nodes[i].pos) < .86)
+                    if (!(taken >> i & 1) && nodes[i].pos.y == 0 && flat(v, nodes[i].pos) < nodes[i].clearance)
                         return false;
-            if (std::abs(v.x - 7.1) < 1.12 && std::abs(std::remainder(v.z + 101., 8.6)) < 1.94)
+            if (v.z > -103. && v.z < 82. && (std::abs(v.x - 7.1) < 1.12 || std::abs(v.x - 21.7) < .56) &&
+                std::abs(std::remainder(v.z + 101., 8.6)) < 1.94)
                 return false;
         }
         for (const auto& b : blocks)
@@ -692,10 +742,11 @@ void Game::step(const Control& in, double dt) {
         return;
     }
     if (fast) {
-        if (system == 1 && (body.pos.z > 0. || body.pos.y < -4.)) {
+        if ((system == 1 && (body.pos.z > 0. || body.pos.y < -4.)) || swim.wet > .02) {
             // A 30-second wait step can skip the crest entirely. Move to
             // the same refuge used by the tide planner before advancing.
-            body.pos = pads[1] + V(0, 0, 6);
+            body.pos = pads[system] + V(0, 0, 6);
+            swim = {};
             body.pos.y = floorAt(body.pos);
             vertical = 0.;
             say("已回到高地等待潮水");
@@ -703,7 +754,7 @@ void Game::step(const Control& in, double dt) {
         return;
     }
     if (!site())
-        traffic.update(dt, body.pos, car.pos);
+        traffic.update(dt, body.pos, work.stripped ? V(1.e6) : work.pilot ? roadCar.pos : car.pos);
     if (!site() && flat(active().pos, {3, 0, -12}) < 55.)
         relay.step(dt);
     charge -= dt * (system ? .28 : .12) * (in.sprint ? 2. : 1.);
@@ -714,53 +765,20 @@ void Game::step(const Control& in, double dt) {
     }
     if (mode != Mode::Drone)
         droneCharge = std::min(100., droneCharge + dt * 3.);
-    if (mode == Mode::Car) {
-        velocity += (in.move * (in.sprint ? 28. : 17.) - velocity) * (1 - exp(-dt * (in.jump ? 12. : 2.)));
-        if (in.jump)
-            velocity *= exp(-dt * 15.);
-        car.yaw = wrap(car.yaw + dt * in.strafe * (velocity < 0 ? -1. : 1.) * 1.55);
-        moveGround(forward(car.yaw) * (velocity * dt));
-        return;
-    }
-    V delta = forward(active().yaw) * in.move + right(active().yaw) * in.strafe;
-    if (length(delta) > 1)
-        delta = unit(delta);
+    groundForces(in, dt);
     if (mode == Mode::Drone) {
+        V delta = forward(drone.yaw) * in.move + right(drone.yaw) * in.strafe;
+        if (length(delta) > 1)
+            delta = unit(delta);
         droneCharge = std::max(0., droneCharge - dt * .9);
         if (droneCharge == 0) {
             command(Command::Drone);
             return;
         }
-        drone.pos.y = std::clamp(drone.pos.y + in.lift * dt * 9., site() ? -38. : .85, site() ? 220. : 96.);
+        drone.pos.y =
+            std::clamp(drone.pos.y + in.lift * dt * 9., -100., std::max(220., floorAt(drone.pos) + 140.));
         moveGround(delta * (dt * (in.sprint ? 24. : 11.)));
-        if (site())
-            drone.pos.y = std::max(drone.pos.y, .85 + floorAt(drone.pos));
-        if (system == 1)
-            drone.pos.y = std::max(drone.pos.y, 1.3 + ocean().level(drone.pos.x, drone.pos.z));
-    } else {
-        double floor = floorAt(body.pos);
-        if (in.jump && body.pos.y <= floor + .001)
-            vertical = 4.9;
-        vertical -= dt * 9.81;
-        body.pos.y = std::max(floor, body.pos.y + vertical * dt);
-        if (body.pos.y <= floor)
-            vertical = 0;
-        double dist = dt * (in.sprint ? 7.5 : 4.2);
-        V before = body.pos;
-        moveGround(delta * dist);
-        bob += flat(before, body.pos) * 2.1;
-        if (site())
-            body.pos.y = std::max(body.pos.y, floorAt(body.pos));
-    }
-    if (system == 1 && (body.pos.z > -5. || body.pos.y < -4.) &&
-        ocean().level(body.pos.x, body.pos.z) > body.pos.y + 1.25) {
-        // The human remains on shore when a drone is being piloted.
-        mode = Mode::Foot;
-        body = {pads[1] + V(0, 0, 6), pi, .17};
-        body.pos.y = floorAt(body.pos);
-        vertical = 0.;
-        charge = std::max(10., charge - 18.);
-        say("潮水越岸   /   已回到高地");
+        drone.pos.y = std::max({drone.pos.y, .85 + floorAt(drone.pos), 1.3 + waterAt(drone.pos)});
     }
 }
 } // namespace tide

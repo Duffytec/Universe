@@ -36,7 +36,7 @@ uint32_t codepoint(std::string_view& s) {
     return c;
 }
 } // namespace
-void Hud::init(const fs::path& assets, const Render& render) {
+void Hud::init(const fs::path& assets, Render& render) {
     engine = &render;
     std::ifstream f(assets / "data" / "glyphs.bin", std::ios::binary);
     auto read = [&](auto& a) { f.read(reinterpret_cast<char*>(&a), sizeof(a)); };
@@ -389,7 +389,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         std::string hint = near.name;
         if (near.type == Target::Node) {
             auto& n = nodes[near.id];
-            hint = fmt("回收   合金 +%d    电芯 +%d", n.metal, n.cell);
+            hint = fmt("拆解 %s   %.1f L   %.1f kg", n.name, n.litres(), n.yield().mass());
         } else if (near.type == Target::Station)
             hint = g.stage < 5 ? "使用制造台" : g.sampled && !g.returned ? "提交观测记录" : "补充生命维持";
         else if (near.type == Target::Ship)
@@ -406,7 +406,10 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
     else if (!g.deep()) {
         double b = height - 108;
         panel(24, b, 254, 84);
-        const char* name = onFoot ? "生命维持" : car ? "无人车  07" : drone ? "勘探无人机" : "巡航飞船";
+        const char* name = onFoot  ? "生命维持"
+                           : car   ? (g.work.pilot ? "勘探车" : "无人车  07")
+                           : drone ? "勘探无人机"
+                                   : "巡航飞船";
         text(name, 40, b + 19, 15, white);
         if (onFoot || drone) {
             double q = drone ? g.droneCharge : g.charge;
@@ -420,8 +423,14 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             tile(40, b + 36, 222 * saturate(std::abs(g.velocity) / (car ? 28 : g.boost ? 110 : 72)), 4, aqua);
         }
         if (g.mode != Mode::Ship) {
-            text(fmt("合金    %02d", g.metal), 40, b + 61, 14, faint);
-            text(fmt("电芯    %02d", g.cell), 157, b + 61, 14, faint);
+            if (g.swim.wet > .2 && onFoot) {
+                text(g.swim.depth > 1.69 ? "水下氧气" : "涉水", 40, b + 61, 14, faint);
+                text(fmt("%.1f s   %.1f m/s", g.swim.air, length(g.swim.v)), 262, b + 61, 14,
+                     g.swim.air < 10 ? red : aqua, 1);
+            } else {
+                text(fmt("%.1f kg", g.work.store.mass()), 40, b + 61, 14, faint);
+                text("I   打印装配", 262, b + 61, 14, aqua, 1);
+            }
         } else
             text(space ? (g.autoNav ? "自动领航   /   F 取消" : "手动飞行   /   F 领航") : "姿态稳定", 40,
                  b + 61, 14, faint);
@@ -433,7 +442,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             next = space ? (g.toGate ? "穿越虫洞" : "降落到行星") : goal.name;
             tip = space ? "F 领航    G 换目标    J 巡航    M 星图" : "姿态控制已接管";
         } else if (car) {
-            next = "接管道路车辆";
+            next = g.work.pilot ? "驾驶勘探车" : "接管道路车辆";
             tip = "W/S 驱动   A/D 转向   C 返回";
         } else if (drone) {
             next = fmt("飞行高度   %.1f m", g.drone.pos.y);
@@ -443,7 +452,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             tip = g.stage >= 2 ? "V 无人机    M 地形图    P 返回昼岸" : "M 地形图    P 返回昼岸";
         } else if (g.system == 2) {
             next = g.survey == 3 ? "光谱已集齐，可返航" : fmt("采集光谱    %d / 3", g.survey);
-            tip = "E 采样     V 无人机     M 地图";
+            tip = "E 采样    I 打印    C 勘探车    V 无人机";
         } else if (g.system) {
             next = g.sampled ? "带着记录返回昼岸" : "在岩岸测定时差";
             tip = "Y 等待大浪    T 快进    E 交互";
@@ -456,8 +465,8 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         } else {
             auto recipe = plans[g.stage];
             next = fmt("%02d / 05    制造%s", g.stage + 1, recipe.name);
-            tip = fmt("需合金 %d    电芯 %d     %s", recipe.metal, recipe.cell,
-                      g.stage >= 2 ? "V 无人机" : "E 拾取");
+            tip = fmt("%.1f L   %.1f kg    %s", recipe.litres(), recipe.bill().mass(),
+                      g.canBuild() ? "前往制造台" : "E 拆解   K 采集");
         }
         text(next, rx + 18, b + 25, 18, white);
         text(tip, rx + 18, b + 59, 14, faint);
@@ -519,11 +528,11 @@ void Hud::drawFabricator(const Game& g) {
     tile(x + 26, y + 26, 3, 37, gold);
     text("泊位制造台", x + 45, y + 42, 26, white);
     text("DAYSHORE   /   07", x + 202, y + 46, 13, faint);
-    text(fmt("合金    %02d      /      电芯    %02d", g.metal, g.cell), x + 914, y + 44, 17, aqua, 1);
+    text(fmt("元素储备    %.1f kg", g.work.store.mass()), x + 914, y + 44, 17, aqua, 1);
     tile(x + 26, y + 85, 893, 1, lineColor);
     text("装配顺序", x + 43, y + 118, 15, faint);
-    text("合金", x + 293, y + 118, 15, faint, .5);
-    text("电芯", x + 368, y + 118, 15, faint, .5);
+    text("体积 L", x + 293, y + 118, 15, faint, .5);
+    text("质量 kg", x + 368, y + 118, 15, faint, .5);
     text("状态", x + 485, y + 118, 15, faint, 1);
     for (int i = 0; i < 5; ++i) {
         double yy = y + 164 + i * 48.;
@@ -535,8 +544,8 @@ void Hud::drawFabricator(const Game& g) {
         }
         text(fmt("%02d", i + 1), x + 43, yy, 14, active ? gold : faint);
         text(plans[i].name, x + 98, yy, 17, c);
-        text(fmt("%d", plans[i].metal), x + 293, yy, 16, active && g.metal < part.metal ? gold : c, .5);
-        text(fmt("%d", plans[i].cell), x + 368, yy, 16, active && g.cell < part.cell ? gold : c, .5);
+        text(fmt("%.1f", plans[i].litres()), x + 293, yy, 16, active && !g.canBuild() ? gold : c, .5);
+        text(fmt("%.1f", plans[i].bill().mass()), x + 368, yy, 16, active && !g.canBuild() ? gold : c, .5);
         text(done ? "完成" : active ? "待装配" : "未解锁", x + 485, yy, 14, active ? gold : c, 1.);
     }
     double cx = x + 723., cy = y + 243.;
@@ -588,20 +597,20 @@ void Hud::drawFabricator(const Game& g) {
     }
     for (int i = 0; i < 5; ++i)
         tile(x + 530 + 78 * i, y + 378, 75, 2, i < stage ? aqua : i == stage ? gold : lineColor);
-    const char* help[] = {"解锁 07 号无人车。按 C 接入驾驶，沿港区道路寻找补给。",
-                          "按 V 放飞无人机，可在空中回收高处的物资。", "船坞将装配机身和翼面，下一步是密封舱。",
+    const char* help[] = {"解锁 07 号无人车。按 C 接入驾驶，寻找可拆解的设备。",
+                          "按 V 放飞无人机，可以拆解轨道桥上的天线。", "船坞将装配机身和翼面，下一步是密封舱。",
                           "密封舱可维持舱压，安装推进器后即可升空。",
                           "推力 408 kN。加力型 615 kN，排气速度更高，相同燃料能完成更大变轨。"};
-    bool lack = g.metal < part.metal || g.cell < part.cell;
-    bool needCell = stage == 4 && g.cell < part.cell + 1;
+    bool lack = !g.canBuild();
+    bool needCell = stage == 4 && !g.canBuild(true);
     text(help[stage], x + 29, y + 415, 15, faint);
     if (lack || needCell)
-        text(lack ? "材料不足" : "加力引擎缺电芯", x + 916, y + 415, 15, gold, 1.);
+        text(lack ? "元素不足" : "加力型缺料", x + 916, y + 415, 15, gold, 1.);
     tile(x + 26, y + 441, 893, 1, lineColor);
     button(x + 26, y + 459, 232, 42, stage == 4 ? "1    标准推进器" : "1    制造" + std::string(part.name),
            GLFW_KEY_1, !lack);
     if (stage == 4)
-        button(x + 265, y + 459, 224, 42, "2    加力推进器    +1 电芯", GLFW_KEY_2, !needCell);
+        button(x + 265, y + 459, 224, 42, "2    加力型    +15 L 机电", GLFW_KEY_2, !needCell);
     else
         text("每地球时补充 1 枚电芯，最多储存 4 枚。", x + 287, y + 480, 14, faint);
     button(x + 761, y + 459, 158, 42, "E    离开", GLFW_KEY_E);
@@ -619,7 +628,7 @@ void Hud::drawTitle(const Game& g, const Display& ui) {
         points.insert(points.end(), {p, q, r, r, s, p});
     }
     double x = std::clamp(width * .072, 52., 140.);
-    double y = height * .5 - 259.;
+    double y = height * .5 - 279.;
     tile(x, y, 3, 18, gold);
     text("U N I V E R S E", x + 16, y + 8, 15, white);
     tile(x - 7., y + 32., 196., 95., white, 0., 1. - dv * 3.6f, du * 7.4f, dv * 3.6f);
@@ -639,9 +648,10 @@ void Hud::drawTitle(const Game& g, const Display& ui) {
     };
     row(0, ui.hasSave ? "继续航程" : "在昼岸醒来", "Enter", GLFW_KEY_ENTER);
     row(1, "轨道试飞", "F6", GLFW_KEY_F6);
-    row(2, "虫洞与潮汐演示", "F10", GLFW_KEY_F10);
-    row(3, "操作与设置", "F1", GLFW_KEY_F1);
-    row(4, "退出游戏", "Q", GLFW_KEY_Q);
+    row(2, "打印与装配试验", "F12", GLFW_KEY_F12);
+    row(3, "虫洞与潮汐演示", "F10", GLFW_KEY_F10);
+    row(4, "操作与设置", "F1", GLFW_KEY_F1);
+    row(5, "退出游戏", "Q", GLFW_KEY_Q);
     if (ui.hasSave) {
         const char* place = g.transit()     ? "虫洞内部"
                             : g.deep()      ? "深空"
@@ -650,9 +660,9 @@ void Hud::drawTitle(const Game& g, const Display& ui) {
                             : g.system == 2 ? "赤原"
                             : g.alpine      ? "雪岭"
                                             : "昼岸港";
-        text(std::string("上次停留   ") + place + "     /     " + elapsed(g.proper), x, y + 510, 14, faint);
+        text(std::string("上次停留   ") + place + "     /     " + elapsed(g.proper), x, y + 554, 14, faint);
     } else
-        text("试飞和演示不影响正式进度", x, y + 510, 14, faint);
+        text("试验、试飞和演示均独立运行", x, y + 554, 14, faint);
     tile(width - 253, height - 66, 222, 32, ink);
     text("卡冈图雅    /    夜海  01", width - 50, height - 50, 14, white, 1.);
 }
@@ -698,7 +708,7 @@ void Hud::drawPause(const Display& ui) {
     };
     const Hint guide[] = {
         {"地面", "WASD 移动   Shift 冲刺   空格跳跃   P 雪岭   T 快进"},
-        {"制造", "E 回收与交互    1 确认制造    2 加力引擎    B 补能"},
+        {"制造", "I 打印与装配   E 拆解与交互    K 采集   X 回收   B 补能"},
         {"遥控", "C 无人车    V 无人机    空格上升或刹车    Ctrl 下降"},
         {"地表地图", "M 打开    Tab 切换    G 世界地图    H 发射测绘卫星"},
         {"夜海", "Y 看大浪    测绘后 M 再按 G 看潮汐    R 紧急回收"},
@@ -723,7 +733,7 @@ void Hud::drawMap(const Game& g, const Catalog& c, const Display& d) {
 void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Stats& stats, int w, int h) {
     panelState = &ui;
     ui.actions.clear();
-    if (ui.hidden && !ui.title && !ui.paused && !ui.map && !g.factory)
+    if (ui.hidden && !ui.printer.active && !ui.title && !ui.paused && !ui.map && !g.factory)
         return;
     scale = std::min(h / 720., w / 1160.);
     width = w / scale;
@@ -731,7 +741,9 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
     ui.canvasX = width;
     ui.canvasY = height;
     points.clear();
-    if (ui.map)
+    if (ui.printer.active)
+        drawPrinter(g, ui);
+    else if (ui.map)
         drawMap(g, cat, ui);
     else if (ui.paused)
         drawPause(ui);

@@ -18,7 +18,41 @@ enum Material {
     Cabinet,
     Instrument
 };
-enum Shape { Box, Bevel, Tube, Stone, Fir, Count };
+enum Shape {
+    Box,
+    Bevel,
+    Tube,
+    Stone,
+    Fir,
+    Sedan,
+    Suv,
+    Van,
+    Flatbed,
+    Axle,
+    Digger,
+    SolarPanel,
+    Mill,
+    HighRise,
+    Freighter,
+    Miner,
+    Dish,
+    Generator,
+    RailCab,
+    RailCar,
+    Computer,
+    Seat,
+    Pathfinder,
+    Rim,
+    FlightPanel,
+    ThrustHandle,
+    Tender,
+    FirstDesign,
+    Count = FirstDesign + maxBlueprints
+};
+static_assert(FirstDesign - Sedan == 22);
+inline Shape designShape(int k) {
+    return Shape(FirstDesign + k);
+}
 struct Instance {
     F center, x, y, z, color;
     float mat;
@@ -43,6 +77,7 @@ struct Scene {
     void build(int systemId, const Game& g);
     void update(const Game& g);
     void console(const Game& g);
+    double exhibit(const Game&, int subject, Order);
 };
 struct Vertex {
     F p, n;

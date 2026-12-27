@@ -42,9 +42,11 @@ int main(int argc, char** argv) {
     CHECK(g.mode == Mode::Foot);
     for (int i = 0; i < 3; i++)
         visit(g, nodes[i].pos);
-    CHECK(g.metal == 4 && g.cell == 3);
+    Matter total = nodes[0].yield();
+    total.add(nodes[1].yield()).add(nodes[2].yield());
+    CHECK(g.work.store.kg == total.kg);
     g.command(Command::Use);
-    CHECK(g.metal == 4 && g.cell == 3);
+    CHECK(g.work.store.kg == total.kg);
     visit(g, fabricator);
     CHECK(g.factory);
     g.command(Command::Build);
@@ -139,7 +141,7 @@ int main(int argc, char** argv) {
                         << "0 0 16 0 0\n13 0 -82 0 0\n5 7 2 0 .5\n0 0 -12 0 0\nEND\n";
     CHECK(copy.load(file));
     CHECK(copy.system == 1 && copy.stage == 5 && copy.sampled && !copy.returned);
-    CHECK(copy.cell == 6 && copy.earth == 621.25 && copy.proper == 585.5);
+    CHECK(copy.work.store.can(components(4 * 700., 6 * 90.)) && copy.earth == 621.25 && copy.proper == 585.5);
     CHECK(!copy.mapped() && copy.focus == central(1));
     CHECK(copy.body.pos.y == copy.floorAt(copy.body.pos) && copy.body.pos.y > copy.ocean().height);
     auto upgraded = std::filesystem::path("flight-upgraded.sav");

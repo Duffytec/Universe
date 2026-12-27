@@ -12,6 +12,14 @@ float ambientPair(vec2 d,float z){
     return h/(h+.064*z)*(1.-smoothstep(.22,1.6,range));
 }
 uniform float flash;
+uniform vec3 immersion;
+float droplet(vec2 p) {
+    vec2 id=floor(p);
+    float n=fract(52.982*fract(dot(id,vec2(.0671,.00584))));
+    vec2 offset=fract(n*vec2(139.26,12.58))-.5;
+    float d=length((fract(p)-.5-offset*.63)*vec2(1.,.82));
+    return (1.-smoothstep(.2,.91,n))*(1.-smoothstep(.04,.134,d));
+}
 uniform int quality;
 float intensity(vec3 c){return dot(c,vec3(.26,.62,.12));}
 void main(){
@@ -40,6 +48,24 @@ void main(){
         }
     }
     vec2 xy=uv*2.-1.;
+    if(immersion.x>.001) {
+        // Red light is absorbed first. Preserve near objects against the
+        // distant scattering colour, even when the view is below the crest.
+        float z=min(60.,zAt(uv));
+        float time=immersion.z;
+        vec2 drift=.0025*vec2(sin(uv.y*31.+time*2.55),cos(uv.x*26.+time*2.68));
+        vec3 transmission=exp(-vec3(.215,.083,.059)*z);
+        vec3 caustics=texture(image,uv+drift).rgb*(.78+.12*sin(uv.y*11.+time));
+        vec3 scatter=vec3(.009,.165,.19)*(.55+.65*uv.y+.12*sin(uv.x*6.3+time));
+        scatter+=vec3(.016,.078,.087)*pow(smoothstep(.52,1.,uv.y),2.);
+        c=mix(c,transmission*caustics+scatter*(1.-transmission),immersion.x);
+    }
+    if(immersion.y>.002){
+        vec2 p=uv*vec2(22.,12.);
+        float drop=droplet(p+vec2(0.,immersion.z*.29))+.51*droplet(2.17*p+immersion.z*.37);
+        c=mix(c,texture(image,uv+vec2(.0035,-.013)*drop).rgb+.115*drop,
+              clamp((.06+drop)*immersion.y,0.,1.));
+    }
     c*=1.046-.077*dot(xy,xy);
     c=(c-.44)*1.058+.44;
     c+=vec3(.48,.85,1.)*flash*(.32+.5*dot(xy,xy));

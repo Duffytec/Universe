@@ -118,8 +118,52 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         require(g.interact().type != Target::None, "unreachable interaction");
         press(GLFW_KEY_E);
     };
+    app.assets = base;
     app.ui.title = true;
     paint();
+    clickAction(GLFW_KEY_F12);
+    require(app.ui.trial && app.ui.printer.active && app.ui.printer.order.product == Rover,
+            "open fabrication sandbox");
+    double stock = g.work.store.mass();
+    clickAction(GLFW_KEY_ENTER);
+    require(!app.menu() && g.work.pieces.size() == 1, "print rover");
+    press(GLFW_KEY_I);
+    clickAction(designChoice + Collector);
+    clickAction(fitChoice + Roof);
+    require(app.ui.printer.order.parent == 1, "find roof socket");
+    clickAction(GLFW_KEY_ENTER);
+    require(g.work.find(1)->load > 0., "panel mount");
+    press(GLFW_KEY_C);
+    require(g.work.pilot == 1 && g.mode == Mode::Car, "take wheel");
+    advance(24);
+    press(GLFW_KEY_C);
+    press(GLFW_KEY_I);
+    clickAction(GLFW_KEY_TAB);
+    press(GLFW_KEY_DOWN);
+    if (app.ui.printer.subject != 2)
+        press(GLFW_KEY_DOWN);
+    require(app.ui.printer.subject == 2, "select attachment");
+    clickAction(GLFW_KEY_X);
+    press(GLFW_KEY_X);
+    require(g.work.pieces.empty() && std::abs(g.work.store.mass() - stock) < 1.e-6, "reclaim assembly");
+    press(GLFW_KEY_I);
+    clickAction(GLFW_KEY_B);
+    auto deadline = glfwGetTime() + 8.;
+    while (app.inputDesign.busy() && glfwGetTime() < deadline) {
+        app.pollDesign();
+        paint();
+    }
+    require(!app.inputDesign.busy() && g.work.library.size() == 1 && app.ui.printer.order.product == Custom,
+            "real OBJ import");
+    press(GLFW_KEY_RIGHT_BRACKET);
+    clickAction(GLFW_KEY_ENTER);
+    require(g.work.pieces.size() == 1 && g.work.pieces[0].kg > 2.1, "scaled print");
+    press(GLFW_KEY_X);
+    require(g.work.pieces.empty() && std::abs(g.work.store.mass() - stock) < 1.e-6, "reclaim print");
+    press(GLFW_KEY_F6);
+    require(app.ui.title && !fs::exists(app.path) && g.work.pieces.empty() && g.work.library.empty(),
+            "trial isolated");
+    log << "Rover, solar roof, controls, local CAD worker, x8 volume, disassembly and ledger OK\n";
     clickAction(GLFW_KEY_F1);
     require(app.ui.paused, "main settings");
     clickAction(GLFW_KEY_ESCAPE);

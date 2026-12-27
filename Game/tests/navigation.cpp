@@ -66,16 +66,16 @@ int main() {
     }
     Game g;
     g.charge = 32;
-    g.cell = 1;
+    g.work.store = battery();
     g.command(Command::Battery);
-    VERIFY(g.cell == 0 && g.charge == 87);
+    VERIFY(g.work.store.batches(battery()) == 0 && g.charge == 87);
     g.earth = 5.3 * 3600;
     g.body.pos = fabricator + V(2, 0, 0);
     g.command(Command::Use);
-    VERIFY(g.cell == 4 && g.pendingCells() == 0);
+    VERIFY(g.work.store.batches(battery()) == 4 && g.pendingCells() == 0);
     g.command(Command::Use);
     g.command(Command::Use);
-    VERIFY(g.cell == 4);
+    VERIFY(g.work.store.batches(battery()) == 4);
     Traffic traffic;
     for (int i = 0; i < 1200; i++) {
         traffic.update(.1, {12, 0, 10}, {14, 0, 12});

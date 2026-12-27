@@ -1,0 +1,87 @@
+"""Far Tide local CAD bridge. Invoked in an isolated subprocess, never via eval."""
+import math
+import struct
+import sys
+from pathlib import Path
+
+MAX_FACES = 500000
+src, dest = map(Path, sys.argv[-2:])
+record = struct.Struct('<9f')
+
+
+def put(points, stream):
+    for p in points:
+        if not all(math.isfinite(a) for a in p):
+            raise ValueError('non-finite position')
+    stream.write(record.pack(*(a for p in points for a in p)))
+
+
+def blender(stream):
+    import bpy
+    # Import raw mesh data without opening the document as an active file.
+    # No scene playback, driver evaluation, scripts, add-ons or linked assets.
+    with bpy.data.libraries.load(str(src), link=False) as (origin, loaded):
+        if len(origin.objects) > 4096:
+            raise ValueError('too many objects')
+        loaded.objects = origin.objects
+    count = 0
+    for obj in loaded.objects:
+        if obj is None or obj.type != 'MESH' or obj.hide_render:
+            continue
+        if obj.library is not None or obj.data.library is not None:
+            raise ValueError('external link')
+        if obj.modifiers:
+            raise ValueError('apply modifiers first')
+        mesh = obj.data
+        if len(mesh.polygons) > MAX_FACES or len(mesh.vertices) > 750000:
+            raise ValueError('mesh too large')
+        transform = obj.matrix_basis.copy()
+        p = obj
+        while p.parent:
+            transform = p.parent.matrix_basis @ p.matrix_parent_inverse @ transform
+            p = p.parent
+        flipped = transform.to_3x3().determinant() < 0
+        mesh.calc_loop_triangles()
+        count += len(mesh.loop_triangles)
+        if count > MAX_FACES:
+            raise ValueError('face limit')
+        for face in mesh.loop_triangles:
+            xyz = []
+            for index in face.vertices:
+                x, y, z = transform @ mesh.vertices[index].co
+                xyz.append((x, z, -y))
+            put(xyz[::-1] if flipped else xyz, stream)
+    return count, 0.
+
+
+def step(stream):
+    import FreeCAD  # initializes the OpenCascade types
+    import Part
+    shape = Part.read(str(src))
+    if shape.isNull() or not shape.isValid() or not shape.Solids:
+        raise ValueError('a valid solid is required')
+    count = 0
+    volume = 0.
+    for solid in shape.Solids:
+        volume += abs(solid.Volume) / 1.e6  # mm^3 to L, measured before display tessellation
+        tol = max(.035, min(1., solid.BoundBox.DiagonalLength * .0006))
+        vertices, faces = solid.tessellate(tol)
+        count += len(faces)
+        if count > MAX_FACES:
+            raise ValueError('face limit')
+        for face in faces:
+            xyz = []
+            for index in face:
+                x, y, z = vertices[index]
+                xyz.append((x * .001, z * .001, -y * .001))
+            put(xyz, stream)
+    return count, volume
+
+
+with dest.open('xb') as stream:
+    stream.write(bytes(16))
+    count, volume = (blender if src.suffix.lower() == '.blend' else step)(stream)
+    if count < 4:
+        raise ValueError('empty solid')
+    stream.seek(0)
+    stream.write(struct.pack('<4sId', b'FTB1', count, volume))

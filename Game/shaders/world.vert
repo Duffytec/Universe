@@ -11,6 +11,7 @@ layout(location=2) in vec3 center;
 layout(location=3) in vec3 ax;
 layout(location=4) in vec3 ay;
 layout(location=5) in vec3 az;
+layout(location=7) in vec3 painted;
 #endif
 layout(location=6) in vec4 material;
 uniform mat3 camera,lightFrame;
@@ -28,7 +29,7 @@ void main(){
     P=vec3(xz.x,terrain.x,xz.y);
 #else
     mat3 basis=mat3(ax,ay,az);
-    P=center+basis*local;
+    P=center+basis*(material.w<0.?local*.5:local);
 #endif
     vec3 sh=transpose(lightFrame)*(P-lightCenter)/vec3(73.,73.,180.);
     // Keep unused distances inside the clip volume on software drivers too.
@@ -41,6 +42,9 @@ void main(){
     N=normalize(basis*(normal/vec3(dot(ax,ax),dot(ay,ay),dot(az,az))));
 #endif
     mat=material;
+#ifndef HEIGHTFIELD
+    if(mat.w<0.)mat=vec4(mat.rgb*painted,-1.-mat.w);
+#endif
     vec3 p=P;
     if(pass==1)p.y=2.*seaLevel-p.y;
     vec3 c=transpose(camera)*(p-eye);

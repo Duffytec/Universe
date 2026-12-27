@@ -48,3 +48,15 @@ All the above processing happens offline. The playable build does not need netwo
 ## Build inputs
 
 Original repository graphics modules © Christian Alfons and contributors. The new game uses the repository’s vector math and vendored GLFW and GLEW. The generated GLEW files missing from the checkout came from the official [GLEW 2.3.1 release](https://github.com/nigels-com/glew/releases/tag/glew-2.3.1), archive `glew-2.3.1.tgz` with SHA-256 `b64790f94b926acd7e8f84c5d6000a86cb43967bd1e688b03089079799c9e889`.
+
+## Vehicles and structures
+
+`fleet.bin` combines original Blender geometry with modified, indexed and quantized meshes from these Kenney kits. Each upstream archive includes a Creative Commons Zero declaration. The Kenney parts remain [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+- [Car Kit 3.1](https://kenney.nl/assets/car-kit) supplies the sedan, SUV, delivery van, flatbed, scrap axle and front loader.
+- [City Kit Industrial 2.0](https://kenney.nl/assets/city-kit-industrial) supplies the photovoltaic module and an industrial building.
+- [City Kit Commercial 2.1](https://kenney.nl/assets/city-kit-commercial) supplies a high rise.
+- [Space Kit 2.0](https://kenney.nl/assets/space-kit) supplies two retired spacecraft, an antenna, a generator and two train modules.
+- [Space Station Kit 1.0](https://kenney.nl/assets/space-station-kit) supplies the workstation and seat.
+
+`Game/tools/fleet.py` lists every mesh and verifies the input ZIP hashes. `Game/tools/build_models.py` builds the new Pathfinder rover and wheels, pilot controls and orbital tender in Blender. The four Saddle files are a single original printable part from `Game/tools/print_sample.py`. Neither Blender nor FreeCAD is redistributed in the game.

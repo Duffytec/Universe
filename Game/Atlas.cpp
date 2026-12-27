@@ -326,8 +326,8 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
                 symbol(nodes[i].pos, "", gold, false);
         symbol(fabricator, "制造台", paper);
         symbol(pads[0], g.stage == 5 ? "飞船" : "船坞", paper);
-        if (g.stage >= 1)
-            symbol(g.car.pos, "07", gold, false);
+        if (g.stage >= 1 && !g.work.stripped)
+            symbol(g.work.pilot ? g.roadCar.pos : g.car.pos, "07", gold, false);
     } else if (g.alpine)
         symbol({0., 0., 0.}, "雪岭", paper);
     else {

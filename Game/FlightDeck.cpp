@@ -477,7 +477,7 @@ void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
     auto p = g.orbitState();
     double mu = gravityKm(g.system), rad = bodies[home(g.system)].radiusKm;
     auto el = elements(p, mu);
-    double y = height - 153, x = width * .5, mid = height * .5;
+    double y = height - 144, x = width * .5, mid = height * .5;
     panel(24, y, 284, 129);
     text(number("%.3f  km/s", length(p.v)), 40, y + 22., 20., ivory);
     text(number("高度  %.1f km", length(p.r) - rad), 292, y + 22., 14, link, 1.);

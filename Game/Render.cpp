@@ -271,6 +271,50 @@ bool View::project(V p, double& u, double& v) const {
     v = d.Dot(y) / (std::max(f, .01) * sy);
     return f > .05 && std::abs(u) < .97 && std::abs(v) < .95;
 }
+void Render::installMesh(int k, const Geometry& data) {
+    glBindVertexArray(vao[k]);
+    glBindBuffer(GL_ARRAY_BUFFER, mesh[k]);
+    glBufferData(GL_ARRAY_BUFFER, data.vertices.size() * sizeof(PackedVertex), data.vertices.data(),
+                 GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 3, GL_SHORT, GL_TRUE, sizeof(PackedVertex), nullptr);
+    glVertexAttribPointer(1, 3, GL_BYTE, GL_TRUE, sizeof(PackedVertex), reinterpret_cast<void*>(6));
+    glVertexAttribPointer(7, 3, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(PackedVertex), reinterpret_cast<void*>(9));
+    for (auto id : {0, 1, 7})
+        glEnableVertexAttribArray(id);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, faces[k]);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, data.indices.size() * sizeof(uint16_t), data.indices.data(),
+                 GL_STATIC_DRAW);
+    meshCount[k] = int(data.indices.size());
+}
+void Render::loadFleet(const fs::path& assets) {
+    std::ifstream f(assets / "data" / "fleet.bin", std::ios::binary);
+    char header[4];
+    uint32_t count = 0;
+    auto read = [&](uint32_t& n) { return bool(f.read(reinterpret_cast<char*>(&n), 4)); };
+    if (!f.read(header, 4) || std::string(header, 4) != "FTM1" || !read(count) || count != FirstDesign - Sedan)
+        throw std::runtime_error("Missing or invalid fleet.bin");
+    Geometry d;
+    for (int k = Sedan; k < FirstDesign; ++k) {
+        uint32_t nv = 0, ni = 0;
+        if (!read(nv) || !read(ni) || nv > 65535 || ni > 200000 || ni % 3 || nv < 3 || ni < 3)
+            throw std::runtime_error("Invalid model counts");
+        d.vertices.resize(nv);
+        d.indices.resize(ni);
+        if (!f.read(reinterpret_cast<char*>(d.vertices.data()), nv * sizeof(PackedVertex)) ||
+            !f.read(reinterpret_cast<char*>(d.indices.data()), ni * 2) ||
+            *std::max_element(d.indices.begin(), d.indices.end()) >= nv)
+            throw std::runtime_error("Corrupt fleet mesh");
+        installMesh(k, d);
+    }
+}
+void Render::design(int k, const Game& g) {
+    int n = k - FirstDesign;
+    auto& d = g.work.library.at(n);
+    if (cached[n].lock() != d.mesh) {
+        installMesh(k, *d.mesh);
+        cached[n] = d.mesh;
+    }
+}
 void Render::init(const fs::path& assets, const Catalog& catalog, const std::function<void(int)>& progress) {
     fs::path path = assets / "shaders";
     sky.submit(path, "screen.vert", "sky.frag");
@@ -288,10 +332,11 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         scenes[i].build(i, seed);
     glGenVertexArrays(1, &blank);
     glGenBuffers(Count, mesh);
+    glGenBuffers(Count, faces);
     glGenBuffers(Count, instances);
     glGenVertexArrays(Count, vao);
     for (int i = 0; i < Count; i++) {
-        batch[i].reserve(scenes[0].staticObjects.size() + 2048);
+        batch[i].reserve(i < Sedan ? 2048 : 24);
         glBindVertexArray(vao[i]);
         glBindBuffer(GL_ARRAY_BUFFER, mesh[i]);
         meshCount[i] = int(data[i].size());
@@ -309,6 +354,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
             glVertexAttribDivisor(j + 2, 1);
         }
     }
+    loadFleet(assets);
     // All three local landscapes reuse the same indexed patch for depth and colour.
     struct Sample {
         float height;
@@ -603,7 +649,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 b.push_back(s.staticObjects[i]);
             }
         }
-    if (pass < 2 && g.site() < 2)
+    if (pass < 2 && g.site() < 2 && (pass == 1 || v.pos.y > waterline))
         glEnable(GL_CLIP_DISTANCE0);
     glFrontFace(pass == 1 ? GL_CW : GL_CCW);
     for (int k = 0; k < Count; k++) {
@@ -623,10 +669,15 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         }
         if (b.empty())
             continue;
+        if (k >= FirstDesign)
+            design(k, g);
         glBindVertexArray(vao[k]);
         glBindBuffer(GL_ARRAY_BUFFER, instances[k]);
         glBufferData(GL_ARRAY_BUFFER, b.size() * sizeof(Instance), b.data(), GL_STREAM_DRAW);
-        glDrawArraysInstanced(GL_TRIANGLES, 0, meshCount[k], GLsizei(b.size()));
+        if (k >= Sedan)
+            glDrawElementsInstanced(GL_TRIANGLES, meshCount[k], GL_UNSIGNED_SHORT, nullptr, GLsizei(b.size()));
+        else
+            glDrawArraysInstanced(GL_TRIANGLES, 0, meshCount[k], GLsizei(b.size()));
         if (!pass)
             stats.visible += int(b.size());
         stats.calls++;
@@ -756,6 +807,22 @@ void Render::draw(const Game& g, int width, int height) {
         prog.set("seaLevel", float(waterline));
         prog.set("tide", V(tide.centre, tide.amplitude, tide.speed));
         prog.set("resolution", float(w), float(h));
+        int n = ground ? std::min(g.water.count, stats.quality ? 8 : 3) : 0;
+        prog.set("wakeCount", n);
+        if (n && prog.get("wake[0]") >= 0) {
+            GLfloat foam[32], velocities[16];
+            for (int j = 0; j < n; ++j) {
+                auto& a = g.water.wakes[j];
+                foam[j * 4] = float(a.p.x);
+                foam[j * 4 + 1] = float(a.p.z);
+                foam[j * 4 + 2] = float(a.width);
+                foam[j * 4 + 3] = float(a.level);
+                velocities[j * 2] = float(a.speed.x);
+                velocities[j * 2 + 1] = float(a.speed.z);
+            }
+            glUniform4fv(prog.get("wake[0]"), n, foam);
+            glUniform2fv(prog.get("wakeFlow[0]"), n, velocities);
+        }
     };
     const bool waterVisible = ground && g.system == 1 && level < .25 && v.z.y < v.sy + .47;
     if (waterVisible) {
@@ -873,9 +940,49 @@ void Render::draw(const Game& g, int width, int height) {
     sample(1, primary.depth);
     post.set("surface", int(ground));
     post.set("flash", float(g.flash));
+    post.set("immersion",
+             V(g.immersed(), g.mode == Mode::Foot ? g.swim.splash : 0., std::fmod(g.proper, 512.)));
     post.set("quality", stats.quality);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     stats.calls += 2;
+}
+void Render::displayPart(const Game& g, int id, Order order, double angle, double tilt, double magnify, int x,
+                         int y, int w, int h) {
+    Scene& stage = scenes[g.site()];
+    stage.exhibit(g, id, order);
+    glViewport(x, y, w, h);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glDepthFunc(GL_LESS);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_CULL_FACE);
+    glFrontFace(GL_CCW);
+    world.use();
+    V z = forward(angle, -tilt), side = right(angle);
+    world.frame("camera", side, side.Cross(z), z);
+    world.set("eye", z * (-2.42));
+    auto f = float(.244 / magnify);
+    world.set("fov", f * w / h, f);
+    world.set("world", 0);
+    world.set("pass", 4);
+    for (int k = 0; k < Count; ++k) {
+        auto& list = stage.moving[k];
+        if (list.empty())
+            continue;
+        if (k >= FirstDesign)
+            design(k, g);
+        glBindVertexArray(vao[k]);
+        glBindBuffer(GL_ARRAY_BUFFER, instances[k]);
+        glBufferData(GL_ARRAY_BUFFER, list.size() * sizeof(Instance), list.data(), GL_STREAM_DRAW);
+        if (k >= Sedan)
+            glDrawElementsInstanced(GL_TRIANGLES, meshCount[k], GL_UNSIGNED_SHORT, nullptr,
+                                    GLsizei(list.size()));
+        else
+            glDrawArraysInstanced(GL_TRIANGLES, 0, meshCount[k], GLsizei(list.size()));
+        ++stats.calls;
+    }
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
 }
 Render::~Render() {
     glDeleteTextures(3, elevation);
@@ -891,6 +998,7 @@ Render::~Render() {
     glDeleteVertexArrays(1, &landVao);
     glDeleteTextures(6, tex);
     glDeleteBuffers(Count, mesh);
+    glDeleteBuffers(Count, faces);
     glDeleteBuffers(Count, instances);
     glDeleteVertexArrays(Count, vao);
     glDeleteVertexArrays(1, &blank);

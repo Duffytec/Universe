@@ -1,5 +1,6 @@
 #include "Hud.h"
 #include "Sound.h"
+#include "Blueprint.h"
 #include <chrono>
 #include <cstdlib>
 #ifdef _WIN32
@@ -99,8 +100,7 @@ Game scene(int n) {
         }
     }
     if (n == 9) {
-        g.metal = 3;
-        g.cell = 2;
+        g.work.store = components(72., 15.);
         g.factory = true;
     }
     if (n == 12) {
@@ -111,8 +111,7 @@ Game scene(int n) {
     if (n == 13) {
         g.body = {{-3, 0, -5.9}, -1.3, 0};
         g.stage = 4;
-        g.cell = 3;
-        g.metal = 1;
+        g.work.store = components(750., 240.);
         g.factory = true;
     }
     if (n == 7 || n == 8) {
@@ -171,6 +170,74 @@ Game scene(int n) {
         g.velocity = (n == 56 ? .62 : n == 57 ? .91 : 0.) * lightSpeed;
         if (n == 57)
             g.cruisePos = g.cruisePos * 4.;
+    }
+    if (n >= 108 && n <= 123) {
+        g.stage = 5;
+        g.boost = true;
+        g.taken = 31;
+        g.work.store = components(5400., 1200.);
+        g.body = {{.4, 0., 21.}, 0., -.19};
+        if (n == 110 || n == 111 || n == 114 || n == 115 || n == 121) {
+            if (n == 114 || n == 115 || n == 121) {
+                g.system = 2;
+                g.route = 2;
+                g.dock();
+                g.body.yaw = pi;
+            }
+            Order o;
+            o.product = Rover;
+            g.print(o);
+            if (n != 110) {
+                o.product = Collector;
+                o.parent = 1;
+                o.socket = Roof;
+                g.print(o);
+            }
+            if (n == 114 || n == 111 || n == 121) {
+                g.body.pos += V(3.3, 0., g.system ? .05 : -.05);
+                g.body.yaw = g.system ? -2.371 : -.791;
+                g.body.pitch = -.142;
+            }
+            if (n == 115)
+                g.command(Command::Car);
+        }
+        if (n >= 116 && n <= 120) {
+            g.system = 1;
+            g.dock();
+            g.proper = 46.;
+            g.earth = 46. * g.ratio();
+            g.body = {{1., 0., 31.}, pi};
+            g.body.pos.y = g.floorAt(g.body.pos);
+            Order o;
+            o.feed = Feed::Foam;
+            g.print(o);
+            g.body.pos.x = 4.;
+            g.print(o);
+            g.body.pos.x = -2.;
+            o.feed = Feed::Steel;
+            g.print(o);
+            g.body.pos.x = 1.;
+            int frames[] = {126, 293, 507, 352, 86};
+            for (int j = 0; j < frames[n - 116]; j++)
+                g.step({});
+            if (n <= 118) {
+                g.mode = Mode::Drone;
+                g.drone = {{-9., 9., 13.}, pi - .415, -.348};
+            } else
+                g.body.pitch = .066;
+        }
+        if (n == 113) {
+            g.body.pos = {14., 0., 15.};
+            g.body.pitch = -.16;
+        }
+        if (n == 112)
+            g.body = {{2.7, 0, -24.}, -.39, -.025};
+        if (n == 122) {
+            g.taken = 0;
+            g.stage = 0;
+            g.body = {{1.35, 0, -16.}, .46, -.18};
+        }
+        g.toastTime = 0.;
     }
     if (n >= 98 && n <= 107) {
         g = scene(n <= 101 ? 7 : n == 102 ? 14 : n <= 105 ? 0 : n == 106 ? 7 : 22);
@@ -353,7 +420,8 @@ struct FlightDemo {
 };
 struct Controller {
     GLFWwindow* win;
-    fs::path path;
+    fs::path path, assets;
+    Importer inputDesign;
     Display ui;
     Game game;
     std::unique_ptr<Game> suspended;
@@ -380,7 +448,42 @@ struct Controller {
             ui.query += char(0x80 | (code & 63));
         }
     }
-    bool menu() const { return ui.title || ui.map || ui.paused || game.factory; }
+    bool menu() const { return ui.printer.active || ui.title || ui.map || ui.paused || game.factory; }
+    void loadDesign(const fs::path& file) {
+        if (ui.title)
+            key(GLFW_KEY_F12);
+        if (game.mode != Mode::Foot || game.phase != Phase::Ground || ui.map || game.factory) {
+            game.say("步行时按 I 打开打印机");
+            return;
+        }
+        ui.paused = ui.reset = false;
+        if (!ui.printer.active) {
+            ui.printer.begin(game);
+            ui.actions.clear();
+            cursor();
+        }
+        if (inputDesign.start(file, assets)) {
+            ui.printer.stage = 1;
+            ui.printer.report.clear();
+        } else
+            ui.printer.report = "已有模型在后台转换";
+    }
+    void pollDesign() {
+        if (inputDesign.busy()) {
+            ui.printer.stage = inputDesign.stage;
+            Conversion result;
+            if (inputDesign.poll(result)) {
+                auto& d = ui.printer;
+                d.stage = 0;
+                if (result.error.empty())
+                    d.imported(game, std::move(result.design));
+                else
+                    d.report = result.error;
+                if (!d.active)
+                    game.say(d.report.c_str());
+            }
+        }
+    }
     void cursor() {
         if (menu())
             game.observe(false);
@@ -478,6 +581,23 @@ struct Controller {
             toggleFullscreen();
             return;
         }
+        if (inputDesign.busy() && (k == GLFW_KEY_F6 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 ||
+                                   k == GLFW_KEY_F9 || k == GLFW_KEY_N)) {
+            inputDesign.stop = true;
+            game.say("正在结束导入");
+            return;
+        }
+        if (ui.printer.active && k != GLFW_KEY_F6 && k != GLFW_KEY_F12 && k != GLFW_KEY_F10) {
+            if (k == GLFW_KEY_B)
+                loadDesign(assets / "data" / "designs" / "Saddle.obj");
+            else
+                ui.printer.action(game, k);
+            ui.actions.clear();
+            ui.drag = false;
+            if (!ui.printer.active)
+                cursor();
+            return;
+        }
         if (k == GLFW_KEY_F10 && suspended) {
             if (ui.guided) {
                 ui.guided = false;
@@ -485,7 +605,9 @@ struct Controller {
             }
             return;
         }
-        if (k == GLFW_KEY_F6 || k == GLFW_KEY_F10) {
+        if (k == GLFW_KEY_F6 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12) {
+            ui.printer = Printer{};
+            ui.actions.clear();
             ui.guided = false;
             if (!suspended) {
                 store(false);
@@ -496,17 +618,25 @@ struct Controller {
                 game.stage = 5;
                 game.boost = true;
                 game.taken = 31;
-                game.board();
-                game.phase = Phase::Space;
-                game.ship = {landing, 0, asin(unit(gate - landing).y)};
-                game.setParking();
-                game.say("试飞   /   O 变轨    F 飞向虫洞    F6 返回");
-                if (k == GLFW_KEY_F10) {
-                    // Choose a trial departure near high tide, so waiting for the
-                    // crest changes the local ocean clock by less than a second.
-                    game.earth = game.proper = 10.1;
-                    demo.start();
-                    ui.guided = true;
+                game.work.store = components(5400., 1200.);
+                if (k == GLFW_KEY_F12) {
+                    game.body = {{.4, 0., 21.}, 0., -.16};
+                    game.toastTime = 0.;
+                    ui.printer.order.product = Rover;
+                    ui.printer.begin(game);
+                } else {
+                    game.board();
+                    game.phase = Phase::Space;
+                    game.ship = {landing, 0, asin(unit(gate - landing).y)};
+                    game.setParking();
+                    game.say("试飞   /   O 变轨    F 飞向虫洞    F6 返回");
+                    if (k == GLFW_KEY_F10) {
+                        // Choose a trial departure near high tide, so waiting for the
+                        // crest changes the local ocean clock by less than a second.
+                        game.earth = game.proper = 10.1;
+                        demo.start();
+                        ui.guided = true;
+                    }
                 }
             } else {
                 game = std::move(*suspended);
@@ -798,8 +928,21 @@ struct Controller {
         case GLFW_KEY_P:
             game.command(Command::Peaks);
             break;
+        case GLFW_KEY_I:
+            if (game.mode == Mode::Foot) {
+                ui.printer.begin(game);
+                ui.actions.clear();
+                cursor();
+            } else
+                game.say("切换到步行后使用打印机");
+            break;
+        case GLFW_KEY_K:
+            game.command(Command::Collect);
+            break;
         case GLFW_KEY_X:
-            if (game.deep() || game.phase == Phase::Space)
+            if (game.mode == Mode::Foot)
+                game.command(Command::Reclaim);
+            else if (game.deep() || game.phase == Phase::Space)
                 game.observe(!game.freeLook, true);
             break;
         case GLFW_KEY_Z:
@@ -815,6 +958,12 @@ struct Controller {
             game.command(Command::Drive);
             break;
         case GLFW_KEY_E:
+            if (auto hit = game.interact(); hit.type == Target::Part) {
+                ui.printer.begin(game, hit.id);
+                ui.actions.clear();
+                cursor();
+                break;
+            }
             game.command(Command::Use);
             if (game.factory)
                 cursor();
@@ -884,6 +1033,12 @@ struct Controller {
                 key(hit);
                 return;
             }
+            if (ui.printer.active) {
+                ui.drag = true;
+                ui.dragX = lastX;
+                ui.dragY = lastY;
+                return;
+            }
             if (ui.planning) {
                 ui.dragX = lastX;
                 ui.dragY = lastY;
@@ -914,6 +1069,13 @@ struct Controller {
             if (w > 0 && h > 0) {
                 ui.pointerX = x / w;
                 ui.pointerY = y / h;
+                if (ui.printer.active && ui.drag) {
+                    auto& p = ui.printer;
+                    p.spin = wrap(p.spin - (x - ui.dragX) / w * 7.1);
+                    p.tilt = std::clamp(p.tilt + (y - ui.dragY) / h * 4., -1.54, 1.54);
+                    ui.dragX = x;
+                    ui.dragY = y;
+                }
                 if (ui.map && ui.drag) {
                     double dx = (x - ui.dragX) / w, dy = (y - ui.dragY) / h;
                     if (ui.planning)
@@ -997,12 +1159,21 @@ struct Controller {
                 }
             }
         });
+        glfwSetDropCallback(win, [](GLFWwindow* w, int count, const char** names) {
+            auto& c = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
+            if (count == 1)
+                c.loadDesign(fs::u8path(names[0]));
+            else
+                c.game.say("请一次拖入一个设计");
+        });
         glfwSetCharCallback(win, [](GLFWwindow* w, unsigned int code) {
             static_cast<Controller*>(glfwGetWindowUserPointer(w))->character(code);
         });
         glfwSetScrollCallback(win, [](GLFWwindow* w, double, double y) {
             auto& ui = static_cast<Controller*>(glfwGetWindowUserPointer(w))->ui;
-            if (ui.planning)
+            if (ui.printer.active)
+                ui.printer.magnify = std::clamp(ui.printer.magnify * exp(y * .13), .42, 3.6);
+            else if (ui.planning)
                 ui.scroll(static_cast<Controller*>(glfwGetWindowUserPointer(w))->game, y);
             else if (ui.map && ui.forecast)
                 ui.fraction = saturate(ui.fraction + y / 192.);
@@ -1050,8 +1221,10 @@ struct Adaptive {
         stats.quality = stats.scale > .86 ? 2 : stats.scale > .62 ? 1 : 0;
     }
 };
-void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Catalog& cat, bool directDemo) {
+void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Catalog& cat, bool directDemo,
+          const fs::path& base) {
     Controller app(w, folder / "voyage-v3.sav", cat);
+    app.assets = base;
     if (fs::exists(app.path))
         app.resume();
     else if (fs::exists(folder / "voyage-v2.sav") && app.game.load(folder / "voyage-v2.sav"))
@@ -1080,9 +1253,10 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             continue;
         }
         if (app.menu())
-            glfwWaitEventsTimeout(app.ui.map || app.ui.title ? .029 : .085);
+            glfwWaitEventsTimeout(app.ui.printer.active ? .016 : app.ui.map || app.ui.title ? .029 : .085);
         else
             glfwPollEvents();
+        app.pollDesign();
         int width, height;
         glfwGetFramebufferSize(w, &width, &height);
         double t = glfwGetTime(), dt = std::min(.1, t - last);
@@ -1126,7 +1300,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             backdrop.body.yaw = pi - .206 + .024 * sin(app.ui.uiTime * .085);
             backdrop.body.pitch = .227 + .029 * sin(app.ui.uiTime * .069);
             r.draw(backdrop, width, height);
-        } else if (!app.ui.map)
+        } else if (!app.ui.map && !app.ui.printer.active)
             r.draw(app.game, width, height);
         else {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1486,6 +1660,32 @@ int main(int argc, char** argv) {
                         ui.star = 32131;
                         ui.zoom = 1.5;
                     }
+                    if ((i >= 108 && i <= 110) || i == 113 || i == 121 || i == 123) {
+                        auto& p = ui.printer;
+                        p.begin(g);
+                        if (i == 108)
+                            p.select(g, Rover);
+                        if (i == 109 || i == 123) {
+                            Importer importer;
+                            auto result = importer.read(base / "data" / "designs" / "Saddle.obj", base);
+                            if (!result.design.valid())
+                                throw std::runtime_error("Test design import");
+                            p.imported(g, std::move(result.design));
+                            if (i == 123) {
+                                g.print(p.order);
+                                p.active = false;
+                                g.body.pitch = -.56;
+                            }
+                        }
+                        if (i == 110) {
+                            p.select(g, Collector);
+                            p.action(g, fitChoice + Roof);
+                        }
+                        if (i == 113)
+                            p.select(g, 0, scanEV);
+                        if (i == 121)
+                            p.select(g, 0, 2);
+                    }
                     if (i >= 98 && i <= 107) {
                         ui.map = true;
                         ui.resetView(g);
@@ -1515,7 +1715,7 @@ int main(int argc, char** argv) {
             } else if (bench)
                 benchmark(window, r, hud, cat, width, height, frames, quality, noSwap, log, onlyScene, timings);
             else
-                play(window, folder, r, hud, cat, directDemo);
+                play(window, folder, r, hud, cat, directDemo, base);
         }
     } catch (const StartupClosed&) {
         log << "Closed during load\n";

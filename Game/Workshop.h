@@ -1,0 +1,142 @@
+#pragma once
+#include "Basis.h"
+#include <memory>
+#include <iosfwd>
+
+namespace tide {
+// SI kilograms in the refinery. Volumes used by the printer are litres of
+// consolidated material; enclosed air does not consume feedstock.
+enum Element { Fe, Al, C, H, O, N, Si, Cu, Li, Ti, Ni, Mg, Elements };
+enum class Feed : uint8_t {
+    Steel,
+    Aluminium,
+    Foam,
+    Polymer,
+    Copper,
+    Carbon,
+    Glass,
+    Titanium,
+    Frame,
+    Circuit,
+    Ore,
+    Biomass,
+    Water,
+    End
+};
+constexpr int printable = int(Feed::Frame);
+struct Mix {
+    const char* name;
+    double density; // kg/L
+    V color;
+    std::array<double, Elements> weight;
+};
+extern const Mix feeds[];
+extern const char* const symbol[];
+struct Matter {
+    std::array<double, Elements> kg{};
+    double mass() const;
+    Matter& add(const Matter&);
+    int shortOf(const Matter&) const;
+    bool can(const Matter& m) const { return shortOf(m) < 0; }
+    bool take(const Matter&);
+    int batches(const Matter&) const;
+};
+Matter material(Feed, double litres);
+Matter components(double structure, double circuit);
+Matter battery();
+struct Node {
+    V pos;
+    double frame, electronics;
+    const char* name;
+    double yaw, clearance;
+    double litres() const { return frame + electronics; }
+    Matter yield() const { return components(frame, electronics); }
+};
+extern const std::array<Node, 8> nodes;
+struct Plan {
+    const char* name;
+    double frame, electronics;
+    Matter bill(bool boost = false) const;
+    double litres() const { return frame + electronics; }
+};
+extern const Plan plans[5];
+
+// Shared, renderer-independent mesh. Positions span [-32767,32767] on each
+// local axis, normals are signed bytes, RGB is linear paint in display space.
+// A blueprint is immutable, so inspecting or saving a world never clones a mesh.
+#pragma pack(push, 1)
+struct PackedVertex {
+    int16_t p[3];
+    int8_t n[3];
+    uint8_t rgb[3];
+};
+#pragma pack(pop)
+static_assert(sizeof(PackedVertex) == 12);
+struct Geometry {
+    std::vector<PackedVertex> vertices;
+    std::vector<uint16_t> indices;
+};
+constexpr int maxBlueprints = 8, maxObjects = 256, maxFacets = 16000;
+struct Blueprint {
+    std::string name;
+    V size{};
+    double litres = 0;
+    uint32_t faces = 0;
+    std::shared_ptr<const Geometry> mesh;
+    bool valid() const;
+};
+// A bracket, beam and block support real material and dimensional changes.
+// The rover and collector have a component bill and an enclosed displacement.
+enum Product { Float, Girder, Plate, Collector, Rover, DroneBay, Custom, Products = Custom + maxBlueprints };
+enum Socket { Loose, Fixed, Hull, Roof, Port, Starboard, Nose, Sockets };
+extern const char* const fittings[];
+struct Part {
+    std::string name;
+    V size; // metres, full x y z
+    double litres = 0., displacement = 0.;
+    Matter bill;
+    V color;
+};
+struct Order {
+    int product = Float;
+    Feed feed = Feed::Foam;
+    double scale = 1, yaw = 0;
+    Socket socket = Loose;
+    int parent = 0;
+};
+struct Piece {
+    Order order;
+    int id = 0, site = 0;
+    // Position is geometric centre. Attached children use resolved world poses.
+    V p{}, v{};
+    double yaw = 0, pitch = 0, bank = 0, wet = 0, rest = 0;
+    V size{};
+    double kg = 0., displaced = 0., load = 0.;
+    bool root() const { return order.socket <= Fixed; }
+    bool rover() const { return order.product == Rover; }
+    bool fixed() const { return order.socket == Fixed; }
+    double mass() const { return kg + load; }
+    double radius() const { return .5 * std::max(size.x, size.z); }
+};
+void snap(Piece&, const Piece*, int system);
+constexpr int scanHull = -1, scanEV = -2, scanDonor = -3;
+struct Workshop {
+    Matter store;
+    std::vector<Blueprint> library;
+    std::vector<Piece> pieces;
+    std::vector<uint64_t> mined;
+    int next = 1, pilot = 0;
+    bool stripped = false, turbo = false;
+    int count() const { return Custom + int(library.size()); }
+    int addDesign(Blueprint design);
+    Part recipe(const Order&) const;
+    Piece* find(int id);
+    const Piece* find(int id) const;
+    void recount();
+    double payload() const;
+    bool has(int parent, Socket s) const;
+    void save(std::ostream&) const;
+    bool load(std::istream&);
+    void migrate(int metal, int cells, int stage);
+};
+} // namespace tide

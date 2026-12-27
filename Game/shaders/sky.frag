@@ -19,6 +19,9 @@ uniform sampler2D relief,earthRaster,spectrumTable;
 uniform vec3 boostVelocity,exitAxis,tide,localObserver;
 uniform float inThroat,seaLevel;
 uniform vec2 resolution;
+uniform int wakeCount;
+uniform vec2 wakeFlow[8];
+uniform vec4 wake[8]; // x,z, effective radius and recently transferred momentum
 uniform vec4 systemBody[10];
 uniform mat3 lunarBasis;
 uniform int bodyCount;
@@ -363,6 +366,39 @@ vec3 throatPass(vec3 ray,float s){
     return mid;
 }
 
+// A bounded set of sources transferred by the contact solver. Branch away
+// before evaluating trigonometry for all but the nearest few fragment groups.
+float disturbance(vec2 p, float distanceToEye, inout vec2 slope){
+    if(wakeCount==0||distanceToEye>92.)return 0.;
+    float foam=0.;
+    for(int i=0;i<wakeCount;i++){
+        vec4 wave=wake[i];
+        vec2 q=p-wave.xy;
+        float r=dot(q,q);
+        float radius=wave.z+6.;
+        if(r>=radius*radius)continue;
+        vec2 v=wakeFlow[i];
+        float speed=length(v);
+        vec2 f=v/max(.001,speed);
+        float along=-dot(q,f);
+        float lateral=abs(dot(q,vec2(-f.y,f.x)));
+        float trail=smoothstep(.2,3.8,speed)*smoothstep(-.1,1.,along);
+        vec2 uvw=q*.19+vec2(.123,-.172)*time;
+        vec2 eddy=textureLod(noiseMap,uvw*.11,0.).gb-.5;
+        float bubbles=fb((uvw+eddy*.2)*.46);
+        float d=sqrt(max(.0001,r));
+        float u=d-wave.z;
+        float wakeEdge=abs(lateral-.28*along-wave.z*.51);
+        float envelope=wave.w*(1.-smoothstep(0.,radius,d));
+        float bow=exp(-abs(u)*2.79);
+        float roll=exp(-wakeEdge*3.5)*trail;
+        float phase=(mix(u,wakeEdge,trail)+.45*eddy.y)*7.-time*5.3;
+        slope+=envelope*(.1*q/d*(bow+roll)*cos(phase)+.16*eddy);
+        float lace=smoothstep(.33,.76,bubbles+.26*eddy.x);
+        foam+=envelope*(bow+roll+.24*trail*exp(-lateral*.76))*(.18+.87*lace);
+    }
+    return clamp(foam,0.,1.);
+}
 #ifdef TIDAL_GRID
 void main() {
     vec3 ray=wavePos-eye;
@@ -386,6 +422,7 @@ void main() {
     vec2 ripple=small*(.106+.18*nearField)+.164*swell-travelling*(.19+.81*nearField);
     ripple+=vec2(.028*cos(dot(p,vec2(.22,-.18))-time*1.76),
                  .025*sin(dot(p,vec2(.15,.26))-time*1.68));
+    float churn=disturbance(p,dist,ripple);
     vec3 n=normalize(waveNormal+vec3(ripple.x,0.,ripple.y));
     vec3 reflected=reflect(ray,n);
     reflected.y=abs(reflected.y);
@@ -410,7 +447,7 @@ void main() {
     float streak=smoothstep(.62,.87,curling*.75+bubbles*.3+fil*.19)*
                     smoothstep(.44,.82,breaker.y)*smoothstep(7.,29.,tide.y);
     float spray=smoothstep(.72,.98,breaker.y*.46+.38*swash+.36*fil+.072*small.r)*smoothstep(3.,30.,tide.y);
-    float froth=saturate(crest*(.32+.66*fil)+spray*.73+.58*streak);
+    float froth=saturate(churn*(.28+fil)+crest*(.32+.66*fil)+spray*.73+.58*streak);
     color=mix(color,vec3(.882,.904,.875)*(.54+.48*swash)+vec3(.32,.156,.03)*scatter,froth);
     color+=vec3(1.,.86,.691)*.32*pow(saturate(dot(reflected,sun)),327.);
     color=mix(color,vec3(.205,.237,.265),smoothstep(520.,1930.,dist));
@@ -437,6 +474,7 @@ vec3 water(vec3 d){
     sw*=.29*(.46+.54*falloff);
     sw+=.135*(texture(noiseMap,p*.0046+wind*.145).ba-.5);
     sw-=(.053*cos(phase1)*vec2(.64,.32)+.035*cos(phase2)*vec2(-.43,1.43))*(.45+.55*falloff);
+    float churn=disturbance(p,t,sw);
     vec3 n=normalize(vec3(sw.x,1.,sw.y));
     vec3 reflected=reflect(d,n);
     reflected.y=abs(reflected.y);
@@ -458,6 +496,7 @@ vec3 water(vec3 d){
         float shine=pow(max(0.,dot(reflected,groundMoon.xyz)),820.);
         waterColor+=vec3(.52,.679,.925)*shine*lunar*(1.-solarDay())*smoothstep(-.03,.12,groundMoon.y);
     }
+    waterColor=mix(waterColor,vec3(.67,.82,.79)*strength,churn);
     float edge=world==0?abs(p.x+7.):max(abs(p.x)-8.,abs(p.y)-22.);
     if(edge<1.43 && t<90.){
         float foam=smoothstep(.52,.77,fb(p*.16+wind)+elevation)*exp(-max(.0,edge)*2.8);

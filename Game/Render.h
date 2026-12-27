@@ -85,6 +85,13 @@ struct Render {
     std::vector<Instance> batch[Count];
     GLuint mesh[Count]{}, instances[Count]{}, vao[Count]{}, blank = 0;
     int meshCount[Count]{};
+    GLuint faces[Count]{};
+    std::weak_ptr<const Geometry> cached[maxBlueprints];
+    void installMesh(int index, const Geometry&);
+    void loadFleet(const fs::path&);
+    void design(int index, const Game&);
+    void displayPart(const Game&, int subject, Order, double azimuth, double tilt, double magnify, int x, int y,
+                     int w, int h);
     GLuint tex[6]{}, queries[8]{};
     bool pending[8]{};
     int current = 0, lastSystem = -1;

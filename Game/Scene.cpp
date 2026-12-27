@@ -16,7 +16,7 @@ struct Model {
     V axis(V a) { return u * a.x + v * a.y + w * a.z; }
     void put(V pos, V x, V y, V z, V col, Material mat, Shape shape) {
         list[shape].push_back({floats(p + axis(pos)), floats(axis(x)), floats(axis(y)), floats(axis(z)),
-                               floats(col), float(mat)});
+                               floats(col), shape >= Sedan ? -1.f - float(mat) : float(mat)});
     }
     void box(V pos, V size, V col, Material mat = Metal, Shape shape = Box, double angle = 0) {
         put(pos, right(angle) * size.x, Y * size.y, -forward(angle) * size.z, col, mat, shape);
@@ -159,40 +159,78 @@ void station(Model& m) {
     for (int j = 0; j < 8; j++)
         m.box({0, .62 + .075 * j, .7}, {.85, .028, .03}, ink);
 }
-void cargo(Model& m, bool energy) {
-    V accent = energy ? blue : amber;
-    m.gem({0, .43, 0}, {1.18, .83, .87}, ink);
-    m.gem({0, .48, 0}, {1.22, .62, .905}, accent);
-    m.gem({0, .84, 0}, {1.27, .15, .945}, white);
-    for (int s : {-1, 1}) {
-        m.gem({s * .43, .47, 0}, {.116, .91, .99}, black);
-        m.box({0, .47, s * .47}, {.63, .34, .04}, ink);
-        m.box({0, .51, s * .495}, {.44, .045, .02}, energy ? cyan : amber, Light);
-        m.box({0, .409, s * .495}, {.26, .028, .02}, white, Paint);
+void wreck(Model& m, int i) {
+    const Shape meshes[] = {Axle, SolarPanel, Suv, Freighter, Generator, Dish, Miner, Digger};
+    const V sizes[] = {{1.97, .49, .63},   {2.1, .76, 1.14},   {1.97, 1.68, 4.35}, {3.21, 2.49, 7.49},
+                       {2.74, 2.36, 2.54}, {1.76, 1.65, 1.76}, {4.54, 2.2, 7.72},  {2.61, 2.76, 4.63}};
+    V d = sizes[i];
+    m.box(Y * (d.y * .5), d, V(.8, .82, .81), Metal, meshes[i]);
+    if (i == 0) {
+        m.tire({-.79, .32, .06}, .32, .22, black);
+        m.rod({.8, .09, .83}, {.8, .31, .83}, .32, black);
+        m.rod({.8, .31, .83}, {.8, .315, .83}, .19, pewter);
+        m.box({.12, .079, .8}, {.19, .15, .64}, pewter, Metal, Bevel, .43);
     }
-    m.box({0, .932, 0}, {.55, .04, .17}, accent, Light);
+    if (i == 3 || i == 6)
+        for (int sign : {-1, 1}) {
+            m.rod({sign * .85, .14, 2.3}, {sign * .85, 1.3, 2.0}, .115, pewter);
+            m.gem({sign * .85, .095, 2.36}, {.63, .19, .86}, ink);
+        }
 }
 void vehicle(Model& m, int id, bool near) {
-    V paint = id % 4 == 0 ? white : id % 4 == 1 ? pewter : id % 4 == 2 ? V(.74, .27, .1) : blue;
-    m.gem({0, .47, 0}, {1.93, .47, 4.38}, ink);
-    m.gem({0, .72, 0}, {1.99, .59, 4.56}, paint);
-    m.gem({0, 1.17, .12}, {1.82, .75, 3.27}, glass, Glass);
-    m.gem({0, 1.56, .21}, {1.78, .145, 2.85}, paint);
-    m.gem({0, 1.69, 0}, {.37, .17, .52}, ink);
-    m.box({0, 1.73, 0}, {.4, .043, .56}, cyan, Light);
-    for (int s : {-1, 1}) {
-        for (int a : {-1, 1}) {
-            m.tire({s * .909, .388, a * 1.48}, .356, .26, black);
-            if (near)
-                m.tire({s * 1.05, .388, a * 1.48}, .227, .04, pewter);
-        }
-        m.box({s * .62, .774, -2.275}, {.52, .078, .05}, cyan, Light);
-        if (near) {
-            m.box({s * .91, 1.19, .3}, {.072, .72, .102}, ink);
-            m.box({s * .994, .65, .02}, {.02, .094, 1.96}, black);
-        }
+    Shape type = Shape(Sedan + id % 4);
+    V dim = type == Van ? V(1.97, 2.32, 4.76) : type == Sedan ? V(1.85, 1.46, 4.32) : V(1.98, 1.68, 4.48);
+    if (near) {
+        m.box(Y * (dim.y * .5), dim, V(.93, .97, 1.), Metal, type);
+        m.box({0, dim.y + .052, .08}, {.34, .093, .33}, ink);
+        m.box({0, dim.y + .1, .08}, {.35, .03, .34}, cyan, Light);
+    } else {
+        m.box(Y * .63, {1.95, .78, 4.48}, pewter);
+        m.box({0, 1.19, .16}, {1.73, .64, 3.03}, glass, Glass);
+        m.box({0, .725, 2.25}, {1.44, .089, .05}, red, Light);
     }
-    m.box({0, .76, 2.28}, {1.5, .076, .06}, red, Light);
+}
+void part(Model& m, const Piece& p, double distance, double spin) {
+    int id = p.order.product;
+    auto size = p.size;
+    V f = forward(p.yaw, p.pitch), u = right(p.yaw);
+    m.u = u * cos(p.bank) + u.Cross(f) * sin(p.bank);
+    m.w = -f;
+    m.v = m.u.Cross(f);
+    V color = feeds[int(p.order.feed)].color;
+    if (id == Rover) {
+        if (distance > 63.) {
+            m.gem({0, .05, 0}, size * .82, pewter);
+            return;
+        }
+        m.box({0, .146, 0}, {2.02, 1.337, 2.91}, V(1.), Metal, Pathfinder);
+        for (int s : {-1, 1})
+            for (double z : {-1.23, 0., 1.23}) {
+                V c(s * .924, -.451, z);
+                m.put(c, X * .34, (Y * cos(spin) + Z * sin(spin)) * .716,
+                      (Z * cos(spin) - Y * sin(spin)) * .716, V(1.), Metal, Rim);
+            }
+        m.box({0, -.118, -1.472}, {.55, .072, .02}, cyan, Light);
+    } else if (id == Collector)
+        m.box({}, size, V(1.), Metal, SolarPanel, pi);
+    else if (id == DroneBay)
+        m.box({}, size, V(1.), Metal, Generator);
+    else if (id == Float) {
+        double z = .5 * size.z;
+        m.rod(-Z * z, Z * z, .5 * size.x, color);
+        for (int sign : {-1, 1}) {
+            m.rod(Z * (z * .61 * sign), Z * (z * .71 * sign), .507 * size.x, ink);
+            m.rod(Z * (z * sign), Z * (z * 1.004 * sign), .29 * size.x, color * .75);
+        }
+    } else if (id == Girder) {
+        for (double sign : {-1., 1.})
+            m.box(Y * (.109 * sign * p.order.scale), V(.18, .022, 1.8) * p.order.scale, color);
+        m.box({}, V(.016, .196, 1.8) * p.order.scale, color);
+    } else if (id == Plate)
+        m.box({}, size, color);
+    else if (id >= Custom)
+        m.box({}, size, color, Metal,
+              distance > std::min(190., 60. * length(size)) ? Box : designShape(id - Custom));
 }
 void walker(Model& m, double t) {
     m.gem({0, .96, 0}, {.49, .56, .32}, white);
@@ -265,7 +303,13 @@ void Scene::build(int id, const Game& game) {
         for (int j = 0; j < 12; j++) {
             auto& b = game.blocks[j];
             Model t(all, b.center);
-            tower(t, 20, rng.range(13, 66), 30, rng, false);
+            double height = rng.range(13, 66);
+            if (j == 8)
+                t.box({0, 10.3, 0}, {20, 20.6, 30}, V(.89, .93, .96), Metal, Mill);
+            else if (j == 5)
+                t.box({0, 37.5, 0}, {22, 75, 30}, V(.87, .91, .98), Metal, HighRise);
+            else
+                tower(t, 20, height, 30, rng, false);
         }
         for (int j = 0; j < 4; j++) {
             for (int i = -12; i < 11; i++) {
@@ -348,6 +392,8 @@ void Scene::build(int id, const Game& game) {
         }
         Model work(all, fabricator);
         station(work);
+        work.box({-.79, .96, .65}, {.83, .59, .6}, V(1.), Metal, Computer);
+        work.box({-.84, .42, 1.57}, {.59, .84, .46}, V(.95), Metal, Seat, pi);
         for (int i = 0; i < 4; i++)
             for (int j = 0; j < 8; j++) {
                 V p(1.65 + .99 * i, .038, -8. - j);
@@ -404,8 +450,8 @@ void Scene::build(int id, const Game& game) {
         for (auto& a : items)
             bounds.push_back({a.center, .5f * sqrtf(a.x.Dot(a.x) + a.y.Dot(a.y) + a.z.Dot(a.z))});
     }
-    for (auto& l : moving)
-        l.reserve(1400);
+    for (int i = 0; i < Count; ++i)
+        moving[i].reserve(i < Sedan ? 512 : 12);
 }
 
 void Scene::update(const Game& g) {
@@ -418,8 +464,8 @@ void Scene::update(const Game& g) {
     if (!system) {
         for (int i = 0; i < int(nodes.size()); i++)
             if (!(g.taken >> i & 1)) {
-                Model box(moving, nodes[i].pos);
-                cargo(box, nodes[i].cell > nodes[i].metal);
+                Model donor(moving, nodes[i].pos, nodes[i].yaw);
+                wreck(donor, i);
             }
         const auto& courier = g.relay;
         double alpha = smooth(courier.fraction);
@@ -434,8 +480,9 @@ void Scene::update(const Game& g) {
             for (int j : {-1, 1})
                 bot.tire({i * .33, .14, j * .21}, .14, .15, black);
         m.box({1.65 + .99 * courier.tx, .063, -8. - courier.tz}, {.66, .03, .66}, mint, Light);
-        if (g.mode != Mode::Car) {
-            Model car(moving, g.car.pos, g.car.yaw);
+        if (!g.work.stripped && (g.mode != Mode::Car || g.work.pilot)) {
+            auto& ev = g.work.pilot ? g.roadCar : g.car;
+            Model car(moving, ev.pos, ev.yaw);
             vehicle(car, 0, true);
         }
         for (int i = 0; i < Traffic::count; i++) {
@@ -476,9 +523,7 @@ void Scene::update(const Game& g) {
         }
         for (int i = 0; i < 4; i++) {
             V p(fmod(t * 14., 320.) - 250 - i * 11., 10.1, -81);
-            m.gem(p, {10.85, 2.44, 3.12}, white);
-            m.box(p + Z * 1.54, {9.8, .76, .13}, glass, Glass);
-            m.box(p + Z * 1.55 - Y * .61, {10., .12, .15}, blue);
+            m.box(p, {3.12, 2.61, 10.86}, V(1.), Metal, i ? RailCar : RailCab, pi * .5);
         }
     }
     if ((system == 1 || system == 2) && g.satellites[system] >= 0. && g.satellites[system] < 8.) {
@@ -491,12 +536,73 @@ void Scene::update(const Game& g) {
     }
     if (system != 3 && g.phase == Phase::Ground && g.stage >= 3) {
         Model hull(moving, pads[system]);
-        craft(hull, g.stage, g.boost);
+        if (g.stage < 5)
+            craft(hull, g.stage, g.boost);
+        else {
+            hull.box({0, 1.475, -.094}, {6.42, 2.87, 6.354}, V(1.), Metal, Tender);
+            for (int s : {-1, 1}) {
+                hull.rod({s * 1.71, 1.46, 2.901}, {s * 1.71, 1.46, 2.91}, .283, g.boost ? amber : cyan, Light);
+                hull.box({s * .762, 1.497, -2.761}, {.249, .062, .102}, cyan, Light);
+            }
+        }
+    }
+    for (auto& p : g.work.pieces) {
+        if (p.site != system || p.id == g.work.pilot || (g.work.pilot && p.order.parent == g.work.pilot))
+            continue;
+        double d = length(p.p - g.eye());
+        if (d > 228. || d > 300. * length(p.size))
+            continue;
+        Model obj(moving, p.p);
+        part(obj, p, d, -p.p.Dot(forward(p.yaw)) / .358);
     }
     if (g.mode == Mode::Drone || g.mode == Mode::Car) {
         Model person(moving, g.body.pos, g.body.yaw);
         walker(person, 0);
     }
+}
+double Scene::exhibit(const Game& g, int id, Order a) {
+    for (auto& v : moving)
+        v.clear();
+    Model m(moving);
+    if (id == scanHull)
+        m.box({}, {6.42, 2.87, 6.354}, V(1.), Metal, Tender);
+    else if (id == scanEV)
+        vehicle(m, 0, true);
+    else if (id <= scanDonor && id > scanDonor - int(nodes.size()))
+        wreck(m, scanDonor - id);
+    else {
+        Piece p;
+        p.order = a;
+        p.size = g.work.recipe(a).size;
+        p.yaw = 0.;
+        if (p.order.socket >= Roof && g.work.find(a.parent)) {
+            auto parent = *g.work.find(a.parent);
+            parent.p = {};
+            parent.yaw = parent.pitch = parent.bank = 0.;
+            part(m, parent, 0., .15);
+            snap(p, &parent, g.system);
+        }
+        Model component(moving, p.p);
+        part(component, p, 0., .15);
+    }
+    F lo(1.e9f), hi(-1.e9f);
+    for (auto& l : moving)
+        for (auto& p : l) {
+            for (int k = 0; k < 3; ++k) {
+                float d = .5f * (std::abs(p.x[k]) + std::abs(p.y[k]) + std::abs(p.z[k]));
+                lo[k] = std::min(lo[k], p.center[k] - d);
+                hi[k] = std::max(hi[k], p.center[k] + d);
+            }
+        }
+    float span = std::max(.000001f, (hi - lo).GetLength());
+    for (auto& l : moving)
+        for (auto& p : l) {
+            p.center = (p.center - (hi + lo) * .5f) / span;
+            p.x /= span;
+            p.y /= span;
+            p.z /= span;
+        }
+    return span;
 }
 // Cockpit coordinates are camera-relative, with x/y scaled by the view frustum.
 void Scene::console(const Game& g) {
@@ -550,15 +656,10 @@ void Scene::console(const Game& g) {
                 m.rod(mix(p, q, phase) + Z * .013, mix(p, q, phase + .119) + Z * .013, .0029, cyan * .81, Light,
                       Box);
             }
-            m.gem({s * .808, -.692, -1.034}, {.257, .352, .19}, ink, Cabinet);
-            m.gem({s * .808, -.526, -1.04}, {.216, .013, .143}, steel, Cabinet);
-            m.gem({s * .80, -.586, -.94}, {.201, .115, .032}, black, Cabinet);
-            m.box({s * .80, -.586, -.922}, {.166, .089, .008}, V(.037, .123, .17), Instrument);
-            for (int j = 0; j < 5; ++j) {
-                V p(s * (.729 + .035 * j), -.667, -.935);
-                m.gem(p, {.028, .031, .024}, trimDark, Cabinet);
-                m.box(p + Z * .013, {.017, .006, .002}, j < 2 ? mint * .65 : j == 3 ? amber * .74 : ink, Light);
-            }
+            m.box({s * .80, -.448, -1.015}, {.319, .189, .164}, V(1.), Cabinet, FlightPanel);
+            m.box({s * .80, -.436, -.943}, {.17, .093, .004}, V(.037, .123, .17), Instrument);
+            double handle = g.phase == Phase::Space ? g.flight.throttle : saturate(std::abs(g.velocity) / 86.);
+            m.box({s * .506, -.798, -.985 - .072 * handle}, {.151, .179, .23}, V(.84), Cabinet, ThrustHandle);
             m.rod({s * .771, -.933, -.887}, {s * .627, -.756, -.989}, .062, black, Cabinet, Box);
             m.rod({s * .763, -.912, -.866}, {s * .625, -.721, -.98}, .007, steel, Cabinet, Box);
             for (int j = 0; j < 9; ++j) {
@@ -573,7 +674,7 @@ void Scene::console(const Game& g) {
 }
 std::array<std::vector<Vertex>, Count> meshes() {
     std::array<std::vector<Vertex>, Count> out;
-    for (int k = 0; k < Count; k++) {
+    for (int k = 0; k < Sedan; k++) {
         auto tri = [&](V a, V b, V c) {
             V n = unit((b - a).Cross(c - a));
             if (n.Dot(a) < 0) {

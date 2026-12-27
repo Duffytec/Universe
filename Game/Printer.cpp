@@ -1,0 +1,402 @@
+#include "Hud.h"
+#include <cstdio>
+namespace tide {
+namespace {
+using Color = Hud::Color;
+constexpr Color pale{.91, .96, 1., 1}, soft{.56, .68, .74, 1.}, teal{.33, .93, .922, 1}, gold{1., .708, .32, 1},
+    low{.075, .14, .176, 1.}, field{.009, .028, .043, 1.}, rail{.017, .047, .069, 1.};
+Color tint(Color c, float a) {
+    c.a = a;
+    return c;
+}
+template <typename... Args> std::string str(const char* format, Args... args) {
+    char b[192];
+    std::snprintf(b, sizeof(b), format, args...);
+    return b;
+}
+std::string mass(double kg) {
+    if (kg == 0.)
+        return "-";
+    if (kg >= 1000.)
+        return str("%.2f t", kg * .001);
+    if (kg >= 1.)
+        return str("%.2f kg", kg);
+    if (kg > .000999)
+        return str("%.2f g", kg * 1000.);
+    return str("%.2g mg", kg * 1.e6);
+}
+std::string crop(std::string name, int n = 18) {
+    size_t i = 0;
+    for (int j = 0; i < name.size() && j < n; ++i)
+        if ((uint8_t(name[i]) & 192) != 128)
+            ++j;
+    while (i < name.size() && (uint8_t(name[i]) & 192) == 128)
+        ++i;
+    if (i < name.size())
+        return name.substr(0, i) + "...";
+    return name;
+}
+bool matterChoice(int product) {
+    return product <= Plate || product >= Custom;
+}
+} // namespace
+void Printer::begin(Game& g, int focus) {
+    active = true;
+    report.clear();
+    magnify = 1.;
+    if (focus) {
+        auto p = g.work.find(focus);
+        select(g, p ? p->order.product : 0, focus);
+    } else
+        select(g, order.product >= g.work.count() ? Rover : order.product);
+}
+void Printer::select(const Game& g, int index, int item) {
+    report.clear();
+    subject = item;
+    order.product = std::clamp(index, 0, g.work.count() - 1);
+    order.socket = Loose;
+    order.scale = 1.;
+    order.parent = 0;
+    order.yaw = 0.;
+    if (!item && order.product == Float)
+        order.feed = Feed::Foam;
+    if (!item && order.product >= Custom)
+        order.feed = Feed::Aluminium;
+    if (!item && (order.product == Girder || order.product == Plate))
+        order.feed = Feed::Steel;
+    if (auto* p = g.work.find(item))
+        order = p->order;
+    library = order.product >= Custom;
+    magnify = 1.;
+}
+void Printer::destination(const Game& g, bool next) {
+    if (order.socket < Roof) {
+        order.parent = 0;
+        return;
+    }
+    int nearest = 0, first = 0, after = 0;
+    double best = 10.;
+    for (auto& p : g.work.pieces) {
+        if (!p.root() || p.site != g.site() || p.id == subject)
+            continue;
+        double d = length(p.p - g.body.pos);
+        if (d >= 10.)
+            continue;
+        if (!first)
+            first = p.id;
+        if (!after && p.id > order.parent)
+            after = p.id;
+        if (d < best) {
+            best = d;
+            nearest = p.id;
+        }
+    }
+    order.parent = next ? (after ? after : first) : nearest;
+}
+void Printer::imported(Game& g, Blueprint d) {
+    auto index = g.work.addDesign(std::move(d));
+    if (index < 0) {
+        report = "蓝图库已满   /   删除闲置蓝图";
+        return;
+    }
+    select(g, index);
+    double size = length(g.work.recipe(order).size);
+    if (size < .015 || size > 12.)
+        order.scale = std::clamp(.65 / size, .00001, 10000.);
+    auto& b = g.work.library[index - Custom];
+    report = str("已验证    %u 面    /    显示 %u 面", b.faces, unsigned(b.mesh->indices.size() / 3));
+}
+void Printer::action(Game& g, int k) {
+    report.clear();
+    if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_I || k == GLFW_KEY_E) {
+        active = false;
+        return;
+    }
+    if (k == GLFW_KEY_TAB) {
+        if (subject) {
+            select(g, order.product);
+            return;
+        }
+        auto near = g.inspectable();
+        if (near.empty()) {
+            report = "请靠近要拆解的设备";
+            return;
+        }
+        auto* p = g.closestPart();
+        select(g, 0, p ? p->id : near.front());
+        return;
+    }
+    if (k >= nearChoice && k < nearChoice + maxObjects + 16) {
+        auto near = g.inspectable();
+        size_t i = k - nearChoice;
+        if (i < near.size())
+            select(g, 0, near[i]);
+        return;
+    }
+    if (k >= designChoice && k < designChoice + Products) {
+        select(g, k - designChoice);
+        return;
+    }
+    if (k >= GLFW_KEY_1 && k <= GLFW_KEY_6) {
+        select(g, k - GLFW_KEY_1);
+        return;
+    }
+    if (k == GLFW_KEY_UP || k == GLFW_KEY_DOWN) {
+        int sign = k == GLFW_KEY_UP ? -1 : 1;
+        if (subject) {
+            auto near = g.inspectable();
+            if (!near.empty()) {
+                int i = int(std::find(near.begin(), near.end(), subject) - near.begin()), n = int(near.size());
+                select(g, 0, near[(i + n + sign) % n]);
+            }
+        } else
+            select(g, (order.product + g.work.count() + sign) % g.work.count());
+        return;
+    }
+    if (k == GLFW_KEY_X && subject) {
+        if (g.reclaim(subject)) {
+            active = false;
+            subject = 0;
+        } else
+            report = g.message;
+        return;
+    }
+    if (k == GLFW_KEY_DELETE && order.product >= Custom && !subject) {
+        int product = order.product;
+        for (auto& p : g.work.pieces)
+            if (p.order.product == product) {
+                report = "请先回收使用此蓝图的部件";
+                return;
+            }
+        g.work.library.erase(g.work.library.begin() + product - Custom);
+        for (auto& p : g.work.pieces)
+            if (p.order.product > product)
+                --p.order.product;
+        select(g, 0);
+        return;
+    }
+    if (subject < 0)
+        return;
+    if (k == GLFW_KEY_ENTER) {
+        bool ok = subject ? g.relocate(subject, order.socket, order.parent, order.yaw) : g.print(order);
+        if (ok) {
+            active = false;
+            subject = 0;
+        } else
+            report = g.message;
+        return;
+    }
+    if (k == GLFW_KEY_R || k == GLFW_KEY_Q)
+        order.yaw = wrap(order.yaw + (k == GLFW_KEY_Q ? -1 : 1) * pi / 12.);
+    if (k == GLFW_KEY_T || (k >= fitChoice && k < fitChoice + Sockets)) {
+        order.socket = Socket(k == GLFW_KEY_T ? (int(order.socket) + 1) % Sockets : k - fitChoice);
+        destination(g);
+    }
+    if (k == GLFW_KEY_G)
+        destination(g, true);
+    if (subject || !matterChoice(order.product))
+        return;
+    if (k >= feedChoice && k < feedChoice + printable)
+        order.feed = Feed(k - feedChoice);
+    if (k == GLFW_KEY_RIGHT || k == GLFW_KEY_LEFT)
+        order.feed = Feed((int(order.feed) + (k == GLFW_KEY_RIGHT ? 1 : printable - 1)) % printable);
+    if (k == GLFW_KEY_EQUAL || k == GLFW_KEY_KP_ADD)
+        order.scale *= 1.1;
+    if (k == GLFW_KEY_MINUS || k == GLFW_KEY_KP_SUBTRACT)
+        order.scale /= 1.1;
+    if (k == GLFW_KEY_LEFT_BRACKET)
+        order.scale *= .5;
+    if (k == GLFW_KEY_RIGHT_BRACKET)
+        order.scale *= 2.;
+    if (k == GLFW_KEY_0)
+        order.scale = 1.;
+    order.scale = std::clamp(order.scale, .00001, 10000.);
+}
+void Hud::drawPrinter(const Game& g, const Display& ui) {
+    auto& b = ui.printer;
+    const auto& w = g.work;
+    const auto& a = b.order;
+    auto part = b.subject ? g.inspect(b.subject) : w.recipe(a);
+    auto close = g.inspectable();
+    double left = 246., right = width - 313., cx = (left + right) * .5, span = right - left;
+    double base = height - 182., cy = (base + 62.) * .5;
+    tile(0, 0, width, height, field);
+    // A metric turntable occupies the central bay. Keep major controls on
+    // the two edge rails and leave open space above the physical model.
+    for (int j = 15; j >= 0; --j)
+        dot(cx, cy, (base - 36.) * (.49) - j * 8., tint(teal, .008), 96);
+    for (int k = -9; k <= 9; ++k) {
+        double centre = cy + (base - 70.) * .31;
+        line(cx + k * span * .045, centre - 94, cx + k * span * .088, centre + 51, .89, tint(soft, .12));
+        if (k < 3)
+            line(left, centre + (k + 2) * 11., right, centre + (k + 2) * 11., .89, tint(soft, .12));
+    }
+    for (int k = 0; k < 3; ++k) {
+        double rx = std::min(span * .417, 236.) - k * 15.;
+        for (int i = 0; i < 96; ++i) {
+            double t = i * pi / 48., u = (i + 1) * pi / 48.;
+            auto vertex = [&](double q) {
+                return V(cx + cos(q) * rx, cy + (base - 70.) * .31 + sin(q) * rx * .172, 0.);
+            };
+            V p = vertex(t), q = vertex(u);
+            line(p.x, p.y, q.x, q.y, k == 0 ? 1.3 : .7, tint(teal, i % 24 < 3 ? .64f : .19f));
+        }
+    }
+    flush();
+    points.clear();
+    int wpx = int(std::lround(width * scale)), hpx = int(std::lround(height * scale));
+    engine->displayPart(g, b.subject, a, b.spin + (a.socket < Roof ? a.yaw : 0.), b.tilt, b.magnify,
+                        int((left + 6) * scale), int((height - base + 7) * scale), int((span - 12) * scale),
+                        int((base - 69) * scale));
+    glViewport(0, 0, wpx, hpx);
+    tile(0, 0, left, height, rail);
+    tile(right, 0, width - right, height, rail);
+    tile(left - 1, 0, 1, height, low);
+    tile(right, 0, 1, height, low);
+    text("打印机", 24, 33, 21, pale);
+    button(151, 16, 76, 33, "I   返回", GLFW_KEY_I);
+    int n = w.count();
+    bool drawing = b.subject == 0;
+    bool neutral = b.subject < 0;
+    int builtins = Custom;
+    auto row = [&](int j, std::string name, int code, bool focus, std::string key) {
+        double y = 77 + j * 34.;
+        bool over = hotspot(14, y - 16, 216, 32, code);
+        if (focus || over) {
+            tile(14, y - 16, 216, 32, tint(teal, focus ? .146f : .085f));
+            tile(14, y - 16, 2.5, 32, teal);
+        }
+        text(key, 28, y, 13, focus ? teal : soft);
+        text(crop(name, 15), 60, y, 15, focus ? teal : pale);
+    };
+    for (int i = 0; i < builtins; ++i) {
+        Order o;
+        o.product = i;
+        row(i, w.recipe(o).name, designChoice + i, drawing && a.product == i, str("%d", i + 1));
+    }
+    double mid = 291;
+    tile(21, mid - 20, 203, 1, low);
+    text(str("本地蓝图     %d / %d", n - Custom, maxBlueprints), 24, mid, 14, soft);
+    if (n == Custom) {
+        text("拖入自己的模型", 25, mid + 38, 17, pale);
+        text("STL    OBJ    STEP    BLEND", 25, mid + 65, 13, teal);
+        text("只读取本地文件", 25, mid + 93, 13, soft);
+    } else
+        for (int i = Custom; i < n; ++i)
+            row(i + 1, w.library[i - Custom].name, designChoice + i, drawing && a.product == i,
+                str("%02d", i - Custom + 1));
+    button(18, height - 108, 210, 38, "B     导入示例安装座", GLFW_KEY_B);
+    button(18, height - 60, 210, 38, drawing ? "Tab    附近实物" : "Tab    返回蓝图", GLFW_KEY_TAB, !drawing);
+    if (!drawing) {
+        tile(0, 59, left - 1, height - 185, rail);
+        int current = int(std::find(close.begin(), close.end(), b.subject) - close.begin());
+        int first = std::max(0, current - 11);
+        for (int j = first; j < int(close.size()) && j - first < 14; ++j) {
+            int id = close[j];
+            auto p = g.inspect(id);
+            row(j - first, p.name, nearChoice + j, id == b.subject, id > 0 ? str("%02d", id) : "E");
+        }
+        if (close.size() > 14)
+            text("上下键浏览全部", 26, height - 149, 14, soft);
+    }
+    text(crop(part.name, 21), left + 26, 36, 22, pale);
+    if (drawing && a.product >= Custom)
+        button(right - 111, 19, 92, 32, "删除蓝图", GLFW_KEY_DELETE);
+    else
+        text(b.subject ? str("ID  %03d", std::abs(b.subject)) : "3D", right - 23, 37, 14, soft, 1.);
+    if (length(part.size) > 0) {
+        V d = part.size * 1000.;
+        text(str("%.1f  x  %.1f  x  %.1f  mm", d.x, d.y, d.z), left + 26, 67, 14, soft);
+    }
+    text("拖动旋转    滚轮缩放", right - 23, base - 26, 13, soft, 1.);
+    if (!b.report.empty() || b.stage) {
+        const char* labels[] = {"", "读取本地设计", "转换实体", "检查封闭性", "生成显示网格"};
+        auto msg = b.stage ? std::string(labels[std::clamp(b.stage, 0, 4)]) + " ..." : b.report;
+        double x = left + 19, y = base - 63;
+        tile(x, y - 17, measure(msg, 14) + 23, 34, tint(rail, .96));
+        text(msg, x + 11, y, 14, gold);
+    }
+
+    tile(left + 22, base, span - 44, 1, low);
+    double x = left + 22, dx = (span - 44) / 4.;
+    if (!neutral) {
+        auto feed = a.feed;
+        bool editable = matterChoice(a.product) && drawing;
+        if (editable) {
+            button(x, base + 14, 34, 35, "<", GLFW_KEY_LEFT);
+            text(feeds[int(feed)].name, x + dx * .93, base + 31, 16, teal, .5);
+            button(x + dx * 1.86 - 34, base + 14, 34, 35, ">", GLFW_KEY_RIGHT);
+            button(x + dx * 2, base + 14, 35, 35, "-", GLFW_KEY_MINUS);
+            button(x + dx * 2 + 41, base + 14, dx * 2 - 82, 35, str("%.3g x", a.scale), GLFW_KEY_0);
+            button(x + dx * 4 - 35, base + 14, 35, 35, "+", GLFW_KEY_EQUAL);
+        } else {
+            text(matterChoice(a.product) ? feeds[int(feed)].name : "多材料装配", x + 4, base + 32, 16, teal);
+            text(a.product == Rover       ? "C    接入驾驶"
+                 : a.product == Collector ? "近场光伏充电"
+                 : a.product == DroneBay  ? "无人机补能"
+                                          : "可移动现有部件",
+                 x + dx * 4 - 2, base + 32, 14, soft, 1.);
+        }
+        for (int i = 0; i < Sockets; ++i) {
+            double w = (span - 44) / Sockets;
+            button(x + i * w, base + 65, w - 3, 36, fittings[i], fitChoice + i, int(a.socket) == i);
+        }
+        button(x, base + 117, 42, 36, "Q", GLFW_KEY_Q);
+        text(str("%+.0f deg", a.yaw * 180. / pi), x + 96, base + 135, 14, pale, .5);
+        button(x + 151, base + 117, 42, 36, "R", GLFW_KEY_R);
+        if (a.socket >= Roof)
+            button(right - 216, base + 117, 194, 36,
+                   a.parent ? str("G   底座    %02d", a.parent) : "G   选择底座", GLFW_KEY_G);
+        else
+            text(a.socket == Hull    ? "变轨预算按总载荷更新"
+                 : a.socket == Fixed ? "固定在当前地表"
+                                     : "放在视线正前方",
+                 right - 24, base + 135, 14, soft, 1.);
+    } else {
+        text("可回收材料", x, base + 34, 19, pale);
+        text("拆解后按列出的元素质量入库", x, base + 71, 15, soft);
+        text(b.subject == scanHull ? "保留推进剂系统记录，需重新组装后升空"
+             : b.subject == scanEV ? "拆解后可打印勘探车接替驾驶"
+                                   : "回收的元素可以直接用于打印",
+             x, base + 123, 15, gold);
+    }
+    double sx = right + 22, tx = width - 22;
+    text(part.litres < .1 ? str("%.2f mL", part.litres * 1000.) : str("%.3f L", part.litres), sx, 39, 21, pale);
+    text(mass(part.bill.mass()), tx, 39, 20, teal, 1.);
+    text("材料体积", sx, 70, 14, soft);
+    text("质量", tx, 70, 14, soft, 1.);
+    tile(sx, 96, tx - sx, 1, low);
+    text("元素", sx, 121, 14, soft);
+    text(drawing ? "需要" : "回收", sx + 151, 121, 14, soft, 1.);
+    text("库存", tx, 121, 14, soft, 1.);
+    for (int i = 0; i < Elements; ++i) {
+        double y = 156. + i * 30.;
+        double amount = part.bill.kg[i], stored = w.store.kg[i];
+        bool lowStock = drawing && amount > stored + 1.e-9;
+        auto c = lowStock ? gold : amount > 0. ? teal : soft;
+        text(symbol[i], sx, y, 15, c);
+        tile(sx + 29, y - 2, 39, 4, low);
+        tile(sx + 29, y - 2, 39 * sqrt(amount / std::max(1.e-18, part.bill.mass())), 4, c);
+        text(mass(amount), sx + 151, y, 15, lowStock ? gold : pale, 1.);
+        text(mass(stored), tx, y, 14, soft, 1.);
+    }
+    tile(sx, 517, tx - sx, 1, low);
+    text("总储备", sx, 543, 15, soft);
+    text(mass(w.store.mass()), tx, 543, 17, pale, 1.);
+    if (drawing) {
+        int missing = w.store.shortOf(part.bill);
+        Piece p;
+        const auto* why = g.prepare(a, p);
+        text(why ? (missing >= 0 ? str("缺 %s    %s", symbol[missing],
+                                       mass(part.bill.kg[missing] - w.store.kg[missing]).c_str())
+                                 : why)
+                 : str("材料可制  %d  件", w.store.batches(part.bill)),
+             sx, height - 106, 15, why ? gold : teal);
+        button(sx, height - 75, tx - sx, 49, "Enter    打印", GLFW_KEY_ENTER, !why);
+    } else {
+        if (!neutral)
+            button(sx, height - 122, tx - sx, 44, "Enter    重新装配", GLFW_KEY_ENTER, true);
+        button(sx, height - 70, tx - sx, 44, "X    拆解回收", GLFW_KEY_X, neutral);
+    }
+}
+} // namespace tide

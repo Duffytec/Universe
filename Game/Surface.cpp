@@ -234,6 +234,8 @@ void Game::waitOnShore(double seconds) {
     earth += delay * ratio();
     proper += delay;
     stepSatellites(delay);
+    swim = {};
+    water = {};
     body = {pads[1] + V(0, 0, 6), pi - .12, .29};
     body.pos.y = floorAt(body.pos);
     vertical = 0.;
@@ -252,6 +254,8 @@ void Game::stepSatellites(double dt) {
 void Game::enterPeaks() {
     if (system || phase != Phase::Ground || mode != Mode::Foot || factory)
         return;
+    swim = {};
+    water = {};
     alpine = !alpine;
     body = alpine ? Pilot{{0, 0, 0}, 0., .035} : Pilot{initial, -.35, .046};
     vertical = velocity = 0.;

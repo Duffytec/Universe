@@ -13,7 +13,21 @@ inline double localSpan(const Game& g) {
 }
 constexpr int plotTime = 1300, plotSlider = 1301, plotMinus = 1320, plotPlus = 1330, plotPick = 1340,
               plotAxis = 1350, plotAim = 1360;
+constexpr int designChoice = 4000, nearChoice = 4100, feedChoice = 4500, fitChoice = 4600;
+struct Printer {
+    bool active = false, library = false;
+    int subject = 0, stage = 0;
+    double spin = -.62, tilt = .43, magnify = 1.;
+    std::string report;
+    Order order;
+    void begin(Game&, int focus = 0);
+    void select(const Game&, int design, int item = 0);
+    void destination(const Game&, bool next = false);
+    void action(Game&, int key);
+    void imported(Game&, Blueprint);
+};
 struct Display {
+    Printer printer;
     bool surveying = false;
     double blend() const { return smooth((zoom - 1.65) / 1.20); }
     double surfaceZoom() const { return .37 + .48 * saturate((zoom - 1.65) / 1.2); }
@@ -144,7 +158,7 @@ struct Hud {
     std::unordered_map<uint32_t, Glyph> glyph;
     std::vector<Point> points;
     Program program, chart;
-    const Render* engine = nullptr;
+    Render* engine = nullptr;
     const Display* panelState = nullptr;
     void button(double x, double y, double w, double h, const std::string& label, int code,
                 bool chosen = false);
@@ -159,7 +173,7 @@ struct Hud {
     GLuint vao = 0, buffer = 0, atlas = 0;
     double width = 0, height = 0, scale = 1;
     float du = 0, dv = 0;
-    void init(const fs::path& assets, const Render& render);
+    void init(const fs::path& assets, Render& render);
     void linkChart();
     void drawStartup(int w, int h, int stage, double now);
     void flush();
@@ -167,6 +181,7 @@ struct Hud {
     void drawMap(const Game& g, const Catalog& stars, const Display& ui);
     void drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats);
     void drawFabricator(const Game& g);
+    void drawPrinter(const Game&, const Display&);
     void drawPause(const Display& ui);
     void drawTitle(const Game&, const Display&);
     void line(double x, double y, double x2, double y2, double size, Color c);

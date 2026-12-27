@@ -43,6 +43,7 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent) {
         freq *= smooth((6. - outside) / .7);
     }
     const double strain = g.vibration();
+    double under = g.immersed(), splash = g.mode == Mode::Foot ? g.swim.splash : 0.;
     for (int i = 0; i < count; i++) {
         clock += 1. / 24000;
         double n = random.next() * 2 - 1.;
@@ -57,6 +58,7 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent) {
         rush += .0008 * (strain - rush);
         inTunnel += .00104 * ((g.transit() ? 1. : 0.) - inTunnel);
         double surf = air * (.30 + .13 * sin(clock * 1.17) + .1 * sin(clock * .63)) * (low * .38 + mid * .12);
+        surf = surf * (1. - under * .88) + wash * under * .54 + splash * (.17 * mid + .28 * low);
         double engine = std::min(motor * .038, 1.) * (.045 * sin(phase) + .019 * sin(phase * 2) + .08 * low);
         double contact =
             impact * (low * .64 + mid * .24 + sin(clock * 577) * .038) + n * .135 * pow(impact, 7.);
