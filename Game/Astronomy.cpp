@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Regolith.h"
 #include "Gravity.h"
 #include <fstream>
 #include <stdexcept>
@@ -146,6 +147,7 @@ void loadLunarStates(const std::filesystem::path& data) {
         !in.read(reinterpret_cast<char*>(lunarStates.data()), sizeof(lunarStates)) ||
         in.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Missing or malformed luna.bin");
+    mapAltimeter(data);
     loaded = true;
 }
 V moonOffset(double earth) {

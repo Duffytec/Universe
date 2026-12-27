@@ -133,6 +133,8 @@ V safeUnit(V delta) {
 }
 } // namespace
 V Game::localLight() const {
+    if (onMoon())
+        return moonTangent(luna.anchor).local(moonFrame(earth).local(unit(-positionOf(moonId, earth))));
     if (system)
         return lightSource(system);
     auto frame = alpine ? earthFrame(earth, true) : earthFrame(earth, location(), gridNorth(active().pos));
@@ -150,6 +152,8 @@ double Game::panelFlux(const Piece& p, V light) const {
     return power * smooth(light.y / .09) * (.21 + .79 * exposure);
 }
 double Game::waterAt(V p) const {
+    if (onMoon())
+        return -1.e7;
     return Sea(*this).level(p.x, p.z);
 }
 double Game::immersed() const {

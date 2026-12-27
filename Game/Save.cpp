@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 19\n"
+    f << std::setprecision(17) << "FARTIDE 20\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -25,6 +25,9 @@ bool Game::save(const fs::path& path) const {
       << entryNormal.x << ' ' << entryNormal.y << ' ' << entryNormal.z << ' ' << entryYaw << ' ' << entryPitch
       << ' ' << entrySpeed << '\n'
       << cruisePos.x << ' ' << cruisePos.y << ' ' << cruisePos.z << '\n';
+    f << "LUNA " << luna.landed << " " << lunarSurvey << "\n";
+    if (onMoon())
+        luna.save(f);
     for (auto i : flight.kit.pick)
         f << i << " ";
     f << "\n";
@@ -92,7 +95,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 19))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 20))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -115,7 +118,8 @@ bool Game::load(const fs::path& path) {
                                        : p == 4 ? 300.
                                                 : 200.) ||
         !bounded(std::abs(g.vertical), 128) || !bounded(m, 3) ||
-        !bounded(p, v >= 9   ? 7
+        !bounded(p, v >= 20  ? 8
+                    : v >= 9 ? 7
                     : v >= 7 ? 6
                     : v >= 4 ? 5
                              : 3) ||
@@ -151,6 +155,16 @@ bool Game::load(const fs::path& path) {
             g.body.pos.y = g.floorAt(g.body.pos);
         }
     }
+    if (v >= 20) {
+        if (!(f >> tag >> g.luna.landed >> g.lunarSurvey) ||
+            (g.lunarSurvey != -1. && !bounded(g.lunarSurvey, scanTime)) || tag != "LUNA" ||
+            (g.luna.landed && (p || m > 1)))
+            return false;
+        if (p == 8 || g.luna.landed) {
+            if (!lunarData() || g.system || g.alpine || g.stage != 5 || g.autoNav || !g.luna.load(f, g.earth))
+                return false;
+        }
+    }
     if (v >= 17) {
         for (int& i : g.flight.kit.pick)
             if (!(f >> i))
@@ -170,8 +184,8 @@ bool Game::load(const fs::path& path) {
             std::abs(g.roadCar.pitch) > 2.)
             return false;
         if ((g.work.pilot && (m != 1 || g.work.find(g.work.pilot)->site != g.site())) ||
-            (m == 1 && ((g.site() != 0 && !(v >= 15 && g.alpine)) || g.work.stripped || g.stage < 1) &&
-             !g.work.pilot))
+            (m == 1 && !g.luna.landed &&
+             ((g.site() != 0 && !(v >= 15 && g.alpine)) || g.work.stripped || g.stage < 1) && !g.work.pilot))
             return false;
     } else
         g.work.migrate(metal, cells, g.stage);
@@ -273,6 +287,15 @@ bool Game::load(const fs::path& path) {
         return false;
     g.mode = Mode(m);
     g.phase = Phase(p);
+    if (g.onMoon()) {
+        if (g.flight.valid || g.flight.plan.count || g.work.pilot || g.ski.on || g.outpost() ||
+            g.luna.fuel > g.flight.kit.capacity() + 1.e-6 || g.flight.propellant > g.luna.fuel + 1.e-6)
+            return false;
+        if (g.landingMoon()) {
+            g.external = true;
+            g.syncLander();
+        }
+    }
     if (v <= 4) {
         if (g.phase == Phase::Space) {
             g.ship.pos = landing;

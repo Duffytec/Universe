@@ -543,6 +543,21 @@ void shipShell(Model m, const Loadout& kit, bool far, double power, int focus = 
             m.box({s * 2.801, .244, 2.518}, {.262, .082, .115}, s < 0 ? red : mint, Light);
     }
 }
+void jets(Model& hull, const Game& g, double power) {
+    double y = -g.flight.kit.body().span.y * .5;
+    for (int i : {-1, 1})
+        for (int j : {-1, 1}) {
+            V bell(1.45 * i, y + .29, j * 1.36);
+            hull.rod(bell + Y * .57, bell + Y * .29, .188, ink);
+            hull.rod(bell + Y * .31, bell + Y * .054, .223, pewter);
+            hull.rod(bell + Y * .12, bell, .264, brass);
+            hull.rod(bell, bell - Y * .027, .201, power > .012 ? cyan : ink, power > .012 ? Light : Metal);
+            if (power > .012) {
+                double burn = (.06 + .57 * power) * (.92 + .08 * sin(g.earth * 109. + j * 3. + i));
+                hull.box(bell - Y * (burn * .28 + .03), {.235, burn, .235}, V(.62, .924, 1.), Light, Ball);
+            }
+        }
+}
 void launchStack(Model m, const Loadout& kit, int level, double since, int focus = -1) {
     const V coat(.917, .915, .855), blackBand(.064, .082, .102), tile(.81, .821, .783);
     auto band = [](Model& m, double z, double w, double r, V col) { m.rod(Z * z, Z * (z + w), r, col); };
@@ -896,6 +911,21 @@ void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
                           stem.x / 32.f, 3.f});
     }
 }
+void Scene::landingShadow(const Game& g) {
+    Model hull(moving, g.ship.pos + Y * g.lunarCabin());
+    auto q = g.vessel();
+    hull.u = q.turn(X);
+    hull.v = q.turn(Y);
+    hull.w = q.turn(Z);
+    shipShell(hull, g.flight.kit, false, 0., -1, smooth((400. - g.luna.radar.clearance) / 300.));
+    jets(hull, g, 0.);
+    for (const auto& p : g.work.pieces)
+        if (p.onboard()) {
+            Model a = hull;
+            a.p += a.axis(V(0., 1.545, .954) + p.offset);
+            part(a, p, 1., 0.);
+        }
+}
 void Scene::update(const Game& g, bool exterior) {
     plants.clear();
     // Rebase before converting metres to GPU floats, including at sites
@@ -904,6 +934,80 @@ void Scene::update(const Game& g, bool exterior) {
     moving.origin = system ? V{} : V(round(eye.x / 4096.) * 4096., 0., round(eye.z / 4096.) * 4096.);
     for (auto& l : moving)
         l.clear();
+    if (g.onMoon()) {
+        if (g.luna.landed) {
+            if (flat(eye, {}) < 500.) {
+                Model hull(moving, {0., g.lunarCabin(), 0.}, g.luna.heading);
+                shipShell(hull, g.flight.kit, flat(eye, {}) > 80., 0., -1, 1.);
+                jets(hull, g, 0.);
+                for (const auto& p : g.work.pieces)
+                    if (p.onboard()) {
+                        Model a = hull;
+                        a.p += a.axis(V(0., 1.545, .954) + p.offset);
+                        part(a, p, flat(eye, {}), 0.);
+                    }
+            }
+            if ((g.mode != Mode::Car || exterior) && flat(eye, g.car.pos) < 270.) {
+                Piece buggy;
+                buggy.order.product = Rover;
+                buggy.size = {2.2, 1.62, 3.2};
+                buggy.yaw = g.car.yaw;
+                V f = forward(buggy.yaw), x = right(buggy.yaw);
+                buggy.pitch = atan2(g.floorAt(g.car.pos + f * 1.23) - g.floorAt(g.car.pos - f * 1.23), 2.46) +
+                              g.motion.pitch;
+                buggy.bank = atan2(g.floorAt(g.car.pos + x * .91) - g.floorAt(g.car.pos - x * .91), 1.82) +
+                             g.motion.roll;
+                Model rover(moving, g.car.pos + Y * (.812 + g.motion.heave));
+                part(rover, buggy, flat(g.car.pos, eye), g.wheelSpin, g.wheelAngle);
+            }
+            if (exterior && g.mode == Mode::Foot) {
+                Model person(moving, g.body.pos, g.body.yaw);
+                explorer(person, g);
+            }
+        }
+        if (eye.y < 112. || g.luna.landed) {
+            MoonGround ground(g.luna.anchor);
+            MoonPatch patch(g.luna.anchor);
+            V field = patch.cell(eye);
+            int i = int(floor(field.x / 8.)), j = int(floor(field.z / 8.));
+            V cell(i, 0., j);
+            auto& stones = moving[Stone];
+            if (g.luna.landed && (g.luna.anchor - rockAnchor).GetSquaredLength() < 1.e-28 &&
+                (cell - rockCell).GetSquaredLength() < .01 &&
+                (moving.origin - rockBase).GetSquaredLength() < .01 && !moonRocks.empty()) {
+                stones.insert(stones.end(), moonRocks.begin(), moonRocks.end());
+                return;
+            }
+            auto firstStone = stones.size();
+            for (int y = j - 9; y <= j + 9; y++)
+                for (int x = i - 9; x <= i + 9; x++) {
+                    Random rng{uint32_t(x) * 0x5187f759u ^ uint32_t(y) * 0xc041e5d1u ^ 5983u};
+                    int count = (abs(y - j) < 3 && abs(x - i) < 3) ? 7 : 1;
+                    for (int k = 0; k < count; k++) {
+                        V p = patch.point({(x + rng.next()) * 8., 0., (y + rng.next()) * 8.});
+                        double dist = flat(eye, p);
+                        if (dist > 68.)
+                            continue;
+                        double size = k ? .024 + .119 * rng.next() : .077 + 1.75 * pow(rng.next(), 9.);
+                        if (size > .39 && flat(p, {}) < 10.)
+                            size = .21;
+                        if (dist > 18. && size < .158)
+                            continue;
+                        p.y = ground.floor(p.x, p.z) - size * .092;
+                        Model rock(moving, p, rng.next() * pi);
+                        rock.box({}, V(1., rng.range(.51, .87), rng.range(.62, 1.37)) * size,
+                                 V(.98, .946, .918) * rng.range(.22, .53), Paint, Stone);
+                    }
+                }
+            if (g.luna.landed) {
+                rockAnchor = g.luna.anchor;
+                rockCell = cell;
+                rockBase = moving.origin;
+                moonRocks.assign(stones.begin() + std::ptrdiff_t(firstStone), stones.end());
+            }
+        }
+        return;
+    }
     if (g.phase != Phase::Ground && g.ship.pos.y > 240)
         return;
     if (g.powered()) {
@@ -1189,7 +1293,11 @@ void Scene::vehicleView(const Game& g) {
     m.w = cam(Z);
     auto hull = [&](Model& h) {
         shipShell(h, g.flight.kit, view.distance > 89., g.flight.burn, -1,
-                  g.entering() ? smooth((480. - g.descent.clearance) / 357.) : 0.);
+                  g.landingMoon() ? smooth((400. - g.luna.radar.clearance) / 300.)
+                  : g.entering()  ? smooth((480. - g.descent.clearance) / 357.)
+                                  : 0.);
+        if (g.landingMoon())
+            jets(h, g, g.luna.nozzle);
         for (auto& p : g.work.pieces)
             if (p.onboard()) {
                 Model a = h;

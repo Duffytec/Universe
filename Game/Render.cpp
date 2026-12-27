@@ -31,8 +31,8 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
             s.insert(s.find('\n') + 1, "#define HEIGHTFIELD\n");
         if (type == GL_FRAGMENT_SHADER && std::string(vs) == "water.vert")
             s.insert(s.find('\n') + 1, "#define TIDAL_GRID\n");
-        for (const std::string include :
-             {"stellar.glsl", "optics.glsl", "waves.glsl", "ocean.glsl", "air.glsl", "throat.glsl"}) {
+        for (const std::string include : {"stellar.glsl", "optics.glsl", "waves.glsl", "ocean.glsl", "air.glsl",
+                                          "throat.glsl", "lola.glsl", "survey.glsl", "lamps.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -54,7 +54,10 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
     GLuint v = compile(GL_VERTEX_SHADER, vs), p = compile(GL_FRAGMENT_SHADER, ps);
     glAttachShader(id, v);
     glAttachShader(id, p);
-    if (probeWater) {
+    if (probeWater && std::string(vs) == "regolith.vert") {
+        const char* variables[] = {"pos"};
+        glTransformFeedbackVaryings(id, 1, variables, GL_INTERLEAVED_ATTRIBS);
+    } else if (probeWater) {
         const char* variables[] = {"wavePos", "breaker"};
         glTransformFeedbackVaryings(id, 2, variables, GL_INTERLEAVED_ATTRIBS);
     }
@@ -248,7 +251,9 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
         y = q.turn({0, 1, 0});
         z = q.turn({0, 0, -1});
     }
-    if ((g.powered() || g.entering() || g.deep() || g.transit() || g.phase == Phase::Space) && g.flight.valid) {
+    if (g.landingMoon() ||
+        ((g.powered() || g.entering() || g.deep() || g.transit() || g.phase == Phase::Space) &&
+         g.flight.valid)) {
         x = g.flight.attitude.turn({1, 0, 0});
         y = g.flight.attitude.turn({0, 1, 0});
         z = g.flight.attitude.turn({0, 0, -1});
@@ -382,6 +387,8 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     sky.submit(path, "screen.vert", "sky.frag");
     swell.submit(path, "water.vert", "sky.frag");
     mist.submit(path, "mist.vert", "mist.frag");
+    moonMesh.map.submit(path, "screen.vert", "luna_map.frag");
+    moonMesh.shader.submit(path, "regolith.vert", "regolith.frag");
     jet.submit(path, "exhaust.vert", "exhaust.frag");
     world.submit(path, "world.vert", "world.frag");
     leaves.submit(path, "grove.vert", "grove.frag");
@@ -394,6 +401,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     Game seed;
     for (int i = 0; i < 4; i++)
         scenes[i].build(i, seed);
+    scenes[4].system = 4;
     glGenVertexArrays(1, &blank);
     glGenBuffers(Count, mesh);
     glGenBuffers(Count, faces);
@@ -626,8 +634,8 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     progress(5);
     // Queue all shader jobs before doing any blocking status queries. This
     // lets the driver link in parallel with terrain and starfield generation.
-    for (Program* p :
-         {&jet, &terrainShadow, &terrainProgram, &leaves, &world, &shadow, &post, &mist, &swell, &sky}) {
+    for (Program* p : {&moonMesh.map, &moonMesh.shader, &jet, &terrainShadow, &terrainProgram, &leaves, &world,
+                       &shadow, &post, &mist, &swell, &sky}) {
         while (p->pending()) {
             progress(5);
             glfwWaitEventsTimeout(.025);
@@ -843,7 +851,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     auto bindPass = [&](const Program& pr) {
         pr.use();
         if (pass == 0 && &pr == &terrainProgram)
-            syncSnow(g.snowField, shift);
+            syncSnow(g.snowField, shift, terrainProgram);
         if (pass == 1 && &pr == &terrainProgram)
             pr.set("hasTracks", 0);
         pr.frame("lightFrame", lx, ly, -light);
@@ -867,7 +875,9 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 V key = g.deep() ? unit(-g.cruisePos) : light;
                 pr.set("cabinLight", V(key.Dot(v.x), key.Dot(v.y), -key.Dot(v.z)));
                 double illumination = 1.;
-                if (g.tracking() && !g.deep()) {
+                if (g.landingMoon())
+                    illumination = .06 + .94 * smooth((light.y + .034) * 16.);
+                else if (g.tracking() && !g.deep()) {
                     V r = g.entering() ? V(0., bodies[3].radiusKm + g.descent.altitude * .001, 0.)
                                        : g.orbitState().r;
                     double t = r.Dot(key), b = length(r - key * t);
@@ -907,6 +917,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                     glUniform4fv(pos, footprints * 2, contacts);
             }
             pr.set("world", g.site());
+            if (g.onMoon() && pass == 0)
+                lunarLamps(pr, g, shift);
             if (pr.uniforms.count("subsea"))
                 pr.set("subsea", int(pass == 0 && eyeDepth > .035 && !g.site()));
             pr.set("ascending", int(g.powered() || g.entering()));
@@ -1000,7 +1012,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             grove.draw(v, s, pass, stats, leaves, lightCenter, shadowExtent.x, waterline);
         }
     }
-    if (g.site() != 0 && pass != 3) {
+    if (g.site() != 0 && !g.onMoon() && pass != 3) {
         std::array<GridPoint, patches> base;
         int count = 0;
         for (const auto& patch : terrainBounds[g.site() - 1]) {
@@ -1033,10 +1045,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     glFrontFace(GL_CCW);
     glDisable(GL_CLIP_DISTANCE0);
 }
-void Render::syncSnow(const SnowField& field, V shift) {
+void Render::syncSnow(const SnowField& field, V shift, const Program& surface) {
     using S = SnowField;
     bool active = !field.pages.empty() && field.marks;
-    terrainProgram.set("hasTracks", int(active));
+    surface.set("hasTracks", int(active));
     if (!active) {
         if (trackField && field.pages.empty()) {
             glDeleteTextures(1, &trackField);
@@ -1063,9 +1075,9 @@ void Render::syncSnow(const SnowField& field, V shift) {
         ++snowTransfers;
     }
     V d = field.anchor() - shift;
-    terrainProgram.set("trackCenter", float(d.x), float(d.z));
-    terrainProgram.set("trackOffset", float(std::remainder(shift.x, double(S::span))),
-                       float(std::remainder(shift.z, double(S::span))));
+    surface.set("trackCenter", float(d.x), float(d.z));
+    surface.set("trackOffset", float(std::remainder(shift.x, double(S::span))),
+                float(std::remainder(shift.z, double(S::span))));
 }
 void Render::streamLand(const View& v) {
     sample(2, landAtlas);
@@ -1130,7 +1142,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         shade.resize(dim, dim, true);
         lastSystem = -1;
     }
-    double level = g.entering()                           ? smooth((g.descent.clearance - 105.) / 610.)
+    double level = g.onMoon()                             ? 0.
+                   : g.entering()                         ? smooth((g.descent.clearance - 105.) / 610.)
                    : g.powered()                          ? smooth((g.launch.altitude() - .08) / .65)
                    : (!g.orbit() && g.mode == Mode::Ship) ? smooth((v.pos.y - 160) / 4800.)
                                                           : 0;
@@ -1153,7 +1166,14 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         earth.y = inertial.y;
         earth.z = inertial.z;
     }
-    V localSun = earthView ? earth.local(unit(-positionOf(3, g.earth))) : V{};
+    if (g.onMoon()) {
+        auto rot = moonFrame(g.earth);
+        auto local = moonTangent(g.luna.anchor);
+        earth.x = rot.global(local.x);
+        earth.y = rot.global(local.y);
+        earth.z = rot.global(local.z);
+    }
+    V localSun = g.onMoon() ? g.localLight() : earthView ? earth.local(unit(-positionOf(3, g.earth))) : V{};
     groundLight = g.system ? lightSource(g.system) : localSun;
     Tide tide = g.system == 1 ? g.ocean() : Tide{};
     waterline = g.system == 1 ? tide.height : -2.;
@@ -1166,6 +1186,9 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     if (!g.system && v.pos.x > 2. && v.pos.x < 96 && v.pos.y < 4 && v.z.x > std::abs(v.x.x) * v.sx + .2 &&
         std::abs(v.pos.z + 10) < 62.)
         mirrored = false;
+    bool lunarDraw = g.onMoon() && v.pos.y < 240000.;
+    moonMesh.prepare(lunarDraw || (g.flight.lunar && length(g.orbitState().r) < 6000.),
+                     lunarDraw && v.pos.y < 18000.);
     if (ground) {
         auto& s = scenes[g.site()];
         s.update(g, v.exterior);
@@ -1199,7 +1222,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             stats.total += int(a.size());
         // No sunlight reaches Earth's night side. The matching shader branch
         // does not sample the depth texture until it has been refreshed.
-        if (!g.system && groundLight.y <= -.151)
+        if ((!g.system && groundLight.y <= -.151) || (g.onMoon() && v.pos.y > 254.))
             lastSystem = -1;
         else if (lastSystem != g.site() || length(lightCenter - v.pos) > 14 ||
                  std::abs(g.proper - lastShadow) > .08) {
@@ -1212,7 +1235,18 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             glClear(GL_DEPTH_BUFFER_BIT);
             glEnable(GL_POLYGON_OFFSET_FILL);
             glPolygonOffset(1.5f, 2.f);
-            geometry(g, v, 2);
+            if (g.landingMoon() && g.ship.pos.y < 118.) {
+                // The visible craft is drawn in camera coordinates. Include
+                // its world-space geometry only during a shadow refresh.
+                std::array<size_t, Count> sizes;
+                for (int i = 0; i < Count; ++i)
+                    sizes[i] = s.moving[i].size();
+                s.landingShadow(g);
+                geometry(g, v, 2);
+                for (int i = 0; i < Count; ++i)
+                    s.moving[i].resize(sizes[i]);
+            } else
+                geometry(g, v, 2);
             glDisable(GL_POLYGON_OFFSET_FILL);
         }
         if (mirrored) {
@@ -1231,7 +1265,9 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     for (int i = 0; i < 4; ++i)
         sample(i, tex[i]);
     // Water reflections and the orbital optical finder are mutually exclusive.
-    sample(4, mirrored ? reflection.tex : g.orbit() && !g.system && !g.transit() ? tex[6] : 0);
+    sample(4, mirrored                                                   ? reflection.tex
+              : (g.onMoon() || (g.orbit() && !g.system && !g.transit())) ? tex[6]
+                                                                         : 0);
     sample(5, tex[4]);
     sample(6, tex[5]);
     sample(7, landscape);
@@ -1244,10 +1280,12 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         (g.flight.lunar || ((g.ship.pos - core).GetSquaredLength() > 1.6e8 &&
                             length(moonOffset(g.earth) - earth.global((g.ship.pos - core) * orbitalScale(0))) <
                                 (lunarTiles.handle ? 182000. : 156000.)));
-    bool detail = lunarTiles.update(nearby);
+    bool detail = lunarTiles.update(nearby || g.onMoon());
     glActiveTexture(GL_TEXTURE15);
     glBindTexture(GL_TEXTURE_2D_ARRAY, detail ? lunarTiles.handle : overflight);
     glActiveTexture(GL_TEXTURE0);
+    if (lunarDraw && moonMesh.rows == lolaRows)
+        drawSelene(g, v);
     const auto shift = ground ? scenes[g.site()].moving.origin : V{};
     auto viewSky = [&](const Program& prog) {
         prog.use();
@@ -1350,6 +1388,12 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                       : g.orbit() ? (v.pos - core) * (bodies[3].radiusKm / radius)
                                   : V(0, bodies[3].radiusKm + v.pos.y * .001, 0);
             V offset = moonOffset(g.earth);
+            if (g.onMoon()) {
+                V radial = v.pos + V(0., seleneM + moonHeight(g.luna.anchor), 0.);
+                eyeKm = earth.local(offset) + radial * .001;
+                sky.set("earthDisc", -eyeKm / orbitalScale(0));
+                sky.set("lunarFar", int(!lunarDraw || moonMesh.rows < lolaRows));
+            }
             V moon = earth.local(offset) - eyeKm;
             V side = -unit(offset), west = unit(side.Cross({0., 1., 0.}));
             sky.frame("lunarBasis", earth.local(side), earth.local(west.Cross(side)), earth.local(west));
@@ -1403,8 +1447,11 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     sky.set("inCruise", int(g.deep()));
     const V beta = g.course() * g.beta();
     sky.set("boostVelocity", beta);
-    if (!g.system && !g.transit() && (!ground || level > .001 || g.entering())) {
+    if (!g.system && !g.transit() && (!ground || level > .001 || g.entering() || g.onMoon())) {
         V eyeKm = ((g.orbit() ? v.pos : localCamera) - core) * orbitalScale(0);
+        if (g.onMoon())
+            eyeKm = earth.local(moonOffset(g.earth)) +
+                    (v.pos + V(0., seleneM + moonHeight(g.luna.anchor), 0.)) * .001;
         auto m = meterSun(g, earth, eyeKm, v.x, v.y, v.z, v.sx, v.sy, beta);
         glUniform4f(sky.get("flareSource"), float(m.axis.x), float(m.axis.y), float(m.axis.z),
                     float(m.angular));

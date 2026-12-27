@@ -97,6 +97,9 @@ struct Scene {
     std::vector<Bounds> bounds;
     Lists moving;
     std::vector<Plant> plants;
+    std::vector<Instance> moonRocks;
+    V rockAnchor{}, rockCell{}, rockBase{};
+    void landingShadow(const Game&);
     int system = 0;
     void build(int systemId, const Game& g);
     void update(const Game& g, bool exterior = false);

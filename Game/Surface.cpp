@@ -190,6 +190,8 @@ const Scenery& siteScenery(int site) {
     return coast;
 }
 double Game::floorAt(V p) const {
+    if (onMoon())
+        return MoonGround(luna.anchor).floor(p.x, p.z);
     if (!site()) {
         if (p.x < -7. && p.x >= -22. && fabs(p.z - 16.) <= 2. &&
             (p.y >= .315 * (p.x + 7.) - 1.86 || p.x < -18.))
@@ -257,6 +259,8 @@ void Game::waitOnShore(double seconds) {
     say("已在高地等到所选时刻   /   M 查看潮汐");
 }
 void Game::stepSatellites(double dt) {
+    if (lunarSurvey >= 0. && lunarSurvey < scanTime)
+        lunarSurvey = std::min(scanTime, lunarSurvey + dt);
     for (int i = 1; i <= 2; ++i) {
         double& a = satellites[i];
         if (a >= 0. && a < scanTime) {

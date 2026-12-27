@@ -49,7 +49,11 @@ enum DeckKey {
     holdKey = 5020,
     thrustKey = 5040,
     stickKey = 5060,
-    cruiseKey = 5080
+    cruiseKey = 5080,
+    moonHand = 5085,
+    moonTrim,
+    moonLeft,
+    moonRight
 };
 struct Console : DeckPlate {
     int bank = 0, pressed = 0;
@@ -123,8 +127,9 @@ struct Display {
     }
 
     bool title = false, hasSave = false, guided = false;
-    static constexpr std::array<int, 8> startKeys = {GLFW_KEY_ENTER, GLFW_KEY_E,   GLFW_KEY_F7, GLFW_KEY_F6,
-                                                     GLFW_KEY_F12,   GLFW_KEY_F10, GLFW_KEY_F1, GLFW_KEY_Q};
+    static constexpr std::array<int, 9> startKeys = {GLFW_KEY_ENTER, GLFW_KEY_E,   GLFW_KEY_F7,
+                                                     GLFW_KEY_F6,    GLFW_KEY_F12, GLFW_KEY_F10,
+                                                     GLFW_KEY_L,     GLFW_KEY_F1,  GLFW_KEY_Q};
     int titleItem = 0;
     bool keyFocus = false;
     int guide = 0;
@@ -132,15 +137,17 @@ struct Display {
     bool preferencesDirty = false;
     bool screenFull = false, soundAvailable = true;
     int guideFor(const Game& g) const {
-        return g.powered() || g.entering() ? 3
-               : g.deep() || g.transit()   ? 5
-               : g.orbit()                 ? 4
-               : g.mode == Mode::Foot      ? 0
-                                           : 1;
+        return g.onMoon()                    ? 6
+               : g.powered() || g.entering() ? 3
+               : g.deep() || g.transit()     ? 5
+               : g.orbit()                   ? 4
+               : g.mode == Mode::Foot        ? 0
+                                             : 1;
     }
     bool saveOptions(const std::filesystem::path& file);
     bool readOptions(const std::filesystem::path& file);
     bool menuStill = false;
+    bool lunarPractice = false;
     bool trial = false, muted = false, hidden = false, paused = false, map = false, perf = false,
          automatic = true, reset = false;
     double angle = .28, incline = .38, zoom = 1, pointerX = .5, pointerY = .5;
@@ -176,7 +183,10 @@ struct Display {
     bool siteKnown(const Game& g) const {
         return !g.system || g.satellites[g.system] >= scanTime * (Mapper::firstImage({0., 0.}) + .00001);
     }
+    double moonScale() const { return canvasY * .393 * (zoom <= 1. ? zoom : std::pow(zoom, 8.55)); }
     int layer(const Game& g) const {
+        if (g.onMoon())
+            return 10;
         if (planning)
             return 8;
         if (surveying)
@@ -278,6 +288,8 @@ struct Hud {
     bool hotspot(double x, double y, double w, double h, int code);
     void dot(double x, double y, double r, Color color, int steps = 20);
     void drawTransfer(const Game&, const Display&);
+    void lunarMap(const Game&, const Display&);
+    void lunarDeck(const Game&, const View&, const Display&);
     void atmosphericDeck(const Game&, const Display&);
     void insertionRing(const Ascent&, const Apsides&, double x, double y);
     void drawEntry(const Game&, const Display&);

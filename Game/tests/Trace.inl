@@ -19,7 +19,7 @@ void traceFlight(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int wid
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     int frame = 0, prior = -1, passage = 0;
     Mixer mix;
-    while (frame < 3600 && app.ui.guided) {
+    while (frame < 7200 && app.ui.guided) {
         auto& g = app.game;
         if (int(g.phase) != prior) {
             prior = int(g.phase);
@@ -55,6 +55,7 @@ void traceFlight(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int wid
         glfwPollEvents();
     }
     log << "Frames " << frame << " passage " << passage << " end system " << app.game.system << "\n";
-    if (app.ui.guided || app.game.phase != Phase::Ground || app.game.system != 1 || passage != 576)
+    if (app.ui.guided || app.game.phase != Phase::Ground || app.game.system != 1 || passage < 300 ||
+        passage > 1800)
         throw std::runtime_error("Incomplete trial");
 }

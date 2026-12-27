@@ -18,6 +18,8 @@ uniform vec3 eye,sun,hole,mouth,planet;
 uniform float portDistance;
 uniform float time,rad,throat,alt;
 uniform int world,space,quality,other,site,inCruise;
+uniform vec3 earthDisc;
+uniform int lunarFar;
 uniform sampler2D relief,earthRaster,spectrumTable;
 uniform vec3 boostVelocity,tide,localObserver;
 uniform vec3 dive;
@@ -116,7 +118,7 @@ vec3 solar(vec3 d){
         vec2 p=vec2(dot(x,d),dot(cross(x,axis),d))/flareSource.w;
         c+=stellarDisc(p,false,x,cross(x,axis),axis);
     }
-    return world==0?moonDisc(d,c,1.):c;
+    return world==0&&(site!=4||lunarFar!=0)?moonDisc(d,c,1.):c;
 }
 vec3 redSky(vec3 d){
     float a=max(.0,dot(normalize(vec3(.21,.14,1.)),d));
@@ -641,7 +643,11 @@ void main(){
     vec3 base=vec3(0.);
     float weight=1.,D=1.,temperature=0.;
     vec3 direction=ray,origin=eye;
-    if(inThroat>=0.){
+    if(site==4){
+        float t=dot(earthDisc,ray);
+        base=earthRadiance(ray,earthDisc,length(earthDisc-t*ray),t);
+        weight=0.;
+    }else if(inThroat>=0.){
         base=throatPass(ray,inThroat);
         weight=world==0?0.:1.-smoothstep(0.,.18,inThroat);
     }else if(space!=0){

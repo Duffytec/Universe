@@ -220,6 +220,10 @@ void Hud::drawScope(const Game& g, const View& v, const Display& u, const Stats&
         text(fmt("%.1f ms", stats.gpu), width - 35, 68, 13, faint, 1.);
 }
 void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats) {
+    if (g.onMoon()) {
+        lunarDeck(g, v, ui);
+        return;
+    }
     if (g.freeLook && !g.transit() && g.orbit() && !ui.guided) {
         drawScope(g, v, ui, stats);
         return;
@@ -687,6 +691,10 @@ void Hud::drawFabricator(const Game& g) {
     button(x + 761, y + 459, 158, 42, "E    离开", GLFW_KEY_E);
 }
 void Hud::drawMap(const Game& g, const Catalog& c, const Display& d) {
+    if (g.onMoon()) {
+        lunarMap(g, d);
+        return;
+    }
     if (d.planning)
         drawTransfer(g, d);
     else

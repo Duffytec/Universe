@@ -7,6 +7,7 @@
 #include "Quad.h"
 #include "Ascent.h"
 #include "Lunar.h"
+#include "Lander.h"
 #include "Entry.h"
 #include "Relay.h"
 #include "Workshop.h"
@@ -115,7 +116,7 @@ struct Control {
     bool rcs = false;
 };
 enum class Mode { Foot, Car, Drone, Ship };
-enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise, Ascent, Entry };
+enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise, Ascent, Entry, Lander };
 enum class Target { Node, Station, Ship, Beacon, Gate, Land, Survey, Part, None };
 struct Goal {
     Target type;
@@ -193,9 +194,25 @@ struct Game {
     Orbit flight;
     Ascent launch;
     Entry descent;
+    Lander luna;
+    bool moonBeacon = true;
+    double lunarCabin() const { return flight.kit.body().span.y * .5 + .04; }
+    bool landingMoon() const { return phase == Phase::Lander; }
+    bool onMoon() const { return landingMoon() || luna.landed; }
+    void moonTrial(double altitude = 100.);
+    void moonPractice(int preset);
+    void parkMoon();
+    bool descendMoon();
+    bool orbitMoon();
+    void syncLander();
+    void approachMoon(const Control&, double dt);
+    void exploreMoon(const Control&, double dt);
+    void boardMoon(Command);
+    void landerControl(Lander::Program);
+    void retryTouchdown();
     V earthPad = pads[0];
-    V pad() const { return system ? pads[system] : earthPad; }
-    bool outpost() const { return !system && flat(earthPad, pads[0]) > 1.; }
+    V pad() const { return onMoon() ? V{} : system ? pads[system] : earthPad; }
+    bool outpost() const { return !onMoon() && !system && flat(earthPad, pads[0]) > 1.; }
     bool entering() const { return phase == Phase::Entry; }
     void planReturn();
     void startEntry(KeplerState);
@@ -213,10 +230,13 @@ struct Game {
     // Focus is transient. The flight computer and simulation keep running.
     bool lookDown = false;
     bool hasDeck() const {
-        return mode == Mode::Ship && (powered() || entering() || phase == Phase::Space || deep());
+        return mode == Mode::Ship &&
+               (landingMoon() || powered() || entering() || phase == Phase::Space || deep());
     }
     bool atPanel() const { return lookDown && hasDeck() && !external && !freeLook; }
     double engineSetting() const {
+        if (landingMoon())
+            return luna.nozzle;
         if (powered())
             return launch.throttle;
         if (entering())
@@ -233,7 +253,8 @@ struct Game {
         return saturate(std::abs(velocity) / (boost ? 110. : 72.));
     }
     bool tracking() const {
-        return external && !freeLook && (powered() || entering() || phase == Phase::Space || deep());
+        return external && !freeLook &&
+               (landingMoon() || powered() || entering() || phase == Phase::Space || deep());
     }
     struct Tracking {
         V x, y, z;
@@ -308,6 +329,7 @@ struct Game {
     }
     Traffic traffic;
     // Satellite ages are local mission seconds. -1 means still stowed.
+    double lunarSurvey = -1.;
     std::array<double, 3> satellites{scanTime, -1., -1.};
     V entryNormal{0, 0, 1}, cruisePos{0, 0, 0};
     double entryYaw = 0, entryPitch = 0, entrySpeed = 0;
@@ -341,8 +363,8 @@ struct Game {
     // A planet keeps orbiting while the player is travelling elsewhere.
     double nightTime() const { return earth * std::sqrt(1. - 3. / orbitM); }
     Tide ocean() const { return tideAt(nightTime()); }
-    int site() const { return alpine ? 3 : system; }
-    bool mapped() const { return satellites[system] >= scanTime; }
+    int site() const { return onMoon() ? 4 : alpine ? 3 : system; }
+    bool mapped() const { return (onMoon() ? lunarSurvey : satellites[system]) >= scanTime; }
     bool transit() const { return phase == Phase::Transit; }
     bool deep() const { return phase == Phase::Cruise; }
     Passage passage;
@@ -385,6 +407,9 @@ struct Game {
     void stepSki(const Control& in, double dt, double floor);
     void snowStep(V start, V startCar, double dt);
     Geo location() const {
+        if (onMoon())
+            return moonGeo(landingMoon() ? luna.radar.normal
+                                         : MoonGround(luna.anchor).normal(active().pos.x, active().pos.z));
         return system   ? Geo{0., 0.}
                : alpine ? valleyGeo
                         : geography(phase == Phase::Ground ? active().pos

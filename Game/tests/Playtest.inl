@@ -93,6 +93,70 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         require(error < .002, "wave physics differs from rendered crest");
         checkGL("wave transform feedback");
     }
+    {
+        Program land;
+        land.submit(base / "shaders", "regolith.vert", "depth.frag", false, true);
+        land.link();
+        land.use();
+        r.moonMesh.prepare(true, true);
+        glActiveTexture(GL_TEXTURE7);
+        glBindTexture(GL_TEXTURE_2D, r.moonMesh.height);
+        glActiveTexture(GL_TEXTURE0);
+        glBindVertexArray(r.moonMesh.vao);
+        land.set("terrain", 7);
+        land.set("around", 120);
+        land.frame("camera", {1., 0., 0.}, {0., 1., 0.}, {0., 0., -1.});
+        land.set("fov", 1.f, 1.f);
+        land.set("limit", 12.f);
+        land.set("ring", .12f, .04f);
+        GLuint feedback = 0;
+        glGenBuffers(1, &feedback);
+        glBindBuffer(GL_TRANSFORM_FEEDBACK_BUFFER, feedback);
+        constexpr int samples = 120 * 116;
+        std::vector<float> out(samples * 3);
+        glBufferData(GL_TRANSFORM_FEEDBACK_BUFFER, out.size() * sizeof(float), nullptr, GL_STREAM_READ);
+        glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, feedback);
+        glEnable(GL_RASTERIZER_DISCARD);
+        double worst = 0., sum = 0.;
+        int count = 0;
+        for (Geo location : std::array<Geo, 6>{{{.002, .07},
+                                                {-1.141, -.0748},
+                                                {-pi + .00001, .52},
+                                                {-.79, -1.286},
+                                                {1.12, 1.49},
+                                                {pi - .000001, 0.}}}) {
+            V n = moonNormal(location);
+            MoonGround surface(n);
+            auto t = surface.frame;
+            anchorElevation(land, n);
+            land.frame("toMoon", t.x, t.y, t.z);
+            land.set("source", float(moonHeight(n)), 1.71f);
+            for (V eye : {V(0., 1.71, 0.), V(112., 12., -65.)}) {
+                land.set("eye", eye);
+                glBeginTransformFeedback(GL_POINTS);
+                glDrawArrays(GL_POINTS, 0, samples);
+                glEndTransformFeedback();
+                glGetBufferSubData(GL_TRANSFORM_FEEDBACK_BUFFER, 0, out.size() * sizeof(float), out.data());
+                for (int j = 0; j < samples; j++) {
+                    auto p = &out[j * 3];
+                    double error = surface.floor(p[0], p[2]) - p[1];
+                    require(std::isfinite(error), "Non-finite lunar ground");
+                    worst = std::max(worst, fabs(error));
+                    sum += error * error;
+                    ++count;
+                }
+            }
+        }
+        glDisable(GL_RASTERIZER_DISCARD);
+        glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
+        glDeleteBuffers(1, &feedback);
+        glBindVertexArray(r.blank);
+        r.moonMesh.prepare(false, false);
+        log << "Lunar DEM and crater probes " << count << " worst " << worst << " m, rms " << sqrt(sum / count)
+            << " m\n";
+        require(worst < .03, "Lunar GPU height differs from collision");
+        checkGL("LOLA transform feedback");
+    }
     auto& g = app.game;
     int frames = 0, minTiles = Render::patches, maxTiles = 0;
     auto paint = [&]() {
@@ -169,6 +233,168 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(g.alpine, "free exploration ski start");
     press(GLFW_KEY_F6);
     require(app.ui.title && !app.ui.trial && !fs::exists(app.path), "free exploration isolation");
+    clickAction(GLFW_KEY_L);
+    require(g.landingMoon() && !g.flight.valid && g.luna.program == Lander::Hand && !g.luna.throttle &&
+                app.ui.trial && g.tracking(),
+            "Lunar manual start");
+    press(GLFW_KEY_F1);
+    require(app.ui.guide == 6 && app.ui.paused, "Lunar training page");
+    press(GLFW_KEY_RIGHT);
+    require(app.ui.guide == 0, "Guide wrap");
+    press(GLFW_KEY_ESCAPE);
+    press(GLFW_KEY_2);
+    require(fabs(g.luna.radar.clearance - 400.) < .01 && g.luna.program == Lander::Hand, "400 m practice");
+    press(GLFW_KEY_3);
+    require(fabs(g.luna.radar.clearance - 25.) < .01 && g.luna.program == Lander::Hand, "25 m practice");
+    press(GLFW_KEY_TAB);
+    require(g.atPanel(), "Moon interactive console");
+    clickAction(thrustKey + 4);
+    require(g.luna.throttle == 1., "Set lunar throttle");
+    clickAction(engineCut);
+    require(g.luna.throttle == 0., "Close lunar throttle");
+    clickAction(moonTrim);
+    require(fabs(g.luna.throttle * g.flight.thrust(g.boost) / g.flight.mass() - g.luna.radar.gravity) < .000001,
+            "Gravity trim");
+    clickAction(GLFW_KEY_F);
+    require(g.luna.program == Lander::Guide, "Lander autopilot switch");
+    clickAction(moonHand);
+    require(g.luna.program == Lander::Hand, "Lander manual switch");
+    clickAction(GLFW_KEY_TAB);
+    advance(2600);
+    require(g.luna.landed && g.luna.lastImpact < 2.7 && g.luna.lastImpact > 0., "Hand practice touchdown");
+    press(GLFW_KEY_1);
+    press(GLFW_KEY_V);
+    require(!g.tracking(), "Lunar crew station");
+    press(GLFW_KEY_B);
+    require(!g.moonBeacon, "Worklight toggle");
+    press(GLFW_KEY_B);
+    press(GLFW_KEY_V);
+    press(GLFW_KEY_G);
+    require(g.luna.program == Lander::Retrograde && g.luna.throttle == 0., "Lunar retro lock");
+    press(GLFW_KEY_L);
+    require(g.flight.lunar && g.phase == Phase::Space, "Lunar abort with orbital energy");
+    press(GLFW_KEY_L);
+    require(g.landingMoon(), "Lunar descent selected from orbit");
+    press(GLFW_KEY_M);
+    require(app.ui.map && app.ui.layer(g) == 10 && g.lunarSurvey < 0. && !g.mapped(),
+            "Independent Moon survey");
+    clickAction(GLFW_KEY_H);
+    advance(540);
+    require(g.lunarSurvey > 4. && !g.mapped(), "Lunar tiles revealing");
+    app.ui.zoomChart(g, 8.);
+    app.ui.slideChart(g, .02, .04);
+    paint();
+    advance(1640);
+    require(g.mapped(), "LOLA coverage");
+    press(GLFW_KEY_HOME);
+    press(GLFW_KEY_M);
+    press(GLFW_KEY_F);
+    {
+        Control time;
+        time.wait = true;
+        for (int i = 0; i < 16000 && g.landingMoon() && !g.luna.crash; i++) {
+            app.advance(time);
+            if (i % 60 == 0)
+                paint();
+        }
+        require(g.luna.landed && g.mode == Mode::Foot && g.luna.lastImpact < 1. && g.site() == 4,
+                "Crew landed");
+        press(GLFW_KEY_K);
+        require(g.flight.cargo > 3.1, "Sample stowed");
+        press(GLFW_KEY_TAB);
+        press(GLFW_KEY_C);
+        require(g.mode == Mode::Car && g.following(), "Moon buggy");
+        Control power;
+        power.move = 1.;
+        advance(195, power);
+        power.move = 0.;
+        power.jump = true;
+        advance(580, power);
+        press(GLFW_KEY_C);
+        require(g.mode == Mode::Foot, "Parked buggy");
+        press(GLFW_KEY_M);
+        app.ui.zoomChart(g, 23.);
+        paint();
+        press(GLFW_KEY_M);
+        press(GLFW_KEY_R);
+        press(GLFW_KEY_E);
+        require(g.landingMoon() && g.luna.seated, "Entered vehicle");
+        press(GLFW_KEY_R);
+        require(g.luna.landed && g.mode == Mode::Foot && flat(g.car.pos, {}) < 10.,
+                "Disembark after stowing rover");
+        press(GLFW_KEY_E);
+        press(GLFW_KEY_F);
+        for (int i = 0; i < 14000 && g.landingMoon() && !g.luna.crash; i++) {
+            app.advance(time);
+            if (i % 60 == 0)
+                paint();
+        }
+        require(g.flight.lunar && g.phase == Phase::Space && elements(g.orbitState(), lunarMu).low > 1787.,
+                "Lunar return to orbit");
+    }
+    press(GLFW_KEY_F6);
+    require(app.ui.title && !app.ui.trial && !fs::exists(app.path) && !r.moonMesh.height,
+            "Lunar trial released");
+    {
+        // Exercise a complete out-and-back with exactly the menu defaults
+        // and public inputs. No pose, date, velocity or inventory writes.
+        clickAction(GLFW_KEY_F7);
+        press(GLFW_KEY_U);
+        for (int slot = 0; slot < 3; ++slot) {
+            clickAction(shipSlot + slot);
+            clickAction(shipVariant + (slot == 2 ? 2 : 1));
+        }
+        clickAction(GLFW_KEY_ENTER);
+        require(!app.menu() && g.flight.propellant == 13700. && g.flight.kit.pick[1] == 1, "Departure loadout");
+        Control warp;
+        warp.wait = true;
+        auto mission = [&](auto predicate, bool fast) {
+            for (int i = 0; i < 100000 && predicate(); ++i) {
+                app.advance(fast ? warp : Control{});
+                if (i % 271 == 0)
+                    paint();
+            }
+            paint();
+        };
+        press(GLFW_KEY_F);
+        press(GLFW_KEY_SPACE);
+        mission([&] { return g.powered(); }, true);
+        require(g.phase == Phase::Space, "Departure orbit");
+        auto burn = [&](int choice) {
+            press(GLFW_KEY_O);
+            clickAction(choice);
+            clickAction(GLFW_KEY_ENTER);
+            require(!app.menu() && g.flight.plan.armed, "Confirmed lunar flight leg");
+        };
+        burn(GLFW_KEY_5);
+        mission([&] { return !g.flight.lunar && g.phase == Phase::Space; }, false);
+        require(g.flight.lunar, "Lunar approach");
+        burn(GLFW_KEY_5);
+        mission([&] { return g.flight.plan.armed; }, false);
+        double peri = elements(g.orbitState(), lunarMu).low - seleneM * .001;
+        log << "Lunar sortie: parking " << peri << " km, reserve " << g.flight.budget(g.boost) << " m/s\n";
+        press(GLFW_KEY_L);
+        require(g.landingMoon() && !app.ui.lunarPractice, "Physical descent only");
+        press(GLFW_KEY_F);
+        mission([&] { return g.landingMoon() && !g.luna.crash; }, true);
+        require(g.luna.landed, "Lunar flight surface");
+        log << "Lunar touchdown " << g.luna.lastImpact << " m/s, slope " << g.luna.radar.grade * 180. / pi
+            << " deg, reserve " << g.flight.budget(g.boost) << " m/s\n";
+        press(GLFW_KEY_K);
+        require(g.flight.cargo >= 3.2, "Scientific load");
+        press(GLFW_KEY_E);
+        press(GLFW_KEY_F);
+        mission([&] { return g.landingMoon() && !g.luna.crash; }, true);
+        require(g.flight.lunar && g.phase == Phase::Space, "Physical ascent");
+        burn(GLFW_KEY_6);
+        mission([&] { return g.phase == Phase::Space; }, false);
+        require(g.entering(), "Sortie reaches Earth");
+        mission([&] { return g.entering(); }, true);
+        require(g.phase == Phase::Ground && g.outpost() && g.flight.propellant > 0., "Recovered on Earth");
+        log << "Lunar sortie return " << g.descent.peakLoad << " g, remaining " << g.flight.propellant
+            << " kg\n";
+        press(GLFW_KEY_F6);
+    }
     clickAction(GLFW_KEY_F7);
     require(g.powered() && g.tracking() && !g.launch.running && app.ui.trial, "open staged launch");
     press(GLFW_KEY_U);

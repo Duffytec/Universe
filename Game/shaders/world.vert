@@ -72,5 +72,6 @@ void main(){
     if(pass==1)p.y=2.*seaLevel-p.y;
     vec3 c=transpose(camera)*(p-eye);
     gl_Position=vec4(c.xy/fov,c.z*1.00007273-.160006,c.z);
+    if(world==4 && pass==0)gl_Position.z=c.z*.999985-.16;
     if(pass==3)gl_Position.xy+=cabinShift*c.z;
 }

@@ -36,6 +36,8 @@ struct Program {
             glDeleteProgram(id);
     }
 };
+void anchorElevation(const Program&, V n);
+void lunarLamps(const Program&, const Game&, V shift);
 struct PlanetMaps {
     GLuint resources[3]{};
     void init(const fs::path& data);
@@ -83,12 +85,20 @@ struct Render {
     GLuint rippleField = 0, trackField = 0;
     std::array<uint64_t, SnowField::width * SnowField::width> trackTiles{};
     uint64_t snowTransfers = 0;
-    void syncSnow(const SnowField& field, V shift);
+    void syncSnow(const SnowField& field, V shift, const Program& surface);
     uint64_t rippleUpdate = 0;
     double rippleTime = -1.;
     TargetBuffer primary, reflection, shade;
     PlanetMaps planets;
-    Scene scenes[4];
+    Scene scenes[5];
+    struct MoonMesh {
+        Program shader, map;
+        GLuint height = 0, vao = 0, indices = 0;
+        int rows = 0;
+        void prepare(bool visible, bool immediate);
+        ~MoonMesh();
+    } moonMesh;
+    void drawSelene(const Game&, const View&);
     Landscape land;
     GLuint landAtlas = 0;
     struct Topography {

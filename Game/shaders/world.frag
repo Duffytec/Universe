@@ -11,6 +11,7 @@ uniform sampler2DArray soilColor,soilSlope;
 uniform float seaLevel;
 uniform vec2 climate,geoShift;
 uniform vec3 eye,sun;
+#include "lamps.glsl"
 uniform int pass,world,ascending;
 uniform float clearance;
 uniform vec4 contacts[8];
@@ -366,6 +367,7 @@ void main(){
         spec=.43;shine=61.;
     }
     vec3 result=base*(ambient*(.71+.20*n.y)+key*(ndl*vis*.76+.066));
+    if(world==4)result=base*(vec3(.153,.169,.206)*(.78+.32*n.y)+vec3(1.,.973,.928)*(1.13*vis*ndl+.02)*smoothstep(-.021,.017,sun.y)+deckLight(P,n));
     if(world==3)result=base*(vec3(.329,.458,.636)*(.67+.21*n.y)+vec3(1.,.864,.682)*(.79*vis*ndl+.082));
     if(terra&&day<1.){
         vec3 shade=world==3?vec3(.151,.237,.348):vec3(.197,.292,.393);
@@ -428,6 +430,7 @@ void main(){
         fog*=.83+.17*day;
     }
     if(world==2)fog*=.69;
+    if(world==4)fog=0.;
     float opacity=1.;
     if(ascending!=0&&pass==0){
         float lift=smoothstep(97.,622.,clearance);

@@ -485,6 +485,12 @@ double Display::globeSpan(const Game& g) const {
     return start * std::pow(end / start, progress);
 }
 void Display::slideChart(const Game& g, double dx, double dy) {
+    if (g.onMoon()) {
+        double factor = canvasY / moonScale();
+        angle = wrap(angle + dx * factor / std::max(.0001, cos(incline)));
+        incline = std::clamp(incline - dy * factor, -pi * .5 + 1.e-6, pi * .5 - 1.e-6);
+        return;
+    }
     double span = globeSpan(g);
     if (layer(g) == 1) {
         if (g.site()) {
@@ -526,6 +532,10 @@ void Display::updateChart(const Game& g, double dt) {
     zoomChart(g, delta);
 }
 void Display::zoomChart(const Game& g, double steps) {
+    if (g.onMoon()) {
+        zoom = std::clamp(zoom * exp(.071 * steps), .72, 4.22);
+        return;
+    }
     int mode = layer(g);
     auto newZoom = zoom * exp(std::clamp(steps, -70., 70.) * .126);
     if ((mode == 0 || mode == 5) && siteKnown(g) && !g.orbit()) {
@@ -660,7 +670,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     sample(4, engine->topo.dem);
     sample(5, engine->tex[4]);
     sample(6, engine->tex[5]);
-    sample(7, engine->elevation[std::max(0, g.site() - 1)]);
+    sample(7, engine->elevation[std::clamp(g.site() - 1, 0, 2)]);
     sample(8, engine->atlas);
     if (layer == 3)
         drawStars(g, cat, u, cx, cy, pane);
@@ -1044,5 +1054,115 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     double w = measure(note, 13) + 31;
     shadeEdge(0, height - 55, w + 53, 44, dark, alpha(dark, 0));
     text(note, 34., height - 34., 13., muted);
+}
+} // namespace tide
+
+namespace tide {
+void Hud::lunarMap(const Game& g, const Display& u) {
+    auto& mesh = engine->moonMesh;
+    auto& pr = mesh.map;
+    auto& tiles = engine->lunarTiles;
+    double radius = u.moonScale(), step = seleneM / radius;
+    double progress = g.lunarSurvey / scanTime;
+    mesh.prepare(true, synchronous);
+    bool detail = tiles.update(true, synchronous) && mesh.rows == lolaRows;
+    Geo cursor{u.angle, u.incline};
+    V target = moonNormal(cursor);
+    auto frame = moonTangent(target);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glBindVertexArray(engine->blank);
+    pr.use();
+    pr.set("screen", float(width), float(height));
+    pr.set("radius", float(radius));
+    pr.set("survey", float(progress));
+    pr.set("layer", detail ? tiles.level + 1 : -1);
+    pr.set("sun", moonFrame(g.earth).local(unit(-positionOf(moonId, g.earth))));
+    anchorElevation(pr, target);
+    pr.set("sourceTex", 15);
+    pr.set("terrain", 7);
+    pr.frame("basis", frame.x, -frame.z, frame.y);
+    sample(7, mesh.height);
+    glActiveTexture(GL_TEXTURE15);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, tiles.handle);
+    glActiveTexture(GL_TEXTURE0);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    edgeLights(124., 126.);
+    auto project = [&](V n) {
+        V relative = frame.local(n);
+        return V(width * .5 + relative.x * radius, height * .5 + relative.z * radius, relative.y);
+    };
+    auto shown = [&](V p) {
+        return p.z > .002 && p.x > 23. && p.x < width - 23. && p.y > 88. && p.y < height - 74.;
+    };
+    auto name = [&](V n, const char* label, Color tint, double y) {
+        auto p = project(n);
+        if (!shown(p))
+            return;
+        diamond(p.x, p.y, 8., navy);
+        diamond(p.x, p.y, 6., tint);
+        double w = measure(label, 14.);
+        double x = std::clamp(p.x, 16. + .5 * w, width - 16. - w * .5);
+        tile(x - .5 * w - 7, p.y + y - 12., w + 14., 24., navy);
+        text(label, x, p.y + y, 14., tint, .5);
+    };
+    if (progress >= 0. && progress < 1. && u.zoom < 1.56) {
+        auto point = [&](double t) {
+            V n = Mapper::track(t);
+            return project({n.x, n.y, -n.z});
+        };
+        V end = point(progress);
+        V prev = end;
+        for (int i = 1; i <= 260; i++) {
+            V next = point(progress - .00029 * i);
+            if (shown(prev) && shown(next) && i * .00029 < progress)
+                line(prev.x, prev.y, next.x, next.y, 1.85, alpha(mint, .96 * (1. - i / 260.)));
+            prev = next;
+        }
+        if (shown(end)) {
+            dot(end.x, end.y, 8., navy);
+            marker(end.x, end.y, 6., mint);
+        }
+    }
+    auto a = g.active().pos;
+    auto actor = moonNormal(g.location());
+    if (g.luna.landed) {
+        MoonGround land(g.luna.anchor);
+        if (flat(a, {}) / step > 67.)
+            name(g.luna.anchor, "着陆器", gold, -23.);
+        if (flat(a, g.car.pos) / step > 57.)
+            name(land.normal(g.car.pos.x, g.car.pos.z), "月球车", mint, 25.);
+    }
+    name(actor, g.landingMoon() ? "星下点" : "当前位置", gold, 25.);
+    marker(42., 40., 9., mint);
+    text("月球", 65., 38., 21., paper);
+    text(f("%.4f° %c    %.4f° %c", fabs(u.incline) * 180. / pi, u.incline >= 0. ? 'N' : 'S',
+           fabs(u.angle) * 180. / pi, u.angle >= 0. ? 'E' : 'W'),
+         65., 67., 15., muted);
+    if (progress >= Mapper::firstImage(cursor) && detail) {
+        text(f("中心高程  %+.1f m", moonHeight(target)), width - 36., 69., 15., mint, 1.);
+    }
+    text(progress < 0.    ? "暂无测绘数据"
+         : progress >= 1. ? "全月覆盖"
+                          : "卫星过境",
+         width - 36., 38., 18., progress < 0. ? gold : mint, 1.);
+    if (progress < 0.) {
+        button(width * .5 - 105., height - 115., 210., 41., "H    释放测绘卫星", GLFW_KEY_H, true);
+    } else {
+        for (double d : {-1., 1.}) {
+            line(width * .5 + d * 11., height * .5, width * .5 + d * 16., height * .5, 1., paper);
+            line(width * .5, height * .5 + d * 11., width * .5, height * .5 + d * 16., 1., paper);
+        }
+    }
+    double power = std::pow(10., floor(log10(116. * step))), dp = 116. * step / power;
+    double m = (dp >= 5. ? 5. : dp >= 2. ? 2. : 1.) * power, widthM = m / step;
+    double y = height - 39.;
+    line(37., y, 37. + widthM, y, 1.6, paper);
+    line(37., y - 5., 37., y + 2., 1.6, paper);
+    line(37. + widthM, y - 5., 37. + widthM, y + 2., 1.6, paper);
+    text(m >= 1000. ? f("%.0f km", m / 1000.) : f("%.0f m", m), 37., y - 21., 14., paper);
+    text("滚轮   缩放      拖动   移动      Home   定位", width * .5, y - 3., 15., paper, .5);
+    mapLink(width - 150., y - 19., 115., "M    返回", GLFW_KEY_M, false);
 }
 } // namespace tide

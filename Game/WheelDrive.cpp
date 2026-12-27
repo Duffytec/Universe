@@ -30,10 +30,10 @@ Axle tire(double fx, double normal, double grip, double forwardSpeed, double sid
 } // namespace
 void Game::driveGround(Pilot& seat, const Control& in, double wet, double power, double dt) {
     auto& d = motion;
-    bool rover = work.pilot != 0;
+    bool rover = work.pilot != 0 || luna.landed;
     double base = rover ? 2.46 : 2.79, radius = rover ? .358 : .344;
     double a = base * .478, b = base - a;
-    double mass = rover ? work.find(work.pilot)->mass() : 1550.;
+    double mass = luna.landed ? 582. : rover ? work.find(work.pilot)->mass() : 1550.;
     double inertia = mass * (rover ? 1.31 : 1.72);
     double cg = rover ? .78 : .524;
     double command = std::clamp(in.strafe + in.turn, -1., 1.);
@@ -54,7 +54,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
         !site() && (fabs(p.x - highway(p.z)) < 5.1 || (p.x >= -6.9 && p.x < 129. && p.z > -114. && p.z < 88.));
     bool snow = alpine || (!site() && !tarmac && y > regionAt(p.x, p.z).snow);
     double mu = tarmac ? .966 : snow ? (rover ? .44 : .33) : rover ? .818 : .643;
-    double gravity = 9.80665;
+    double gravity = luna.landed ? lunarMu * 1.e9 / std::pow(seleneM + luna.radar.ground, 2.) : 9.80665;
     double normal = mass * gravity * contact * cos(grade) * cos(bank);
     double u = velocity, v = d.lateral, r = turnRate;
     double speed = std::abs(u);
@@ -84,8 +84,8 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     auto f = tire(traction * driveShare, normal * frontShare, mu, u, v + a * r, wheelAngle, mass * 53.);
     auto h = tire(traction * (1. - driveShare), normal * (1. - frontShare), mu, u, v - b * r, 0., mass * 57.);
     d.tireSlip = std::max(std::abs(f.slip), std::abs(h.slip));
-    double drag = (rover ? .00093 : .000278) * u * speed;
-    double rolling = contact * (tarmac ? .123 : snow ? .297 : .249) * std::tanh(u * 4.);
+    double drag = luna.landed ? 0. : (rover ? .00093 : .000278) * u * speed;
+    double rolling = contact * (luna.landed ? .049 : tarmac ? .123 : snow ? .297 : .249) * std::tanh(u * 4.);
     double Fx = (f.forward + h.forward) / mass;
     double Fy = (f.lateral + h.lateral) / mass;
     double accel = Fx - rolling - gravity * sin(grade) * contact - drag;

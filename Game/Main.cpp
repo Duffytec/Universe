@@ -995,6 +995,96 @@ Game scene(int n) {
         }
         g.toastTime = 0.;
     }
+    if (n >= 406 && n <= 420) {
+        g = Game();
+        g.moonTrial();
+        if (n != 406) {
+            g.command(Command::Pilot);
+            Control c;
+            c.wait = true;
+            double goal = n == 407 ? 30000. : n == 408 ? 1300. : n == 409 ? 38. : n == 410 ? 8. : -1.;
+            for (int i = 0; i < 18000 && g.landingMoon() && !g.luna.crash && g.luna.radar.clearance > goal; i++)
+                g.step(c);
+        }
+        if (n == 412 || n == 413) {
+            g.thirdPerson = true;
+            if (n == 413) {
+                Control c;
+                c.move = -1.;
+                for (int i = 0; i < 402; i++)
+                    g.step(c);
+                g.tiltSurface = -.31;
+            }
+        }
+        if (n == 414 || n == 415) {
+            g.command(Command::Car);
+            g.thirdPerson = n == 414;
+            Control c;
+            c.move = 1.;
+            for (int i = 0; i < 658; i++)
+                g.step(c);
+        }
+        if (n == 416) {
+            g.body.pitch = 1.38;
+            V t = moonTangent(g.luna.anchor).local(V(1., 0., 0.));
+            g.body.yaw = azimuth(t);
+            g.body.pitch = asin(t.y);
+        }
+        if (n >= 417 && n <= 419) {
+            g.command(Command::Use);
+            g.command(Command::Pilot);
+            Control c;
+            c.wait = true;
+            for (int i = 0; i < 3000 && g.landingMoon() &&
+                            g.luna.time < (n == 417   ? 8.
+                                           : n == 418 ? 42.
+                                                      : 173.);
+                 i++)
+                g.step(c);
+        }
+        if (n == 420) {
+            g.thirdPerson = true;
+            g.earth += 13.5 * 86400.;
+        }
+        g.toastTime = 0.;
+    }
+    if (n >= 421 && n <= 430) {
+        g = scene(412);
+        g.earth += 86400. * (n - 421) * 2.75;
+        g.body.yaw = -1.22;
+        g.body.pitch = .05;
+        g.thirdPerson = n != 430;
+        if (n == 430) {
+            g.body.yaw = azimuth(moonTangent(g.luna.anchor).local({1., 0., 0.}));
+            g.body.pitch = 1.486;
+        }
+    }
+    if (n >= 431 && n <= 438) {
+        g = scene(n == 438 ? 414 : 412);
+        g.lunarSurvey = n == 431 ? -1. : n == 432 ? 3.4 : n == 433 ? 10.38 : scanTime;
+    }
+    if (n >= 439 && n <= 444) {
+        g.moonPractice(n == 439 || n == 444 ? 0 : n == 440 || n == 441 ? 1 : 2);
+        if (n == 439 || n == 441 || n == 443) {
+            g.external = false;
+            g.lookDown = true;
+        }
+        g.toastTime = 0.;
+    }
+    if (n >= 445 && n <= 452) {
+        g = scene(n == 445 || n == 446   ? 442
+                  : n == 447 || n == 448 ? 410
+                  : n == 449 || n == 450 ? 412
+                  : n == 451             ? 414
+                                         : 415);
+        if (n != 445 && n != 447)
+            g.earth += 13.5 * 86400.;
+        if (n == 450)
+            g.moonBeacon = false;
+        if (n <= 448)
+            g.tiltShip = -.31;
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -1249,13 +1339,13 @@ struct Controller {
                 ui.deck.action(game, k, ui.pointerY * ui.canvasY, ui.canvasY);
                 return;
             }
-            if (k == GLFW_KEY_TAB || k == GLFW_KEY_ESCAPE || k == GLFW_KEY_X) {
+            if (k == GLFW_KEY_TAB || k == GLFW_KEY_ESCAPE || (k == GLFW_KEY_X && !game.landingMoon())) {
                 seat(false);
                 return;
             }
             if (k == GLFW_KEY_M || k == GLFW_KEY_O || k == GLFW_KEY_V || k == GLFW_KEY_F1 || k == GLFW_KEY_F6 ||
                 k == GLFW_KEY_F9 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 || k == GLFW_KEY_R ||
-                k == GLFW_KEY_U || k == GLFW_KEY_J)
+                k == GLFW_KEY_U || k == GLFW_KEY_J || (k == GLFW_KEY_L && game.landingMoon()))
                 seat(false);
         }
         if (ui.map && ui.search) {
@@ -1322,7 +1412,7 @@ struct Controller {
             return;
         }
         if (k == GLFW_KEY_F6 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 ||
-            (ui.title && !ui.paused && (k == GLFW_KEY_F7 || k == GLFW_KEY_E))) {
+            (ui.title && !ui.paused && (k == GLFW_KEY_F7 || k == GLFW_KEY_E || k == GLFW_KEY_L))) {
             ui.printer = Printer{};
             ui.actions.clear();
             ui.guided = false;
@@ -1340,6 +1430,8 @@ struct Controller {
                     game.returned = true;
                     game.sampled = true;
                     game.say("自由探索    C 车辆   V 无人机   P 雪岭   I 打印   F6 返回");
+                } else if (k == GLFW_KEY_L) {
+                    game.moonTrial();
                 } else if (k == GLFW_KEY_F7) {
                     game.startLaunch();
                 } else if (k == GLFW_KEY_F12) {
@@ -1373,6 +1465,7 @@ struct Controller {
             ui.surveying = false;
             ui.planning = false;
             ui.trial = bool(suspended);
+            ui.lunarPractice = ui.trial && k == GLFW_KEY_L;
             ui.reset = ui.paused = ui.hidden = ui.map = false;
             cursor();
             return;
@@ -1438,6 +1531,17 @@ struct Controller {
         }
         if (ui.map) {
             int layer = ui.layer(game);
+            if (game.onMoon()) {
+                if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_M)
+                    closeMap();
+                else if (k == GLFW_KEY_H)
+                    game.command(Command::Satellite);
+                else if (k == GLFW_KEY_HOME)
+                    ui.resetView(game);
+                else if (k == GLFW_KEY_EQUAL || k == GLFW_KEY_MINUS)
+                    ui.wheel = std::clamp(ui.wheel + (k == GLFW_KEY_EQUAL ? 1. : -1.), -25., 25.);
+                return;
+            }
             if (k == GLFW_KEY_M || (k == GLFW_KEY_ESCAPE && !ui.detail)) {
                 closeMap();
                 return;
@@ -1656,12 +1760,12 @@ struct Controller {
             return;
         }
         if (ui.paused) {
-            if (k >= GLFW_KEY_1 && k <= GLFW_KEY_6) {
+            if (k >= GLFW_KEY_1 && k <= GLFW_KEY_7) {
                 ui.guide = k - GLFW_KEY_1;
                 return;
             }
             if (k == GLFW_KEY_LEFT || k == GLFW_KEY_TAB || k == GLFW_KEY_RIGHT) {
-                ui.guide = (ui.guide + (k == GLFW_KEY_LEFT ? 5 : 1)) % 6;
+                ui.guide = (ui.guide + (k == GLFW_KEY_LEFT ? 6 : 1)) % 7;
                 return;
             }
             if (k == GLFW_KEY_HOME && !ui.title && !suspended) {
@@ -1741,6 +1845,44 @@ struct Controller {
                 cursor();
             return;
         }
+        if (ui.lunarPractice && game.onMoon() && k >= GLFW_KEY_1 && k <= GLFW_KEY_3) {
+            seat(false);
+            game.moonPractice(k - GLFW_KEY_1);
+            return;
+        }
+        if (game.landingMoon()) {
+            auto& l = game.luna;
+            if (k == GLFW_KEY_L) {
+                game.orbitMoon();
+                return;
+            }
+            if (k == GLFW_KEY_G) {
+                game.landerControl(Lander::Retrograde);
+                return;
+            }
+            if (k == GLFW_KEY_X || k == GLFW_KEY_Z) {
+                if (!l.crash) {
+                    l.setProgram(Lander::Hand);
+                    l.throttle = k == GLFW_KEY_Z ? 1. : 0.;
+                    l.warp = 0;
+                }
+                return;
+            }
+            if (k == GLFW_KEY_COMMA || k == GLFW_KEY_PERIOD) {
+                l.warp = std::clamp(l.warp + (k == GLFW_KEY_COMMA ? -1 : 1), 0, 5);
+                return;
+            }
+        }
+        if (k == GLFW_KEY_L && (game.deep() || game.phase == Phase::Space) && !game.system) {
+            if (!game.descendMoon() && !game.flight.lunar)
+                game.say("进入月球引力区后可切换下降引擎");
+            return;
+        }
+        if (game.onMoon() &&
+            (k == GLFW_KEY_I || k == GLFW_KEY_U || k == GLFW_KEY_P || k == GLFW_KEY_J || k == GLFW_KEY_L)) {
+            game.say("月球车   C     取样   K     登船   E");
+            return;
+        }
         if (game.deep() && k >= GLFW_KEY_1 && k <= GLFW_KEY_4) {
             game.drive.shift(k - GLFW_KEY_1);
             game.say(Drive::names[game.drive.gear]);
@@ -1813,7 +1955,7 @@ struct Controller {
             cursor();
             break;
         case GLFW_KEY_M:
-            if (game.transit() || (game.mode == Mode::Ship && !game.orbit())) {
+            if (game.transit() || (game.mode == Mode::Ship && !game.orbit() && !game.landingMoon())) {
                 game.say("航行转换中   /   请稍候");
                 break;
             }
@@ -1912,8 +2054,8 @@ struct Controller {
             game.command(Command::Battery);
             break;
         case GLFW_KEY_V:
-            if (game.mode == Mode::Ship &&
-                (game.powered() || game.entering() || game.deep() || game.phase == Phase::Space)) {
+            if (game.mode == Mode::Ship && (game.landingMoon() || game.powered() || game.entering() ||
+                                            game.deep() || game.phase == Phase::Space)) {
                 game.observe(false);
                 game.external = !game.external;
                 game.zoomShip = 1.;
@@ -2063,7 +2205,7 @@ struct Controller {
                     else if (ui.layer(game) == 7)
                         ui.pickTime();
                     else if (!game.orbit() &&
-                             (ui.layer(game) == 1 || ui.layer(game) == 0 ||
+                             (game.onMoon() || ui.layer(game) == 1 || ui.layer(game) == 0 ||
                               (ui.layer(game) == 5 && ui.siteKnown(game))) &&
                              (dx || dy))
                         ui.slideChart(game, -dx * ui.canvasX / ui.canvasY, -dy);
@@ -2191,7 +2333,7 @@ struct Controller {
             else if (ui.map) {
                 auto& g = static_cast<Controller*>(glfwGetWindowUserPointer(w))->game;
                 int page = ui.layer(g);
-                if (!g.orbit() && (page == 0 || page == 1 || (page == 5 && ui.siteKnown(g)))) {
+                if (!g.orbit() && (page == 10 || page == 0 || page == 1 || (page == 5 && ui.siteKnown(g)))) {
                     if (y * ui.wheel < 0.)
                         ui.wheel = 0.;
                     ui.wheel = std::clamp(
@@ -2304,8 +2446,9 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
                 app.ui.updateChart(app.game, dt);
                 if (app.ui.layer(app.game) == 7)
                     app.ui.fraction = saturate(app.ui.fraction + dt * in.turn * .23);
-                else if (!app.game.orbit() && (app.ui.layer(app.game) == 1 || app.ui.layer(app.game) == 0 ||
-                                               (app.ui.layer(app.game) == 5 && app.ui.siteKnown(app.game)))) {
+                else if (!app.game.orbit() &&
+                         (app.game.onMoon() || app.ui.layer(app.game) == 1 || app.ui.layer(app.game) == 0 ||
+                          (app.ui.layer(app.game) == 5 && app.ui.siteKnown(app.game)))) {
                     if (in.turn || in.tilt)
                         app.ui.slideChart(app.game, dt * in.turn * .57, -dt * in.tilt * .57);
                 } else {
@@ -2387,7 +2530,12 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                            142, 150, 156, 158, 160, 165, 174, 193, 199, 204, 207, 216, 221, 229, 244, 253,
                            266, 275, 276, 280, 288, 291, 294, 297, 299, 300, 304, 307, 313, 317, 319, 320,
                            321, 324, 326, 330, 333, 334, 337, 338, 340, 341, 344, 345, 346, 349};
-    if (onlyScene >= 0 && onlyScene <= 420)
+    if (onlyScene == -3)
+        cases = {406, 407, 409, 410, 412, 413, 414, 415, 417, 433, 435, 438};
+    if (onlyScene == -2)
+        cases.insert(cases.end(),
+                     {354, 357, 363, 366, 386, 392, 401, 405, 406, 409, 412, 414, 417, 433, 435, 438});
+    if (onlyScene >= 0 && onlyScene <= 640)
         cases = {onlyScene};
     for (int n : cases) {
         if ((onlyScene == -2 && n < 93) || (onlyScene == -1 && n >= 93) || (onlyScene >= 0 && n != onlyScene))
@@ -2396,11 +2544,16 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         auto g = scene(n);
         g.message.clear();
         ui.curve.active = ui.hangar.active = ui.printer.active = ui.planning = false;
-        ui.map = (n >= 39 && n <= 68) || n == 99 || n == 104 || n == 141;
+        ui.map = (n >= 39 && n <= 68) || n == 99 || n == 104 || n == 141 || (n >= 431 && n <= 438);
         ui.lunar = n == 68;
         ui.alternate = n == 42 || n == 141;
         ui.detail = n == 48;
         ui.resetView(g);
+        if (g.onMoon()) {
+            r.moonMesh.prepare(true, true);
+            r.lunarTiles.update(true, true);
+            ui.zoom = n == 435 ? 1.51 : n == 438 ? 4.11 : 1.;
+        }
         if (n == 266 || n == 280) {
             ui.beginPlan(g, false);
             ui.planAction(g, n == 266 ? GLFW_KEY_5 : GLFW_KEY_6);
@@ -2446,7 +2599,17 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 ui.hangar.spin = unitTime * 2. * pi;
             else if (ui.curve.active)
                 ui.curve.index = int(unitTime * TurnProgram::count);
-            else if (n >= 338 && n <= 351) {
+            else if (g.onMoon() && !ui.map) {
+                Control in;
+                if (g.luna.landed) {
+                    in.move = g.mode == Mode::Car ? .756 : n == 413 ? -.768 : 0.;
+                    in.strafe = sin(unitTime * 2. * pi) * .137;
+                } else {
+                    g.panShip = sin(unitTime * 2. * pi) * .81;
+                }
+                g.step(in);
+                g.step(in);
+            } else if (n >= 338 && n <= 351) {
                 g.proper += tick;
                 if (g.transit())
                     g.through(std::min(tick, 3. / frames), {});
@@ -2620,6 +2783,8 @@ int main(int argc, char** argv) {
             directDemo = true;
         if (arg == "--timings")
             timings = true;
+        if (arg == "--lunar-bench")
+            onlyScene = -3;
         if (arg == "--foundry")
             onlyScene = -2;
         if (arg == "--bench-scene" && i + 1 < argc)
@@ -2794,6 +2959,13 @@ int main(int argc, char** argv) {
                         ui.guide = std::min(5, i - 376);
                         ui.reset = i == 382;
                     }
+                    if (i >= 439 && i <= 444) {
+                        ui.trial = ui.lunarPractice = true;
+                        if (i == 444) {
+                            ui.guide = 6;
+                            ui.paused = true;
+                        }
+                    }
                     ui.title = home;
                     ui.hasSave = i == 67;
                     ui.map = i == 11 || (i >= 39 && i <= 55) || (i >= 68 && i <= 80 && i != 70) ||
@@ -2948,12 +3120,20 @@ int main(int argc, char** argv) {
                     }
                     if (i >= 354 && i <= 365)
                         ui.hidden = true;
+                    if (i >= 431 && i <= 438) {
+                        ui.map = true;
+                        ui.resetView(g);
+                        if (i > 434)
+                            ui.zoom = i == 435 ? 1.51 : i == 436 ? 2.36 : i == 437 ? 3.24 : 4.11;
+                    }
                     ui.perf = false;
                     ui.quality = quality;
                     ui.automatic = false;
                     Adaptive{}.update(r.stats, ui);
                     r.begin();
-                    if (g.flight.lunar || i == 269)
+                    if (g.onMoon())
+                        r.moonMesh.prepare(true, true);
+                    if (g.onMoon() || g.flight.lunar || i == 269)
                         r.lunarTiles.update(true, true);
                     r.draw(g, width, height, home ? &opening : nullptr);
                     hud.synchronous = true;

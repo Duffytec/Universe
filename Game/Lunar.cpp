@@ -387,14 +387,13 @@ bool Game::applyPatch(KeplerState p) {
         changePrimary(p, moon, false);
         return true;
     }
-    if (length(p.r) <= bodies[moonId].radiusKm + lunarFloor) {
-        dock();
-        say("近月点过低   /   逃逸舱已回收");
-        return true;
-    }
     ship.pos = core + (p.r + moon.r) / orbitalScale(0);
     flight.velocity = p.v;
     velocity = length(p.v);
+    if (length(p.r) <= bodies[moonId].radiusKm + lunarFloor + 1.) {
+        flight.plan.reset();
+        descendMoon();
+    }
     return true;
 }
 } // namespace tide

@@ -17,7 +17,7 @@ uint64_t version() {
     return serial.fetch_add(1, std::memory_order_relaxed);
 }
 bool available(int id, V p) {
-    if (id == 3)
+    if (id == 3 || id == 4)
         return true;
     if (id == 2)
         return p.y > 30.;

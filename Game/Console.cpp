@@ -20,8 +20,21 @@ void Console::action(Game& g, int key, double y, double h) {
         bank = key - navBank;
         return;
     }
+    if (g.landingMoon() && g.luna.crash)
+        return;
     if (key >= cruiseKey && key < cruiseKey + 16) {
-        if (g.deep())
+        if (g.landingMoon()) {
+            if (key == moonHand || key == moonTrim) {
+                g.luna.setProgram(Lander::Hand);
+                g.luna.warp = 0;
+                if (key == moonTrim)
+                    g.luna.throttle =
+                        drive.propellant > 0.
+                            ? saturate(g.luna.radar.gravity * drive.mass() / drive.thrust(g.boost))
+                            : 0.;
+            } else if (key == moonLeft || key == moonRight)
+                pressed = key;
+        } else if (g.deep())
             pressed = key;
         return;
     }
@@ -30,7 +43,11 @@ void Console::action(Game& g, int key, double y, double h) {
         return;
     }
     if (key == engineCut) {
-        if (g.powered()) {
+        if (g.landingMoon()) {
+            g.luna.setProgram(Lander::Hand);
+            g.luna.throttle = 0.;
+            g.luna.warp = 0;
+        } else if (g.powered()) {
             if (g.launch.running || !g.launch.guided) {
                 g.launch.guided = false;
                 g.launch.throttle = 0.;
@@ -60,7 +77,11 @@ void Console::action(Game& g, int key, double y, double h) {
     }
     if (key == lever || (key >= thrustKey && key <= thrustKey + 4)) {
         double value = key == lever ? leverPower(y, h) : (key - thrustKey) * .25;
-        if (g.phase == Phase::Space) {
+        if (g.landingMoon()) {
+            g.luna.setProgram(Lander::Hand);
+            g.luna.throttle = drive.propellant > .0001 ? value : 0.;
+            g.luna.warp = 0;
+        } else if (g.phase == Phase::Space) {
             drive.throttle = drive.propellant > .0001 ? value : 0.;
             drive.warp = 0;
         } else if (g.powered() && !g.launch.guided) {
@@ -84,6 +105,10 @@ void Console::input(Control& c) const {
             c.wait = true;
         if (pressed == cruiseKey + 4)
             c.lift = -1.;
+        return;
+    }
+    if (pressed == moonLeft || pressed == moonRight) {
+        c.strafe = pressed == moonLeft ? -1. : 1.;
         return;
     }
     if (pressed < stickKey || pressed >= stickKey + 6)
@@ -245,9 +270,12 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     auto& a = g.descent;
     auto state = g.orbitState();
     bool orbit = g.phase == Phase::Space, pad = g.powered(), fall = g.entering(), deep = g.deep();
+    bool moon = g.landingMoon();
+    auto& m = g.luna;
+    auto& radar = m.radar;
     bool sequence = orbit && route.armed && route.count;
     bool locked = sequence || (orbit && g.autoNav);
-    bool manual = orbit ? !locked : pad && !l.guided;
+    bool manual = moon ? !m.crash : orbit ? !locked : pad && !l.guided;
     double power = g.engineSetting();
     V pole = g.orbitPole();
     V up = deep ? V(0., 1., 0.) : unit(state.r);
@@ -258,7 +286,12 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         pole = axes.pole;
         velocity = axes.wind;
     }
-    V aim = deep ? g.lead().aim : g.aimingPoint() - g.ship.pos;
+    V aim = deep ? g.lead().aim : moon ? -radar.speed : g.aimingPoint() - g.ship.pos;
+    if (moon) {
+        up = {0., 1., 0.};
+        pole = {0., 0., -1.};
+        velocity = radar.speed;
+    }
     Quaternion facing = f.attitude;
     if (sequence) {
         aim = route.continuous
@@ -291,6 +324,7 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         rect(x + 12, 50, x == 0. ? 294. : x == 333. ? 332. : 316., 1., grid);
     label(17, 25,
           deep   ? Drive::names[g.drive.gear]
+          : moon ? "腹部喷口"
           : fall ? "反推"
           : pad  ? (l.level ? "二级" : "一级")
                  : "主机",
@@ -328,7 +362,11 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         rect(102, 167, 198., 4., grid);
         rect(102, 167, 198. * fraction, 4., fraction > .125 ? cyan : red);
         pair(194, "Δv", val("%.0f m/s", pad ? l.reserve(f.mass()) : f.budget(g.boost)), cyan);
-        if (fall || pad) {
+        if (moon) {
+            pair(231, "水平", val("%.2f m/s", radar.lateral),
+                 radar.lateral > 1.8 && radar.clearance < 60. ? red : bright);
+            pair(266, "配平", val("%.2f %%", radar.gravity * mass * 100. / f.thrust(g.boost)), amber);
+        } else if (fall || pad) {
             pair(231, "动压", val("%.1f kPa", (pad ? l.q : a.pressure) * .001));
             if (pad && !l.running)
                 pair(266, "推重比", val("%.2f / 1.04", l.twr(f.mass())), amber);
@@ -338,7 +376,11 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
             pair(231, "载荷", val("%.1f kg", f.cargo));
             pair(266, "流量", val("%.2f kg/s", f.flow(g.boost) * power + f.jets));
         }
-        if (fall) {
+        if (moon) {
+            keycap(15, 298, 95, 47, m.crash ? "重试" : "关机", m.crash ? GLFW_KEY_R : engineCut, false, red);
+            keycap(118, 298, 90, 47, "配平", moonTrim, false, amber);
+            keycap(216, 298, 88, 47, "满推", thrustKey + 4, m.throttle > .999);
+        } else if (fall) {
             keycap(15, 298, 289, 47,
                    a.canopy > 0. ? "伞降"
                    : a.deploy    ? "减速伞待命"
@@ -363,24 +405,32 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         }
     }
 
-    label(349., 25., deep ? "方位" : fall ? "离地" : pad ? "高度" : "轨道", 14., muted);
+    label(349., 25., deep ? "方位" : moon || fall ? "离地" : pad ? "高度" : "轨道", 14., muted);
     label(672., 25.,
-          deep                          ? val("%05.1f°", heading)
+          deep   ? val("%05.1f°", heading)
+          : moon ? (radar.clearance < 1000. ? val("%.1f m", std::max(0., radar.clearance))
+                                            : val("%.2f km", radar.clearance * .001))
           : fall && a.clearance < 1500. ? val("%.0f m", a.clearance)
                                         : val("%.2f km", fall ? a.clearance * .001 : length(state.r) - radius),
           18., bright, 1.);
-    drawAttitude(ox + 511., oy + 185., facing, up, velocity, pole, aim, orbit || deep);
+    drawAttitude(ox + 511., oy + 185., facing, up, velocity, pole, aim, orbit || deep || moon);
     label(348., 76., "HDG", 12., muted);
     label(348., 98., val("%03.0f°", fmod(round(heading), 360.)), 16., bright);
     label(674., 76., "PIT", 12., muted, 1.);
     label(674., 98., val("%+.1f°", pitch), 16., bright, 1.);
     rect(350., 315., 322., 1., grid);
-    label(349, 339, pad && l.altitude() >= 120. ? "对地" : fall || pad ? "空速" : "速度", 14., muted);
+    label(349, 339,
+          moon                          ? "垂直"
+          : pad && l.altitude() >= 120. ? "对地"
+          : fall || pad                 ? "空速"
+                                        : "速度",
+          14., muted);
     label(674, 339,
           deep          ? val("%.3f c", g.beta())
+          : moon        ? val("%+.2f m/s", radar.speed.y)
           : fall || pad ? val("%.1f m/s", length(velocity) * 1000.)
                         : val("%.3f km/s", length(state.v)),
-          19., cyan, 1.);
+          19., moon && radar.clearance < 60. && radar.speed.y < -2.7 ? red : cyan, 1.);
 
     auto three = [&](int i, const std::string& s, int action, bool chosen) {
         keycap(720. + i * 106., 11., 102., 31., s, action, chosen);
@@ -390,7 +440,29 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         keycap(721., 64. + row * 53., 153., 44., left, plus, a);
         keycap(881., 64. + row * 53., 153., 44., right, minus, b);
     };
-    if (orbit) {
+    if (moon) {
+        three(0, "手动", moonHand, m.program == Lander::Hand);
+        three(1, "逆速", GLFW_KEY_G, m.program == Lander::Retrograde);
+        three(2, m.leg >= Lander::Rise ? "辅助上升" : "辅助下降", GLFW_KEY_F, m.program == Lander::Guide);
+        pairKeys(0, "抬头", "低头", stickKey, stickKey + 1);
+        pairKeys(1, "左倾", "右倾", moonLeft, moonRight);
+        pairKeys(2, "左转", "右转", stickKey + 3, stickKey + 2);
+        double angle = acos(std::clamp(cos(m.pitch) * cos(m.bank), -1., 1.)) * 180. / pi;
+        label(722., 257., val("倾角  %.1f°", angle), 16.,
+              angle > 18.35 && radar.clearance < 60. ? red : bright);
+        label(1033., 257., radar.clearance > 1400. ? "坡度  —" : val("坡度  %.1f°", radar.grade * 180. / pi),
+              16., radar.grade > .39 ? red : bright, 1.);
+        if (m.crash)
+            keycap(721., 293., 313., 51., "硬着陆    /    重试", GLFW_KEY_R, false, red);
+        else if (m.seated)
+            keycap(721., 293., 313., 51., "离开着陆器", GLFW_KEY_R);
+        else if (m.safe())
+            keycap(721., 293., 313., 51., "接入月球轨道", GLFW_KEY_L);
+        else {
+            rect(722., 289., 311., 1., grid);
+            label(877., 318., "接地    ↓ 2.7    横移 1.8 m/s", 16., cyan, .5);
+        }
+    } else if (orbit) {
         three(0, "姿态", navBank, ui.deck.bank == 0);
         three(1, "平移", translationBank, ui.deck.bank == 1);
         three(2, "转动", angleBank, ui.deck.bank == 2);
@@ -502,7 +574,14 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     }
     // A single, reachable row of bezel switches. No permanent heading bar.
     double y = 399.;
-    if (orbit || deep) {
+    if (moon) {
+        keycap(0., y, 150., 40., "月图    M", GLFW_KEY_M);
+        keycap(158., y, 160., 40.,
+               g.mapped()            ? "测绘完成"
+               : g.lunarSurvey >= 0. ? "测绘中"
+                                     : "发射卫星",
+               GLFW_KEY_H, g.lunarSurvey >= 0.);
+    } else if (orbit || deep) {
         keycap(0., y, 150., 40., "星图    M", GLFW_KEY_M);
         bool remote = deep && g.localOrbit().status != Game::LocalOrbit::Ready;
         keycap(158., y, 160., 40., remote ? "返回    J" : "轨道    O", remote ? GLFW_KEY_J : GLFW_KEY_O);
@@ -514,7 +593,8 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
             keycap(333. + i * 91., y, 85., 40., Drive::names[i], GLFW_KEY_1 + i, i == g.drive.gear);
     } else {
         bool disabled = orbit && (locked || power > .0);
-        double rate = pad    ? (l.running ? l.activeWarp : Ascent::rate[l.warp])
+        double rate = moon   ? m.rate
+                      : pad  ? (l.running ? l.activeWarp : Ascent::rate[l.warp])
                       : fall ? a.activeWarp
                              : Orbit::rates[f.warp];
         keycap(333., y, 103., 40., "减速", disabled ? 0 : GLFW_KEY_COMMA);

@@ -92,5 +92,25 @@ int main(int argc, char** argv) {
     for (int j = 0; j < 200; j++)
         if (std::abs(q[j] - .3 * f[j]) > 1.5)
             return 9;
+    Mixer lunar;
+    Game moon;
+    moon.mode = Mode::Ship;
+    moon.phase = Phase::Lander;
+    for (int i = 0; i < 25; i++) {
+        lunar.fill(q, 200, moon, false);
+        for (auto x : q)
+            if (x != 0)
+                return 10;
+    }
+    moon.luna.nozzle = .21;
+    int peak = 0;
+    for (int i = 0; i < 25; i++) {
+        lunar.fill(q, 200, moon, false);
+        for (auto x : q)
+            peak = std::max(peak, abs(int(x)));
+    }
+    if (peak < 300 || peak > 4000)
+        return 11;
+    std::cout << "Lunar coast silent, thrust peak " << db(peak / 32768.) << " dBFS\n";
     return 0;
 }

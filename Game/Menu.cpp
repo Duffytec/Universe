@@ -14,7 +14,8 @@ using palette::white;
 using Color = Hud::Color;
 
 std::string lastPlace(const Game& g) {
-    const char* location = g.entering()     ? "大气再入"
+    const char* location = g.onMoon()       ? "月面"
+                           : g.entering()   ? "大气再入"
                            : g.powered()    ? "发射场"
                            : g.transit()    ? "虫洞内部"
                            : g.deep()       ? "深空"
@@ -97,50 +98,52 @@ void Hud::drawTitle(const Game& g, const Display& u) {
                             "轨道试飞",
                             "打印与装配",
                             "虫洞远航",
+                            "月面下降",
                             "操作与设置",
                             "退出"};
-    const char* keys[] = {"Enter", "E", "F7", "F6", "F12", "F10", "F1", "Q"};
+    const char* keys[] = {"Enter", "E", "F7", "F6", "F12", "F10", "L", "F1", "Q"};
     const char* hints[] = {"从昼岸港出发，带回虫洞彼端的时间记录。",
                            "驾驶汽车、放飞无人机，或去雪岭滑雪。",
                            "组装多级火箭，控制油门与俯仰入轨。",
                            "安排变轨，前往月球或进入深空。",
                            "拖入自己的模型，打印、装配和试车。",
                            "从地球飞往土星虫洞，可随时接管。",
+                           "从 100 公里环月轨道出发，着陆再返回。",
                            "查看按键、画质与声音。",
                            ""};
     double top = start + 174;
-    double row = 44.;
-    double base = top + 6 * row + 41;
+    double row = 38.;
+    double base = top + 7 * row + 39;
     int active = u.keyFocus ? u.titleItem : 0;
-    for (int i = 0; i < 8; i++) {
-        double x = left + (i == 7 ? 164 : 0), y = i < 6 ? top + i * row : base;
+    for (int i = 0; i < 9; i++) {
+        double x = left + (i == 8 ? 164 : 0), y = i < 7 ? top + i * row : base;
         if (hotspot(x - 19, y - row * .48,
-                    i < 6    ? 303.
-                    : i == 7 ? 105
+                    i < 7    ? 303.
+                    : i == 8 ? 105
                              : 152.,
                     row * .96, u.startKeys[i]) &&
             !u.keyFocus)
             active = i;
     }
-    for (int i = 0; i < 8; i++) {
-        double x = left + (i == 7 ? 164 : 0), y = i < 6 ? top + i * row : base;
+    for (int i = 0; i < 9; i++) {
+        double x = left + (i == 8 ? 164 : 0), y = i < 7 ? top + i * row : base;
         bool focus = i == active;
-        double size = i < 6 ? focus ? 22. : 19. : 16.;
-        auto c = focus ? white : i < 6 ? fade(white, .854) : muted;
+        double size = i < 7 ? focus ? 22. : 19. : 16.;
+        auto c = focus ? white : i < 7 ? fade(white, .854) : muted;
         double lab = x + (focus ? 28 : 0);
         if (focus) {
-            if (i < 6)
+            if (i < 7)
                 shadeEdge(x - 16, y - row * .47, 298, row * .94, fade(ice, .153), fade(ice, 0));
             marker(x + 4, y, 7.4, ice);
         }
         text(labels[i], lab, y - .5, size, c);
-        text(keys[i], x + (i < 6 ? 253. : i == 7 ? 84. : 123.), y, 14, focus ? ice : muted, 1.);
+        text(keys[i], x + (i < 7 ? 253. : i == 8 ? 84. : 123.), y, 14, focus ? ice : muted, 1.);
     }
     shadeEdge(left, base - 29, 285, 1, rule, fade(rule, 0.));
     std::string info = active == 0 && u.hasSave ? lastPlace(g) : hints[active];
     if (!info.empty())
         text(info, left, height - 43, 14, muted);
-    if (active >= 1 && active <= 5)
+    if (active >= 1 && active <= 6)
         text("独立试玩    F6 返回", left, height - 68, 13, amber);
     // The small mark at the shoreline gives the actual rate between the
     // two clocks. No simulated time is taken from the player's voyage.
@@ -288,15 +291,15 @@ void Hud::drawPause(const Display& u) {
         command(9, GLFW_KEY_N, "新游戏", "N");
     command(10, GLFW_KEY_Q, u.title || u.trial ? "退出游戏" : "保存并退出", "Q");
     double l = x + 351, w = 640, top = y + 37;
-    constexpr const char* groups[] = {"探索", "载具", "制造", "发射", "轨道", "深空"};
-    for (int j = 0; j < 6; j++) {
-        double px = l + w * j / 6;
+    constexpr const char* groups[] = {"探索", "载具", "制造", "发射", "轨道", "深空", "月面"};
+    for (int j = 0; j < 7; j++) {
+        double px = l + w * j / 7;
         int active = u.guide == j;
-        bool over = hotspot(px - 2, top - 18, w / 6 - 3, 45, GLFW_KEY_1 + j);
+        bool over = hotspot(px - 2, top - 18, w / 7 - 3, 45, GLFW_KEY_1 + j);
         auto c = active || over ? ice : muted;
         text(std::to_string(j + 1), px + 5, top + 3, 12, fade(c, .79));
         text(groups[j], px + 25, top + 2, 17, active ? white : c);
-        tile(px, top + 28, w / 6 - 4, active ? 2 : 1, active ? ice : rule);
+        tile(px, top + 28, w / 7 - 4, active ? 2 : 1, active ? ice : rule);
     }
     struct Lesson {
         const char* key;
@@ -349,8 +352,16 @@ void Hud::drawPause(const Display& u) {
                                              {"M   Tab   /", "在星图搜索恒星，选中后按 X 观测"},
                                              {"W/S   A/D", "虫洞内推进或反推、横向修正"},
                                              {"空格   Ctrl   F", "虫洞内上移、下移、切换稳定辅助"},
-                                             {"Z   Ctrl   O", "巡航瞄准、按住修正航迹、接入本地轨道"}}};
-    int group = std::clamp(u.guide, 0, 5);
+                                             {"Z   Ctrl   O", "巡航瞄准、按住修正航迹、接入本地轨道"}},
+                                            {{"L    Tab    V", "低月轨与下降模式、驾驶舱、舷外视角"},
+                                             {"W / S    Z / X", "加减推力、满推或关机，按住 Shift 微调"},
+                                             {"↑ ↓    A D    Q E", "俯仰、侧倾、航向，低头向前加速"},
+                                             {"G    空格", "逆速朝向、重力配平，配平会保留下降速度"},
+                                             {"F    T", "切换辅助下降或上升、按住加速时间"},
+                                             {"接地速度上限", "下降 2.7 m/s，横移 1.8 m/s，倾角约 18°"},
+                                             {"K   C   E   R", "取样、月球车、登船、召回或重试"},
+                                             {"H   M   B", "发射测绘卫星、查看地形、开关工作灯"}}};
+    int group = std::clamp(u.guide, 0, 6);
     for (int j = 0; j < 8; j++) {
         auto& a = lessons[group][j];
         double yy = y + 107 + j * 47.;
@@ -361,9 +372,10 @@ void Hud::drawPause(const Display& u) {
     }
     shadeEdge(l, y + 482, w, 1, rule, fade(rule, .1));
     text("F2    隐藏界面       F3    性能       F5    保存       F9    读档", l + 5, y + 516, 14, muted);
-    text(group == 1   ? "L    本机训练配送机器人        F7    导出梯度        默认关闭，不上传"
-         : group == 2 ? "BLEND 需要本机 Blender，STEP 需要 FreeCAD。"
-                      : "Tab   或   方向键    切换操作页",
+    text(group == 6 && u.lunarPractice ? "月面练习      1    低月轨        2    进近        3    最后 25 m"
+         : group == 1                  ? "L    本机训练配送机器人        F7    导出梯度        默认关闭，不上传"
+         : group == 2                  ? "BLEND 需要本机 Blender，STEP 需要 FreeCAD。"
+                                       : "Tab   或   方向键    切换操作页",
          l + 5, y + 552, 14, muted);
 }
 } // namespace tide

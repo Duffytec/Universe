@@ -575,6 +575,14 @@ Game::Tracking Game::trackingView() const {
         angle = .87;
         tilt = -.30 + descent.canopy * .13;
     }
+    if (landingMoon()) {
+        up = V(0., 1., 0.);
+        front = forward(ship.yaw);
+        side = front.Cross(up);
+        distance = 14.3;
+        angle = .71;
+        tilt = -.39;
+    }
     angle += panShip;
     tilt = std::clamp(tilt + tiltShip, -1.50, 1.50);
     V z = (front * cos(angle) + side * sin(angle)) * cos(tilt) + up * sin(tilt);

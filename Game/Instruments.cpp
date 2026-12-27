@@ -43,7 +43,7 @@ void Hud::drawClock(const Game& g) {
 void Hud::drawCompass(const Game& g, const View& v, bool regional) {
     double x = width * .5;
     double d = azimuth(v.z);
-    if (!g.orbit() && !g.system)
+    if (!g.orbit() && !g.system && !g.onMoon())
         d -= regional ? gridNorth(v.pos) : gridAngle;
     double deg = fmod(d * 180. / pi + 1080., 360.);
     // Azimuth graduations scroll beneath a fixed line of sight.
@@ -100,7 +100,10 @@ void Hud::drawDeck(const Game& g, const View& v, const Display& ui, bool regiona
         int minutes = int(std::fmod(g.earth + (31.5 + offset) * 3600., 86400.) / 60.);
         local = fmt(solar ? "平太阳时  %02d:%02d" : "当地  %02d:%02d", minutes / 60, minutes % 60);
     } else
-        local = g.system == 2 ? "PROX   b" : g.system ? "ECHO   09" : g.flight.lunar ? "LUNA" : "SOL   03";
+        local = g.system == 2    ? "PROX   b"
+                : g.system       ? "ECHO   09"
+                : g.flight.lunar ? "L  月面下降"
+                                 : "SOL   03";
     text(local, 67, 65, 14, tint);
     if (ui.trial)
         text("F6   返回原进度", 87 + measure(local, 14), 65, 13.5, amber);

@@ -166,6 +166,11 @@ Pilot& Game::active() {
     return const_cast<Pilot&>(std::as_const(*this).active());
 }
 V Game::eye() const {
+    if (landingMoon()) {
+        auto rig = trackingView();
+        V cabin = ship.pos + V(0., lunarCabin(), 0.);
+        return tracking() ? cabin - rig.z * rig.distance : cabin;
+    }
     if (orbit())
         return ship.pos;
     if (entering()) {
@@ -272,6 +277,8 @@ double Game::ratio() const {
     return gravity(system) * gammaOf(beta());
 }
 Goal Game::goal() const {
+    if (onMoon())
+        return {Target::Ship, {}, "月球着陆器"};
     if (alpine)
         return {Target::None, {}, "雪岭"};
     if (transit())
@@ -333,6 +340,9 @@ Goal Game::goal() const {
     return {Target::Station, fabricator, "制造台"};
 }
 Goal Game::interact() const {
+    if (onMoon())
+        return mode == Mode::Foot && flat(body.pos, V{}) < 6.8 ? Goal{Target::Ship, {}, "月球着陆器"}
+                                                               : Goal{Target::None, {}, ""};
     Goal result{Target::None, {}, ""};
     const auto p = active().pos;
     double closest = 3.25;
@@ -426,6 +436,18 @@ void Game::dock() {
                     : "昼岸   /   已返回太阳系");
 }
 void Game::command(Command c) {
+    if (c == Command::Satellite && (onMoon() || flight.lunar)) {
+        if (lunarSurvey < 0.) {
+            lunarSurvey = 0.;
+            say("月球测绘卫星已释放   /   M 查看覆盖");
+        } else
+            say(lunarSurvey >= scanTime ? "月球测绘数据已就绪" : "正在接收月面影像");
+        return;
+    }
+    if (onMoon()) {
+        boardMoon(c);
+        return;
+    }
     if (entering()) {
         if (c == Command::Pilot) {
             descent.guide = !descent.guide;
@@ -782,6 +804,14 @@ void Game::moveGround(V diff) {
 }
 void Game::moveSurface(V& p, V diff, Mode mode) {
     auto valid = [&](V v) {
+        if (luna.landed) {
+            V rel{v.Dot(right(luna.heading)), v.y, -v.Dot(forward(luna.heading))};
+            if (inside({{}, {2.07, 0., 3.12}}, rel, mode == Mode::Car ? 1.36 : .36))
+                return false;
+            if (mode == Mode::Foot && flat(v, car.pos) < 1.2)
+                return false;
+            return floorAt(v) < v.y + (mode == Mode::Car ? .48 : .31);
+        }
         if (site()) {
             if (site() != 1 && (std::abs(v.x) > 205 || std::abs(v.z) > 205))
                 return false;
@@ -926,6 +956,14 @@ void Game::fly(const Control& in, double dt) {
     ship.pos = q;
 }
 void Game::step(const Control& in, double dt) {
+    if (landingMoon()) {
+        approachMoon(in, dt);
+        return;
+    }
+    if (luna.landed) {
+        exploreMoon(in, dt);
+        return;
+    }
     if (entering()) {
         stepEntry(in, dt);
         return;
