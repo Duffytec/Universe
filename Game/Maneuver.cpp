@@ -102,7 +102,7 @@ bool Orbit::loadSequence(std::istream& in, bool boost) {
     for (int i = 0; i < plan.count; ++i) {
         auto& a = plan.program[i];
         if (!(in >> a.aim.x >> a.aim.y >> a.aim.z >> a.wait >> a.remaining >> a.duration) ||
-            !(fabs(length(a.aim) - 1.) < 1.e-6 && a.wait >= end - 1.e-6 && a.wait <= 604800. &&
+            !(fabs(length(a.aim) - 1.) < 1.e-6 && a.wait >= end - 1.e-6 && a.wait <= Route::horizon &&
               a.remaining >= 0. && a.remaining <= a.duration && a.duration <= 220.))
             return false;
         end = a.wait + a.remaining;
@@ -120,9 +120,10 @@ double Game::slewBurn(const Control& in, double dt) {
     flight.hold = 6;
     // The gimbal can correct a small remaining pointing error. If
     // the attitude servos can't settle by ignition, disarm safely.
-    double interval = fire.wait <= 1.e-9
-                          ? std::min(fire.remaining, dt * (in.wait ? 24. : 6.))
-                          : std::min(fire.wait, dt * std::clamp((fire.wait - 1.) * 1.85, 1., 2400.));
+    double interval =
+        fire.wait <= 1.e-9
+            ? std::min(fire.remaining, dt * (in.wait ? 24. : 6.))
+            : std::min(fire.wait, dt * std::clamp((fire.wait - 1.) * 1.85, 1., flight.warpLimit()));
     double rotate = std::min(interval, .15);
     while (rotate > 1.e-10) {
         double step = std::min(rotate, tick);
@@ -133,6 +134,7 @@ double Game::slewBurn(const Control& in, double dt) {
     if (fire.wait <= 1.e-9 && fire.remaining > 1.e-9 &&
         flight.attitude.turn({0., 0., -1.}).Dot(fire.aim) < cos(.105)) {
         plan.reset();
+        flight.transferWarp = 0.;
         flight.hold = 1;
         say("姿态未对准   /   已取消点火");
         return dt;
@@ -141,7 +143,7 @@ double Game::slewBurn(const Control& in, double dt) {
 }
 void Game::executeBurn(KeplerState& p, double dt) {
     auto& plan = flight.plan;
-    const double mu = gravityKm(system);
+    const double mu = gravityKm(attractor());
     auto& a = plan.program[0];
     if (a.wait <= 1.e-9) {
         p = burnPath(p, a.aim, flight.mass(), dt, boost, mu);
@@ -172,7 +174,7 @@ namespace tide {
 // Only the small sector subtended by the throat can intersect. Minimise
 // distance there, bisect the inbound edge and convert true anomaly to time.
 bool encounter(KeplerState p, int system, double seconds, double& time, V& point) {
-    if (seconds < 0.)
+    if (system == moonGravity || seconds < 0.)
         return false;
     double mu = gravityKm(system), k = orbitalScale(system), R = throat * k;
     V centre = (gate - core) * k;

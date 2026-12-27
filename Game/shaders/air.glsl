@@ -17,8 +17,10 @@ vec3 extinction(vec3 col){
     return rayleigh*col.x+vec3(.00444*col.y)+absorption*col.z;
 }
 uniform sampler2DArray overflight;
+uniform int selene;
 uniform mat3 portAxes;
 vec4 localCoast(vec3 loc, vec3 background, float distance) {
+    if(selene>=0)return vec4(background,0.);
     vec3 q=transpose(portAxes)*loc;
     if(q.y<.99996)return vec4(background,0.);
     vec2 p=q.xz*6371000.;

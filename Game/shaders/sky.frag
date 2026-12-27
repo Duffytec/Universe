@@ -102,6 +102,12 @@ vec3 flight(vec3 ray,vec3 ro){
     vec3 tangent=ray-axis*co;
     float b=length(tangent)*separation/throat;
     vec3 body=planet-ro;
+    // Near-side occultation of Earth and gate by the lunar limb.
+    if(world==0 && groundMoon.w>.012 && dot(ray,groundMoon.xyz)>0. &&
+       length(body)*groundMoon.w>rad*.27272 &&
+       length(cross(ray,groundMoon.xyz))<groundMoon.w) {
+        return moonDisc(ray,vec3(.003,.005,.009),1.);
+    }
     float along=dot(body,ray),gap=rad*rad-dot(body,body)+along*along;
     bool occulted=along>0. && gap>0. && along-sqrt(max(0.,gap))<separation*co-throat;
     int source=world;
@@ -130,11 +136,67 @@ vec3 flight(vec3 ray,vec3 ro){
 }
 float solarDay(){return smoothstep(-.151,.207,sun.y);}
 float dusk(){return smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y));}
-// The disk is sub-ten pixels at desktop FOV. Resolve its phase, photographic
-// albedo and a soft limb with one texture lookup in its tiny angular cone.
+// A low-amplitude unresolved crater field supplements the measured slopes.
+// The fine pattern is fixed to the Moon and fades below a screen pixel.
+vec3 bowl(vec2 p,float footprint){
+    vec2 id=floor(p);
+    vec3 a=fract(vec3(id.xyx)*vec3(.1031,.1030,.0973));
+    a+=dot(a,a.yzx+33.33);
+    vec3 v=fract((a.xxy+a.yzz)*a.zyx);
+    float r=.017+.241*v.z*v.z*v.z*v.z*v.z;
+    vec2 q=(fract(p)-(.04+1.28*r+v.xy*(.92-2.56*r)))/r;
+    q+=.089*vec2(q.y*v.x,q.x*v.y);
+    float d=length(q);
+    float rim=exp(-79.*(d-.934)*(d-.934));
+    float grade=(1.-smoothstep(.51,.984,d))*.291-6.52*(d-.934)*rim;
+    return vec3(q*grade,rim*.083-.069*(1.-smoothstep(.44,1.,d)))*
+        (1.-smoothstep(.16,.66,footprint/r))*smoothstep(.022,.087,r)*(.18+.82*v.x);
+}
+vec3 lunarGround(vec3 n,vec3 light,vec3 view,float cell){
+    vec2 st=sphereUV(n);
+    st.x=1.-st.x;
+    float inc=max(0.,dot(n,-view));
+    float level=log2(max(.33,cell))+.52*log2(1./max(.07,inc))-float(selene);
+    float albedo=textureLod(overflight,vec3(st,0.),level).r;
+    vec2 slope=(vec2(textureLod(overflight,vec3(st,1.),level).r,textureLod(overflight,vec3(st,2.),level).r)*255.-128.)/235.;
+    if(cell<.86){
+        vec2 xy=st*vec2(4096.,2048.);
+        vec3 fine=bowl(xy*.27,cell*.27)+.88*bowl(xy*.62+1.4,cell*.62)+.64*bowl(xy*1.8,cell*1.8);
+        fine.xy+=.175*(vec2(fb(xy*.051),fb(xy*.069+17.))-.48)+.11*(vec2(fb(xy*.238),fb(xy*.159+2.))-.48);
+        float fade=(1.-smoothstep(.23,.86,cell))*smoothstep(.11,.66,length(n.xz));
+        slope+=fine.xy*fade*.67;
+        albedo+=fade*(fine.z+.083*(fb(xy*.013)-.49)+.119*(fb(xy*.4)-.48));
+    }
+    vec3 east=normalize(vec3(n.z,0.,-n.x)+vec3(1.e-7));
+    vec3 north=cross(n,east);
+    vec3 normal=normalize(n-1.29*(east*slope.x+north*slope.y));
+    float lit=max(dot(normal,light),0.);
+    float horizon=smoothstep(-.071,.014,dot(n,light));
+    float reflectance=clamp((albedo-.47)*1.078+.089,.078,.935);
+    float sun=horizon*(.47*lit+.76*lit/(lit+inc+.178));
+    return reflectance*(vec3(.097,.114,.143)*(.44+.56*max(0.,n.x))+vec3(1.,.965,.923)*sun*1.67);
+}
+// A perspective ray hit from the actual pilot position is essential near
+// the Moon. The distant phase still needs just one filtered albedo lookup.
 vec3 moonDisc(vec3 d,vec3 background,float scale){
     float a=dot(d,groundMoon.xyz);
-    if(a<.99979)return background;
+    float angular=groundMoon.w;
+    if(a<=0. || 1.-a*a>angular*angular*1.15+.000356)return background;
+    if(angular>.012){
+        float pixel=2.*fov.y/resolution.y;
+        float b=length(d-groundMoon.xyz*a);
+        float cover=1.-smoothstep(-pixel*.6,pixel*.6,b-angular);
+        if(cover<=0.)return background;
+        float h=sqrt(max(0.,angular*angular-b*b));
+        float t=(1.-angular*angular)/max(.001,a+h);
+        vec3 n=normalize(t*d-groundMoon.xyz);
+        mat3 frame=transpose(lunarBasis);
+        float lod=max(0.,log2(244.46*pixel*t/angular));
+        vec3 rock=selene>=0?lunarGround(frame*n,frame*solarAxis,frame*d,651.899*pixel*t/angular):
+            planetSurface(13,frame*n,frame*solarAxis,frame*d,lod);
+        rock+=vec3(.018,.022,.034)*smoothstep(-.8,.36,dot(n,lunarBasis[0]));
+        return mix(background,rock,cover*scale);
+    }
     vec3 tangent=(d-groundMoon.xyz*a)/max(.0001,groundMoon.w);
     float r2=dot(tangent,tangent);
     float px=clamp(2.*fov.y/(max(.0001,groundMoon.w)*resolution.y),.04,.97);

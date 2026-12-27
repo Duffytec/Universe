@@ -3,6 +3,7 @@
 #include "Geography.h"
 #include "Orbit.h"
 #include "Ascent.h"
+#include "Lunar.h"
 #include "Entry.h"
 #include "Relay.h"
 #include "Workshop.h"
@@ -24,6 +25,8 @@ constexpr int central(int system) {
     return !system ? 0 : system == 1 ? 9 : 11;
 }
 constexpr int home(int system) {
+    if (system == moonGravity)
+        return 13;
     return !system ? 3 : central(system) + 1;
 }
 struct Celestial {
@@ -225,7 +228,27 @@ struct Game {
     void fireStage();
     void releaseStage();
     V cruiseVector{};
-    KeplerState orbitState() const;
+    bool toEarth() const {
+        return phase == Phase::Space && !system && flight.returning && flight.transferWarp > 0.;
+    }
+    bool toMoon() const {
+        return phase == Phase::Space && !system && !flight.lunar && !flight.returning &&
+               flight.transferWarp > 0.;
+    }
+    V aimingPoint() const {
+        if (toEarth())
+            return core;
+        if (toMoon())
+            return core + lunarState(earth, flight.epoch).r / orbitalScale(0);
+        if (flight.lunar)
+            return toGate ? core : core + lunarState(earth, flight.epoch).r / orbitalScale(0);
+        return toGate ? gate : landing;
+    }
+    int attractor() const { return flight.lunar ? moonGravity : system; }
+    KeplerState orbitState(double time = -1.) const;
+    double limitPatch(double elapsed) const;
+    void changePrimary(KeplerState p, KeplerState moon, bool inMoon);
+    bool applyPatch(KeplerState p);
     void setParking(bool backwards = false);
     void syncAttitude();
     void setGuidance(bool enable);

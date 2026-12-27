@@ -97,3 +97,12 @@ The night-light intensity in `night.bin` is from the [2016 Black Marble grayscal
 `air.bin` is our integral table from `python Game/tools/air.py`, with exponential Rayleigh and aerosol profiles, a triangular ozone distribution and a spherical 100 km shell. The split at the horizon follows the principle of separate ground and sky paths discussed in [Bruneton's atmospheric model](https://github.com/ebruneton/precomputed_atmospheric_scattering/blob/master/atmosphere/model.h). We use a centroid approximation for solar illumination, not a full multiple-scattering solver.
 
 `overflight.bin` is generated from the playable harbour terrain and the bounding volumes of its actual city meshes. Build the optional `overflight` target and run `overflight Game/data` from the repository root to regenerate the four levels after changing the terrain or the buildings.
+
+### Low lunar orbit
+
+The lunar approach uses [NASA's CGI Moon Kit](https://science.nasa.gov/svs/cgi-moon-kit/). Credit NASA's Scientific Visualization Studio, Ernie Wright, NASA/GSFC, Arizona State University and the LRO Camera and LOLA teams. The WAC camera mosaic and the laser altimeter elevation grid are processed into three compressed layers in `selene.bin`. There is no NASA affiliation or endorsement.
+
+- [LROC image](https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/lroc_color_16bit_srgb_4k.tif) in sRGB at 4096 × 2048. We retain luminance for the close-up pass.
+- [LOLA topography](https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/ldem_16.tif) at 16 pixels per degree. Heights are floating-point kilometres relative to a 1737.4 km sphere. We differentiate the field in the east and north directions for lighting. Fine-scale texture and small craters are procedural. The collision surface is spherical.
+
+Run `python Game/tools/selene.py build/v3/refs/Luna` with both files in that directory. The script checks their SHA-256 digests. The original small atlas remains available at long range. The spacecraft camera uses the same Moon ephemeris as the system chart. The flight model uses a fixed Laplace sphere with a geometric state transformation. No third-party game code is required.

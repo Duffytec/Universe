@@ -6,6 +6,7 @@
 #include "Landscape.h"
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <string>
 #include <unordered_map>
 
@@ -97,6 +98,16 @@ struct Render {
     GLuint soil[2]{};
     void surfaceMaterials(const fs::path& assets);
     GLuint airTable = 0, night = 0, overflight = 0;
+    struct MoonTiles {
+        fs::path path;
+        GLuint handle = 0;
+        int level = 12, strip = 0, layer = 0;
+        bool fallback = false;
+        size_t offset = 0;
+        std::future<std::vector<uint8_t>> job;
+        std::vector<uint8_t> bytes;
+        bool update(bool visible, bool wait = false);
+    } lunarTiles;
     GLuint snow = 0, landscape = 0, atlas = 0, spectrum = 0;
     // One 16-bit pattern, reused at the base vertex of each visible patch.
     static constexpr int side = 16, grid = (terrainN - 1) / side, patches = grid * grid;

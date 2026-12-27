@@ -17,6 +17,8 @@ double surface(V r, double epoch, double now) {
 void Game::startEntry(KeplerState p) {
     mode = Mode::Ship;
     phase = Phase::Entry;
+    flight.transferWarp = 0.;
+    flight.returning = flight.lunar = false;
     if (!flight.valid) {
         flight.epoch = earth;
         flight.valid = true;
@@ -313,6 +315,8 @@ bool interceptHeight(KeplerState p, double mu, double edge, double span, double&
     return true;
 }
 void Game::planReturn() {
+    if (flight.lunar)
+        return;
     auto& plan = flight.plan;
     plan.reset();
     if (system) {

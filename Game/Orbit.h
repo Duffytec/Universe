@@ -49,6 +49,7 @@ struct Firing {
 };
 struct Route {
     static constexpr int limit = 3;
+    static constexpr double horizon = 22. * 86400.;
     int count = 0;
     bool armed = false, continuous = false;
     std::array<Firing, limit> program{};
@@ -79,7 +80,10 @@ bool encounter(KeplerState start, int system, double seconds, double& time, V& p
 KeplerState burnPath(KeplerState p, V aim, double mass, double time, bool boost, double mu);
 struct Control;
 struct Orbit {
-    bool valid = false, approach = false;
+    bool valid = false, approach = false, lunar = false;
+    bool returning = false;
+    double transferWarp = 0.;
+    double warpLimit() const { return transferWarp > 0. ? 21600. : 2400.; }
     double epoch = 0, propellant = 9600., cargo = 0, throttle = 0, burn = 0, coastRate = 1, burnCost = 0;
     int warp = 0, hold = 1;
     Quaternion attitude;

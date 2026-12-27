@@ -1,11 +1,13 @@
 #include "World.h"
 namespace tide {
-KeplerState Game::orbitState() const {
+KeplerState Game::orbitState(double time) const {
     if (entering())
         return descent.p;
     if (powered())
         return launch.p;
     KeplerState p{(ship.pos - core) * orbitalScale(system), flight.velocity};
+    if (flight.lunar)
+        p.r -= lunarState(time < 0. ? earth : time, flight.epoch).r;
     if (!flight.valid) {
         V n = unit(p.r), along = unit(V(-1., 0., 0.).Cross(n));
         if (length(along) < .5)
@@ -34,6 +36,13 @@ void Game::syncAttitude() {
 void Game::setGuidance(bool enabled) {
     if (!flight.valid)
         setParking();
+    if (enabled && flight.lunar) {
+        // The existing rescue drive always targets the Earth terminal.
+        flight.velocity += lunarState(earth, flight.epoch).v;
+        flight.lunar = false;
+        velocity = length(flight.velocity);
+    }
+    flight.transferWarp = 0.;
     autoNav = enabled;
     flight.warp = 0;
     flight.plan.reset();
@@ -78,7 +87,7 @@ bool Game::armPlan(bool continuous) {
     auto& plan = flight.plan;
     std::array<KeplerState, Route::limit> at{}, out{};
     if (continuous) {
-        auto arc = flight.project(orbitState(), system, boost);
+        auto arc = flight.project(orbitState(), attractor(), boost);
         if (arc.status != Projection::Clear) {
             say(arc.status == Projection::OutOfFuel  ? "推进剂不足"
                 : arc.status == Projection::Overlap  ? "点火时间重叠"
@@ -87,8 +96,8 @@ bool Game::armPlan(bool continuous) {
             return false;
         }
         plan.program = arc.program;
-    } else if (!plan.evaluate(orbitState(), gravityKm(system),
-                              bodies[home(system)].radiusKm + safeHeight(system), at, out)) {
+    } else if (!plan.evaluate(orbitState(), gravityKm(attractor()),
+                              bodies[home(attractor())].radiusKm + safeHeight(attractor()), at, out)) {
         say("点火前会进入大气层或离开近轨");
         return false;
     }
@@ -100,6 +109,14 @@ bool Game::armPlan(bool continuous) {
     flight.approach = false;
     flight.throttle = 0;
     flight.burn = 0;
+    flight.returning = false;
+    flight.transferWarp = 0.;
+    if (!system && lunarData()) {
+        auto predicted = predictMoon(*this, flight, continuous);
+        if (predicted.patch.found)
+            flight.transferWarp = predicted.event() + 3.;
+        flight.returning = predicted.patch.found && predicted.leaving && predicted.floor < 100.;
+    }
     plan.continuous = continuous;
     plan.armed = true;
     flight.warp = 0;
@@ -115,7 +132,7 @@ void Game::manualAttitude(const Control& in, double dt) {
     // The manoeuvre editor intentionally keeps orthogonal tangential axes.
     if (length(state.v) > .00001)
         guide.along = unit(state.v);
-    flight.steer(in, dt, guide, (toGate ? gate : landing) - ship.pos, freeLook);
+    flight.steer(in, dt, guide, aimingPoint() - ship.pos, freeLook);
     syncAttitude();
 }
 double Game::orbitalDelta(const Control& in, double dt) {
@@ -124,6 +141,8 @@ double Game::orbitalDelta(const Control& in, double dt) {
     flight.burn = std::max(0., flight.burn - dt * 1.5);
     bool controls =
         in.move || in.strafe || in.jump || in.lift || in.roll || (!freeLook && (in.turn || in.tilt));
+    if (controls || in.rcs)
+        flight.transferWarp = 0.;
     if (autoNav && controls) {
         if (!flight.approach)
             setParking();
@@ -147,13 +166,13 @@ double Game::orbitalDelta(const Control& in, double dt) {
             if (length(aim) > .01)
                 flight.steer({}, dt, rtn(orbitState()), aim, false);
         } else {
-            auto p = kepler(orbitState(), after, gravityKm(system));
+            auto p = kepler(orbitState(), after, gravityKm(attractor()));
             V aim = rtn(p).vector(plan.burns[0].dv);
             flight.hold = 6;
             flight.steer({}, dt, rtn(p), aim, false);
         }
         syncAttitude();
-        double rate = std::clamp((after - 1.) * 1.85, 1., 2400.);
+        double rate = std::clamp((after - 1.) * 1.85, 1., flight.warpLimit());
         return std::min(after, dt * rate);
     }
     manualAttitude(in, dt);
@@ -167,6 +186,8 @@ double Game::orbitalDelta(const Control& in, double dt) {
         flight.throttle = 0;
     if (in.jump || in.move || flight.throttle > 0 || in.rcs)
         flight.warp = 0;
+    if (flight.transferWarp > 0.)
+        return std::min(dt * flight.warpLimit(), flight.transferWarp);
     const double rate = in.wait && flight.throttle == 0 && !in.rcs ? 120. : Orbit::rates[flight.warp];
     return dt * rate;
 }
@@ -197,8 +218,9 @@ bool Game::orbitContact(V old, V q, bool managed) {
     return false;
 }
 void Game::coast(const Control& in, double dt) {
-    const double mu = gravityKm(system), scale = orbitalScale(system);
-    auto p = orbitState();
+    const double mu = gravityKm(attractor()), scale = orbitalScale(system);
+    // The clocks have advanced; the stored position is still at the start.
+    auto p = orbitState(earth - dt * ratio());
     const double stepRate = autoNav ? flight.coastRate : 1.;
     if (autoNav) {
         V aim = unit((toGate ? gate : landing) - ship.pos);
@@ -258,6 +280,9 @@ void Game::coast(const Control& in, double dt) {
                 plan.erase(0);
         }
     }
+    flight.transferWarp = std::max(0., flight.transferWarp - dt);
+    if (!system && !autoNav && (flight.lunar || length(p.r) > 220000.) && applyPatch(p))
+        return;
     velocity = length(p.v);
     V q = core + p.r / scale;
     flight.velocity = p.v;

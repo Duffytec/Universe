@@ -385,6 +385,90 @@ Game scene(int n) {
             g.focus = 9;
         }
     }
+    if (n >= 280 && n <= 287) {
+        g = scene(273);
+        if (n > 280) {
+            MoonPass route;
+            if (!departMoon(g, g.flight, true, 62., route) || !g.armPlan())
+                throw std::runtime_error("TEI");
+            int t = 0;
+            while (++t < 70000 && g.phase == Phase::Space) {
+                if (n == 281 && g.flight.transferWarp < 35000.)
+                    break;
+                if (n == 282 && !g.flight.lunar && g.flight.transferWarp < 210000.)
+                    break;
+                if (n == 283 && !g.flight.lunar && g.flight.transferWarp < 1300.)
+                    break;
+                g.step({});
+            }
+            if (n < 284) {
+                V aim = unit(core - g.ship.pos);
+                g.flight.attitude = Quaternion::view(azimuth(aim), asin(aim.y));
+                g.syncAttitude();
+            } else {
+                g.descent.warp = 3;
+                while (++t < 92000 && g.entering()) {
+                    if (n == 284 && g.descent.altitude < 67000.)
+                        break;
+                    if (n == 285 && g.descent.load > 5.)
+                        break;
+                    if (n == 286 && g.descent.altitude < 2400.)
+                        break;
+                    g.step({});
+                }
+            }
+        }
+        g.toastTime = 0.;
+    }
+    if (n >= 266 && n <= 279) {
+        g = scene(167);
+        g.external = false;
+        if (n >= 268) {
+            MoonPass forecast;
+            if (!targetMoon(g, g.flight, true, 140., forecast) || !g.armPlan())
+                throw std::runtime_error("Lunar preview");
+            int check = 0;
+            while (!g.flight.lunar && ++check < 30000) {
+                if (n == 268 && g.flight.transferWarp < forecast.event() * .47)
+                    break;
+                if (n == 269 && g.flight.transferWarp < 18000.)
+                    break;
+                g.step({});
+            }
+            if (n == 269 || n == 270) {
+                V toMoon = lunarState(g.earth, g.flight.epoch).r - (g.ship.pos - core) * orbitalScale(0);
+                g.flight.attitude = Quaternion::view(azimuth(toMoon), asin(unit(toMoon).y));
+                g.syncAttitude();
+            }
+            if (n >= 273) {
+                if (!brakeMoon(g, g.flight, true) || !g.armPlan())
+                    throw std::runtime_error("Lunar capture");
+                while (g.flight.plan.armed && ++check < 65000)
+                    g.step({});
+                auto orbit = elements(g.orbitState(), lunarMu);
+                double phase[] = {0., .115, .35, .66, .813, .939, .52};
+                double remaining = phase[n - 273] * orbit.period;
+                g.flight.warp = 4;
+                while (remaining > 5.) {
+                    g.step({});
+                    remaining -= 5.;
+                }
+                g.flight.warp = 0;
+                V v = unit(g.orbitState().v), down = -unit(g.orbitState().r);
+                V ray = unit(v + down * (n == 275 ? .8 : .134));
+                g.flight.attitude = Quaternion::view(azimuth(ray), asin(ray.y));
+                g.syncAttitude();
+                if (n == 276 || n == 277 || n == 278) {
+                    g.external = true;
+                    g.panShip = 1.27 * (n - 277);
+                    g.tiltShip = .11 * n - 30.21;
+                }
+                if (n == 279)
+                    g.lookDown = true;
+            }
+        }
+        g.toastTime = 0.;
+    }
     if (n >= 253 && n <= 265) {
         int id[] = {167, 167, 167, 156, 160, 165, 199, 204, 38, 191, 167, 167, 167};
         g = scene(id[n - 253]);
@@ -1270,8 +1354,10 @@ struct Controller {
             break;
         case GLFW_KEY_COMMA:
         case GLFW_KEY_PERIOD:
-            if (game.phase == Phase::Space && !game.autoNav && !game.flight.plan.armed)
+            if (game.phase == Phase::Space && !game.autoNav && !game.flight.plan.armed) {
+                game.flight.transferWarp = 0.;
                 game.flight.warp = std::clamp(game.flight.warp + (k == GLFW_KEY_COMMA ? -1 : 1), 0, 5);
+            }
             break;
         case GLFW_KEY_J:
             game.command(Command::Drive);
@@ -1708,9 +1794,9 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
     out << "scene,fps,wall50_ms,wall95_ms,wall99_ms,cpu50_ms,cpu95_ms,gpu50_ms,gpu95_ms,calls,visible,total,"
            "working_set_MiB,peak_MiB,present95_ms,present99_ms,frames_over_16_67ms,terrain_patches,celestial_"
            "bodies,cpu99_ms,gpu99_ms,gpu_samples,wall_max_ms\n";
-    for (int n : {0,   1,   3,   5,   7,   8,   14,  22,  26,  30,  33,  35,  38,  39,  41,  42,
-                  48,  68,  70,  83,  85,  93,  96,  99,  108, 114, 117, 126, 127, 136, 141, 142,
-                  150, 156, 158, 160, 165, 174, 193, 199, 204, 207, 216, 221, 229, 244}) {
+    for (int n : {0,   1,   3,   5,   7,   8,   14,  22,  26,  30,  33,  35,  38,  39,  41,  42,  48,
+                  68,  70,  83,  85,  93,  96,  99,  108, 114, 117, 126, 127, 136, 141, 142, 150, 156,
+                  158, 160, 165, 174, 193, 199, 204, 207, 216, 221, 229, 244, 253, 266, 275, 276, 280}) {
         if ((onlyScene == -2 && n < 93) || (onlyScene == -1 && n >= 93) || (onlyScene >= 0 && n != onlyScene))
             continue;
         measured = true;
@@ -1722,6 +1808,10 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         ui.alternate = n == 42 || n == 141;
         ui.detail = n == 48;
         ui.resetView(g);
+        if (n == 266 || n == 280) {
+            ui.beginPlan(g, false);
+            ui.planAction(g, n == 266 ? GLFW_KEY_5 : GLFW_KEY_6);
+        }
         if (n == 193) {
             ui.beginPlan(g, true);
             ui.planAction(g, GLFW_KEY_4);
@@ -2133,6 +2223,20 @@ int main(int argc, char** argv) {
                         if (i == 195)
                             ui.planAction(g, GLFW_KEY_3);
                     }
+                    if (i == 280) {
+                        ui.beginPlan(g, false);
+                        ui.planAction(g, GLFW_KEY_6);
+                    }
+                    if (i == 266 || i == 267 || i == 271 || i == 272 || i == 273) {
+                        ui.beginPlan(g, false);
+                        if (i != 271 && i != 273)
+                            ui.planAction(g, GLFW_KEY_5);
+                        if (i == 267) {
+                            ui.angle = .243;
+                            ui.incline = .985;
+                            ui.node = 0;
+                        }
+                    }
                     if (i >= 93 && i <= 95) {
                         ui.beginPlan(g, i == 93);
                         if (i == 94)
@@ -2145,6 +2249,8 @@ int main(int argc, char** argv) {
                     ui.automatic = false;
                     Adaptive{}.update(r.stats, ui);
                     r.begin();
+                    if (g.flight.lunar || i == 269)
+                        r.lunarTiles.update(true, true);
                     r.draw(g, width, height);
                     hud.synchronous = true;
                     hud.render(g, cat, ui, r.stats, width, height);

@@ -5,12 +5,16 @@
 
 namespace tide {
 double gravityKm(int world) {
+    if (world == moonGravity)
+        return lunarMu;
     return world == 2 ? 398600.435507 * 1.07 : 398600.435507;
 }
 double orbitalScale(int world) {
     return bodies[home(world)].radiusKm / radius;
 }
 double safeHeight(int world) {
+    if (world == moonGravity)
+        return lunarFloor;
     return world == 2 ? 52. : world == 1 ? 90. : 100.;
 }
 double tiltToPole(V normal, int world) {
@@ -201,7 +205,7 @@ void Route::move(int i, double time) {
     if (i < 0 || i >= count)
         return;
     double lo = i ? burns[i - 1].time + .1 : .1;
-    double hi = i + 1 < count ? burns[i + 1].time - .1 : 604800.;
+    double hi = i + 1 < count ? burns[i + 1].time - .1 : horizon;
     burns[i].time = std::clamp(time, lo, std::max(lo, hi));
 }
 bool Route::transfer(KeplerState p, double mu, double r1, double delay) {
@@ -211,7 +215,7 @@ bool Route::transfer(KeplerState p, double mu, double r1, double delay) {
     const double r = length(p.r), a = (r + r1) * .5;
     const double first = sqrt(mu * (2. / r - 1. / a)), last = sqrt(mu * (2. / r1 - 1. / a));
     const double dt = pi * sqrt(a * a * a / mu);
-    if (dt + delay >= 604800.)
+    if (dt + delay >= horizon)
         return false;
     auto axes = rtn(p);
     reset();
@@ -224,7 +228,7 @@ bool Route::circular(KeplerState p, double mu) {
     if (!e.closed)
         return false;
     double when = std::max(.1, e.eccentricity < 1.e-7 ? 1. : e.toHigh);
-    if (when >= 604800.)
+    if (when >= horizon)
         return false;
     auto at = kepler(p, when, mu);
     auto axes = rtn(at);
@@ -333,8 +337,8 @@ bool Orbit::load(std::istream& f) {
         return false;
     for (int i = 0; i < plan.count; i++) {
         auto& b = plan.burns[i];
-        if (!(f >> b.time) || !vec(b.dv) || !between(b.time, 604801.) || !between(length(b.dv), 5.e4) ||
-            (i && b.time < plan.burns[i - 1].time))
+        if (!(f >> b.time) || !vec(b.dv) || !between(b.time, Route::horizon + 1.) ||
+            !between(length(b.dv), 5.e4) || (i && b.time < plan.burns[i - 1].time))
             return false;
     }
     return !plan.armed || plan.count > 0;

@@ -355,17 +355,20 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
     auto left = [&](double yy, double ww) { tile(24, yy, ww, 34, dark); };
     left(22, 219);
     tile(24, 22, 3, 34, g.system ? gold : aqua);
-    text(g.deep()   ? (g.system == 2 ? "比邻星 / 巡航"
-                       : g.system    ? "回声 / 巡航"
-                                     : "太阳系 / 巡航")
-         : g.alpine ? "地球  /  雪岭"
-         : space    ? (g.system == 2 ? "比邻星 / 轨道"
-                       : g.system    ? "回声 / 轨道"
-                                     : "太阳系 / 轨道")
-                    : (g.system == 2 ? "比邻星 b  /  赤原"
-                       : g.system    ? "回声  /  夜海"
-                       : intoField   ? "地球  /  地表勘探"
-                                     : "太阳系  /  昼岸"),
+    text(g.deep()         ? (g.system == 2 ? "比邻星 / 巡航"
+                             : g.system    ? "回声 / 巡航"
+                                           : "太阳系 / 巡航")
+         : g.alpine       ? "地球  /  雪岭"
+         : g.flight.lunar ? "月球  /  环月"
+         : g.toEarth()    ? "地月  /  返航"
+         : g.toMoon()     ? "地月  /  转移"
+         : space          ? (g.system == 2 ? "比邻星 / 轨道"
+                             : g.system    ? "回声 / 轨道"
+                                           : "太阳系 / 轨道")
+                          : (g.system == 2 ? "比邻星 b  /  赤原"
+                             : g.system    ? "回声  /  夜海"
+                             : intoField   ? "地球  /  地表勘探"
+                                           : "太阳系  /  昼岸"),
          39, 38, 16, white);
     text(g.system == 2 ? "PROX  b" : g.system ? "ECHO  09" : "SOL  03", 229, 38, 12, g.system ? gold : aqua, 1);
     if (ui.trial) {
@@ -500,7 +503,12 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         }
         double tx = xx, label = yy - 31;
         if (space) {
-            distance = std::max(0., distance - (g.toGate ? throat : landingRange)) * orbitalScale(g.system);
+            distance =
+                (g.flight.lunar || g.toMoon() || g.toEarth())
+                    ? std::max(0.,
+                               distance * orbitalScale(0) -
+                                   bodies[g.toEarth() || (g.flight.lunar && g.toGate) ? 3 : moonId].radiusKm)
+                    : std::max(0., distance - (g.toGate ? throat : landingRange)) * orbitalScale(g.system);
             if (onScreen) {
                 // Offset the label only. The flight director stays on the actual
                 // line of approach and the central reticle remains unobstructed.

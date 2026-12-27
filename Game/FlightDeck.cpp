@@ -17,23 +17,64 @@ template <class... Args> std::string number(const char* s, Args... args) {
     return buf;
 }
 std::string deltaTime(double value) {
-    int seconds = int(std::clamp(value, 0., 604800.));
+    int seconds = int(std::clamp(value, 0., Route::horizon));
     return number("%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
 }
 } // namespace
 static void hohmann(Game& g, double target) {
     auto& plan = g.flight.plan;
-    double mu = gravityKm(g.system), r = bodies[home(g.system)].radiusKm + target, delay = 30.;
+    double mu = gravityKm(g.attractor()), r = bodies[home(g.attractor())].radiusKm + target, delay = 30.;
     for (int i = 0; i < 3; i++) {
         if (!plan.transfer(g.orbitState(), mu, r, delay))
             return;
-        double lead = g.flight.project(g.orbitState(), g.system, g.boost).earliest;
+        double lead = g.flight.project(g.orbitState(), g.attractor(), g.boost).earliest;
         if (lead + 6. <= delay)
             return;
         delay = ceil(lead) + 8.;
     }
 }
+void Display::homePreset(Game& g) {
+    if (!g.flight.lunar)
+        return;
+    Orbit trial = g.flight;
+    MoonPass pass;
+    earthCourse = true;
+    lunarCourse = false;
+    if (departMoon(g, trial, continuous, returnHeight, pass)) {
+        g.flight.plan = trial.plan;
+        angle = 0.;
+        incline = .75;
+        zoom = 1.;
+        node = 0;
+        row = 1;
+        moonError = false;
+    } else
+        moonError = true;
+}
+void Display::lunarPreset(Game& g) {
+    earthCourse = false;
+    if (g.system)
+        return;
+    Orbit trial = g.flight;
+    MoonPass pass;
+    bool inbound = trial.lunar;
+    if (inbound ? brakeMoon(g, trial, continuous) : targetMoon(g, trial, continuous, lunarAltitude, pass)) {
+        g.flight.plan = trial.plan;
+        angle = 0.;
+        incline = .52;
+        zoom = 1.;
+        lunarCourse = true;
+        groundTrack = false;
+        moonError = false;
+        node = inbound ? 0 : 1;
+        row = 1;
+    } else {
+        moonError = true;
+    }
+}
 void Display::beginPlan(Game& g, bool preset) {
+    g.flight.transferWarp = 0.;
+    lunarCourse = moonError = earthCourse = false;
     if (!g.flight.valid)
         g.setParking();
     if (g.autoNav)
@@ -65,7 +106,18 @@ void Display::beginPlan(Game& g, bool preset) {
 void Display::planAdjust(Game& g, int component, double amount) {
     auto& plan = g.flight.plan;
     if (component == 4) {
-        transferHeight = std::clamp(transferHeight + amount, 165., 512000.);
+        if (earthCourse) {
+            returnHeight = std::clamp(returnHeight + amount * .001, 37., 69.);
+            homePreset(g);
+            return;
+        }
+        if (lunarCourse && !g.flight.lunar) {
+            lunarAltitude = std::clamp(lunarAltitude + amount * .1, 30., 3200.);
+            lunarPreset(g);
+            return;
+        }
+        transferHeight =
+            std::clamp(transferHeight + amount, g.flight.lunar ? 30. : 165., g.flight.lunar ? 60000. : 512000.);
         hohmann(g, transferHeight);
         node = 0;
         return;
@@ -81,7 +133,7 @@ void Display::planAdjust(Game& g, int component, double amount) {
 }
 void Display::planAction(Game& g, int k) {
     auto& plan = g.flight.plan;
-    double mu = gravityKm(g.system);
+    double mu = gravityKm(g.attractor());
     auto add = [&](double t) {
         if (plan.count == Route::limit)
             return;
@@ -99,11 +151,27 @@ void Display::planAction(Game& g, int k) {
             planning = map = drag = false;
         return;
     }
-    if (k == GLFW_KEY_B) {
-        continuous = !continuous;
+    if (k == GLFW_KEY_6 && g.flight.lunar) {
+        homePreset(g);
         return;
     }
-    if (k == GLFW_KEY_G && !g.system) {
+    if (k == GLFW_KEY_5 && !g.system) {
+        lunarPreset(g);
+        return;
+    }
+    if (k == GLFW_KEY_1 || k == GLFW_KEY_2 || k == GLFW_KEY_3 || k == GLFW_KEY_4 || k == GLFW_KEY_DELETE ||
+        k == GLFW_KEY_BACKSPACE) {
+        lunarCourse = moonError = earthCourse = false;
+    }
+    if (k == GLFW_KEY_B) {
+        continuous = !continuous;
+        if (earthCourse)
+            homePreset(g);
+        if (lunarCourse)
+            lunarPreset(g);
+        return;
+    }
+    if (k == GLFW_KEY_G && !g.attractor()) {
         groundTrack = !groundTrack;
         drag = false;
         hoverTime = -1.;
@@ -248,10 +316,11 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
     auto& ship = g.flight;
     auto& route = ship.plan;
     auto p = g.orbitState();
-    double mu = gravityKm(g.system), rad = bodies[home(g.system)].radiusKm, cutoff = rad + safeHeight(g.system);
+    double mu = gravityKm(g.attractor()), rad = bodies[home(g.attractor())].radiusKm,
+           cutoff = rad + safeHeight(g.attractor());
     double budget = ship.budget(g.boost);
     std::array<KeplerState, Route::limit> at{}, out{};
-    auto pred = ship.project(p, g.system, g.boost);
+    auto pred = ship.project(p, g.attractor(), g.boost);
     bool realistic = u.continuous && pred.status == Projection::Clear;
     bool valid = route.evaluate(p, mu, cutoff, at, out);
     if (realistic) {
@@ -263,13 +332,17 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
         pred.gateAt = -1.;
         for (int i = 0; i < route.count; ++i) {
             double t = 0., base = i ? route.burns[i - 1].time : 0.;
-            if (encounter(i ? out[i - 1] : p, g.system, route.burns[i].time - base, t, pred.portal)) {
+            if (encounter(i ? out[i - 1] : p, g.attractor(), route.burns[i].time - base, t, pred.portal)) {
                 pred.gateAt = base + t;
                 break;
             }
         }
     }
     auto now = elements(p, mu), then = valid && route.count ? elements(out[route.count - 1], mu) : now;
+    bool nearMoon = ship.lunar;
+    bool reach = !g.system && (nearMoon || u.lunarCourse || !then.closed || then.high > 230000.);
+    auto encounterMoon = reach ? predictMoon(g, ship, u.continuous) : MoonPass{};
+    bool transit = !nearMoon && !g.system && (encounterMoon.patch.found || u.lunarCourse);
     double size = std::max(length(p.r), rad * 1.3);
     if (now.closed)
         size = std::max(size, std::min(now.high, rad * 7.));
@@ -279,9 +352,35 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
         for (int i = 0; i < route.count; i++)
             size = std::max(size, length(at[i].r));
     double pane = width - 318, x0 = pane + 21, r = width - 23, cx = pane * .5, cy = height * .459;
-    double px = std::min(pane * .43, height * .377) / size * u.zoom;
+    bool escape = nearMoon && encounterMoon.patch.found;
+    if (escape)
+        size = lunarBoundary;
+    if (nearMoon && u.lunarCourse && now.toLow > 0.)
+        size = rad * 2.27;
+    if (transit) {
+        cx = pane * .374;
+        size = std::max(330000., encounterMoon.patch.found ? length(encounterMoon.patch.moon.r)
+                                                           : length(moonOffset(g.earth)));
+    }
+    double px = transit ? std::min(pane * .471, height * .618) / size * u.zoom
+                        : std::min(pane * .43, height * .377) / size * u.zoom;
     V ex(0., sin(u.angle), -cos(u.angle));
     V ey(sin(u.incline), cos(u.incline) * cos(u.angle), cos(u.incline) * sin(u.angle));
+    if (transit || nearMoon) {
+        V face, across;
+        if (transit) {
+            auto q =
+                encounterMoon.patch.found ? encounterMoon.patch.moon : lunarState(g.earth, g.parkingEpoch());
+            across = unit(q.r);
+            face = unit(q.r.Cross(q.v));
+        } else {
+            face = now.normal;
+            across = length(now.eccentric) > .1 ? unit(now.eccentric) : now.radial;
+        }
+        V along = unit(face.Cross(across));
+        ex = across * cos(u.angle) + along * sin(u.angle);
+        ey = face * cos(u.incline) + (along * cos(u.angle) - across * sin(u.angle)) * sin(u.incline);
+    }
     V front = ex.Cross(ey);
     auto project = [&](V q) { return V(cx + q.Dot(ex) * px, cy - q.Dot(ey) * px, q.Dot(front) * px); };
     glDisable(GL_BLEND);
@@ -290,7 +389,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
     glBindVertexArray(engine->blank);
     chart.use();
     double chartWidth = std::min(pane - 47., (height - 195.) * 2.) * u.trackMag;
-    const bool track = u.groundTrack && !g.system;
+    const bool track = u.groundTrack && !g.attractor();
     chart.set("layer", track ? 9 : 8);
     chart.set("pane", float(pane));
     chart.set("screen", float(width), float(height));
@@ -301,9 +400,20 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
         chart.set("flatCenter", float(.5 + u.trackLon / (2 * pi)), float(.5 + u.trackLat / pi));
     }
     chart.set("time", float(std::fmod(g.proper + u.uiTime, 8192.)));
-    chart.set("selected", home(g.system));
-    chart.set("site", g.system);
-    if (!g.system) {
+    chart.set("selected", home(g.attractor()));
+    chart.set("site", g.attractor());
+    if (nearMoon) {
+        EarthFrame frame = earthFrame(g.parkingEpoch());
+        V side = -unit(moonOffset(g.earth)), west = unit(side.Cross({0, 1, 0})), north = west.Cross(side);
+        auto local = [&](V d) { return V(d.Dot(side), d.Dot(north), d.Dot(west)); };
+        chart.set("moonLight", local(unit(-positionOf(moonId, g.earth))));
+        auto basis = [&](V d) {
+            auto p = local(frame.global(d));
+            p.z = -p.z;
+            return p;
+        };
+        chart.frame("basis", basis(ex), basis(ey), basis(front));
+    } else if (!g.attractor()) {
         EarthFrame e = earthFrame(g.earth), q = earthFrame(g.parkingEpoch());
         chart.frame("basis", e.geographic(q.global(ex)), e.geographic(q.global(ey)),
                     e.geographic(q.global(front)));
@@ -333,8 +443,12 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
         tile(ax, ay - 11, w, 23, tint(slate, .93));
         text(name, ax + 7., ay, 13., c);
     };
-    const double horizon = now.closed ? std::min(604800., now.period) : 9000.;
+    const double horizon = now.closed ? std::min(Route::horizon, now.period)
+                           : nearMoon ? std::max(1800., now.toLow + 3500.)
+                                      : 9000.;
     u.timeSpan = std::max(horizon, route.count ? route.burns[route.count - 1].time * 1.18 : 0.);
+    if (encounterMoon.patch.found)
+        u.timeSpan = std::max(u.timeSpan, encounterMoon.event() * 1.03);
     u.hoverTime = -1.;
     Color axisCol[] = {link, amber, violet};
     if (track) {
@@ -370,7 +484,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
         double onset = 0.;
         auto groundArc = [&](KeplerState q, double base, double span, Color c, bool editable,
                              bool flags = true) {
-            span = std::min(span, 604800. - base);
+            span = std::min(span, Route::horizon - base);
             if (span <= 0.)
                 return false;
             V last = drawPos(q.r, base);
@@ -456,7 +570,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
                 q = out[i];
                 nodeCount = i + 1;
                 if (i + 1 == route.count) {
-                    double span = std::min(604800. - from, then.closed ? then.period : 11200.);
+                    double span = std::min(Route::horizon - from, then.closed ? then.period : 11200.);
                     groundArc(q, from, span, amber, false);
                     u.timeSpan = std::max(u.timeSpan, from + span);
                 }
@@ -566,11 +680,58 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
                 start = a;
             }
         };
+        if (transit) {
+            auto frame = earthFrame(g.parkingEpoch());
+            auto onPath = [&](double t) { return project(frame.local(moonOffset(g.earth + t))); };
+            double period = bodies[moonId].periodDays * 86400.;
+            V from = onPath(0.);
+            for (int i = 1; i <= 360; ++i) {
+                double t = period * i / 360.;
+                V a = onPath(t);
+                if (insidePane(a) && insidePane(from)) {
+                    bool travelled = encounterMoon.patch.found && t < encounterMoon.event();
+                    if (travelled || i % 4 != 0)
+                        line(from.x, from.y, a.x, a.y, travelled ? 1.7 : 1.1,
+                             travelled ? tint(violet, .71) : grid);
+                }
+                from = a;
+            }
+            V m = onPath(0.);
+            if (insidePane(m)) {
+                dot(m.x, m.y, 5., quiet);
+                circle(m.x, m.y, 8.5, grid);
+                placeLabel(m, "此刻的月球", quiet);
+            }
+            if (encounterMoon.patch.found) {
+                auto& pass = encounterMoon.patch;
+                V m = project(pass.moon.r), q = project(pass.earth.r);
+                if (insidePane(m)) {
+                    circle(m.x, m.y, px * lunarBoundary, tint(violet, .39), 1., 86);
+                    dot(m.x, m.y, 4.4, ivory);
+                    circle(m.x, m.y, 8., violet);
+                    placeLabel(m, "月球   +" + deltaTime(encounterMoon.event()), ivory);
+                }
+                if (insidePane(q)) {
+                    diamond(q.x, q.y, 6., violet);
+                    placeLabel(q, "切换月心", violet, false);
+                }
+                auto after = elements(pass.relative, lunarMu);
+                V last = q;
+                for (int i = 1; i <= 131; i++) {
+                    double dt = after.toLow * i / 131.;
+                    V a = project(kepler(pass.relative, dt, lunarMu).r +
+                                  frame.local(moonOffset(g.earth + encounterMoon.event() + dt)));
+                    if (insidePane(a) && insidePane(last))
+                        glowLine(last, a, 1.67, violet);
+                    last = a;
+                }
+            }
+        }
         arc(p, horizon, link, false, true);
         if (valid && route.cost() > .01) {
             for (int i = 0; i < route.count; i++) {
                 double end = route.count > i + 1 ? route.burns[i + 1].time - route.burns[i].time
-                             : then.closed       ? std::min(604800., then.period)
+                             : then.closed       ? std::min(Route::horizon, then.period)
                                                  : 12000.;
                 if (realistic) {
                     auto& fire = pred.program[i];
@@ -582,9 +743,11 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
                         glowLine(mid, to, 3.3, ivory);
                     }
                 }
+                if (i == route.count - 1 && encounterMoon.patch.found)
+                    end = encounterMoon.patch.seconds;
                 arc(out[i], end, i == route.count - 1 ? amber : tint(amber, .96), i < route.count - 1, false);
             }
-            if (then.closed && then.eccentricity > .001) {
+            if (!transit && then.closed && then.eccentricity > .001) {
                 for (int k : {-1, 1}) {
                     double dist = k < 0 ? then.high : then.low;
                     V a = project(unit(then.eccentric) * (k * dist));
@@ -595,8 +758,8 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
                 }
             }
         }
-        V portal = project((gate - core) * orbitalScale(g.system));
-        if (insidePane(portal)) {
+        V portal = project((gate - core) * orbitalScale(g.attractor()));
+        if (!nearMoon && !transit && insidePane(portal)) {
             circle(portal.x, portal.y, 8., violet);
             circle(portal.x, portal.y, 5., tint(violet, .56));
             placeLabel(portal, "虫洞", violet);
@@ -662,10 +825,15 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
             }
     }
     tile(25, 22, 120., 33, slate);
-    text(bodies[home(g.system)].name, 42, 38, 16, ivory);
-    text(track ? "地面" : "近轨", 128, 38, 14, quiet, 1.);
-    if (!g.system)
+    text(bodies[home(g.attractor())].name, 42, 38, 16, ivory);
+    text(track ? "地面" : transit ? "地月" : "近轨", 128, 38, 14, quiet, 1.);
+    if (!g.attractor())
         button(pane - 252, 22, 121, 33, track ? "G   三维轨道" : "G   地面航迹", GLFW_KEY_G, track);
+    if (nearMoon)
+        button(pane - 395., 22, 128., 33., "6  地球返航", GLFW_KEY_6, u.earthCourse);
+    if (!g.system)
+        button(pane - (nearMoon ? 257. : 390.), 22, 130., 33., nearMoon ? "5   近月制动" : "5   地月转移",
+               GLFW_KEY_5, u.lunarCourse);
     button(pane - 119, 22, 98, 33, "O   返回", GLFW_KEY_O);
     if (!track) {
         tile(27, 71, 20, 1.7, link);
@@ -677,6 +845,30 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
         text("当前", 204, 38, 13., quiet);
         tile(269, 39, 20, 2., amber);
         text("预报", 296, 38, 13., quiet);
+    }
+    if (u.moonError || transit || nearMoon) {
+        double y = height - 166.;
+        if (u.moonError || (transit && !encounterMoon.patch.found)) {
+            tile(26, y, 336, 46, slate);
+            text(u.moonError ? (nearMoon ? "未找到可用的近月点或余量不足" : "请先建立低偏心地球轨道并检查燃料")
+                             : "当前方案未进入月球引力区",
+                 42, y + 23., 14., amber);
+        } else if (escape) {
+            auto geo = elements(encounterMoon.patch.earth, gravityKm(0));
+            tile(26, y, 276., 56., slate);
+            text(number("地球近地点   %.1f km", encounterMoon.floor), 42, y + 17., 15., violet);
+            text("到达   +" + deltaTime(encounterMoon.event() + geo.toLow), 42, y + 40., 14., ivory);
+        } else if (transit) {
+            tile(26, y, 282, 56, slate);
+            text(number("近月点   %.1f km", encounterMoon.floor), 42, y + 17., 15.,
+                 encounterMoon.floor < lunarFloor ? danger : violet);
+            text(number("制动预留   %.0f m/s", encounterMoon.capture), 42, y + 40., 14.,
+                 route.cost() + encounterMoon.capture > budget ? danger : ivory);
+        } else if (!now.closed) {
+            tile(26, y, 238, 56, slate);
+            text(number("近月点  %.1f km", now.low - rad), 42, y + 17., 15., violet);
+            text("T − " + deltaTime(now.toLow), 42, y + 40., 14., ivory);
+        }
     }
     tile(0., height - 95., pane, 95, slate);
     double w = pane - 94., y0 = height - 54.;
@@ -712,19 +904,46 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
         button(r - 62, cy - 15, 28, 30, "−", plotMinus + k);
         button(r - 29, cy - 15, 29, 30, "+", plotPlus + k);
     };
-    text("近地点", x0, 34, 13, quiet);
-    text("远地点", x0 + 139., 34, 13, quiet);
-    text(number("%.0f km", then.low - rad), x0, 61., 21, then.low < cutoff ? danger : ivory);
-    text(then.closed ? number("%.0f km", then.high - rad) : "逃逸", x0 + 139., 61., 21, ivory);
-    text(number("倾角  %.2f°", tiltToPole(then.normal, g.system) * 180 / pi), x0, 94., 14., quiet);
-    text(then.closed ? "周期  " + deltaTime(then.period) : "开放轨道", r, 94., 14., quiet, 1.);
+    if (escape) {
+        text("地球近地点", x0, 34., 13, quiet);
+        text("月球脱离", x0 + 139., 34., 13, quiet);
+        text(number("%.1f km", encounterMoon.floor), x0, 61., 21., ivory);
+        text(deltaTime(encounterMoon.event()), x0 + 139., 61., 18., violet);
+        text(encounterMoon.floor < 100. ? "再入航线" : "掠过地球", x0, 94., 14., amber);
+        text("飞行时间  " +
+                 deltaTime(encounterMoon.event() + elements(encounterMoon.patch.earth, gravityKm(0)).toLow),
+             r, 94., 14., quiet, 1.);
+    } else if (transit && encounterMoon.patch.found) {
+        double reserve = encounterMoon.capture;
+        text("近月点", x0, 34., 13, quiet);
+        text("制动预留", x0 + 139., 34., 13, quiet);
+        text(number("%.1f km", encounterMoon.floor), x0, 61., 21.,
+             encounterMoon.floor < lunarFloor ? danger : ivory);
+        text(number("%.0f m/s", reserve), x0 + 139., 61., 21.,
+             reserve + route.cost() > budget ? danger : violet);
+        text("进入月球引力区", x0, 94., 14., quiet);
+        text("+" + deltaTime(encounterMoon.event()), r, 94., 14., quiet, 1.);
+    } else {
+        text(nearMoon ? "近月点" : "近地点", x0, 34, 13, quiet);
+        text(nearMoon ? "远月点" : "远地点", x0 + 139., 34, 13, quiet);
+        text(number("%.0f km", then.low - rad), x0, 61., 21, then.low < cutoff ? danger : ivory);
+        text(then.closed ? number("%.0f km", then.high - rad) : "逃逸", x0 + 139., 61., 21, ivory);
+        text(number("倾角  %.2f°", tiltToPole(then.normal, g.attractor()) * 180 / pi), x0, 94., 14., quiet);
+        text(then.closed ? "周期  " + deltaTime(then.period) : "开放轨道", r, 94., 14., quiet, 1.);
+    }
     tile(x0, 116, w2, 1., grid);
     double pitch = (w2 - 12.) / 2.;
     button(x0, 133, pitch, 32, "1   双脉冲", GLFW_KEY_1);
     button(x0 + pitch + 12, 133, pitch, 32, "2   远点圆化", GLFW_KEY_2);
     button(x0, 172, pitch, 32, "3   变轨道面", GLFW_KEY_3);
-    button(x0 + pitch + 12, 172, pitch, 32, "4   再入", GLFW_KEY_4);
-    stepper(4, 233., "目标高", number("%.0f km", u.transferHeight), amber);
+    button(x0 + pitch + 12, 172, pitch, 32, nearMoon ? "6   返航" : "4   再入",
+           nearMoon ? GLFW_KEY_6 : GLFW_KEY_4);
+    if (u.earthCourse)
+        stepper(4, 233., "近地高", number("%.1f km", u.returnHeight), violet);
+    else if (transit && u.lunarCourse)
+        stepper(4, 233., "近月高", number("%.0f km", u.lunarAltitude), violet);
+    else
+        stepper(4, 233., "目标高", number("%.0f km", u.transferHeight), amber);
     tile(x0, 260, w2, 1., grid);
     for (int j = 0; j < route.count; j++)
         button(x0 + j * 54., 277, 49, 33, number("%02d", j + 1), plotPick + j, j == u.node);
@@ -735,7 +954,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
     if (route.count) {
         auto& b = route.burns[u.node];
         stepper(0, 340., "节点", "+" + deltaTime(b.time), quiet);
-        const char* name[] = {"顺行", "径向", "法向"};
+        const char* name[] = {"切向", "径向", "法向"};
         for (int j = 0; j < 3; j++)
             stepper(j + 1, 382. + 42. * j, name[j], number("%+.1f m/s", b.dv[j]), axisCol[j]);
         if (realistic && route.cost() > .001) {
@@ -761,8 +980,12 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
     const char* msg = !valid                  ? "轨迹中断，检查再入点"
                       : route.cost() > budget ? "推进剂不足"
                       : route.cost() < .001   ? "拖动手柄或选择上方预设"
-                      : then.low < cutoff     ? "将进入大气层"
-                                              : nullptr;
+                      : transit && encounterMoon.patch.found
+                          ? (encounterMoon.floor < lunarFloor                ? "近月点过低"
+                             : route.cost() + encounterMoon.capture > budget ? "制动燃料不足，预计飞掠"
+                                                                             : nullptr)
+                      : then.low < cutoff ? (nearMoon ? "将触及月面" : "将进入大气层")
+                                          : nullptr;
     std::string reason;
     if (u.continuous && !realistic) {
         good = false;
@@ -785,7 +1008,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
 void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
     auto& drive = g.flight;
     auto p = g.orbitState();
-    double mu = gravityKm(g.system), rad = bodies[home(g.system)].radiusKm;
+    double mu = gravityKm(g.attractor()), rad = bodies[home(g.attractor())].radiusKm;
     auto el = elements(p, mu);
     double y = height - 144, x = width * .5, mid = height * .5;
     panel(24, y, 284, 129);
@@ -793,27 +1016,29 @@ void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
     text(number("高度  %.1f km", length(p.r) - rad), 292, y + 22., 14, link, 1.);
     tile(40, y + 44, 252, 1, grid);
     text(number("Pe   %.0f", el.low - rad), 40, y + 61., 14.,
-         el.low - rad < safeHeight(g.system) ? danger : quiet);
+         el.low - rad < safeHeight(g.attractor()) ? danger : quiet);
     text(el.closed ? number("Ap   %.0f", el.high - rad) : "逃逸", 165, y + 61., 14., quiet, .5);
-    text(number("i  %.1f°", tiltToPole(el.normal, g.system) * 180 / pi), 291, y + 61., 14., quiet, 1.);
+    text(number("i  %.1f°", tiltToPole(el.normal, g.attractor()) * 180 / pi), 291, y + 61., 14., quiet, 1.);
     text(number("Δv  %.0f m/s", drive.budget(g.boost)), 40, y + 89, 15., link);
     text(number("%.0f kg", drive.propellant), 291, y + 89, 14., ivory, 1);
     tile(40, y + 108, 252, 3, grid);
     tile(40, y + 108, 252. * drive.propellant / 9600., 3, link);
     const double rightX = width - 347;
     panel(rightX, y, 323, 129);
-    text(g.autoNav          ? "接驳飞控"
-         : drive.plan.armed ? "程序变轨"
-                            : Orbit::modes[drive.hold],
+    text(g.autoNav                 ? "接驳飞控"
+         : drive.plan.armed        ? "程序变轨"
+         : drive.transferWarp > 0. ? "转移滑行"
+                                   : Orbit::modes[drive.hold],
          rightX + 16, y + 23., 18, link);
     bool poweredRun = drive.plan.armed && drive.plan.continuous;
     auto& current = drive.plan.program[0];
     bool on = poweredRun && current.wait <= 1.e-9;
     double throttle = on ? 1. : drive.throttle;
-    double warp = on           ? 6.
-                  : poweredRun ? std::clamp((current.wait - 1.) * 1.85, 1., 2400.)
-                  : g.autoNav  ? drive.coastRate
-                               : Orbit::rates[drive.warp];
+    double warp = on                        ? 6.
+                  : poweredRun              ? std::clamp((current.wait - 1.) * 1.85, 1., drive.warpLimit())
+                  : drive.transferWarp > 0. ? drive.warpLimit()
+                  : g.autoNav               ? drive.coastRate
+                                            : Orbit::rates[drive.warp];
     text(g.autoNav ? (g.toGate ? "虫洞入口" : "返航着陆") : number("油门  %02.0f%%", throttle * 100),
          width - 39, y + 23, 15, ivory, 1.);
     tile(rightX + 16, y + 43, 291, 2., grid);
@@ -828,6 +1053,13 @@ void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
         if (poweredRun)
             text(number("%.1f / %.1f s", current.duration - current.remaining, current.duration), width - 39,
                  y + 100, 14., quiet, 1.);
+    } else if (drive.transferWarp > 0.) {
+        text(drive.lunar   ? "离开月球"
+             : g.toEarth() ? "进入地球大气"
+                           : "进入月球引力区",
+             rightX + 16, y + 66., 15, quiet);
+        text(deltaTime(drive.transferWarp), width - 39., y + 66., 15., amber, 1.);
+        text("空格  结束加速    V  视角", rightX + 16., y + 101., 14., quiet);
     } else {
         text(g.autoNav ? "F 取消接驳" : "Tab 驾驶舱    W/S 油门    空格切断    V 视角", rightX + 16, y + 66,
              14., quiet);

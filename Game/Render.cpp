@@ -537,6 +537,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
         glActiveTexture(GL_TEXTURE0);
+        lunarTiles.path = assets / "data" / "selene.bin";
         std::ifstream lights(assets / "data" / "night.bin", std::ios::binary);
         glGenTextures(1, &night);
         glBindTexture(GL_TEXTURE_2D, night);
@@ -670,6 +671,88 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
 
     glGenQueries(8, queries);
     checkGL("Renderer startup");
+}
+// Moon detail shares the harbour overflight slot. The two local regions
+// never overlap. Read off-thread, then upload at most 512 KiB per frame in
+// 4-row aligned stripes. A lower mip remains visible until all layers of the
+// next level are complete. Tests may wait explicitly for a settled view.
+bool Render::MoonTiles::update(bool visible, bool wait) {
+    if (fallback)
+        return false;
+    constexpr size_t total = 16777272;
+    if (!visible) {
+        if (job.valid()) {
+            if (job.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                return false;
+            (void)job.get();
+        }
+        if (handle) {
+            glDeleteTextures(1, &handle);
+            handle = 0;
+            level = 12;
+            layer = strip = 0;
+            offset = 0;
+            std::vector<uint8_t>().swap(bytes);
+        }
+        return false;
+    }
+    if (level < 0)
+        return true;
+    if (bytes.empty()) {
+        if (!job.valid())
+            job = std::async(std::launch::async, [filename = path] {
+                std::vector<uint8_t> data(total);
+                std::ifstream in(filename, std::ios::binary);
+                if (!in.read(reinterpret_cast<char*>(data.data()), data.size()) || in.peek() != EOF)
+                    data.clear();
+                return data;
+            });
+        if (!wait && job.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return false;
+        bytes = job.get();
+        if (bytes.empty()) {
+            fallback = true;
+            return false;
+        }
+        glGenTextures(1, &handle);
+        glActiveTexture(GL_TEXTURE15);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, handle);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, 12);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    glActiveTexture(GL_TEXTURE15);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, handle);
+    size_t budget = wait ? total : 524288;
+    while (level >= 0) {
+        int w = 4096 >> level, h = std::max(1, 2048 >> level);
+        int pitch = (w + 3) / 4 * 8, rows = std::min(128, h - strip);
+        size_t n = size_t(pitch) * ((rows + 3) / 4);
+        if (budget < n)
+            break;
+        if (strip == 0 && layer == 0)
+            glCompressedTexImage3D(GL_TEXTURE_2D_ARRAY, level, GL_COMPRESSED_RED_RGTC1, w, h, 3, 0,
+                                   pitch * ((h + 3) / 4) * 3, nullptr);
+        glCompressedTexSubImage3D(GL_TEXTURE_2D_ARRAY, level, 0, strip, layer, w, rows, 1,
+                                  GL_COMPRESSED_RED_RGTC1, GLsizei(n), bytes.data() + offset);
+        offset += n;
+        budget -= n;
+        strip += rows;
+        if (strip == h) {
+            strip = 0;
+            if (++layer == 3) {
+                layer = 0;
+                glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_BASE_LEVEL, level);
+                --level;
+            }
+        }
+    }
+    if (level < 0)
+        std::vector<uint8_t>().swap(bytes);
+    glActiveTexture(GL_TEXTURE0);
+    return level < 7;
 }
 void Render::begin() {
     if (pending[current]) {
@@ -1120,11 +1203,21 @@ void Render::draw(const Game& g, int width, int height) {
     sample(9, spectrum);
     sample(13, airTable);
     sample(14, night);
+    bool nearby =
+        !g.system && g.phase == Phase::Space &&
+        (g.flight.lunar || ((g.ship.pos - core).GetSquaredLength() > 1.6e8 &&
+                            length(moonOffset(g.earth) - earth.global((g.ship.pos - core) * orbitalScale(0))) <
+                                (lunarTiles.handle ? 182000. : 156000.)));
+    bool detail = lunarTiles.update(nearby);
+    glActiveTexture(GL_TEXTURE15);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, detail ? lunarTiles.handle : overflight);
+    glActiveTexture(GL_TEXTURE0);
     const auto shift = ground ? scenes[g.site()].moving.origin : V{};
     auto viewSky = [&](const Program& prog) {
         prog.use();
         prog.set("eye", v.pos - shift);
         prog.set("portDistance", float(flat(v.pos, initial)));
+        prog.set("selene", detail ? lunarTiles.level + 1 : -1);
         prog.frame("camera", v.x, v.y, v.z);
         prog.set("fov", float(v.sx), float(v.sy));
         prog.set("time", float(fmod(g.proper, 8192.)));
@@ -1210,7 +1303,10 @@ void Render::draw(const Game& g, int width, int height) {
             V eyeKm = g.powered() ? g.launch.p.r
                       : g.orbit() ? (v.pos - core) * (bodies[3].radiusKm / radius)
                                   : V(0, bodies[3].radiusKm + v.pos.y * .001, 0);
-            V moon = earth.local(moonOffset(g.earth)) - eyeKm;
+            V offset = moonOffset(g.earth);
+            V moon = earth.local(offset) - eyeKm;
+            V side = -unit(offset), west = unit(side.Cross({0., 1., 0.}));
+            sky.frame("lunarBasis", earth.local(side), earth.local(west.Cross(side)), earth.local(west));
             V normal = unit(moon);
             glUniform4f(sky.get("groundMoon"), float(normal.x), float(normal.y), float(normal.z),
                         float(bodies[moonId].radiusKm / length(moon)));
@@ -1452,6 +1548,7 @@ Render::~Render() {
     glDeleteTextures(1, &overflight);
     glDeleteTextures(1, &airTable);
     glDeleteTextures(1, &night);
+    glDeleteTextures(1, &lunarTiles.handle);
     glDeleteTextures(1, &atlas);
     glDeleteTextures(1, &spectrum);
     glDeleteTextures(1, &rippleField);

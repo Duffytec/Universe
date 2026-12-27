@@ -97,7 +97,9 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     int frames = 0, minTiles = Render::patches, maxTiles = 0;
     auto paint = [&]() {
         r.begin();
+        auto offset=r.lunarTiles.offset;
         r.draw(g, width, height);
+        require(r.lunarTiles.offset<=offset+524288,"lunar per-frame byte limit");
         if (g.orbit())
             require(r.stats.total == 0 && r.stats.terrainPatches == 0, "ground submissions in orbit");
         if (g.system == 2 && g.mode == Mode::Foot) {
@@ -584,6 +586,57 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         press(GLFW_KEY_F6);
         press(GLFW_KEY_F6);
         log << "Two finite engine firings, timeline drag, budget and circular orbit OK\n";
+    }
+    {
+        // Use the real action registry for both SOI changes, including the
+        // gradual texture uploads, instead of teleporting to a lunar view.
+        press(GLFW_KEY_O);
+        clickAction(GLFW_KEY_5);
+        require(app.ui.lunarCourse && g.flight.plan.count == 2, "TLI planner");
+        clickAction(plotPlus + 4);
+        auto prediction = predictMoon(g, g.flight, true);
+        require(prediction.patch.found && fabs(prediction.floor - app.ui.lunarAltitude) < .2,
+                "moving Moon aim");
+        clickAction(GLFW_KEY_ENTER);
+        require(g.flight.transferWarp > 0. && g.flight.plan.armed && !app.menu(), "TLI program");
+        int steps = 0;
+        auto run = [&](auto live, int stride) {
+            while (live() && ++steps < 115000) {
+                app.advance({});
+                if (steps % stride == 0)
+                    paint();
+            }
+            paint();
+        };
+        run([&] { return !g.flight.lunar && g.phase == Phase::Space; }, 142);
+        require(g.flight.lunar && !g.flight.transferWarp, "lunar gravity");
+        press(GLFW_KEY_O);
+        clickAction(GLFW_KEY_5);
+        require(g.flight.plan.count == 1 && g.flight.plan.cost() > 600., "LOI program");
+        clickAction(GLFW_KEY_ENTER);
+        // Rendering every 111 physics steps would allow fewer than 33
+        // upload slots on the shortest approach. Sample at least 70 frames.
+        run([&] { return g.flight.plan.armed; }, 37);
+        auto q = elements(g.orbitState(), lunarMu);
+        require(q.closed && q.eccentricity < .0005 && fabs(q.low - 1737.4 - prediction.floor) < 1.,
+                "lunar parking");
+        log << "lunar residency level " << r.lunarTiles.level << " uploaded bytes " << r.lunarTiles.offset << "\n";
+        require(r.lunarTiles.level < 0 && r.lunarTiles.bytes.empty() && r.lunarTiles.handle,
+                "lunar stream did not reach full detail");
+        press(GLFW_KEY_O);
+        clickAction(GLFW_KEY_6);
+        require(app.ui.earthCourse && g.flight.plan.count == 1 && g.flight.plan.cost() > 550., "TEI program");
+        clickAction(GLFW_KEY_ENTER);
+        run([&] { return g.phase == Phase::Space; }, 134);
+        require(g.entering() && !g.flight.lunar && !g.flight.transferWarp && !r.lunarTiles.handle,
+                "Earth interface & unload");
+        g.descent.warp = 3;
+        run([&] { return g.entering(); }, 82);
+        require(g.outpost() && g.phase == Phase::Ground, "lunar return touchdown");
+        log << "Earth-Moon-Earth: " << q.low - 1737.4 << " km parking, " << g.descent.peakLoad << " g, "
+            << g.flight.propellant << " kg left, texture streaming and controls OK\n";
+        press(GLFW_KEY_F6);
+        press(GLFW_KEY_F6);
     }
     press(GLFW_KEY_M);
     require(app.ui.layer(g) == 2, "Sun & planets");

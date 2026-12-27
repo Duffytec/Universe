@@ -41,6 +41,7 @@ void Console::action(Game& g, int key, double y, double h) {
                 g.setGuidance(false);
             if (drive.plan.armed)
                 drive.plan.reset();
+            drive.transferWarp = 0.;
             drive.throttle = 0.;
             drive.warp = 0;
             drive.hold = 1;
@@ -244,12 +245,12 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     V pole = g.system ? V(-1., 0., 0.) : unit(groundSpin());
     V up = deep ? V(0., 1., 0.) : unit(state.r);
     V velocity = deep ? g.course() : pad || fall ? state.v - groundSpin().Cross(state.r) : state.v;
-    V aim = deep ? positionOf(g.focus, g.earth) - g.cruisePos : (g.toGate ? gate : landing) - g.ship.pos;
+    V aim = deep ? positionOf(g.focus, g.earth) - g.cruisePos : g.aimingPoint() - g.ship.pos;
     Quaternion facing = deep ? Quaternion::view(g.ship.yaw, g.ship.pitch) : f.attitude;
     if (sequence) {
         aim = route.continuous
                   ? route.program[0].aim
-                  : rtn(kepler(state, route.burns[0].time, gravityKm(g.system))).vector(route.burns[0].dv);
+                  : rtn(kepler(state, route.burns[0].time, gravityKm(g.attractor()))).vector(route.burns[0].dv);
     }
     V bore = facing.turn({0., 0., -1.});
     double pitch = asin(std::clamp(up.Dot(bore), -1., 1.)) * 180. / pi;
@@ -261,7 +262,7 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     double heading = std::abs(pitch) > 89.999
                          ? (pad ? l.heading : 0.)
                          : fmod(atan2(east.Dot(bore), up.Cross(east).Dot(bore)) * 180. / pi + 360., 360.);
-    double radius = bodies[home(g.system)].radiusKm;
+    double radius = bodies[home(g.attractor())].radiusKm;
     // Exterior glass stays clear. The gauges sit below the window frame.
     if (g.toastTime > 0. && !g.message.empty()) {
         double w = measure(g.message, 15.) + 37.;
@@ -403,7 +404,11 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
                        : i == 6 ? lilac
                                 : cyan);
             }
-            keycap(721., 307., 153., 42., g.toGate ? "目标  虫洞" : "目标  着陆区", GLFW_KEY_G);
+            keycap(721., 307., 153., 42.,
+                   g.flight.lunar ? (g.toGate ? "目标  地球" : "目标  月球")
+                   : g.toGate     ? "目标  虫洞"
+                                  : "目标  着陆区",
+                   GLFW_KEY_G);
             keycap(881., 307., 153., 42., "自动接驳", GLFW_KEY_F);
         } else {
             bool jets = ui.deck.bank == 1;

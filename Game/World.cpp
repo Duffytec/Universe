@@ -237,6 +237,12 @@ Goal Game::goal() const {
     if (deep())
         return {Target::None, {}, bodies[focus].name};
     if (phase == Phase::Space) {
+        if (toEarth())
+            return {Target::Gate, core, "地球"};
+        if (toMoon())
+            return {Target::Gate, aimingPoint(), "月球"};
+        if (flight.lunar)
+            return {Target::Gate, aimingPoint(), toGate ? "地球" : "月球"};
         return toGate ? Goal{Target::Gate, gate, "虫洞入口"}
                       : Goal{Target::Land, landing,
                              system == 2 ? "赤原着陆区"
@@ -358,6 +364,9 @@ void Game::board() {
     say("升空序列启动   /   已锁定虫洞坐标");
 }
 void Game::dock() {
+    flight.lunar = false;
+    flight.transferWarp = 0.;
+    flight.plan.reset();
     earthPad = pads[0];
     external = false;
     mode = Mode::Foot;
@@ -496,7 +505,9 @@ void Game::command(Command c) {
         if (c == Command::Alternate) {
             toGate = !toGate;
             setGuidance(false);
-            say(toGate ? "目标   /   虫洞" : "目标   /   着陆区");
+            say(flight.lunar ? (toGate ? "目标   /   地球" : "目标   /   月球")
+                : toGate     ? "目标   /   虫洞"
+                             : "目标   /   着陆区");
         }
         if (c == Command::Recall) {
             toGate = false;
@@ -880,7 +891,11 @@ void Game::step(const Control& in, double dt) {
         bool firing = flight.plan.armed && flight.plan.continuous && flight.plan.program[0].wait <= 1.e-9;
         // Split warped coast exactly at the atmospheric interface. A shallow
         // orbit can dip below it and rise back above in one display frame.
-        if (!system && !autoNav && !firing && flight.throttle == 0. && !in.rcs && elapsed > 0.) {
+        if (!system && !autoNav && !firing && elapsed > 0. &&
+            (flight.lunar || length(ship.pos - core) > 18500.))
+            elapsed = limitPatch(elapsed);
+        if (!system && !flight.lunar && !autoNav && !firing && flight.throttle == 0. && !in.rcs &&
+            elapsed > 0.) {
             auto p = orbitState();
             double edge = bodies[3].radiusKm + safeHeight(0), mu = gravityKm(0);
             if (length(p.r) - edge < elapsed * (length(p.v) + .012 * elapsed) && p.r.Dot(p.v) < 0.) {
@@ -889,7 +904,7 @@ void Game::step(const Control& in, double dt) {
                     elapsed = std::min(elapsed, hit + 1.e-7);
             }
         }
-        if (!firing && flight.throttle == 0. && !in.rcs && (!autoNav || flight.approach) &&
+        if (!flight.lunar && !firing && flight.throttle == 0. && !in.rcs && (!autoNav || flight.approach) &&
             gap < elapsed * (length(flight.velocity) + elapsed * .012) + .0001) {
             double t = 0.;
             V hit;

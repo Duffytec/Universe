@@ -62,6 +62,11 @@ struct Display {
     int node = 0, handle = -1, handleSign = 1;
     mutable double timeSpan = 7200., hoverTime = -1.;
     bool continuous = true, groundTrack = false;
+    bool lunarCourse = false, moonError = false, earthCourse = false;
+    double returnHeight = 62.;
+    void homePreset(Game&);
+    double lunarAltitude = 140.;
+    void lunarPreset(Game&);
     double trackLon = 0., trackLat = 0., trackMag = 1.;
     double transferHeight = 4000., editStep = 10.;
     mutable V handles[3]{};

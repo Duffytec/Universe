@@ -84,6 +84,9 @@ EarthFrame earthFrame(double elapsed, Geo place, double heading) {
             eqNorth,
             west};
 }
+bool lunarData() {
+    return loaded;
+}
 void loadLunarStates(const std::filesystem::path& data) {
     std::ifstream in(data / "luna.bin", std::ios::binary);
     char name[8];

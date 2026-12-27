@@ -212,7 +212,7 @@ void main(){
         if(layer==8){
             vec2 dis=delta/scale;
             float limb=length(dis)-1.;
-            vec3 hue=site==2?vec3(.95,.42,.18):vec3(.07,.45,.94);
+            vec3 hue=selected==13?vec3(.33,.36,.42):site==2?vec3(.95,.42,.18):vec3(.07,.45,.94);
             base*=.72;
             base+=hue*(.34*exp(-101.*abs(limb))+.119*exp(-12.*abs(limb))+.042*exp(-2.*abs(limb)));
             if(limb<=0.)base=stellarItem(selected,dis,base,true,scale);
