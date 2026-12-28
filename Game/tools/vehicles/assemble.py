@@ -1,5 +1,10 @@
 """Offline vehicle conversions, from audited files only."""
 import argparse
+import subprocess
+import tempfile
+import os
+import json
+from hashlib import sha256
 from pathlib import Path
 from dataclasses import replace
 from fetch import verify
@@ -191,6 +196,7 @@ def main():
     p.add_argument("work",type=Path)
     p.add_argument("tool",type=Path)
     p.add_argument("game",type=Path)
+    p.add_argument("--pack",type=Path,required=True)
     opts=p.parse_args()
     bank=Bank(opts.work,opts.tool.resolve(strict=True))
     root=opts.assets
@@ -219,8 +225,23 @@ def main():
     micro(bank,root)
     cargo(bank,root)
     from streets import streets
-    streets(bank,root,Path(opts.game))
-    bank.finish(opts.game)
+    # Build next to the destination. Only publish a verified, fully encoded
+    # set. A failed bake never leaves the raw FVR1 file in the game folder.
+    with tempfile.TemporaryDirectory(dir=opts.game) as scratch:
+        work=Path(scratch)
+        (work/"data").mkdir()
+        streets(bank,root,work)
+        bank.finish(work)
+        packed=work/"vehicles.bin"
+        subprocess.run([str(opts.pack.resolve(strict=True)),str(work/"data"/"vehicles.bin"),str(packed)],
+                       check=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        info=bank.work/"report.json"
+        report=json.loads(info.read_text(encoding="utf-8"))
+        report.update(packed_bytes=packed.stat().st_size,packed_sha256=sha256(packed.read_bytes()).hexdigest())
+        info.write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
+        for name in ("Vehicles.inc","Roofs.inc"):
+            (work/name).replace(opts.game/name)
+        packed.replace(opts.game/"data"/"vehicles.bin")
 
 if __name__=="__main__":
     main()

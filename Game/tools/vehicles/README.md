@@ -10,14 +10,15 @@ From the repository root with Python 3.12, a C++17 compiler, Blender 4.5.18 and 
 2. `python Game/tools/vehicles/fetch.py assets` fetches the pinned raw files and verifies the SHA-256 digests. It never runs upstream code. Existing mismatched files cause an error and remain untouched.
 3. Use the separate [Blender generator](https://github.com/mcfletch/blender-vehicles/tree/729850699941bc641c798d1437df8554d34609e1) at revision `729850699941bc641c798d1437df8554d34609e1` in `assets/blender-vehicles-729850699941bc641c798d1437df8554d34609e1`. With Blender 4.5, guard the assignment to `b.inputs['Thin Wall']` in `vehicles/scene.py` with `if 'Thin Wall' in b.inputs`. In that checkout run `blender -b --factory-startup -Y --python-exit-code 1 -P tools/run.py -- evsedan24 --export --blend` and repeat for `wagon79 suv90 cargovan75 fullvan75 coupe72 compact84`. Only generated CC0 models are packed. Different Blender builds can vary the GLB metadata. The converter checks the copyright declaration.
 4. Install the pinned offline GLB codecs with Node 22+ and `npm ci --ignore-scripts --prefix Game/tools/vehicles`. These are used by `decode.cjs` for the meshoptimizer buffers and KTX2 base colour in the tevy assets. To use a separate tools directory, copy the two `package*.json` files there, run `npm ci --ignore-scripts` there and set `NODE_PATH` to its `node_modules`. Only the converter uses Node or Python. The game requires neither.
-5. Use [meshoptimizer](https://github.com/zeux/meshoptimizer/tree/9e1f07b159d3cb777f1c67ed31fc11fd117986f4) v1.3 under `meshoptimizer/`. The reducer is a separate tool. Neither meshoptimizer nor any importer is linked into the game.
+5. Use [meshoptimizer](https://github.com/zeux/meshoptimizer/tree/9e1f07b159d3cb777f1c67ed31fc11fd117986f4) v1.3 under `meshoptimizer/`. The reducer and the GLB importer run offline. The player uses only the vertex and index codec sources, vendored from the same revision.
 
 ```sh
 m=meshoptimizer/src
 c++ -std=c++17 -O3 -ffp-contract=off -DNDEBUG -I "$m" Game/tools/vehicles/reduce.cpp \
   "$m"/allocator.cpp "$m"/quantization.cpp "$m"/simplifier.cpp "$m"/vcacheoptimizer.cpp "$m"/vfetchoptimizer.cpp -o reduce
 python Game/tools/vehicles/fetch.py assets --check
-python Game/tools/vehicles/assemble.py assets obj ./reduce Game
+cmake --build build --target stock_pack
+python Game/tools/vehicles/assemble.py assets obj ./reduce Game --pack build/Game/stock_pack
 ```
 
 On Windows pass the full path of `reduce.exe`. Run from a trusted working directory. `readers.py` supports only the layouts in this manifest. User uploads use the game's separate printer pipeline. Cached meshes in `obj` are keyed by their source attributes, material parameters, build settings and reducer bytes. `obj/report.json` includes each resulting triangle count, local pivot, size, byte count and pack digest.
@@ -28,4 +29,4 @@ On Windows pass the full path of `reduce.exe`. Run from a trusted working direct
 
 ## Runtime format
 
-FVR1 has a 16-byte little-endian header, named meshes in enum order, and a mip-major BC1 texture array. Each vertex uses 20 bytes. Positions are signed 16-bit local coordinates in the mesh bounds. Normals use three signed bytes. Surface colour includes offline ambient occlusion. Two half-float UVs and four bytes for material layer, roughness, metalness and lighting effect complete the layout. Each mesh shares one vertex buffer across 16-bit close, medium and far index ranges. Zero counts reuse a more detailed range. Instance transforms restore metre dimensions from the generated header. The game never parses a GLB, OBJ or DAE to spawn a road user.
+The offline converter writes an intermediate FVR1 stream and compares it byte for byte with the decoded FVM2 output. Use `stock_pack --decode source destination` to inspect the raw representation. FVM2 compresses one mesh at a time. Two bits per triangle preserve its original first and last vertex after decoding, including flat material and light attributes. The texture section is unchanged. FVR1 has a 16-byte little-endian header, named meshes in enum order, and a mip-major BC1 texture array. Each vertex uses 20 bytes. Positions are signed 16-bit local coordinates in the mesh bounds. Normals use three signed bytes. Surface colour includes offline ambient occlusion. Two half-float UVs and four bytes for material layer, roughness, metalness and lighting effect complete the layout. Each mesh shares one vertex buffer across 16-bit close, medium and far index ranges. Zero counts reuse a more detailed range. Instance transforms restore metre dimensions from the generated header. The game never parses a GLB, OBJ or DAE to spawn a road user.

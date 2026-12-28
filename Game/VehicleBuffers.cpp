@@ -1,4 +1,5 @@
 #include "Render.h"
+#include "Stock.h"
 #include <fstream>
 #include <cstring>
 #include <stdexcept>
@@ -84,35 +85,18 @@ void Render::loadVehicles(const fs::path& assets) {
     auto read = [&](void* data, size_t n) {
         expect(bool(input.read(static_cast<char*>(data), std::streamsize(n))));
     };
-    char tag[4];
-    uint32_t count = 0, layers = 0, side = 0;
-    read(tag, 4);
-    read(&count, 4);
-    read(&layers, 4);
-    read(&side, 4);
-    expect(std::memcmp(tag, "FVR1", 4) == 0 && count == FirstDesign - firstVehicle && layers > 0 &&
-           layers <= 64 && side == 1024);
-    std::vector<uint8_t> buffer;
-    std::vector<uint16_t> indices;
-    constexpr GLsizei stride = 20;
+    stockmesh::Reader depot;
+    depot.open(input);
+    expect(depot.file.count == FirstDesign - firstVehicle);
+    uint32_t layers = depot.file.layers, side = depot.file.side;
+    constexpr auto stride = stockmesh::stride;
+    auto& buffer = depot.vertices;
+    auto& indices = depot.indices;
     for (int i = firstVehicle; i < FirstDesign; i++) {
-        char name[24];
-        uint32_t n, base, mid, far;
-        read(name, 24);
-        read(&n, 4);
-        read(&base, 4);
-        read(&mid, 4);
-        read(&far, 4);
-        expect(name[23] == '\0' && std::strcmp(name, vehicleInfo[i - firstVehicle].name) == 0);
-        expect(n >= 3 && n <= 65535 && base >= 3 && base < 650000 && mid <= base && far <= base &&
-               base % 3 == 0 && mid % 3 == 0 && far % 3 == 0);
-        buffer.resize(n * stride);
-        indices.resize(base + mid + far);
-        read(buffer.data(), buffer.size());
-        read(indices.data(), indices.size() * 2);
-        expect(*std::max_element(indices.begin(), indices.end()) < n);
-        for (size_t p = 0; p < buffer.size(); p += stride)
-            expect(buffer[p + 16] <= layers);
+        depot.next(input);
+        const auto& record = depot.current;
+        expect(std::strcmp(record.name, vehicleInfo[i - firstVehicle].name) == 0);
+        const auto base = record.close, mid = record.medium, far = record.far;
         glBindVertexArray(vao[i]);
         glBindBuffer(GL_ARRAY_BUFFER, mesh[i]);
         glBufferData(GL_ARRAY_BUFFER, buffer.size(), buffer.data(), GL_STATIC_DRAW);
