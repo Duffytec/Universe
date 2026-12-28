@@ -29,6 +29,8 @@ int main(int argc, char** argv) {
                 g.step(c);
         };
         switch (e) {
+        case Exercise::Bends:
+        case Exercise::FirstLight:
         case Exercise::Boulevard:
         case Exercise::NightStreet: {
             check(g.roadSeat(), "city starter");
@@ -38,6 +40,7 @@ int main(int argc, char** argv) {
             check(flat(g.car.pos, p) > 14. && g.velocity > 3., "driven in city");
             break;
         }
+        case Exercise::Verge:
         case Exercise::Roam:
         case Exercise::Gardens: {
             check(g.mode == Mode::Foot, "street walk");
@@ -64,6 +67,8 @@ int main(int argc, char** argv) {
                   "return beneath survey");
             break;
         }
+        case Exercise::Bay:
+        case Exercise::Parks:
         case Exercise::Metropolis:
             check(g.mode == Mode::Drone && g.drone.pos.y > 113., "metropolis survey");
             break;

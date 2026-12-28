@@ -4903,6 +4903,18 @@ int main(int argc, char** argv) {
                             g.velocity = 14.;
                         }
                     }
+                    if (i >= 975 && i < 990) {
+                        g = Game{};
+                        ui.title = ui.practiceOpen = i < 980;
+                        ui.keyFocus = true;
+                        ui.exercise = int(Exercise::Bay) + (i - 975) % 5;
+                        startExercise(g, Exercise(ui.exercise));
+                        ui.trial = !ui.title;
+                        ui.map = i >= 985;
+                        ui.resetView(g);
+                        if (ui.map)
+                            ui.zoom = 2.46;
+                    }
                     if (i >= 967 && i <= 974) {
                         ui.map = true;
                         ui.resetView(g);

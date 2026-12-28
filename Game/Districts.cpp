@@ -1,4 +1,5 @@
 #include "Roads.h"
+#include "Suburbs.h"
 #include "Coast.h"
 #include "Landscape.h"
 #include <fstream>
@@ -534,15 +535,15 @@ struct Page {
         return std::min(a.x, b.x) < corner.x + townPitch + gap && std::max(a.x, b.x) > corner.x - gap &&
                std::min(a.z, b.z) < corner.z + townPitch + gap && std::max(a.z, b.z) > corner.z - gap;
     }
-    void segment(V a, V b, double width) {
-        if (!near(a, b, shoulder) || d2(a, b) < 1.e-6)
+    void segment(V a, V b, double width, double margin = shoulder) {
+        if (!near(a, b, margin) || d2(a, b) < 1.e-6)
             return;
         auto id = uint16_t(paths.size());
         paths.push_back({a, b, width, b - a, 1. / d2(a, b)});
-        int i0 = cell(std::min(a.x, b.x) - corner.x - shoulder),
-            i1 = cell(std::max(a.x, b.x) - corner.x + shoulder);
-        int j0 = cell(std::min(a.z, b.z) - corner.z - shoulder),
-            j1 = cell(std::max(a.z, b.z) - corner.z + shoulder);
+        int i0 = cell(std::min(a.x, b.x) - corner.x - margin),
+            i1 = cell(std::max(a.x, b.x) - corner.x + margin);
+        int j0 = cell(std::min(a.z, b.z) - corner.z - margin),
+            j1 = cell(std::max(a.z, b.z) - corner.z + margin);
         for (int y = j0; y <= j1; ++y)
             for (int x = i0; x <= i1; ++x) {
                 auto& head = heads[y * cells + x];
@@ -551,6 +552,35 @@ struct Page {
                 refs.push_back({id, head});
                 head = uint16_t(refs.size());
             }
+    }
+    struct PlotRef {
+        const Residence* plot;
+        uint16_t next;
+    };
+    std::array<uint16_t, cells * cells> estates{};
+    std::vector<std::shared_ptr<const Suburb>> edges;
+    std::vector<PlotRef> lots;
+    void estate(const Town& t) {
+        edges.push_back(suburbs(t));
+        const auto& s = *edges.back();
+        for (auto& r : s.streets)
+            for (size_t k = 1; k < r.path.size(); ++k)
+                segment(r.path[k - 1], r.path[k], laneWidth, 39.);
+        for (auto& plot : s.plots) {
+            const V pos = plot.lot.base;
+            if (!near(pos, pos, 31.))
+                continue;
+            int x0 = cell(pos.x - corner.x - 31.), x1 = cell(pos.x - corner.x + 31.);
+            int z0 = cell(pos.z - corner.z - 31.), z1 = cell(pos.z - corner.z + 31.);
+            for (int z = z0; z <= z1; ++z)
+                for (int x = x0; x <= x1; ++x) {
+                    auto& id = estates[z * cells + x];
+                    if (lots.size() >= 65535)
+                        throw std::runtime_error("Residential cell capacity");
+                    lots.push_back({&plot, id});
+                    id = uint16_t(lots.size());
+                }
+        }
     }
 };
 struct Gate {
@@ -680,8 +710,12 @@ void prepare(Page& out, int ix, int iz) {
     for (int j = iz - 1; j <= iz + 1; ++j)
         for (int i = ix - 1; i <= ix + 1; ++i) {
             auto a = district(i, j);
-            if (a.exists() && out.near(a.p, a.p, std::max(1150., std::hypot(a.halfX(), a.halfZ()) + pad + 20.)))
+            if (a.exists() && out.near(a.p, a.p,
+                                       std::max(1150., std::hypot(a.halfX(), a.halfZ()) +
+                                                           (residential(a) ? 1070. : pad + 20.))))
                 out.towns.push_back(a);
+            if (residential(a) && out.near(a.p, a.p, std::hypot(a.halfX(), a.halfZ()) + fringeWidth + 47.))
+                out.estate(a);
         }
     for (int j = iz - 3; j <= iz + 3; ++j)
         for (int i = ix - 3; i <= ix + 3; ++i) {
@@ -730,6 +764,7 @@ constexpr double missed = 1.e7;
 struct Sample {
     double d = missed, h = 0., dx = 0., dz = 0., width = 0., cross = 80., urban = 0., foundation = 0.;
     bool built = false;
+    double yard = 0., platform = 0.;
     void offer(double x, double z, double elevation, double half) {
         double distance = std::sqrt(x * x + z * z);
         if (distance - half < d - width) {
@@ -831,7 +866,24 @@ Sample inspect(double x, double z) {
         }
         s.cross = std::min(s.cross, std::max(along, across) - 4.);
     }
-    uint16_t head = a.heads[a.bucket(x, z)];
+    int bin = a.bucket(x, z);
+    for (auto k = a.estates[bin]; k;) {
+        auto& ref = a.lots[k - 1];
+        k = ref.next;
+        const auto& plot = *ref.plot;
+        auto& lot = plot.lot;
+        V q = p - lot.base;
+        double edge =
+            std::max(std::abs(q.Dot(plot.u)) - .5 * lot.size.x, std::abs(q.Dot(plot.v)) - .5 * lot.size.z);
+        if (edge < 5.)
+            s.built = true;
+        double weight = 1. - smooth((edge - 1.9) / 6.);
+        if (weight > s.yard) {
+            s.yard = weight;
+            s.platform = lot.base.y;
+        }
+    }
+    uint16_t head = a.heads[bin];
     for (; head;) {
         auto ref = a.refs[head - 1];
         head = ref.next;
@@ -860,16 +912,23 @@ double gradeLandscape(double x, double z, double natural, Pavement* paint) {
     if (paint)
         *paint = s.pavement();
     double base = natural + s.urban * (s.foundation - natural);
+    auto yard = [&](double y) {
+        if (s.yard <= 0.)
+            return y;
+        double amount = s.yard * smooth((s.d - s.width - .71) / 2.41);
+        return y + (s.platform - y) * amount;
+    };
     if (s.d > shoulder)
-        return base;
+        return yard(base);
     double dist = std::max(0., s.d - s.width - 1.44);
     if (dist < .01)
         return s.h;
-    double k = std::clamp(15. + std::abs(base - s.h) * 1.18, 19., shoulder - s.width - 1.5);
+    double k = std::clamp(15. + std::abs(base - s.h) * 1.18, 19.,
+                          s.width == laneWidth ? 31. : shoulder - s.width - 1.5);
     if (dist >= k)
-        return base;
+        return yard(base);
     double cut = s.h + std::clamp(base - s.h, -dist * .61, dist * .78) * smooth(dist / 12.);
-    return cut + (base - cut) * smooth(dist / k);
+    return yard(cut + (base - cut) * smooth(dist / k));
 }
 
 RoadNetwork roadNetwork(V eye, double range) {
@@ -1204,6 +1263,19 @@ namespace {
 double probe(V p, double radius, bool landing) {
     const auto& a = page(p.x, p.z);
     double best = -1.e6;
+    for (auto k = a.estates[a.bucket(p.x, p.z)]; k;) {
+        auto& ref = a.lots[k - 1];
+        k = ref.next;
+        auto& plot = *ref.plot;
+        auto& lot = plot.lot;
+        V d = p - lot.base;
+        const double z = std::abs(d.Dot(plot.v));
+        if (d.y < -1. || std::abs(d.Dot(plot.u)) > lot.size.x * .5 + radius || z > lot.size.z * .5 + radius)
+            continue;
+        double top = lot.base.y + lot.size.y - ridge(lot) * saturate((z - radius) * 2. / lot.size.z);
+        if (landing ? top <= p.y + .46 : top > p.y)
+            best = std::max(best, top);
+    }
     for (auto& t : a.towns) {
         V q = t.local(p);
         if (q.y < -1. || q.y > 205. || terrace(t, q) > radius)
@@ -1334,11 +1406,18 @@ std::string townLabel(const Town& t) {
     return {};
 }
 std::string regionLabel(V p) {
+    const Town* nearest = nullptr;
+    double gap = 1.e9;
     for (const auto& t : page(p.x, p.z).towns) {
-        if (terrace(t, t.local(p)) < 148.)
-            return townLabel(t);
+        V relative = t.local(p);
+        double extent = residential(t) ? fringeWidth + std::clamp(relative.y * 2.8, 0., 610.) : 148.;
+        double distance = terrace(t, relative);
+        if (distance < extent && distance < gap) {
+            gap = distance;
+            nearest = &t;
+        }
     }
-    return {};
+    return nearest ? townLabel(*nearest) : std::string{};
 }
 const std::vector<int>& matchPlace(const std::string& query) {
     struct Results {

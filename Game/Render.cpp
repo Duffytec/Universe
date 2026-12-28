@@ -1,4 +1,5 @@
 #include "Render.h"
+#include "Suburbs.h"
 #include <cstring>
 #include "Spectrum.h"
 #include "Optics.h"
@@ -974,7 +975,8 @@ void Render::finish() {
 void Render::shadeTown(const Town& t) {
     if (!t.exists())
         return;
-    const double width = std::max(1024., 2. * std::max(t.halfX(), t.halfZ()) + 56.);
+    const double width =
+        std::max(1024., 2. * std::max(t.halfX(), t.halfZ()) + (residential(t) ? 2. * fringeWidth : 56.));
     if (!neighbourhood || mappedTown != t.p) {
         mappedTown = t.p;
         townAxis = t.u / width;
@@ -1045,6 +1047,55 @@ void Render::shadeTown(const Town& t) {
                     }
                 }
             }
+        if (residential(t)) {
+            auto edgeMap = suburbs(t);
+            const double pixel = width / edge;
+            for (const auto& garden : edgeMap->plots) {
+                const auto& lot = garden.lot;
+                V c = t.local(lot.base);
+                V u = garden.u, v = garden.v;
+                V p = lot.base - t.p + V(0., lot.size.y * .5, 0.);
+                silhouettes.push_back({floats(p),
+                                       floats(u * lot.size.x),
+                                       {0.f, float(lot.size.y), 0.f},
+                                       floats(v * lot.size.z),
+                                       {},
+                                       0.f});
+                int right = bin(c.x + 16.), bottom = bin(c.z + 16.);
+                for (int y = bin(c.z - 16.); y < bottom; ++y)
+                    for (int x = bin(c.x - 16.); x < right; ++x) {
+                        V d = t.u * ((x + .5) * pixel - .5 * width - c.x) +
+                              t.v * ((y + .5) * pixel - .5 * width - c.z);
+                        double a = std::abs(d.Dot(u)) - .5 * lot.size.x;
+                        double b = std::abs(d.Dot(v)) - .5 * lot.size.z;
+                        if (std::max(a, b) > 4.)
+                            continue;
+                        auto& mask = pixels[y * edge + x];
+                        if (mask[1] < 128)
+                            mask[1] = lot.use == Use::House ? 54 : 99;
+                        if (a < 0. && b < 0.)
+                            mask[0] = uint8_t(std::clamp(c.y + lot.size.y, 1., 254.));
+                    }
+            }
+            for (const auto& st : edgeMap->streets)
+                for (size_t k = 1; k < st.path.size(); ++k) {
+                    V a = t.local(st.path[k - 1]), b = t.local(st.path[k]);
+                    V axis = b - a;
+                    axis.y = 0.;
+                    double factor = 1. / std::max(.001, axis.Dot(axis));
+                    int right = bin(std::max(a.x, b.x) + 6.), bottom = bin(std::max(a.z, b.z) + 6.);
+                    for (int y = bin(std::min(a.z, b.z) - 6.); y < bottom; ++y)
+                        for (int x = bin(std::min(a.x, b.x) - 6.); x < right; ++x) {
+                            V d((x + .5) * pixel - .5 * width - a.x, 0., (y + .5) * pixel - .5 * width - a.z);
+                            d -= axis * saturate(d.Dot(axis) * factor);
+                            auto& surface = pixels[y * edge + x][1];
+                            if (d.Dot(d) < laneWidth * laneWidth)
+                                surface = 255;
+                            else if (d.Dot(d) < 26.)
+                                surface = std::max(surface, uint8_t(141));
+                        }
+                }
+        }
         glActiveTexture(GL_TEXTURE6);
         if (!neighbourhood || edge != skylineSize) {
             glDeleteTextures(1, &neighbourhood);

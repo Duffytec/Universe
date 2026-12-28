@@ -1,6 +1,8 @@
 #include "Practice.h"
 #include "World.h"
 #include "Landscape.h"
+#include "Suburbs.h"
+#include "Coast.h"
 
 namespace tide {
 const Activity& activity(Exercise e) {
@@ -20,6 +22,11 @@ const Activity& activity(Exercise e) {
         {"黑洞近轨", "卡冈图雅", "句号 加快时间     X 驾驶     M 星图     H 追踪", ""},
         {"海岛垂降", "夜海", "W / S 推力     G 水平制动     空格 悬停推力", ""},
         {"迎浪游泳", "夜海", "WASD 游动     空格 上浮     Ctrl 下潜     R 回岸", ""},
+        {"海湾航拍", "香港 · 生成海岸", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
+        {"弯道进城", "上海 · 近郊", "W 起步    A / D 转向    N 导航    M 地图", ""},
+        {"沿街散步", "悉尼 · 住宅区", "WASD 行走    C 接管汽车    V 无人机    M 地图", ""},
+        {"街区低飞", "东京 · 近郊", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
+        {"清晨出发", "纽约 · 近郊", "W 起步    A / D 转向    Tab 驾驶位    M 地图", ""},
         {"田野航测", "内布拉斯加平原", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
         {"雨林树冠", "亚马孙盆地", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
         {"沙海低飞", "撒哈拉沙漠", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
@@ -81,6 +88,98 @@ void startExercise(Game& g, Exercise e, unsigned visit) {
         g.syncAttitude();
     };
     switch (e) {
+    case Exercise::Bay:
+    case Exercise::Bends:
+    case Exercise::Verge:
+    case Exercise::Parks:
+    case Exercise::FirstLight: {
+        constexpr const char* names[]{"Hong Kong", "Shanghai", "Sydney", "Tokyo", "New York"};
+        constexpr double hours[]{14.79, 15.82, 10.71, 15.31, 8.14};
+        int index = int(e) - int(Exercise::Bay);
+        for (auto& place : townSites()) {
+            if (place.name != names[index] || place.rank < 11)
+                continue;
+            auto t = district(int(floor(place.pos.x / townPitch + .5)),
+                              int(floor((place.pos.z - townOffset) / townPitch + .5)));
+            auto fringe = suburbs(t);
+            if (fringe->streets.empty())
+                continue;
+            V p{}, front{};
+            double best = -1.e12;
+            for (auto& street : fringe->streets) {
+                if (street.parent >= 0)
+                    continue;
+                auto& path = street.path;
+                for (size_t k = 3; k + 4 < path.size(); ++k) {
+                    V pos = path[k];
+                    V dir = path[k + 3] - pos;
+                    dir.y = 0.;
+                    if (length(dir) < 21.)
+                        continue;
+                    dir = unit(dir);
+                    double facing = unit(t.p - pos).Dot(dir);
+                    double straight = unit(path[k + 1] - pos).Dot(dir) + unit(path[k + 2] - pos).Dot(dir);
+                    double score = facing * 1.79 + straight * 61. + (t.p - pos).GetLength() * .0008;
+                    if (score > best) {
+                        best = score;
+                        p = pos;
+                        front = dir;
+                    }
+                }
+            }
+            if (best < -100.)
+                continue;
+            double yaw = azimuth(front);
+            g.earth = g.proper =
+                std::fmod(86400. + (hours[index] - 7.5 - place.location.lon * (12. / pi)) * 3600., 86400.);
+            g.car = {p + right(yaw) * 1.37, yaw};
+            g.car.pos.y = surfaceHeight(0, g.car.pos.x, g.car.pos.z);
+            g.body = {p + right(yaw) * 3.97 - front * 8.72, yaw - .27, -.052};
+            g.body.pos.y = g.floorAt(g.body.pos);
+            if (e == Exercise::Bends || e == Exercise::FirstLight) {
+                g.command(Command::Car);
+                g.thirdPerson = true;
+                g.tiltSurface = -.153;
+                g.panSurface = .041;
+                g.distanceFactor = .82;
+            } else if (e == Exercise::Bay || e == Exercise::Parks) {
+                V aim = t.p - p;
+                aim.y = 0.;
+                V eye = p - unit(aim) * (e == Exercise::Bay ? 128. : 40.);
+                if (e == Exercise::Bay) {
+                    double closest = 1.e9;
+                    for (int b = -21; b <= 21; ++b)
+                        for (int a = -21; a <= 21; ++a) {
+                            V q = t.point(a * 72., b * 72.);
+                            auto water = coastalSurvey(q.x, q.z);
+                            if (water.mapped * water.water < .94 || naturalElevation(q.x, q.z) > -2.)
+                                continue;
+                            V front = unit(t.p - q);
+                            double weight = std::abs(flat(q, t.p) - 1080.) + .043 * flat(q, p);
+                            for (double d : {210., 390., 547.}) {
+                                V c = q + front * d;
+                                if (naturalElevation(c.x, c.z) > -2.)
+                                    weight += 226.;
+                            }
+                            if (weight < closest) {
+                                closest = weight;
+                                eye = q;
+                            }
+                        }
+                }
+                eye.y = t.p.y + (e == Exercise::Bay ? 173. : 109.);
+                aim = unit(t.p - eye);
+                g.command(Command::Drone);
+                g.drone = {eye, azimuth(aim), asin(aim.y) - .112};
+                g.quad.start(g.drone);
+            }
+            g.traffic.neighbourhood(0., g.earth, g.active().pos, g.body.pos, g.car.pos, {}, g.car.yaw, {});
+            g.say(activity(e).controls);
+            return;
+        }
+        startExercise(g, Exercise::Boulevard);
+        return;
+    }
     case Exercise::Prairie:
     case Exercise::Forest:
     case Exercise::Dunes:

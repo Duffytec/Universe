@@ -1,4 +1,5 @@
 #version 330 core
+#include "horizon.glsl"
 in vec3 P,leafUV,N,shadowPos;
 in float ao;
 flat in vec2 variety;
@@ -52,5 +53,10 @@ void main(){
     lit=mix(color*vec3(.147,.209,.337),lit,day);
     float fog=1.-exp(-d*.00131);
     vec3 haze=mix(vec3(.025,.057,.121),vec3(.732,.816,.864)+key*.25*scatter,day);
+    if(site==0){
+        float warm=smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y));
+        haze=groundAir(ray,sun,day,warm);
+        fog=groundMist(d,P.y);
+    }
     pixel=vec4(mix(lit,haze,fog),1.);
 }

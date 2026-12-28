@@ -1,4 +1,5 @@
 #include "Palette.h"
+#include "Suburbs.h"
 #include <cstdio>
 
 namespace tide {
@@ -27,7 +28,7 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
             next.error = error;
             next.roads = mapLines(net, origin, range + 20., error);
             for (auto& t : net.towns)
-                if (flat(origin, t.p) < range + maxTownRadius + 80.)
+                if (flat(origin, t.p) < range + maxTownRadius + fringeWidth)
                     next.areas.push_back(t);
             return next;
         };
@@ -70,6 +71,26 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
     if (span < 3300.) {
         for (const auto& town : streets.areas) {
             V off = town.local(origin);
+            if (std::abs(off.x) > town.halfX() + visible + fringeWidth ||
+                std::abs(off.z) > town.halfZ() + visible + fringeWidth)
+                continue;
+            if (residential(town)) {
+                auto outskirts = suburbs(town);
+                auto road = tint(Color{.648f, .818f, .795f, 1.f}, .60 * (1. - smooth((span - 1960.) / 1340.)));
+                auto roof = tint(Color{.417f, .548f, .572f, 1.f}, .536 * (1. - smooth((span - 1030.) / 800.)));
+                for (auto& s : outskirts->streets)
+                    for (size_t k = 1; k < s.path.size(); ++k)
+                        if (flat(s.path[k], origin) < visible + 24.)
+                            stroke(s.path[k - 1], s.path[k], std::max(.79, laneWidth * 2. * pixel), road);
+                if (span < 1830.)
+                    for (auto& g : outskirts->plots) {
+                        const auto& lot = g.lot;
+                        if (flat(lot.base, origin) > visible + 24.)
+                            continue;
+                        V r = g.u * (lot.size.x * .5);
+                        stroke(lot.base - r, lot.base + r, lot.size.z * pixel, roof);
+                    }
+            }
             if (std::abs(off.x) > town.halfX() + visible || std::abs(off.z) > town.halfZ() + visible)
                 continue;
             for (int j = -town.nz; j < town.nz; ++j)

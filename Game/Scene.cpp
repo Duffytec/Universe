@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "Suburbs.h"
 #include "Scenery.h"
 #include <map>
 #include <tuple>
@@ -1587,7 +1588,7 @@ void Scene::streets(V eye, int quality) {
         };
         cache.district = {};
         double lightRange = flat(eye, initial) < 536. ? -1.e9 : 1240.;
-        for (auto t : nearbyTowns(eye, radius)) {
+        for (auto t : nearbyTowns(eye, radius + fringeWidth)) {
             V local = t.local(eye);
             double range = std::max(std::abs(local.x) - t.halfX(), std::abs(local.z) - t.halfZ());
             if (range < lightRange) {
@@ -1773,13 +1774,13 @@ void Scene::streets(V eye, int quality) {
                             }
                         }
                     }
-                    if (medium) {
+                    if (medium || (quality > 0 && dist < 927.)) {
                         for (int l : {-1, 1}) {
                             V verge = middlePoint + V(l * (w * .5 - 1.5), .113, 0.);
                             double height = 6.1 + 1.3 * sin(i * 5.2 + j * 3.14 + l);
                             for (int u = -1; u <= 1; u++) {
                                 V p = centre + block.axis(verge + Z * (u * d * .345));
-                                if (t.aridity < .74 || u == 0)
+                                if ((medium || u == 0 || (i + j) % 2 == 0) && (t.aridity < .74 || u == 0))
                                     plant(p, height + u * .461, i + j * 3.11 + u, .44 + .146 * u, 1);
                             }
                             if (dist < 214.) {
@@ -1818,6 +1819,106 @@ void Scene::streets(V eye, int quality) {
                             save(k);
                     }
                 }
+            if (residential(t)) {
+                auto neighbourhood = suburbs(t);
+                const auto& plots = neighbourhood->plots;
+                // Consecutive lots on the same side of a street share a
+                // visibility bound and a batch, never a draw per house.
+                for (size_t a = 0; a < plots.size();) {
+                    V origin = plots[a].lot.base;
+                    size_t b = a + 1;
+                    while (b < plots.size() && b < a + 7 &&
+                           (plots[b].lot.base - origin).GetSquaredLength() < 120. * 120.)
+                        ++b;
+                    if ((origin - eye).GetSquaredLength() < (radius + 160.) * (radius + 160.)) {
+                        V low(0.), high(0.);
+                        for (size_t j = a; j < b; ++j) {
+                            auto& plot = plots[j];
+                            const Parcel& lot = plot.lot;
+                            V p = lot.base, delta = p - origin;
+                            const double dist = length(p - eye);
+                            if (dist > radius + 44.)
+                                continue;
+                            low.x = std::min(low.x, delta.x);
+                            low.y = std::min(low.y, delta.y);
+                            low.z = std::min(low.z, delta.z);
+                            high.x = std::max(high.x, delta.x);
+                            high.y = std::max(high.y, delta.y);
+                            high.z = std::max(high.z, delta.z);
+                            const bool near = dist < detailed, medium = dist < middle;
+                            Random random{lot.id};
+                            bool gable = lot.use == Use::House;
+                            int layer = gable ? 1 + 2 * int(lot.id % 2) : int((lot.id >> 1) & 1u);
+                            V tone = mineral(layer, random);
+                            if (gable)
+                                tone = mix(tone, V(1.55, 1.57, 1.56), .43);
+                            V frame = mix(V(.264, .289, .29), sand, random.next());
+                            V cap = mix(V(.156, .164, .161), V(.379, .347, .296), random.next());
+                            if (random.next() < .467 + t.aridity * .24)
+                                cap = mix(V(.306, .168, .111), V(.584, .291, .173), random.next());
+                            Model home(draft, p, plot.angle());
+                            apartment(home, lot, layer, tone, cap, frame, dist, eye.y - p.y, near, medium,
+                                      quality);
+                            double x = lot.size.x, z = lot.size.z, h = lot.size.y;
+                            if (medium) {
+                                double inset = flat(plot.verge, p) - laneWidth - z * .5;
+                                home.box({0., -.143, 0.}, {x + .14, .701, z + .14}, V(.466, .448, .419),
+                                         Concrete);
+                                home.box({-x * .156, 1.27, -z * .5}, {1.34, 2.607, .185}, ink, Weatherboard);
+                                home.box({-x * .156, 2.644, -z * .5 - .43}, {2.01, .151, 1.11}, frame,
+                                         GravelRoof);
+                                if (inset > 1.)
+                                    home.box({-x * .156, .015, -.5 * (z + inset)}, {1.44, .147, inset + .32},
+                                             sand * .78, PavementSlab);
+                                if ((lot.id & 3u) != 2u && gable)
+                                    home.box({x * .24, h - .46, z * .18}, {.67, 1.807, .64}, frame,
+                                             Weatherboard);
+                                if (near) {
+                                    home.box({-x * .156, .169, -z * .5 - .37}, {1.72, .34, .86}, frame,
+                                             Concrete);
+                                    home.box({-x * .156, 2.516, -z * .5 - .69}, {.63, .068, .16},
+                                             V(.761, .588, .324), Light);
+                                    for (int k = 0; k < 3; ++k) {
+                                        V hedge = p + home.axis({x * (.21 + .111 * k), .031, -z * .5 - .92});
+                                        plant(hedge, random.range(.82, 1.69), random.range(0., pi),
+                                              random.next(), 2);
+                                    }
+                                    if (gable) {
+                                        for (int side : {-1, 1})
+                                            home.box({0., h - ridge(lot) - .09, side * (z * .5 + .291)},
+                                                     {x + .86, .224, .212}, frame, Metal);
+                                        home.box({-x * .5 - .068, (h - ridge(lot)) * .5, -z * .415},
+                                                 {.128, h - ridge(lot), .135}, frame, Metal);
+                                    }
+                                }
+                            }
+                            // Green verge beyond the last occupied grid block.
+                            if (dist < middle + 295. && (lot.id % 8) > 1 && t.aridity < .81) {
+                                double offset = flat(plot.verge, p) - laneWidth - 1.58;
+                                V elm = p + home.axis({x * .316, .03, -offset});
+                                plant(elm, 5.76 + (lot.id >> 6) % 7 * .61, double(lot.id % 74) * .085,
+                                      .027 * (lot.id % 37), 1);
+                            }
+                        }
+                        V mid = (low + high) * .5 + origin + Y * 3.6;
+                        double bound = .5 * length(high - low) + 27.;
+                        auto save = [&](int k) {
+                            auto& items = draft[k];
+                            if (items.empty())
+                                return;
+                            cache.blocks.push_back(
+                                {mid, bound, radius, int(cache.parts.size()), int(items.size()), Shape(k)});
+                            cache.parts.insert(cache.parts.end(), items.begin(), items.end());
+                            items.clear();
+                        };
+                        for (int k : {int(Box), int(Tube), int(Gable), int(Bevel)})
+                            save(k);
+                        for (int k = RoofTanks; k <= RoofVents; ++k)
+                            save(k);
+                    }
+                    a = b;
+                }
+            }
         }
     }
     plants.insert(plants.end(), cache.canopy.begin(), cache.canopy.end());

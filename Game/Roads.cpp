@@ -1,4 +1,5 @@
 #include "Roads.h"
+#include "Suburbs.h"
 #include <queue>
 
 namespace tide {
@@ -97,6 +98,52 @@ Seed gridStart(const RoadNetwork& map, V vehicle, double& best) {
     for (int k = 0; k < int(map.towns.size()); ++k) {
         const auto& t = map.towns[k];
         V q = t.local(vehicle);
+        if (residential(t) && std::abs(q.x) < t.halfX() + fringeWidth &&
+            std::abs(q.z) < t.halfZ() + fringeWidth) {
+            const auto edge = suburbs(t);
+            const std::vector<V>* winner = nullptr;
+            const SideStreet* source = nullptr;
+            V near;
+            size_t along = 0;
+            for (const auto& st : edge->streets)
+                for (size_t u = 1; u < st.path.size(); ++u) {
+                    auto a = st.path[u - 1], b = st.path[u];
+                    V v = mix(a, b, fraction(vehicle, a, b));
+                    double d = distance2(vehicle, v);
+                    if (d < best) {
+                        best = d;
+                        winner = &st.path;
+                        source = &st;
+                        near = v;
+                        along = u;
+                    }
+                }
+            if (winner) {
+                std::vector<V> inbound{near}, outbound{near};
+                for (size_t j = along; j > 0; --j)
+                    append(inbound, (*winner)[j - 1]);
+                for (size_t j = along; j < winner->size(); ++j)
+                    append(outbound, (*winner)[j]);
+                if (source->parent >= 0) {
+                    const auto& path = edge->streets[source->parent].path;
+                    auto second = outbound;
+                    for (int j = source->end - 1; j >= 0; --j)
+                        append(outbound, path[j]);
+                    for (size_t j = size_t(source->end + 1); j < path.size(); ++j)
+                        append(second, path[j]);
+                    if (distanceAlong(second) < distanceAlong(outbound))
+                        outbound = std::move(second);
+                }
+                for (auto* way : {&inbound, &outbound}) {
+                    auto corner = t.local(way->back());
+                    append(*way, t.point(0., corner.z));
+                    append(*way, t.p);
+                }
+                s.node = k;
+                s.points =
+                    distanceAlong(inbound) < distanceAlong(outbound) ? std::move(inbound) : std::move(outbound);
+            }
+        }
         if (std::abs(q.x) > t.halfX() + 25. || std::abs(q.z) > t.halfZ() + 25.)
             continue;
         auto test = [&](V a, V b) {

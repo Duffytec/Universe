@@ -234,12 +234,22 @@ int main(int argc, char** argv) {
     CHECK(def.active() && def.cue(car, forward(0.)).direction.z < -.5);
     CHECK(def.cue(car, forward(pi)).reverse);
     CHECK(!planRoad(car, forward(0.), V{7.e6, 0., 0.}, false).active());
-    {
+    for (auto exercise : {Exercise::Boulevard, Exercise::Bends, Exercise::FirstLight}) {
         // Closed-loop fixture, not a gameplay assist. Motion goes exclusively
         // through the same steering, pedals, tyres, terrain and contacts as play.
         Game vehicle;
-        startExercise(vehicle, Exercise::Boulevard);
-        auto guide = planRoad(vehicle.car.pos, forward(vehicle.car.yaw), district(1, -1).p, false);
+        startExercise(vehicle, exercise);
+        bool local = exercise != Exercise::Boulevard;
+        V goal = district(1, -1).p;
+        if (local) {
+            std::string name = exercise == Exercise::Bends ? "Shanghai" : "New York";
+            for (auto& s : townSites())
+                if (s.name == name && s.rank >= 11)
+                    goal = s.pos;
+            CHECK(flat(goal, vehicle.car.pos) < 2400.);
+            std::cout << name << "\n";
+        }
+        auto guide = planRoad(vehicle.car.pos, forward(vehicle.car.yaw), goal, false);
         CHECK(guide.active() && guide.turns.size() > 0);
         Control hand;
         double peak = 0., speed = 0., length = 0.;
@@ -257,22 +267,24 @@ int main(int argc, char** argv) {
                 }
                 double v = std::abs(vehicle.velocity);
                 double along = cue.progress;
-                double look = 5.9 + .54 * v;
+                double look = local ? 3.44 + .369 * v : 5.9 + .54 * v;
                 double s = along + look;
-                auto before = guide.sample(s - 10.), after = guide.sample(s + 10.);
+                double window = local ? 5.74 : 10.;
+                auto before = guide.sample(s - window), after = guide.sample(s + window);
                 V target = (before + guide.sample(s) * 2. + after) * .25;
                 double aim = azimuth(after - before);
-                target += right(aim) * 2.08;
+                target += right(aim) * (local ? 1.31 : 2.08);
                 double err = wrap(azimuth(target - car.pos) - car.yaw);
                 hand.strafe = std::clamp(err * (2.1 + .13 * v), -1., 1.);
-                double cap = 18.;
+                double cap = local ? 10.1 : 18.;
                 for (int k = 0; k < 10; ++k) {
                     double s = along + 10. * k;
                     auto p = guide.sample(s);
                     auto a = p - guide.sample(s - 11.), b = guide.sample(s + 11.) - p;
                     double theta = std::abs(wrap(azimuth(b) - azimuth(a)));
                     if (theta > .06)
-                        cap = std::min(cap, sqrt(2.25 * 11. / theta + 3.2 * std::max(0., 10. * k - 18.)));
+                        cap = std::min(
+                            cap, sqrt((local ? 12.4 : 2.25 * 11.) / theta + 3.2 * std::max(0., 10. * k - 18.)));
                 }
                 cap = std::min(cap, sqrt(3. * cue.remaining));
                 // Respect the queue ahead, including stopped cars at lights.
@@ -299,11 +311,16 @@ int main(int argc, char** argv) {
             vehicle.step(hand);
             length += flat(p, vehicle.car.pos);
             impacts += vehicle.water.contacts;
-            if (n % 12 == 0 && !roadSample(vehicle.car.pos.x, vehicle.car.pos.z).paved())
+            if (n % 12 == 0 && !roadSample(vehicle.car.pos.x, vehicle.car.pos.z).paved()) {
+                if (unpaved < 5)
+                    std::cout << "off road " << n << " time " << n * tick << " pos " << vehicle.car.pos.x << " "
+                              << vehicle.car.pos.z << " speed " << vehicle.velocity << " along "
+                              << guide.cue(vehicle.car.pos, forward(vehicle.car.yaw)).progress << "\n";
                 ++unpaved;
+            }
         }
         std::cout << "Dynamic contacts " << impacts << " off pavement " << unpaved << "\n";
-        CHECK(arrived && length > 4900. && peak < 5. && !impacts && !unpaved);
+        CHECK(arrived && length > (local ? 350. : 4900.) && peak < 5. && !impacts && !unpaved);
     }
     auto links = regionalRoads({}, 8050.);
     int lateral = 0, miss = 0, blocked = 0;
