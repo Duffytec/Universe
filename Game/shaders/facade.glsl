@@ -1,6 +1,3 @@
-// Glass and the street beneath it share the same height field. Coordinates
-// are in metres, centred on the harbour. Used by the solid geometry pass.
-uniform sampler2D skyline;
 uniform int streetDetail;
 
 float lineAA(float distanceM,float halfWidth,float filterWidth){
@@ -8,9 +5,6 @@ float lineAA(float distanceM,float halfWidth,float filterWidth){
     return (1.-smoothstep(max(0.,halfWidth-f),halfWidth+f,abs(distanceM)))*min(1.,halfWidth/f);
 }
 
-float roofAt(vec2 pos,float level){
-    return 255.*textureLod(skyline,pos/1024.+.5,level).r;
-}
 vec3 surroundings(vec3 pos,vec3 refl,float day,float warm,float fine,float variant){
     // Trace a few footprints of the reflected ray through successively
     // coarser roof levels. The depth cue remains stable while strafing.
@@ -28,7 +22,7 @@ vec3 surroundings(vec3 pos,vec3 refl,float day,float warm,float fine,float varia
         const float arcs[6]=float[6](9.,19.,34.,54.,98.,182.);
         for(int i=0;i<6;++i){
             float r=arcs[i];
-            float y=pos.y+slope*r;
+            float y=pos.y-skylineOrigin.y+slope*r;
             float h=roofAt(p+d*r,max(0.,float(i)*.61-.83));
             float wall=smoothstep(.4,4.,h)*smoothstep(-2.,1.,h-y)*smoothstep(-1.,1.,y);
             float lit=.09+.39*smoothstep(.0,77.,y)+.24*fract(h*.157);
@@ -187,9 +181,29 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     vec2 filterM=max(fwidth(q)*.5,vec2(.0001));
     if(abs(n.y)>.7||kind>=34){
         float rain=smoothstep(.48,.85,dust*.71+.44*grain);
-        if(kind==37){
+        if(kind==40){
+            vec2 cell=vec2(1.01,.97);
+            vec2 seam=abs(fract(q/cell+.5)-.5)*cell;
+            float panel=max(lineAA(seam.x,.017,filterM.x),lineAA(seam.y,.016,filterM.y));
+            vec2 tab=abs(fract(q/(cell/6.)+.5)-.5)*cell/6.;
+            float bus=max(lineAA(tab.x,.0023,filterM.x),lineAA(tab.y,.0023,filterM.y));
+            base=mix(base*(.814+.133*grain+.41*bus),vec3(.491,.502,.517),panel);
+            light+=vec3(.142,.268,.352)*(.107+fres)*day;
+            spec=.617;shine=95.;
+            return;
+        }else if(kind==34 && n.y>.983){
+            vec2 s=min(q,vec2(modelPos.z,texCoord.x)-q);
+            float rim=min(s.x,s.y), fw=max(filterM.x,filterM.y);
+            float edge=lineAA(rim,.237,fw);
+            float lip=1.-smoothstep(.11,.91,rim);
+            vec2 joint=abs(fract(q/vec2(1.28,4.73)+.5)-.5)*vec2(1.28,4.73);
+            float seam=max(lineAA(joint.x,.017,filterM.x),lineAA(joint.y,.023,filterM.y));
+            float variation=hash(floor(q/vec2(1.28,4.73)));
+            base*=.76+.31*dust+.214*grain-.194*rain-.256*seam-.104*variation;
+            base=mix(base*(1.-lip*.51),base*1.46,edge);
+        }else if(kind==37){
             float band=1.-smoothstep(.255-filterM.x,.255+filterM.x,abs(mod(q.x,1.01)-.505));
-            base=mix(vec3(.102,.117,.127),vec3(.819,.813,.777),band*(.684+.41*grain));
+            base=mix(vec3(.207,.218,.226)*(.76+.395*grain),vec3(.811,.819,.798),band*(.627+.431*grain));
         }else if(kind==35){
             vec2 seam=abs(fract(q/vec2(1.73,1.15)+.5)-.5)*vec2(1.73,1.15);
             float line=max(lineAA(seam.x,.009,filterM.x),lineAA(seam.y,.009,filterM.y));
@@ -250,7 +264,7 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     }
     field=mix(field,vec3(.318,.313,.294)*(.84+.34*dust),shade*.718);
     float reflectance=(slot>=6?.355:.258)+.575*fres;
-    vec3 sky=surroundings(P,ref,day,warm,(abs(P.x)<421.&&abs(P.z)<336.)?close:0.,id);
+    vec3 sky=surroundings(P,ref,day,warm,insideSkyline(P.xz)?close:0.,id);
     sky=mix(sky,vec3(dot(sky,vec3(.282,.51,.208))),.34);
     vec3 pane=mix(field*(.083+.89*day),sky,reflectance)*(.695+.28*room);
     pane+=tint*on*(.16+.48*cast+.239*shade);

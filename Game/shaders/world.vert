@@ -97,7 +97,7 @@ void main(){
         }else{
             modelPos=vec3((u+.5)*w,(local.y+.5)*h,w);
         }
-        texCoord=vec2(h,fract(length(ax)*.917+length(az)*.397+h*.311));
+        texCoord=vec2(abs(normal.y)>.5 ? length(az) : h,fract(length(ax)*.917+length(az)*.397+h*.311));
     }
     if(paintedSurface.w<0.){paintedSurface=vec4(paintedSurface.rgb*painted,-1.-paintedSurface.w);modelPos=local;}
 #endif

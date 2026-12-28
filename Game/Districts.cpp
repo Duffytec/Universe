@@ -605,6 +605,59 @@ std::vector<Link> regionalRoads(V eye, double range) {
     return result;
 }
 
+Structure structure(const Parcel& p) {
+    Structure result;
+    if (!p.floors)
+        return result;
+    auto& m = result.masses;
+    m[result.walls++] = {V{}, p.size};
+    if (p.use == Use::House || p.use == Use::Works || p.floors < 4)
+        return result;
+    Random rng{p.id ^ 0x41d5d861u};
+    const bool office = p.use == Use::Business;
+    const double floor = (p.size.y - .64) / p.floors;
+    const double design = rng.next();
+    const int side = (p.id & 4u) ? 1 : -1;
+    auto step = [&](int level, double width, double depth, double dx, double dz) {
+        Mass& low = m[result.walls - 1];
+        double w = low.size.x * width, d = low.size.z * depth;
+        if (w < 7.4 || d < 7.6)
+            return;
+        double y = floor * level + .64;
+        double x = low.base.x + (low.size.x - w) * dx;
+        double z = low.base.z + (low.size.z - d) * dz;
+        // Keep a clear central service shaft from the lobby to the top floor.
+        x = std::clamp(x, 2.1 - w * .5, w * .5 - 2.1);
+        z = std::clamp(z, 2.1 - d * .5, d * .5 - 2.1);
+        low.size.y = y - low.base.y;
+        m[result.walls++] = {{x, y, z}, {w, p.size.y - y, d}};
+    };
+    if (office && design > .22 && p.floors >= 7) {
+        int level = 2 + int(rng.next() * 2.6);
+        double width = rng.range(.692, .876);
+        step(level, width, rng.range(.651, .935), side * .31, .209);
+    }
+    if (office && p.floors >= 13 && (design < .23 || design > .50)) {
+        int level = p.floors - 2 - int(rng.next() * 4.);
+        double width = rng.range(.713, .947);
+        step(level, width, rng.range(.716, .901), side * -.34, -.177);
+    }
+    if (!office && design < .61 && p.floors >= 5)
+        step(p.floors - (p.floors > 8 ? 2 : 1), design < .313 ? .69 : .98, design < .313 ? .925 : .716,
+             side * .446, -.448);
+    const auto& top = m[result.walls - 1];
+    if (top.size.x > 10. && top.size.z > 8. && (office || (p.id & 8u))) {
+        double w = std::min(top.size.x * .292, rng.range(4.8, 8.4));
+        double d = std::min(top.size.z * .425, rng.range(4., 7.1));
+        // Access stairs/elevator overrun, clear of the central landing area.
+        double sign = top.base.x < 0. ? -1. : 1.;
+        V corner{sign * (top.size.x * .5 - w * .5 - 1.23), top.size.y, (top.size.z - d) * rng.range(-.33, .33)};
+        m[result.walls] = {top.base + corner, {w, office ? rng.range(3.36, 5.14) : 2.97, d}};
+        result.lift = true;
+    }
+    return result;
+}
+
 Block blockPlan(const Town& t, int i, int j) {
     Block out;
     if (!t.occupied(i, j))
@@ -672,8 +725,17 @@ double probe(V p, double radius, bool landing) {
                     if (std::abs(delta.Dot(t.u)) > lot.size.x * .5 + radius ||
                         std::abs(delta.Dot(t.v)) > lot.size.z * .5 + radius)
                         continue;
-                    double top = lot.size.y + lot.base.y;
-                    double across = std::max(0., std::abs(delta.Dot(t.v)) - radius);
+                    double top = -1.e6;
+                    const double u = delta.Dot(t.u), v = delta.Dot(t.v);
+                    auto building = structure(lot);
+                    for (int section = 0; section < building.count(); ++section) {
+                        const auto& segment = building.masses[section];
+                        if (std::abs(u - segment.base.x) > segment.size.x * .5 + radius ||
+                            std::abs(v - segment.base.z) > segment.size.z * .5 + radius)
+                            break;
+                        top = lot.base.y + segment.roof();
+                    }
+                    double across = std::max(0., std::abs(v) - radius);
                     top -= ridge(lot) * saturate(across * 2. / lot.size.z);
                     if (landing ? top <= p.y + .46 : top > p.y)
                         best = std::max(best, top);

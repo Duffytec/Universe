@@ -75,6 +75,19 @@ struct Parcel {
 inline double ridge(const Parcel& lot) {
     return lot.use == Use::House ? std::min(2.18, lot.size.z * .154) : 0.;
 }
+// Local metres from the plot centre. Each box is supported by the preceding
+// box. Rendering, the collision solver and the reflection map have one source.
+struct Mass {
+    V base, size;
+    double roof() const { return base.y + size.y; }
+};
+struct Structure {
+    std::array<Mass, 4> masses{};
+    int walls = 0;
+    bool lift = false;
+    int count() const { return walls + int(lift); }
+};
+Structure structure(const Parcel& lot);
 struct Block {
     std::array<Parcel, 8> lots;
     int count = 0;

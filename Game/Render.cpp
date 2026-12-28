@@ -788,6 +788,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     terrainProgram.use();
     terrainProgram.set("noiseMap", 0);
     terrainProgram.set("roads", 8);
+    terrainProgram.set("skyline", 6);
     world.use();
     world.set("shadow", 1);
     world.set("noiseMap", 0);
@@ -971,9 +972,49 @@ void Render::finish() {
     }
     current = (current + 1) % 8;
 }
+// One byte per cell for the closest settlement. The map axes follow its
+// street grid, so fills are horizontal spans even for a rotated district.
+// It lives in the same sampler slot as the port. No work while looking around.
+void Render::shadeTown(const Town& t) {
+    if (!t.exists() || (neighbourhood && mappedTown == t.p))
+        return;
+    mappedTown = t.p;
+    int edge = 512;
+    double width = std::max(1024., 2. * std::max(t.halfX(), t.halfZ()) + 56.);
+    townAxis = t.u / width;
+    std::vector<uint8_t> pixels(edge * edge, 0);
+    auto bin = [&](double p) { return std::clamp(int(std::round(edge * (.5 + p / width))), 0, edge); };
+    for (int j = -t.nz; j < t.nz; ++j)
+        for (int i = -t.nx; i < t.nx; ++i) {
+            auto plan = blockPlan(t, i, j);
+            for (int n = 0; n < plan.count; ++n) {
+                const auto& lot = plan.lots[n];
+                auto shape = structure(lot);
+                V p = t.local(lot.base);
+                for (int k = 0; k < shape.count(); ++k) {
+                    const auto& seg = shape.masses[k];
+                    V mid = p + seg.base, half = seg.size * .5;
+                    int x = bin(mid.x - half.x), x1 = bin(mid.x + half.x);
+                    int z0 = bin(mid.z - half.z), z1 = bin(mid.z + half.z);
+                    uint8_t value = uint8_t(std::clamp(int(std::round(seg.roof())), 0, 255));
+                    for (int z = z0; z < z1; ++z)
+                        std::fill(pixels.begin() + z * edge + x, pixels.begin() + z * edge + x1, value);
+                }
+            }
+        }
+    glActiveTexture(GL_TEXTURE6);
+    if (!neighbourhood) {
+        neighbourhood = texture(GL_R8, GL_UNSIGNED_BYTE, GL_RED, edge, edge, pixels.data(), false, true);
+    } else {
+        glBindTexture(GL_TEXTURE_2D, neighbourhood);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, edge, edge, GL_RED, GL_UNSIGNED_BYTE, pixels.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
+}
 void Render::geometry(const Game& g, const View& v, int pass) {
     const auto& s = scenes[g.site()];
     V shift = s.moving.origin;
+    bool localMap = !g.site() && g.streaming() && s.urban.district.exists() && neighbourhood;
     V light = groundLight;
     V ly = unit(light.Cross(V(1, 0, 0))), lx = ly.Cross(light);
     // Near-field contact occlusion anchors the wheels, boots and lander even
@@ -1155,6 +1196,11 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             }
         }
         if (pass != 2) {
+            if (&pr == &world || &pr == &terrainProgram) {
+                pr.set("skylineOrigin", (localMap ? mappedTown : V{}) - shift);
+                pr.set("skylineAxis", localMap ? float(townAxis.x) : 1.f / 1024.f,
+                       localMap ? float(townAxis.z) : 0.f);
+            }
             if (&pr == &world) {
                 pr.set("streetDetail", stats.quality);
                 pr.set("crossingTime", float(fmod(g.earth, 48.)));
@@ -1195,7 +1241,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         sample(0, tex[0]);
         sample(1, shade.tex);
         sample(3, snow);
-        sample(6, skyline);
+        sample(6, localMap ? neighbourhood : skyline);
     }
     for (auto& b : batch)
         b.clear();
@@ -1622,8 +1668,10 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         s.update(g, v.exterior);
         if (g.streaming()) {
             streamLand(v, g.site());
-            if (!g.site())
+            if (!g.site()) {
                 s.streets(v.pos, stats.quality);
+                shadeTown(s.urban.district);
+            }
             stats.tiles = int(land.active.size());
             stats.uploaded = land.generated;
             bool wet = false;
@@ -2335,6 +2383,7 @@ Render::~Render() {
     glDeleteTextures(1, &skins);
     glDeleteTextures(2, masonry);
     glDeleteTextures(1, &skyline);
+    glDeleteTextures(1, &neighbourhood);
     glDeleteTextures(1, &snow);
     glDeleteTextures(2, soil);
     glDeleteTextures(1, &landscape);

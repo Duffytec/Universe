@@ -42,6 +42,21 @@ float edge(vec2 coord,float thickness){
     vec2 f=abs(fract(coord+.5)-.5)/max(fwidth(coord),vec2(.0001));
     return 1.-smoothstep(.0,thickness,min(f.x,f.y));
 }
+// The port and the active town share one reflection and contact field.
+uniform sampler2D skyline;
+uniform vec3 skylineOrigin;
+uniform vec2 skylineAxis;
+vec2 skylineUV(vec2 pos){
+    vec2 d=pos-skylineOrigin.xz;
+    return vec2(dot(d,skylineAxis),dot(d,vec2(-skylineAxis.y,skylineAxis.x)))+.5;
+}
+bool insideSkyline(vec2 pos){
+    vec2 uv=abs(skylineUV(pos)-.5);
+    return max(uv.x,uv.y)<.5;
+}
+float roofAt(vec2 pos,float level){
+    return 255.*textureLod(skyline,skylineUV(pos),level).r;
+}
 #ifndef HEIGHTFIELD
 in vec2 texCoord;
 #include "facade.glsl"
@@ -243,7 +258,7 @@ void main(){
 #ifdef HEIGHTFIELD
         float inset=paving.z*15.875;
         float d=length(paving.xy)*15.875;
-        float clear=paving.w;
+        float clear=max(0.,paving.w);
 #else
         float inset=-100.,d=100.,clear=0.;
 #endif
@@ -282,15 +297,33 @@ void main(){
         float edgeLine=(1.-smoothstep(.049,.119+ds*.56,abs(inset-.416)))*min(1.,.141/ds)*clear;
         float mainRoute=smoothstep(3.69,4.52,d+inset);
         float dashed=(1.-smoothstep(.044,.117+ds*.63,abs(d-.116)))*min(1.,.117/ds)*clear*mainRoute;
-        float wheel=.024*exp(-abs(abs(d-(inset+d)*.475)-.96)*3.);
-        vec2 roadUV=P.xz*vec2(.217,.225);
+        float wheel=.026*exp(-abs(abs(d-(inset+d)*.475)-.96)*3.);
+        vec2 roadUV=P.xz*vec2(889.,922.)/4096.;
         vec3 bitumen=texture(soilColor,vec3(roadUV,3.)).rgb;
-        vec3 asphalt=vec3(.138,.155,.181)*(.372+1.55*bitumen)+grain*.053-wheel;
+        float coat=.92+.14*coarse.g+.181*coarse.b;
+        float dust=smoothstep(.513,1.32,coarse.g+fine.r*.86+.57);
+        float shoulder=exp(-max(0.,inset)*1.185);
+        float gravel=smoothstep(-2.94,-.86,inset+fine.g*.32)*(1.-smoothstep(-.24,.19,inset));
+        float chalk=clamp(.864+fine.b*.336+.261*coarse.r,.31,1.);
+        vec3 asphalt=vec3(.226,.233,.245)*(.463+1.624*bitumen)*coat+grain*.112-wheel;
+        asphalt+=vec3(.053,.047,.038)*(dust*.67+shoulder);
+        // Repairs and road wear, fixed in the floating world frame.
+        if(road>.001&&dist<95.){
+            vec2 seams=P.xz*vec2(331.,187.)/4096.+.006*vec2(fine.g,coarse.r)+.029*coarse.bg;
+            vec2 block=fract(seams);
+            vec2 border=min(block,1.-block)*vec2(12.375,21.905);
+            float tar=(1.-smoothstep(.021,.044+ds,min(border.x,border.y)))*min(1.,.04/ds);
+            vec2 zone=floor(seams);
+            float patch=hash(mod(zone+vec2(9.,4.),vec2(331.,187.)));
+            float blend=(1.-smoothstep(38.,95.,dist))*smoothstep(.06,.49,clear);
+            asphalt*=1.+blend*(.193*(patch-.5)-tar*(.115+.345*patch));
+        }
+        base=mix(base,mix(vec3(.284,.263,.215),bitumen,.496)+grain*.172,gravel*.86);
         fine.rg=mix(fine.rg,(texture(soilSlope,vec3(roadUV,3.)).rg-.5)*1.85,road);
-        asphalt=mix(asphalt,vec3(.81,.87,.88),edgeLine);
-        asphalt=mix(asphalt,vec3(1.,.741,.203),dashed);
+        asphalt=mix(asphalt,vec3(.81,.846,.849),edgeLine*chalk);
+        asphalt=mix(asphalt,vec3(1.,.751,.268),dashed*chalk);
         asphalt+=.019*(1.-smoothstep(.0,.88,abs(inset-.36)));
-        if(dist>40.)asphalt=mix(asphalt,vec3(.165,.187,.201),smoothstep(40.,360.,dist)*.51);
+        if(dist>40.)asphalt=mix(asphalt,vec3(.241,.249,.261),smoothstep(40.,360.,dist)*.48);
         base=mix(base,asphalt,road);
         if(geo.y< -120.&&geo.y> -300.&&abs(geo.x)<401.&&road<.1&&P.y<0.){
             vec2 bp=abs(mod(geo-vec2(0.,-152.),vec2(32.,41.))-vec2(16.,20.5));
@@ -447,18 +480,19 @@ void main(){
             light+=base*local*(1.-day)*smoothstep(-.23,.45,P.y+1.2)*(.72+.28*n.y);
         }
     }
-#ifndef HEIGHTFIELD
-    if(world==0 && P.y<8. && (kind==4||kind==19||kind==5||kind==6)){
+    if(world==0 && insideSkyline(P.xz) && P.y-skylineOrigin.y<8. && dist<590. &&
+       (kind==4||kind==19||kind==5||kind==6||kind==15||kind==35||kind==37||kind==12)){
         float walls=roofAt(P.xz,2.2);
         float deep=roofAt(P.xz,4.1);
         result*=1.-.235*smoothstep(.12,12.,walls)-.171*smoothstep(1.,21.,deep);
+#ifndef HEIGHTFIELD
         if(kind==4&&n.y>.87&&dist<61.&&streetDetail>0){
             vec2 uv=P.xz*.28;
             vec3 grain=texture(soilColor,vec3(uv,2.)).rgb;
             result*=.92+.335*grain;
         }
-    }
 #endif
+    }
     if(world==0&&kind==15)result*=.935-.103*smoothstep(.73,1.,max(result.r,result.g));
     result+=light+vis*key*spec*pow(max(0.,dot(sun,ref)),shine)*(terra?smoothstep(.0,.18,sun.y):1.);
     if(footprints>0 && dist<44. && n.y>.48 && (kind==15 || kind==4 || kind==5 || kind==19 || kind==12 || kind==7)){

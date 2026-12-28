@@ -172,6 +172,9 @@ struct Render {
     } lunarTiles;
     GLuint skins = 0;
     GLuint masonry[2]{};
+    void shadeTown(const Town&);
+    V mappedTown{}, townAxis{};
+    GLuint neighbourhood = 0;
     GLuint skyline = 0, snow = 0, landscape = 0, atlas = 0, spectrum = 0;
     // One 16-bit pattern, reused at the base vertex of each visible patch.
     static constexpr int side = 16, grid = (terrainN - 1) / side, patches = grid * grid;

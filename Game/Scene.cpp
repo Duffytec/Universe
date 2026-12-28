@@ -107,6 +107,87 @@ void ledges(Model& m, double w, double h, double d, int layer, V frame, int qual
         }
     }
 }
+// The silhouette and stepped roofline are independent of quality and distance.
+// Furnish the roofs and balconies only where those pieces can be resolved.
+void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame, double distance, double eye,
+               bool near, bool medium, int quality) {
+    auto shape = structure(lot);
+    bool office = lot.use == Use::Business, house = lot.use == Use::House, factory = lot.use == Use::Works;
+    for (int k = 0; k < shape.walls; ++k) {
+        const auto& seg = shape.masses[k];
+        V size = seg.size;
+        double extend = k ? .0 : .32;
+        size.y -= ridge(lot);
+        Model m = home;
+        m.p += m.axis(seg.base);
+        // Vary podium stone and brick independently of the upper storeys.
+        bool podium = k == 0 && shape.walls > 1 && office;
+        int cladding = podium ? 4 + int((lot.id >> 3) & 1u) : layer;
+        V color = podium ? mix(tone, V(1.24, 1.198, 1.14), .67) : tone * (k && office ? .932 + .027 * k : 1.);
+        double h = size.y;
+        m.box(Y * ((h - extend) * .5), {size.x, h + extend, size.z}, color, wallFinish(cladding));
+        if (house) {
+            double rise = ridge(lot);
+            m.box(Y * (h + .5 * rise - .08), {size.x + .88, rise + .16, size.z + .88}, cap, GravelRoof, Gable);
+            return;
+        }
+        if (distance < 739.)
+            m.box(Y * (h - .123), {size.x + .316, .251, size.z + .316}, cap, GravelRoof);
+        if (!factory && medium && (near || office))
+            ledges(m, size.x, h, size.z, cladding, frame, near && quality > 0);
+        if (near && k + 1 < shape.walls && quality > 0) {
+            const auto& upper = shape.masses[k + 1];
+            // Metal parapet caps on exposed setback edges.
+            for (int s : {-1, 1}) {
+                double ledge = (size.x - upper.size.x) * .5 - (upper.base.x - seg.base.x) * s;
+                if (ledge > 1.26)
+                    m.box({s * (size.x * .5 - .126), h + .224, 0.}, {.26, .452, size.z}, frame * .69, Concrete);
+            }
+        }
+    }
+    if (shape.lift) {
+        const auto& stairs = shape.masses[shape.walls];
+        home.box(stairs.base + Y * (stairs.size.y * .5), stairs.size, frame * .828, Weatherboard);
+        if (medium) {
+            home.box(stairs.base + Y * (stairs.size.y - .071),
+                     {stairs.size.x + .281, .142, stairs.size.z + .291}, cap * .786, GravelRoof);
+            double x = stairs.base.x < 0. ? stairs.size.x * .5 : -stairs.size.x * .5;
+            home.box(stairs.base + V(x, 1.099, 0.), {.091, 2.219, 1.24}, ink, Panel);
+        }
+    }
+    if (!medium || factory || eye < lot.size.y - 15. || lot.floors < 3)
+        return;
+    const auto& top = shape.masses[shape.walls - 1];
+    V area = top.size;
+    double sign = top.base.x < 0. ? 1. : -1.;
+    V bank = top.base + V(sign * area.x * .283, area.y, 0.);
+    V power(.103, .178, .221);
+    if ((lot.id >> 3) % 5 <= 1 && quality > 0) {
+        // Three rows of tilted collectors on the opposite side from the lift.
+        double depth = std::min(2.07, area.z * .192);
+        for (int i = -1; i <= 1; ++i) {
+            V p = bank + Z * (i * depth * 1.251) + Y * (.124 + .109 * depth);
+            home.put(p, X * (area.x * .289), {0., .117, .025}, {0., -.208 * depth, .978 * depth}, power,
+                     RoofPanel, Box);
+            if (near)
+                home.box(p - Y * .137, {area.x * .231, .235, depth * .45}, pewter);
+        }
+    } else {
+        int count = 1 + int((lot.id >> 10) % 3);
+        double width = std::min(2.32, area.x * .255);
+        double pitch = std::min(2.79, area.z * .266);
+        for (int k = 0; k < count; ++k) {
+            V p = bank + Z * ((k - (count - 1) * .5) * pitch) + Y * .436;
+            home.box(p, {width, .872, pitch * .83}, frame * .914, Weatherboard);
+            home.rod(p + Y * .439, p + Y * .517, std::min(width, pitch * .83) * .392, ink, Panel);
+        }
+        if (near && quality > 0) {
+            V feed = bank + X * (-sign * (width * .5 + .326));
+            home.box(feed + Y * .216, {.44, .414, pitch * count}, pewter, Weatherboard);
+        }
+    }
+}
+
 void tower(Model& m, double w, double h, double d, Random& rng, bool far) {
     bool service = !far && std::abs(m.p.x - 64.) < 67. && std::abs(m.p.z + 10.) < 90.;
     double style = rng.next();
@@ -1443,7 +1524,15 @@ void Scene::streets(V eye, int quality) {
             cache.canopy.push_back({floats(p - moving.origin), float(h), float(cos(angle)), float(sin(angle)),
                                     float(tone), float(kind)});
         };
+        cache.district = {};
+        double lightRange = flat(eye, initial) < 536. ? -1.e9 : 237.;
         for (auto t : nearbyTowns(eye, radius)) {
+            V local = t.local(eye);
+            double range = std::max(std::abs(local.x) - t.halfX(), std::abs(local.z) - t.halfZ());
+            if (range < lightRange) {
+                lightRange = range;
+                cache.district = t;
+            }
             for (int j = -t.nz; j < t.nz; ++j)
                 for (int i = -t.nx; i < t.nx; ++i) {
                     if (!t.occupied(i, j))
@@ -1496,6 +1585,11 @@ void Scene::streets(V eye, int quality) {
                                          Crosswalk);
                             crossing.box({s * (left + 2.31), .012, 0.}, {north * 1.82, .021, 2.67}, sand,
                                          Crosswalk, Box, pi * .5);
+                            V mark(.721, .727, .702);
+                            crossing.box({s * left * .513, .014, s * (north + 4.24)}, {left * .836, .019, .36},
+                                         mark, Paint);
+                            crossing.box({s * (left + 4.24), .014, -s * north * .513},
+                                         {.36, .019, north * .836}, mark, Paint);
                             if (near) {
                                 V pole(s * (left + .96), 0., s * (north + .96));
                                 crossing.rod(pole, pole + Y * 4.46, .093, pewter);
@@ -1539,30 +1633,12 @@ void Scene::streets(V eye, int quality) {
                         V tone = mineral(layer, r);
                         if (house)
                             tone = mix(tone, V(1.57, 1.64, 1.68), .33);
-                        double peak = ridge(lot);
-                        double roof = h - peak;
                         V frame = mix(V(.31, .304, .284), V(.88, .862, .762), r.next());
                         V cap = mix(V(.229, .23, .232), V(.422, .431, .432), r.next());
                         if (house && r.next() > .37)
                             cap = mix(V(.312, .153, .115), V(.612, .332, .185), r.next());
-                        home.box(Y * (roof * .5 - .16), {size.x, roof + .32, size.z}, tone, wallFinish(layer));
-                        if (house) {
-                            home.box(Y * (roof + .5 * peak - .08), {size.x + .88, peak + .16, size.z + .88},
-                                     cap, GravelRoof, Gable);
-                        } else if (dist < 823.) {
-                            home.box(Y * (h - .196), {size.x + .44, .394, size.z + .44}, cap, GravelRoof);
-                            if (works || office || h > 11.) {
-                                home.box({.148 * size.x, h + .41, 0.}, {size.x * .33, .82, size.z * .41},
-                                         frame * .86, GravelRoof);
-                                if (medium) {
-                                    for (double offset : {-.21, .21}) {
-                                        V p(-size.x * .272, h + .297, size.z * offset);
-                                        home.box(p, {2.01, .594, 1.84}, frame * .92, Panel);
-                                        home.rod(p + Y * .317, p + Y * .384, .67, ink, Panel);
-                                    }
-                                }
-                            }
-                        }
+                        apartment(home, lot, layer, tone, cap, frame, dist, eye.y - lot.base.y, near, medium,
+                                  quality);
                         if (!medium)
                             continue;
                         if (works) {
@@ -1611,7 +1687,6 @@ void Scene::streets(V eye, int quality) {
                                                      {.27, 2.917, .21}, frame, Concrete);
                                     }
                                 }
-                                ledges(home, size.x, h, size.z, layer, frame, near && quality > 0);
                             }
                             if (near) {
                                 home.box({0., 1.36, z + side * .139}, {.08, 2.69, .052}, frame);

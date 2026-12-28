@@ -19,6 +19,7 @@ int main(int argc, char** argv) {
     const auto& towns = townSites();
     CHECK(towns.size() == 7342);
     auto start = std::chrono::steady_clock::now();
+    int setbacks = 0, stairs = 0;
     int verified = 0;
     int viewPoints = 0;
     for (const auto& q : towns) {
@@ -28,9 +29,43 @@ int main(int argc, char** argv) {
         int i = int(floor(q.pos.x / townPitch + .5)), j = int(floor((q.pos.z - townOffset) / townPitch + .5));
         auto town = district(i, j);
         ++viewPoints;
-        if (town.exists() && town.place >= 0 && flat(town.p, q.pos) < .1)
+        if (town.exists() && town.place >= 0 && flat(town.p, q.pos) < .1) {
             ++verified;
+            auto block = blockPlan(town, 0, 0);
+            for (int n = 0; n < block.count; ++n) {
+                const auto& lot = block.lots[n];
+                auto shape = structure(lot);
+                for (int k = 1; k < shape.count(); ++k) {
+                    auto& a = shape.masses[k - 1];
+                    auto& b = shape.masses[k];
+                    CHECK(std::abs(a.roof() - b.base.y) < .00001);
+                    CHECK(std::abs(a.base.x - b.base.x) + b.size.x * .5 <= a.size.x * .5 + .0001);
+                    CHECK(std::abs(a.base.z - b.base.z) + b.size.z * .5 <= a.size.z * .5 + .0001);
+                    bool last = k == shape.walls;
+                    if (last)
+                        ++stairs;
+                    else
+                        ++setbacks;
+                    // A drone should rest directly on a real terrace next to the upper storey.
+                    const double dx = b.base.x >= a.base.x ? -.497 : .497;
+                    const double dz = b.base.z >= a.base.z ? -.497 : .497;
+                    V rim = lot.base + town.u * (a.base.x + a.size.x * dx) +
+                            town.v * (a.base.z + a.size.z * dz) + V(0., a.roof(), 0.);
+                    CHECK(std::abs(districtSupport(rim) - rim.y) < .001);
+                    CHECK(!districtObstacle(rim + V(0., .04, 0.), .0));
+                    CHECK(districtObstacle(rim - V(0., .04, 0.), .0));
+                    V shaft = lot.base + town.u * b.base.x + town.v * b.base.z + V(0., b.base.y + .06, 0.);
+                    CHECK(districtObstacle(shaft, .03));
+                    if (last) {
+                        shaft.y = lot.base.y + b.roof();
+                        CHECK(std::abs(districtSupport(shaft) - shaft.y) < .001);
+                    }
+                }
+            }
+        }
     }
+    std::cout << setbacks << " setbacks and " << stairs << " service cores probed\n";
+    CHECK(setbacks > 210 && stairs > 70);
     CHECK(verified > 50 && verified > viewPoints * .91);
     CHECK(nearbyTowns(groundPoint({-142. * pi / 180., -10. * pi / 180.}), 6000).empty());
     auto set = nearbyTowns({0., 0., 0.}, 8100.);
