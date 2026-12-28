@@ -1953,6 +1953,18 @@ Game scene(int n) {
             86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
             86400.);
     }
+    if (n >= 1020 && n <= 1025) {
+        g = Game{};
+        startExercise(g, Exercise::Bends);
+        g.thirdPerson = true;
+        g.panSurface = n == 1024 ? .53 : n == 1025 ? -1.21 : 0.;
+        g.tiltSurface = .321;
+        g.distanceFactor = n == 1025 ? .692 : .54;
+        g.toastTime = 0.;
+        g.motion.pedalBrake = n == 1021 || n == 1023;
+        if (n == 1022 || n == 1023)
+            g.velocity = -1.;
+    }
     if (n >= 1010 && n < 1020) {
         g = Game{};
         g.stage = 5;

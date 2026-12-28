@@ -553,11 +553,15 @@ void courierEV(Model frame, const Game* g, double advance, double angle, V shade
         a.v = frame.axis(x.Cross(f));
         a.w = frame.axis(-f);
     };
-    double brake = g ? g->longG : stopping ? -.6 : 0.;
+    bool brake = g ? g->brakeLights() : stopping;
+    bool reversing = g && g->velocity < -.15;
     align(body, pitch + (g ? g->motion.pitch : 0.), bank + (g ? g->motion.roll : 0.));
     if (g)
         body.p += frame.axis(Y * g->motion.heave);
-    Material state = !lamps ? Parked : brake < -.1 ? StopLights : g && g->velocity < -.15 ? Backing : Finish;
+    Material state = !lamps      ? Parked
+                     : reversing ? (brake ? ReverseBrake : Backing)
+                     : brake     ? StopLights
+                                 : Finish;
     body.stockPart(info.body, shade, state);
     body.stockPart(info.glass);
     if (distance < 23.) {

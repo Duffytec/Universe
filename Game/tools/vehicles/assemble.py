@@ -49,6 +49,7 @@ def skydio(bank,root):
 
 
 def concept(bank,root):
+    from tail import coating,equipment
     folder=root/'khronos/Models/CarConcept/glTF-Binary'
     f=File(folder/'CarConcept.glb')
     # The reference is posed with turned front wheels. Use one straight
@@ -62,6 +63,8 @@ def concept(bank,root):
             if emissive:
                 tex=bank.texture('conceptDisplay',f.image(emissive['index']))
     def shade(p):
+        if p.node=="StreetEquipment":
+            return coating[p.mat]
         v=albedo(f.materials[p.material])
         if p.mat.startswith("Paint 1"):
             return Finish((.965,.972,.982),.21,.39,effect=1)
@@ -99,7 +102,8 @@ def concept(bank,root):
     # Keep exterior glass separate for the transparent pass and driver view.
     steering=[q for q in frame if q.node.startswith('InteriorSteeringWheel')]
     fixed=[q for q in frame if q.mat!='Glass' and not q.node.startswith('InteriorSteeringWheel')]
-    bank.add("Apex",fixed,shade,(36500,8750,1275),10)
+    fixed.extend(equipment(fixed))
+    bank.add("Apex",fixed,shade,(37300,8980,1275),10)
     bank.add("ApexHand",steering,shade,(1700,318,85),8)
     bank.add("ApexGlass",[q for q in frame if q.mat=='Glass'],shade,(2250,620,142),0)
     wf=[q for q in p if q.node in ('99','WheelRearRRim','WheelRearRBrakeDisc')]

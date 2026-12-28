@@ -1222,9 +1222,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             ++lamps;
         };
         if (g.mode == Mode::Car)
-            headlights(g.car, g.roadPitch + g.motion.pitch, 1.24, g.longG < -.1 ? 1. : .16);
+            headlights(g.car, g.roadPitch + g.motion.pitch, 1.24, g.brakeLights() ? 1. : .16);
         if (!g.site() && (flat(v.pos, initial) < 252. || g.traffic.used)) {
-            std::array<std::pair<double, int>, Traffic::count + 4 * Traffic::Lane::capacity> list;
+            std::array<std::pair<double, int>, Traffic::count + Traffic::routeLimit * Traffic::Lane::capacity>
+                list;
             int n = 0;
             double radius = light.y < .13 ? 62. : 38.;
             for (int i = flat(v.pos, initial) < 252. ? 0 : Traffic::count; i < g.traffic.total(); i++) {

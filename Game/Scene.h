@@ -38,7 +38,8 @@ enum Material {
     SignalEast,
     RoofPanel,
     BayShade,
-    StreetLED
+    StreetLED,
+    ReverseBrake = 43
 };
 enum Shape {
     Box,

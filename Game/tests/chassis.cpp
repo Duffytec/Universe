@@ -9,6 +9,23 @@ static void test(bool ok, const char* signal) {
     }
 }
 int main() {
+    {
+        Game car;
+        car.stage = 5;
+        car.command(Command::Car);
+        Control action;
+        action.brake = .8;
+        car.step(action);
+        test(car.brakeLights(), "held at rest");
+        action.brake = 0.;
+        action.move = -1.;
+        for (int k = 0; k < 160; k++)
+            car.step(action);
+        test(car.velocity < -.5 && car.longG < -.1 && !car.brakeLights(), "reverse is not braking");
+        action.move = 1.;
+        car.step(action);
+        test(car.velocity < -.4 && car.brakeLights(), "braking in reverse");
+    }
     Game g;
     g.stage = 5;
     g.command(Command::Car);

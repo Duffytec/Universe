@@ -634,11 +634,15 @@ struct Game {
     };
     struct RoadMotion {
         std::array<Tyre, 6> tyres{};
-        bool initialized = false, assist = true;
+        bool initialized = false, assist = true, pedalBrake = false;
         double intervention = 0., sliding = 0., skid = 0.;
         double drive = 0., lateral = 0., accel = 0., jerk = 0., heave = 0., heaveRate = 0., pitch = 0.,
                pitchRate = 0., roll = 0., rollRate = 0., tireSlip = 0.;
     } motion;
+    bool brakeLights() const {
+        return motion.pedalBrake ||
+               (std::abs(velocity) > .16 && motion.drive * std::copysign(1., velocity) < -1.28);
+    }
     void driveGround(Pilot&, const Control&, double wet, double power, double dt);
     bool following() const { return thirdPerson && phase == Phase::Ground; }
     Pilot observer() const;

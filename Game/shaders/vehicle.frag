@@ -249,10 +249,10 @@ void main(){
     if(effect==14)result+=paint*paint*.54*(1.-daylight);
     if(lamps!=24){
         if(effect==3)result+=paint*(.62+.685*(1.-daylight));
-        if(effect==4)result+=paint*(lamps==23?1.36:.37+.16*(1.-daylight));
+        if(effect==4)result+=paint*((lamps==23||lamps==43)?1.36:.37+.16*(1.-daylight));
         if(effect==5)result+=paint*.092;
         if(effect==6)result=paint*(.82+.2*daylight);
-        if(effect==7&&lamps==25)result+=vec3(.84);
+        if(effect==7&&(lamps==25||lamps==43))result+=vec3(.84);
     }
     if(cabin){
         float speed=length(ram);

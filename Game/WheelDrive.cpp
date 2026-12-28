@@ -124,6 +124,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     bool changing = u * in.move < -.039;
     double brake = in.jump ? 1. : saturate(in.brake);
     bool braking = brake > 0. || changing;
+    d.pedalBrake = braking;
     bool coast = std::abs(in.move) < .001 && !braking;
     // Fixed reduction drive: torque-limited below base speed, then
     // power-limited; pedal input is a torque request, never a velocity.
