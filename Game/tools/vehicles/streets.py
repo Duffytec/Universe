@@ -32,6 +32,7 @@ PROPS = [
     ("RoofCooling", "rooftop-condenser-pair", (316, 147, 48)),
     ("RoofHandler", "rooftop-air-handler", (198, 0, 52)),
     ("RoofVents", "rooftop-vent-stacks", (344, 153, 46)),
+    ("InsulatedCrate", "cooler-box", (3076, 672, 116)),
 ]
 
 

@@ -1006,7 +1006,7 @@ bool Game::clearSurface(V v, V p, Mode mode) const {
         return false;
     if (auto boat = nearFerry(v); boat && boat->blocked(v, clearance))
         return false;
-    if (cityObstacle(v, clearance) || fieldObstacle(v, clearance))
+    if (patrol.blocks(v, p, clearance) || cityObstacle(v, clearance) || fieldObstacle(v, clearance))
         return false;
     if (mode != Mode::Drone && floorAt(v) > v.y + (mode == Mode::Car ? .57 : .32))
         return false;
@@ -1246,6 +1246,7 @@ void Game::step(const Control& in, double dt) {
         if (flat(active().pos, initial) < 650. || flat(body.pos, initial) < 650.)
             traffic.update(dt, body.pos, remote, speed, ev.yaw, pace);
         traffic.neighbourhood(dt, earth, active().pos, body.pos, remote, speed, ev.yaw, pace);
+        patrol.update(dt, earth, active().pos, body.pos, remote);
     }
     if (!site() && flat(active().pos, {3, 0, -12}) < 55.)
         relay.step(dt);

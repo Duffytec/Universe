@@ -11,6 +11,7 @@
 #include "Lander.h"
 #include "Entry.h"
 #include "Relay.h"
+#include "Patrol.h"
 #include "Workshop.h"
 #include "Ripples.h"
 #include "Marine.h"
@@ -430,6 +431,7 @@ struct Game {
         return forward(ship.yaw, ship.pitch);
     }
     Traffic traffic;
+    Patrol patrol;
     // Satellite ages are local mission seconds. -1 means still stowed.
     // Only the current close release needs an inertial bus. Once out of
     // visual range the coverage clock alone represents its survey.

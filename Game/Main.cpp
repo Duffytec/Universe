@@ -1953,6 +1953,62 @@ Game scene(int n) {
             86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
             86400.);
     }
+    if (n >= 1010 && n < 1020) {
+        g = Game{};
+        g.stage = 5;
+        g.earth = g.proper = n == 1019 ? 18790. : 21.;
+        g.mode = Mode::Drone;
+        bool town = n >= 1017;
+        V focus = initial;
+        if (town) {
+            startExercise(g, Exercise::Metropolis);
+            auto towns = nearbyTowns(g.active().pos, 239.);
+            for (const auto& t : towns)
+                if (t.place >= 0) {
+                    focus = t.p;
+                    break;
+                }
+        }
+        V away{1.e5, 0., 1.e5};
+        g.patrol.update(0., g.earth, focus, away, away);
+        if (!g.patrol.count)
+            throw std::runtime_error("Missing street patrol");
+        auto& q = g.patrol.units[0];
+        V eye, centre;
+        if (n == 1015 || n == 1016) {
+            g.relay.enabled = true;
+            for (int j = 0; j < (n == 1015 ? 56 : 1432); ++j)
+                g.relay.step(tick);
+            auto& d = g.relay;
+            double a = smooth(d.fraction);
+            centre = V(1.65 + .99 * (d.px + (d.x - d.px) * a), .356, -8. - d.pz - (d.z - d.pz) * a);
+            eye = centre + (n == 1015 ? V(.707, .326, .861) : V(1.41, 3.4, 4.61));
+        } else {
+            q.sign = -1;
+            q.pace = q.limit;
+            q.along = q.length * (town ? .375 : .429);
+            q.stride = .083 + (n - 1010) * .16;
+            V front = forward(q.yaw()), side = right(q.yaw());
+            centre = q.position() + V(0., .694, 0.);
+            eye = centre +
+                  front * (n == 1011   ? .24
+                           : n == 1012 ? -1.91
+                           : n == 1019 ? -.52
+                                       : 1.768) +
+                  side * (n == 1018   ? 4.83
+                          : n == 1011 ? 1.744
+                                      : .818) +
+                  V(0., n == 1019 ? .053 : .256, 0.);
+            if (n == 1013 || n == 1014)
+                eye = centre + front * (n == 1013 ? 4.84 : 17.46) - side * 1.5 + V(0., .913, 0.);
+        }
+        V aim = unit(centre - eye);
+        g.mode = Mode::Drone;
+        g.thirdPerson = false;
+        g.quad.live = false;
+        g.drone = {eye, azimuth(aim), asin(aim.y)};
+        g.toastTime = 0.;
+    }
     if (n >= 990 && n < 1010) {
         // An ordinary, occupied parcel of each new style. No inspection-only
         // geometry or materials. These are just reproducible camera poses.

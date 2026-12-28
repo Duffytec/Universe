@@ -1,6 +1,6 @@
 # Vehicle asset build
 
-Gameplay only reads the shipped `Game/data/vehicles.bin` and generated `Game/Vehicles.inc` and `Game/Roofs.inc`. Run these steps only to rebuild them. See [vehicle credits](../../data/NOTICE.md#imported-vehicles) and each upstream licence before redistributing anything. The raw artwork and build tools are separate from the game.
+Gameplay only reads the shipped `Game/data/vehicles.bin` and generated `Game/Vehicles.inc`, `Game/Roofs.inc` and `Game/RobotJoints.inc`. Run these steps only to rebuild them. See [vehicle credits](../../data/NOTICE.md#imported-vehicles) and each upstream licence before redistributing anything. The raw artwork and build tools are separate from the game.
 
 ## Rebuild
 

@@ -948,22 +948,42 @@ void droneView(Model& d, double t, const Quad& q, bool live = false) {
         }
     }
 }
-void walker(Model& m, double t) {
-    m.gem({0, .96, 0}, {.49, .56, .32}, white);
-    m.gem({0, 1.41, 0}, {.43, .34, .39}, white);
-    m.gem({0, 1.41, -.165}, {.38, .21, .105}, black);
-    m.gem({0, 1.41, -.221}, {.23, .04, .014}, cyan, Light);
-    m.gem({0, 1.05, .21}, {.42, .32, .19}, amber);
-    for (int s : {-1, 1}) {
-        double a = s * sin(t);
-        V foot(s * .144, .088 + std::max(0., s * cos(t)) * .11, -a * .235);
-        V knee(s * .13, .43, -a * .135 - .085), elbow(s * .322, .86, a * .12);
-        m.rod({s * .15, .75, 0}, knee, .095, ink);
-        m.rod(knee, foot, .081, white);
-        m.gem(foot, {.19, .13, .32}, ink);
-        m.rod({s * .315, 1.16, 0}, elbow, .083, ink);
-        m.rod(elbow, {s * .32, .635, a * .18 - .115}, .085, white);
-        m.gem({s * .31, 1.16, 0}, {.19, .19, .21}, white);
+void walker(Model& m, const Patrol::Unit& bot, double distance) {
+    if (distance > 48.) {
+        m.stockPart(G1Distant);
+        return;
+    }
+    const auto pose = servicePose(bot.stride, bot.pace / bot.limit);
+    Model core = m;
+    core.p += m.axis(pose.centre);
+    core.stockPart(G1Body);
+    auto hinge = [&](const PatrolJoint& joint, Shape kind) {
+        Model group = m;
+        group.p += m.axis(joint.pivot);
+        group.v = m.axis(joint.turn(Y));
+        group.w = m.axis(joint.turn(Z));
+        group.stockPart(kind);
+    };
+    for (int side = 0; side < 2; ++side) {
+        const auto& leg = pose.sides[side];
+        int first = side ? G1RightThigh : G1LeftThigh;
+        hinge(leg.thigh, Shape(first));
+        hinge(leg.shin, Shape(first + 1));
+        hinge(leg.foot, Shape(first + 2));
+        hinge(leg.arm, Shape(first + 3));
+        hinge(leg.hand, Shape(first + 4));
+    }
+}
+void porter(Model& bot, bool live) {
+    bot.stockPart(TidyBase);
+    bot.box({0., .478, 0.}, {.494, .271, .303}, V(1.), Finish, InsulatedCrate);
+    bot.box({0., .337, 0.}, {.452, .017, .382}, ink);
+    bot.box({0., .269, -.234}, {.242, .019, .011}, live ? mint : pewter, live ? Light : Metal);
+    bot.box({0., .205, -.231}, {.327, .062, .01}, black);
+    for (int side : {-1, 1}) {
+        bot.box({.102 * side, .203, -.238}, {.042, .034, .016}, glass, Panel);
+        for (int wheel : {-1, 1})
+            bot.tire({side * .167, .045, wheel * .153}, .045, .061, black);
     }
 }
 // The NASA bodies share the game's drive choices and landing assembly.
@@ -2208,6 +2228,16 @@ void Scene::update(const Game& g, bool exterior) {
                       g.traffic.braking(k), true, type, d);
         }
     }
+    if (!system)
+        for (int i = 0; i < g.patrol.count; ++i) {
+            const auto& unit = g.patrol.units[i];
+            V position = unit.position();
+            double range = length(position - eye);
+            if (range < 116.) {
+                Model robot(moving, position, unit.yaw());
+                walker(robot, unit, range);
+            }
+        }
     if (!system && flat(eye, initial) < 600.) {
         if (flat(eye, initial) < 276.)
             plants.insert(plants.end(), avenue.begin(), avenue.end());
@@ -2220,14 +2250,10 @@ void Scene::update(const Game& g, bool exterior) {
         double alpha = smooth(courier.fraction);
         V p(1.65 + .99 * (courier.px + (courier.x - courier.px) * alpha), 0.,
             -8. - courier.pz - (courier.z - courier.pz) * alpha);
-        Model bot(moving, p);
-        bot.gem({0, .265, 0}, {.76, .34, .72}, ink);
-        bot.gem({0, .558, 0}, {.65, .41, .63}, amber);
-        bot.box({0, .78, 0}, {.68, .065, .64}, courier.enabled ? mint : pewter,
-                courier.enabled ? Light : Metal);
-        for (int i : {-1, 1})
-            for (int j : {-1, 1})
-                bot.tire({i * .33, .14, j * .21}, .14, .15, black);
+        if (length(p - eye) < 99.) {
+            Model bot(moving, p + Y * .042, pi);
+            porter(bot, courier.enabled);
+        }
         m.box({1.65 + .99 * courier.tx, .063, -8. - courier.tz}, {.66, .03, .66}, mint, Light);
         for (int i = 0; i < Traffic::count; i++) {
             Pilot car = g.traffic.pose(i);
@@ -2241,14 +2267,6 @@ void Scene::update(const Game& g, bool exterior) {
                 constexpr int road[] = {1, 2, 6, 5, 7, 3, 6, 5, 4, 8, 6, 5, 2, 1, 6, 5, 3, 8, 6, 5, 1, 4, 6, 5};
                 courierEV(runner, nullptr, wheel, steer, shade, g.traffic.braking(i), true,
                           road[i % std::size(road)], d);
-            }
-        }
-        for (int i = 0; i < 9; i++) {
-            double s = fmod(i * 33. + t * 1.34, 320.);
-            V p(i % 2 ? 4.8 : 1.65, 0, s < 160 ? 72. - s : s - 248.);
-            if (length(p - g.eye()) < 85) {
-                Model robot(moving, p, s < 160 ? 0 : pi);
-                walker(robot, t * 5.6 + i);
             }
         }
         for (const auto& v : g.ferries().ships) {
