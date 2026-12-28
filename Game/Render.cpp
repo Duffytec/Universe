@@ -1584,11 +1584,12 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             stats.total += int(a.size());
         // No sunlight reaches Earth's night side. The matching shader branch
         // does not sample the depth texture until it has been refreshed.
+        const V shadowTarget = g.padStack() ? g.ship.pos + V(0., 27., 0.) : v.pos;
         if ((!g.system && groundLight.y <= -.151) || (g.onMoon() && v.pos.y > 254.))
             lastSystem = -1;
-        else if (lastSystem != g.site() || length(lightCenter - v.pos) > 14 ||
+        else if (lastSystem != g.site() || length(lightCenter - shadowTarget) > 14 ||
                  std::abs(g.proper - lastShadow) > .08) {
-            lightCenter = v.pos;
+            lightCenter = shadowTarget;
             double expand = g.site() ? 0. : smooth((flat(v.pos, initial) - 237.) / 210.);
             shadowExtent = mix({73., 73., 180.}, {197., 197., 441.}, expand);
             lastShadow = g.proper;
@@ -2040,13 +2041,15 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     }
     if ((g.mode == Mode::Ship && !g.freeLook) || (g.mode == Mode::Car && !v.exterior && !g.roadSeat())) {
         glDepthMask(GL_TRUE);
-        glDepthRange(0., .04);
+        glDepthRange(0., g.padStack() ? 1. : .04);
         glEnable(GL_CULL_FACE);
-        if (g.tracking())
-            scenes[g.site()].vehicleView(g);
-        else
-            scenes[g.site()].console(g, width, height);
-        geometry(g, v, 3);
+        if (!g.padStack()) {
+            if (g.tracking())
+                scenes[g.site()].vehicleView(g);
+            else
+                scenes[g.site()].console(g, width, height);
+            geometry(g, v, 3);
+        }
         double power = g.onThrusters() ? g.luna.nozzle
                        : g.entering()  ? g.descent.throttle
                        : g.powered()   ? g.launch.power()

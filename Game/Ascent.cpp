@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Landscape.h"
 #include <istream>
 #include <ostream>
 namespace tide {
@@ -704,6 +705,27 @@ Game::Tracking Game::trackingView() const {
     }
     V z = horizontal * cos(tilt) + up * sin(tilt);
     V x = unit(z.Cross(up));
-    return {x, x.Cross(z), z, range, offset, rise};
+    const V y = x.Cross(z);
+    if (powered() && ship.pos.y < range + 272.) {
+        // Stay on the near side of the first building along the sightline.
+        // The skyline's 32 m bins keep each probe local.
+        V centre = ship.pos + launch.direction() * (launch.kit.stackHeight(launch.level) - offset);
+        V sight = -z - y * (rise / range);
+        for (double d = 23.; d < range + 3.; d += 3.) {
+            double hi = std::min(d, range);
+            if (!cityObstacle(centre + sight * hi, 1.55))
+                continue;
+            double lo = d - 3.;
+            for (int j = 0; j < 5; j++) {
+                double mid = .5 * (lo + hi);
+                if (cityObstacle(centre + sight * mid, 1.55))
+                    hi = mid;
+                else
+                    lo = mid;
+            }
+            return {x, y, z, lo, offset, rise * lo / range};
+        }
+    }
+    return {x, y, z, range, offset, rise};
 }
 } // namespace tide

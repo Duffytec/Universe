@@ -1808,6 +1808,11 @@ Game scene(int n) {
         g.zoomShip = n == 815 ? .865 : n < 820 ? .78 : .99;
         g.toastTime = 0.;
     }
+    if (n >= 826 && n < 838) {
+        g = scene(317);
+        g.panShip = (n - 825) * pi / 6.;
+        g.tiltShip = .045;
+    }
     return g;
 }
 } // namespace

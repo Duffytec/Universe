@@ -1406,6 +1406,8 @@ void Scene::update(const Game& g, bool exterior) {
     }
     if (g.phase != Phase::Ground && g.ship.pos.y > 240)
         return;
+    if (g.padStack())
+        vehicleView(g);
     if (g.powered() && g.launch.altitude() < 2.) {
         // A mobile launch barge appears only for a staged departure.
         Model rig(moving, launchDeck);
@@ -1603,7 +1605,7 @@ void Scene::update(const Game& g, bool exterior) {
         if (p.onboard() || p.site != system ||
             (!exterior && g.work.pilot && p.base >= 0 && g.work.pieces[p.base].id == g.work.pilot))
             continue;
-        double d = length(p.p - g.eye());
+        double d = length(p.p - eye);
         if (d > 228. || d > 300. * length(p.size))
             continue;
         Model obj(moving, p.p);
@@ -1729,9 +1731,14 @@ double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& 
 // The vehicle and any cargo use their actual metre dimensions. They share
 // the hull frame even while the observer orbits the stack with the mouse.
 void Scene::vehicleView(const Game& g) {
-    moving.origin = {};
-    for (auto& a : moving)
-        a.clear();
+    // On the pad use the same metric depth and world geometry as the
+    // ground. The tower and train can occlude the rocket and its reflection.
+    const bool placed = g.padStack();
+    if (!placed) {
+        moving.origin = {};
+        for (auto& a : moving)
+            a.clear();
+    }
     auto view = g.trackingView();
     auto q = g.vessel();
     auto cam = [&](V local) {
@@ -1742,6 +1749,12 @@ void Scene::vehicleView(const Game& g) {
     m.u = cam(X);
     m.v = cam(Y);
     m.w = cam(Z);
+    if (placed) {
+        m.u = q.turn(X);
+        m.v = q.turn(Y);
+        m.w = q.turn(Z);
+        m.p = g.ship.pos - m.w * g.launch.kit.stackHeight(g.launch.level);
+    }
     auto hull = [&](Model& h) {
         shipShell(h, g.flight.kit, view.distance > 89., g.flight.burn, -1,
                   g.onThrusters() ? smooth((400. - g.luna.radar.clearance) / 300.)

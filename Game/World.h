@@ -298,6 +298,7 @@ struct Game {
     Entry::Result advanceEntry(const Control&, double dt);
     void returnPad();
     bool powered() const { return phase == Phase::Ascent; }
+    bool padStack() const { return powered() && tracking() && launch.altitude() <= .08; }
     bool external = false;
     // Focus is transient. The flight computer and simulation keep running.
     bool lookDown = false;
