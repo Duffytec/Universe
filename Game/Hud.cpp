@@ -609,8 +609,10 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         } else if (car) {
             next = fmt("转向 %+.0f°    侧偏 %.1f°", g.wheelAngle * 180. / pi, g.motion.tireSlip * 180. / pi);
             tip = g.roadSeat() && std::abs(g.velocity) < .25
-                      ? "W/S 驱动   A/D 转向   [  ] 换车身    C 返回"
+                      ? "N 导航    M 地图    [  ] 换车身    C 返回"
                       : "W/S 驱动   A/D 转向    空格 刹车   Z 防滑   C 返回";
+            if (ui.road.active() && ui.roadMode(g))
+                roadCue(g, ui.road);
         } else if (drone) {
             next =
                 fmt("离地   %.1f m", g.drone.pos.y - std::max(g.floorAt(g.drone.pos), g.waterAt(g.drone.pos)));
@@ -721,6 +723,7 @@ void Hud::drawMap(const Game& g, const Catalog& c, const Display& d) {
 void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Stats& stats, int w, int h) {
     panelState = &ui;
     ui.actions.clear();
+    ui.roadPins.clear();
     if (ui.hidden && !ui.livePlot(g) && !ui.hangar.active && !ui.curve.active && !g.atPanel() &&
         !ui.printer.active && !ui.title && !ui.paused && !ui.map && !g.factory)
         return;

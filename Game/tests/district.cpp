@@ -1,4 +1,6 @@
 #include "Landscape.h"
+#include "Roads.h"
+#include "Practice.h"
 #include "World.h"
 #include <iostream>
 #include <map>
@@ -16,6 +18,21 @@ using namespace tide;
     } while (false)
 int main(int argc, char** argv) {
     loadRelief(argc > 1 ? argv[1] : "Game/data");
+    if (argc > 2 && std::string(argv[2]) == "--profile-map") {
+        for (V centre : {V{}, townSites().at(0).pos, townSites().at(13).pos, townSites().at(57).pos,
+                         townSites().at(755).pos}) {
+            for (double r : {3900., 11200., 21900., 21900.}) {
+                auto t0 = std::chrono::steady_clock::now();
+                auto net = roadNetwork(centre, r);
+                auto links = mapLines(net, centre, r, r / 3000.);
+                double ms =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                std::cout << int(centre.x) << " m " << r << " m: " << net.towns.size() << " towns / "
+                          << links.size() << " segments in " << ms << " ms\n";
+            }
+        }
+        return 0;
+    }
     const auto& towns = townSites();
     CHECK(towns.size() == 7342);
     auto start = std::chrono::steady_clock::now();
@@ -109,6 +126,118 @@ int main(int argc, char** argv) {
     for (auto n : uses)
         std::cout << n << " ";
     std::cout << "\n";
+    auto network = roadNetwork({}, 14150.);
+    int routes = 0, turns = 0, steps = 0, misses = 0, blocks = 0;
+    double miles = 0.;
+    V car{highway(0.), 0., 0.};
+    for (auto& t : network.towns) {
+        if (flat(t.p, car) > 11700.)
+            continue;
+        auto guide = planRoad(car, forward(0.), t.p, false);
+        if (!guide.active())
+            continue;
+        ++routes;
+        turns += int(guide.turns.size());
+        miles += guide.lengths.back();
+        CHECK(flat(guide.line.back(), t.p) < .05);
+        CHECK(guide.cue(t.p, t.u).arrived);
+        CHECK(guide.cue(car, t.u).off < .1);
+        for (double s = 0.; s < guide.lengths.back(); s += 6.) {
+            ++steps;
+            auto q = guide.sample(s);
+            auto hint = guide.cue(q, unit(guide.sample(s + 3.) - q));
+            if (std::abs(hint.progress - s) > .1) {
+                std::cout << "loop " << t.i << "," << t.j << " " << s << " got " << hint.progress << "\n";
+            }
+            CHECK(std::abs(hint.progress - s) < .1);
+            if (!roadSample(q.x, q.z).paved()) {
+                if (++misses < 5)
+                    std::cout << "gap " << q.x << "," << q.z << "\n";
+            }
+            if (districtObstacle(q, 1.3)) {
+                if (++blocks < 5)
+                    std::cout << "blocked " << q.x << "," << q.z << "\n";
+            }
+        }
+    }
+    std::cout << routes << " endpoints " << int(miles * .001) << " km " << turns << " turns " << steps
+              << " probes " << misses << " gaps " << blocks << " blocks\n";
+    CHECK(routes >= 12 && turns >= 20 && !misses && !blocks);
+    auto def = planRoad(car, forward(0.), {}, true);
+    CHECK(def.active() && def.cue(car, forward(0.)).direction.z < -.5);
+    CHECK(def.cue(car, forward(pi)).reverse);
+    CHECK(!planRoad(car, forward(0.), V{7.e6, 0., 0.}, false).active());
+    {
+        // Closed-loop fixture, not a gameplay assist. Motion goes exclusively
+        // through the same steering, pedals, tyres, terrain and contacts as play.
+        Game vehicle;
+        startExercise(vehicle, Exercise::Boulevard);
+        auto guide = planRoad(vehicle.car.pos, forward(vehicle.car.yaw), district(1, -1).p, false);
+        CHECK(guide.active() && guide.turns.size() > 0);
+        Control hand;
+        double peak = 0., speed = 0., length = 0.;
+        int impacts = 0, unpaved = 0;
+        bool arrived = false;
+        for (int n = 0; n < 120 * 600; ++n) {
+            if (n % 6 == 0) {
+                auto& car = vehicle.car;
+                auto cue = guide.cue(car.pos, forward(car.yaw));
+                if (cue.arrived) {
+                    std::cout << "Road trip " << length << " m in " << n / 120. << " s, worst lateral " << peak
+                              << " m, peak " << speed * 3.6 << " km/h, bends " << guide.turns.size() << "\n";
+                    arrived = true;
+                    break;
+                }
+                double v = std::abs(vehicle.velocity);
+                double along = cue.progress;
+                double look = 5.9 + .54 * v;
+                double s = along + look;
+                auto before = guide.sample(s - 10.), after = guide.sample(s + 10.);
+                V target = (before + guide.sample(s) * 2. + after) * .25;
+                double aim = azimuth(after - before);
+                target += right(aim) * 2.08;
+                double err = wrap(azimuth(target - car.pos) - car.yaw);
+                hand.strafe = std::clamp(err * (2.1 + .13 * v), -1., 1.);
+                double cap = 18.;
+                for (int k = 0; k < 10; ++k) {
+                    double s = along + 10. * k;
+                    auto p = guide.sample(s);
+                    auto a = p - guide.sample(s - 11.), b = guide.sample(s + 11.) - p;
+                    double theta = std::abs(wrap(azimuth(b) - azimuth(a)));
+                    if (theta > .06)
+                        cap = std::min(cap, sqrt(2.25 * 11. / theta + 3.2 * std::max(0., 10. * k - 18.)));
+                }
+                cap = std::min(cap, sqrt(3. * cue.remaining));
+                // Respect the queue ahead, including stopped cars at lights.
+                for (int m = Traffic::count; m < vehicle.traffic.total(); ++m) {
+                    auto other = vehicle.traffic.pose(m);
+                    auto rel = other.pos - car.pos;
+                    double d = rel.Dot(forward(car.yaw));
+                    if (d <= 0. || d >= 75. || std::abs(rel.Dot(right(car.yaw))) > 2.6)
+                        continue;
+                    double leader = vehicle.traffic.speed(m) * std::max(0., cos(other.yaw - car.yaw));
+                    cap = std::min(cap, std::sqrt(leader * leader + 6. * std::max(0., d - 10.)));
+                }
+                hand.move = cap < .2 ? 0. : std::clamp(.11 + (cap - v) * .5, 0., 1.);
+                hand.brake = cap < .2 ? .65 : std::clamp((v - cap - .38) * .26, 0., .68);
+                speed = std::max(speed, v);
+                peak = std::max(peak, cue.off);
+                if (cue.off > 5.) {
+                    std::cerr << "off at " << car.pos.x << "," << car.pos.z << " by " << cue.off << " m, " << v
+                              << " m/s at " << cue.progress << " m\n";
+                    break;
+                }
+            }
+            V p = vehicle.car.pos;
+            vehicle.step(hand);
+            length += flat(p, vehicle.car.pos);
+            impacts += vehicle.water.contacts;
+            if (n % 12 == 0 && !roadSample(vehicle.car.pos.x, vehicle.car.pos.z).paved())
+                ++unpaved;
+        }
+        std::cout << "Dynamic contacts " << impacts << " off pavement " << unpaved << "\n";
+        CHECK(arrived && length > 4900. && peak < 5. && !impacts && !unpaved);
+    }
     auto links = regionalRoads({}, 8050.);
     int lateral = 0, miss = 0, blocked = 0;
     double path = 0., grade = 0., rough = 0., gap = 0.;

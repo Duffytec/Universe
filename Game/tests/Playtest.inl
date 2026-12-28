@@ -252,6 +252,44 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             require(app.ui.trial && !app.ui.title && app.runningExercise == which && !g.autoNav,
                     "launch exercise");
             advance(3);
+            if (which == int(Exercise::Boulevard)) {
+                auto& u = app.ui;
+                press(GLFW_KEY_N);
+                require(u.road.active() && !g.autoNav && g.velocity == 0., "manual directions to next town");
+                auto earlier = u.road.line.back();
+                press(GLFW_KEY_M);
+                require(u.map && u.layer(g) == 0 && u.globeSpan(g) < 13700., "road map at driving scale");
+                // Pan the town into view even on a narrow 4:3 window.
+                auto goal = g.mapGeo((g.car.pos + district(1, -1).p) * .5);
+                u.pointAway = true;
+                u.angle = goal.lon;
+                u.incline = goal.lat;
+                for (int i = 0; i < 2; ++i) {
+                    if (hud.chartJob.valid())
+                        hud.chartJob.wait();
+                    paint();
+                }
+                int pick = -1;
+                for (int k = 0; k < int(u.roadPins.size()); ++k)
+                    if (flat(u.roadPins[k], district(1, -1).p) < .1)
+                        pick = k;
+                if (pick < 0)
+                    log << "Map range " << u.globeSpan(g) << " m, pins " << u.roadPins.size() << " towns "
+                        << hud.streets.areas.size() << "\n";
+                require(pick >= 0, "linked town pin");
+                clickAction(townPin + pick);
+                require(u.road.active() && u.road.lengths.back() > 4900. &&
+                            flat(earlier, u.road.line.back()) > 300.,
+                        "choose another town");
+                require(u.cancelRoad(g.mapPoint(u.destination(g)), g.active().pos), "reframe whole route");
+                clickAction(GLFW_KEY_N);
+                require(!u.road.active(), "clear route on map");
+                press(GLFW_KEY_HOME);
+                press(GLFW_KEY_N);
+                require(u.road.active(), "restart on road map");
+                press(GLFW_KEY_M);
+                require(!u.map && u.road.active() && !g.autoNav, "live route with driver in control");
+            }
             if (which == int(Exercise::Drive)) {
                 int previous = g.coach;
                 press(GLFW_KEY_RIGHT_BRACKET);
@@ -266,8 +304,8 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                 require(g.coach == previous, "vehicle restored");
             }
             press(GLFW_KEY_F6);
-            require(app.ui.title && app.ui.practiceOpen && app.ui.exercise == which && !app.ui.trial &&
-                        !fs::exists(app.path) && g.earth == 0.,
+            require(!app.ui.road.active() && app.ui.title && app.ui.practiceOpen && app.ui.exercise == which &&
+                        !app.ui.trial && !fs::exists(app.path) && g.earth == 0.,
                     "restore practice");
         }
     }

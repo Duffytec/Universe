@@ -1,6 +1,7 @@
 #pragma once
 #include <future>
 #include "Render.h"
+#include "Roads.h"
 #include "Survey.h"
 #include "Preview.h"
 #include "Practice.h"
@@ -13,7 +14,7 @@ struct HotArea {
     bool has(double u, double v) const { return u >= x && v >= y && u <= x + w && v <= y + h; }
 };
 constexpr int ascentLever = 5100, ascentGoal = 5101, ascentSAS = 5102, ascentWarp = 5103;
-constexpr int townResult = 130000;
+constexpr int townResult = 130000, townPin = 131000;
 constexpr int pickMouth = 1097, chartTime = 1095, chartNow = 1096;
 constexpr int pickBody = 1100, pickStar = 2000, switchA = 1060, switchB = 1061;
 inline double localSpan(const Game& g) {
@@ -103,6 +104,18 @@ struct Worktable {
     void action(Game&, int key);
 };
 struct Display {
+    RoadPlan road;
+    mutable std::vector<V> roadPins;
+    V roadFocus{1.e9, 0., 1.e9};
+    bool cancelRoad(V p, V car) const {
+        return road.active() &&
+               (flat(p, car) < 260. || flat(p, road.line.back()) < 230. || flat(p, roadFocus) < 4.);
+    }
+    double roadFailed = -100.;
+    bool roadMode(const Game& g) const {
+        return g.phase == Phase::Ground && !g.site() &&
+               (g.mode == Mode::Car || (g.mode == Mode::Foot && !g.sailing()));
+    }
     Stick stick;
     Worktable table;
     Hangar hangar;
@@ -378,11 +391,13 @@ struct Hud {
     void drawStars(const Game&, const Catalog&, const Display&, double, double, double);
     struct DistrictChart {
         V centre{1.e9, 0., 1.e9};
-        double range = 0.;
+        double range = 0., error = 0.;
         std::vector<Town> areas;
         std::vector<Link> roads;
     } streets;
-    void roadChart(V origin, double span, double cx, double cy, double pane);
+    std::future<DistrictChart> chartJob;
+    void roadChart(V origin, double span, double cx, double cy, double pane, const Display& ui, const Game& g);
+    void roadCue(const Game& g, const RoadPlan& trip);
     void drawTerrainMap(const Game&, const Display&, double, double, double);
     GLuint vao = 0, buffer = 0, atlas = 0;
     double width = 0, height = 0, scale = 1;

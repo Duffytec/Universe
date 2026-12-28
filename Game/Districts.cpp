@@ -1,4 +1,4 @@
-#include "Districts.h"
+#include "Roads.h"
 #include "Landscape.h"
 #include <fstream>
 #include <mutex>
@@ -334,7 +334,7 @@ bool neighbours(const Town& a, const Town& b) {
 }
 // Pick a curved valley route, then smooth and grade its vertical profile.
 // Route fitting only samples raw relief. A route must never depend on itself.
-void connect(Page& out, const Town& a, const Town& b) {
+template <class Output> void connect(Output& out, const Town& a, const Town& b) {
     auto from = gate(a, b.p), to = gate(b, a.p);
     V p = from.tip, q = to.tip;
     const double run = flat(p, q);
@@ -584,27 +584,66 @@ double gradeLandscape(double x, double z, double natural, Pavement* paint) {
     return cut + (base - cut) * smooth(dist / k);
 }
 
-std::vector<Link> regionalRoads(V eye, double range) {
-    std::vector<Link> result;
-    range = std::min(22000., range);
-    const double limit = square(range + 28.);
-    for (int j = cz(eye.z - range); j <= cz(eye.z + range); ++j)
-        for (int i = cx(eye.x - range); i <= cx(eye.x + range); ++i) {
-            const auto& a = page(i * townPitch, j * townPitch + townOffset);
-            for (const auto& line : a.paths) {
-                V m = (line.a + line.b) * .5;
-                if (cx(m.x) == i && cz(m.z) == j && d2(eye, m) < limit)
-                    result.push_back({line.a, line.b, line.width});
+RoadNetwork roadNetwork(V eye, double range) {
+    // Fit each unordered edge once. Rendering a large chart must not fill the
+    // bounded road-sampler pages with distant segments and their bucket lists.
+    RoadNetwork net;
+    range = std::clamp(range, 0., 22000.);
+    const double radius = range + 9570.;
+    const int i0 = cx(eye.x - radius), j0 = cz(eye.z - radius);
+    const int cols = cx(eye.x + radius) - i0 + 1, rows = cz(eye.z + radius) - j0 + 1;
+    std::vector<int> ids(cols * rows, -1);
+    for (int j = 0; j < rows; ++j)
+        for (int i = 0; i < cols; ++i) {
+            auto t = district(i + i0, j + j0);
+            if (t.exists() && d2(t.p, eye) < square(radius)) {
+                ids[j * cols + i] = int(net.towns.size());
+                net.towns.push_back(t);
             }
         }
-    if (std::abs(eye.x) < range + 720.) {
-        double z = std::max(northEnd, 32. * floor((eye.z - range) / 32.));
-        for (; z < std::min(southEnd, eye.z + range); z += 32.) {
-            double next = std::min(southEnd, z + 32.);
-            result.push_back({{highway(z), trunkHeight(z), z}, {highway(next), trunkHeight(next), next}, 5.43});
+    auto add = [&](int u, int v) {
+        auto& a = net.towns[u];
+        auto& b = net.towns[v];
+        V axis = b.p - a.p;
+        double sq = d2(a.p, b.p);
+        if (sq > square(8280.) || sq < square(1020.))
+            return;
+        double f = saturate(((eye.x - a.p.x) * axis.x + (eye.z - a.p.z) * axis.z) / sq);
+        if (d2(eye, a.p + axis * f) > square(range + 1120.))
+            return;
+        RoadArc edge;
+        edge.a = u;
+        edge.b = v;
+        if (trunk(a.i, a.j) && trunk(b.i, b.j) && b.j == a.j + 1) {
+            edge.width = 5.43;
+            edge.path.reserve(97);
+            for (int n = 0; n <= 96; ++n) {
+                double z = a.p.z + n * 32.;
+                edge.path.emplace_back(highway(z), trunkHeight(z), z);
+            }
+        } else if (neighbours(a, b))
+            connect(edge, a, b);
+        if (edge.path.size() > 1)
+            net.routes.push_back(std::move(edge));
+    };
+    for (int j = 0; j < rows; ++j)
+        for (int i = 0; i < cols; ++i) {
+            int u = ids[j * cols + i];
+            if (u < 0)
+                continue;
+            for (int dz = 0; dz <= 2 && j + dz < rows; ++dz)
+                for (int dx = dz ? -2 : 1; dx <= 2; ++dx) {
+                    if (i + dx < 0 || i + dx >= cols)
+                        continue;
+                    int v = ids[(j + dz) * cols + i + dx];
+                    if (v >= 0)
+                        add(u, v);
+                }
         }
-    }
-    return result;
+    return net;
+}
+std::vector<Link> regionalRoads(V eye, double range) {
+    return mapLines(roadNetwork(eye, range), eye, std::min(range, 22000.));
 }
 
 Structure structure(const Parcel& p) {

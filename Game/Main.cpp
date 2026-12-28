@@ -2008,6 +2008,45 @@ struct Controller {
     Display ui;
     Game game;
     std::unique_ptr<Game> suspended, preview;
+    RoadPlan suspendedRoad;
+    void selectRoad(bool onMap, int pin = -1) {
+        if (!ui.roadMode(game))
+            return;
+        const auto& pilot = game.active();
+        V cursor = pin >= 0 ? ui.roadPins[pin] : onMap ? game.mapPoint(ui.destination(game)) : pilot.pos;
+        bool pick = flat(pilot.pos, cursor) < 260.;
+        ui.roadFailed = -100.;
+        if (pin < 0 && ui.cancelRoad(cursor, pilot.pos)) {
+            ui.road = {};
+            game.say("已结束公路导航");
+            return;
+        }
+        auto plan = planRoad(pilot.pos, forward(pilot.yaw), cursor, pick);
+        if (!plan.active()) {
+            ui.roadFailed = ui.uiTime;
+            game.say("附近没有连通的公路    M    移动准星选择城镇");
+            return;
+        }
+        ui.road = std::move(plan);
+        if (onMap && ui.layer(game) == 0) {
+            ui.pointAway = true;
+            ui.roadFocus = (pilot.pos + ui.road.line.back()) * .5;
+            auto geo = game.mapGeo(ui.roadFocus);
+            ui.angle = geo.lon;
+            ui.incline = geo.lat;
+            ui.panX = ui.panZ = ui.wheel = 0.;
+            double desired = std::clamp(1.6 * flat(pilot.pos, ui.road.line.back()), 1680., 15100.);
+            double a = 1., b = 2.85;
+            for (int k = 0; k < 16; ++k) {
+                ui.zoom = (a + b) * .5;
+                if (ui.globeSpan(game) > desired)
+                    a = ui.zoom;
+                else
+                    b = ui.zoom;
+            }
+        }
+        game.say(("公路导航    " + ui.road.destination).c_str());
+    }
     int prepared = -1, runningExercise = -1;
     unsigned visits = 0;
     bool fromPractice = false;
@@ -2525,6 +2564,8 @@ struct Controller {
                 fromTitle = ui.title;
                 fromPractice = fromTitle && ui.practiceOpen;
                 ui.title = ui.practiceOpen = ui.lunarPractice = false;
+                suspendedRoad = std::move(ui.road);
+                ui.road = {};
                 suspended = std::make_unique<Game>(std::move(game));
                 if (chosen < 0 && k != GLFW_KEY_E && k != GLFW_KEY_F10)
                     chosen = int(k == GLFW_KEY_F7    ? Exercise::Launch
@@ -2552,6 +2593,7 @@ struct Controller {
                     }
                 }
             } else {
+                ui.road = std::move(suspendedRoad);
                 game = std::move(*suspended);
                 suspended.reset();
                 ui.title = fromTitle;
@@ -2754,11 +2796,30 @@ struct Controller {
                 ui.drag = false;
                 return;
             }
+            if (k >= townPin && k - townPin < int(ui.roadPins.size()) && (layer == 0 || layer == 1) &&
+                ui.roadMode(game)) {
+                if (game.mode == Mode::Car)
+                    selectRoad(true, k - townPin);
+                else {
+                    Geo p = game.mapGeo(ui.roadPins[k - townPin]);
+                    ui.angle = p.lon;
+                    ui.incline = p.lat;
+                    ui.wheel = ui.panX = ui.panZ = 0.;
+                    ui.pointAway = true;
+                }
+                ui.actions.clear();
+                return;
+            }
+            if (k == GLFW_KEY_N && (layer == 0 || layer == 1) && ui.roadMode(game)) {
+                selectRoad(true);
+                return;
+            }
             if (k == GLFW_KEY_L && !game.system && !game.orbit() && game.mode == Mode::Foot &&
                 game.stage >= 2) {
-                if (game.expedition(ui.destination(game)))
+                if (game.expedition(ui.destination(game))) {
+                    ui.road = {};
                     closeMap();
-                else
+                } else
                     ui.refusedAt = ui.uiTime;
                 return;
             }
@@ -2934,6 +2995,7 @@ struct Controller {
                         }
                     }
                     game = Game();
+                    ui.road = {};
                     ui.title = ui.hasSave = false;
                     readOnly = false;
                     ui.paused = false;
@@ -3186,6 +3248,8 @@ struct Controller {
             }
             ui.map = true;
             refreshMap();
+            if (game.mode == Mode::Car && ui.roadMode(game))
+                ui.zoom = 2.079;
             if (game.orbit() && !game.system && game.focus == moonId) {
                 ui.lunar = true;
                 ui.resetView(game);
@@ -3228,6 +3292,10 @@ struct Controller {
                 game.say("外置货架已锁定舱门");
             else
                 game.command(Command::TideWait);
+            break;
+        case GLFW_KEY_N:
+            if (game.mode == Mode::Car)
+                selectRoad(false);
             break;
         case GLFW_KEY_P:
             game.command(Command::Peaks);
@@ -4690,6 +4758,25 @@ int main(int argc, char** argv) {
                         ui.resetView(g);
                         if (i == 685)
                             ui.incline = 1.1;
+                    }
+                    if (i >= 938 && i <= 942) {
+                        g = Game{};
+                        startExercise(g, Exercise::Boulevard);
+                        ui.map = i == 939 || i == 940;
+                        ui.resetView(g);
+                        ui.zoom = i == 939 ? 2.079 : 2.243;
+                        ui.road =
+                            planRoad(g.car.pos, forward(g.car.yaw), district(1, -1).p, i == 938 || i == 939);
+                        if (ui.road.active() && i >= 941) {
+                            const auto& road = ui.road;
+                            double s =
+                                road.turns.empty() ? 130. : std::max(0., road.turns.front().offset - 74.);
+                            g.car.pos = road.sample(s);
+                            g.car.yaw = azimuth(road.sample(s + 4.) - g.car.pos);
+                            g.car.pos += right(g.car.yaw) * (i == 942 ? 30. : 2.);
+                            g.car.pos.y = g.floorAt(g.car.pos);
+                            g.velocity = 14.;
+                        }
                     }
                     if (i >= 910 && i <= 915) {
                         g = Game{};

@@ -799,7 +799,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
 
     if (layer == 0 || layer == 1 || layer == 5 || layer == 6) {
         if (!g.site() && g.streaming() && (layer == 0 || layer == 1))
-            roadChart(origin, span, cx, cy, pane);
+            roadChart(origin, span, cx, cy, pane, u, g);
         if (layer == 1)
             drawTerrainMap(g, u, cx, cy, pane);
         if ((layer == 0 || layer == 5) && span <= localSpan(g) * 2.4 && !g.orbit()) {
@@ -848,7 +848,9 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                 line(p.x + dir * 9, p.y + (yy < p.y ? -9 : 9), p.x + dir * 37, yy, 1.4, gold);
                 double tx = p.x + dir * 93;
                 tile(tx - 56, yy - 18, 112, 36, navy);
-                text(surfaceName, tx, yy, 16, paper, .5);
+                text(!g.site() && groundChart && span < 22000. ? (g.mode == Mode::Car ? "当前车辆" : "当前位置")
+                                                               : surfaceName,
+                     tx, yy, 16, paper, .5);
                 hotspot(tx - 56, yy - 18, 112, 36, switchB);
                 hotspot(p.x - 18, p.y - 18, 36, 36, switchB);
             }
@@ -994,7 +996,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                 text("地形为推想，使用本地测绘数据。", x0, 466, 14, muted);
             } else {
                 bool can = g.mode == Mode::Foot && g.stage >= 2;
-                if (can && (layer == 6 || u.pointAway)) {
+                if ((can || u.roadMode(g)) && (layer == 6 || u.pointAway)) {
                     for (double k : {-1., 1.}) {
                         line(cx + 7. * k, cy, cx + 19. * k, cy, 1.6, paper);
                         line(cx, cy + 7. * k, cx, cy + 19. * k, 1.6, paper);
@@ -1008,16 +1010,40 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                                ? "L    接驳舱前往准星"
                                : "L    携车接驳至街区",
                            GLFW_KEY_L, true);
-                    if (u.uiTime - u.refusedAt < 3.)
+                    if (u.uiTime - u.roadFailed < 3.)
+                        text("附近没有连通的公路", x0, 467., 14., gold);
+                    else if (u.road.active() && u.roadMode(g))
+                        text("公路    " + u.road.destination, x0, 467., 14., mint);
+                    else if (u.uiTime - u.refusedAt < 3.)
                         text("水域或陡坡，请移动准星", x0, 467, 14, gold);
                     else
                         text(g.alpine ? "区域高程来自 ETOPO，雪道由程序生成" : "拖动地图选点，滚轮查看地表", x0,
                              467, 14, muted);
-                } else
+                } else if (g.mode != Mode::Car)
                     text(g.stage < 2 ? "解锁无人机后可在全球选点" : "断开遥控后可以乘车", x0, 434, 14, muted);
+                if (u.roadMode(g) && (layer == 0 || layer == 1)) {
+                    bool selected = flat(origin, g.active().pos) > 260.;
+                    bool stop = u.cancelRoad(origin, g.active().pos);
+                    button(x0, g.mode == Mode::Car ? 401. : 485., 269, 39,
+                           stop       ? "N    结束导航"
+                           : selected ? "N    导航至附近城镇"
+                                      : "N    沿公路探索",
+                           GLFW_KEY_N, g.mode == Mode::Car);
+                    if (g.mode == Mode::Car) {
+                        if (u.uiTime - u.roadFailed < 3.)
+                            text("附近没有连通的公路", x0, 471., 15., gold);
+                        else if (u.road.active()) {
+                            auto cue = u.road.cue(g.active().pos, forward(g.active().yaw));
+                            text(u.road.destination, x0, 474., 16., paper);
+                            pair(509, "沿公路剩余", f("%.2f km", cue.remaining * .001), mint);
+                            text("点城镇改道    M 返回驾驶", x0, 548., 14., muted);
+                        } else
+                            text("点城镇或拖动准星    M 返回驾驶", x0, 471., 14., muted);
+                    }
+                }
                 if (g.mode == Mode::Foot)
-                    button(x0, 497, 269, 44, g.alpine ? "P    乘列车返回昼岸港" : "P    乘列车到雪岭",
-                           GLFW_KEY_P, !can);
+                    button(x0, u.roadMode(g) ? 532. : 497., 269, 39,
+                           g.alpine ? "P    乘列车返回昼岸港" : "P    乘列车到雪岭", GLFW_KEY_P, !can);
             }
             button(x0, height - 126, 269, 40, "Home    重新居中", GLFW_KEY_HOME);
         }

@@ -1,19 +1,40 @@
 #include "Palette.h"
-#include "Districts.h"
+#include <cstdio>
 
 namespace tide {
-void Hud::roadChart(V origin, double span, double cx, double cy, double pane) {
+void Hud::roadChart(V origin, double span, double cx, double cy, double pane, const Display& ui,
+                    const Game& g) {
+    const auto& trip = ui.road;
     if (span > 17800.)
         return;
     const double pixel = height / span, margin = span * .29;
     const double visible = std::hypot(std::max(cx, pane - cx), std::max(cy, height - cy)) / pixel;
     const double range = std::min(21900., std::max(570., visible + margin));
-    if (streets.range < visible + 28. || streets.range > range * 1.76 ||
-        flat(streets.centre, origin) > std::max(39., streets.range - visible - 7.)) {
-        streets.centre = origin;
-        streets.range = range;
-        streets.areas = nearbyTowns(origin, range + 10.);
-        streets.roads = regionalRoads(origin, range + 20.);
+    const double cover = std::min(visible, 21780.);
+    if (chartJob.valid() &&
+        (synchronous || chartJob.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready))
+        streets = chartJob.get();
+    if (!chartJob.valid() &&
+        (streets.range < cover + 28. || streets.range > range * 1.89 || streets.error * pixel > .53 ||
+         flat(streets.centre, origin) > std::max(39., streets.range - cover - 7.))) {
+        // Keep the previous roads registered to the terrain as the player
+        // pans. Only a single, immutable request can be in flight.
+        auto prepare = [origin, range, error = .31 / pixel]() {
+            auto net = roadNetwork(origin, range + 20.);
+            DistrictChart next;
+            next.centre = origin;
+            next.range = range;
+            next.error = error;
+            next.roads = mapLines(net, origin, range + 20., error);
+            for (auto& t : net.towns)
+                if (flat(origin, t.p) < range + 980.)
+                    next.areas.push_back(t);
+            return next;
+        };
+        if (synchronous)
+            streets = prepare();
+        else
+            chartJob = std::async(std::launch::async, prepare);
     }
     auto project = [&](V p) { return V(cx + (p.x - origin.x) * pixel, cy + (p.z - origin.z) * pixel, 0.); };
     const double opacity = 1. - smooth((span - 12400.) / 5400.);
@@ -105,6 +126,17 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane) {
         stroke(lane.a - tail, lane.b + tail, std::max(lane.width > 5.4 ? 1.84 : 1.23, lane.width * 2. * pixel),
                color);
     }
+    if (trip.active()) {
+        for (double w : {6.5, 3.3})
+            for (size_t i = 1; i < trip.line.size(); ++i)
+                stroke(trip.line[i - 1], trip.line[i], w, w > 4. ? palette::panel : palette::ice);
+        V dest = project(trip.line.back());
+        if (dest.x > 13. && dest.x < pane - 13. && dest.y > 79. && dest.y < height - 70.) {
+            dot(dest.x, dest.y, 11., palette::panel);
+            circle(dest.x, dest.y, 8.5, palette::ice, 2.75);
+            dot(dest.x, dest.y, 4., palette::white);
+        }
+    }
     if (span < 585.)
         return;
     for (auto& town : streets.areas) {
@@ -112,15 +144,110 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane) {
         if (p.x < 62. || p.y < 102. || p.x > pane - 62. || p.y > height - 79.)
             continue;
         auto s = townLabel(town);
-        if (s.empty() && span < 1850.)
+        const bool here = flat(town.p, g.active().pos) * pixel < 37.;
+        const bool dest = trip.active() && flat(town.p, trip.line.back()) < 1.;
+        if (s.empty() && span < 1850. && !dest)
             continue;
-        dot(p.x, p.y, 4.9, palette::panel);
-        dot(p.x, p.y, 3.06, tint(palette::amber, .9));
-        if (s.empty() || s.size() > 26)
+        if (s.size() > 26)
+            s.clear();
+        bool hot = false;
+        if (!here && opacity > .18 && ui.roadMode(g) && !ui.search) {
+            double w = std::max(26., measure(s, 14.) + 12.);
+            hot = hotspot(p.x - w * .5, p.y - 34., w, 44., townPin + int(ui.roadPins.size()));
+            ui.roadPins.push_back(town.p);
+        }
+        if (!dest) {
+            dot(p.x, p.y, hot ? 8. : 4.9, palette::panel);
+            dot(p.x, p.y, hot ? 5. : 3.06, tint(hot ? palette::ice : palette::amber, .95));
+        }
+        if (here)
+            continue;
+        if (s.empty() && (hot || dest))
+            s = "街区 " + std::to_string(1000 + town.seed % 9000);
+        if (s.empty())
             continue;
         auto w = measure(s, 14.);
-        tile(p.x - w * .5 - 6., p.y - 34., w + 12., 22., tint(palette::panel, .84));
-        text(s, p.x, p.y - 23., 14., tint(palette::white, .95), .5);
+        if (p.x - w * .5 < 9. || p.x + w * .5 > pane - 9.)
+            continue;
+        tile(p.x - w * .5 - 6., p.y - 34., w + 12., 22., tint(hot ? palette::selected : palette::panel, .88));
+        text(s, p.x, p.y - 23., 14., tint(hot || dest ? palette::ice : palette::white, .98), .5);
     }
+}
+void Hud::roadCue(const Game& g, const RoadPlan& trip) {
+    using namespace palette;
+    auto distance = [](double m) {
+        char s[32];
+        if (m >= 995.)
+            std::snprintf(s, sizeof s, "%.1f km", m * .001);
+        else
+            std::snprintf(s, sizeof s, "%.0f m", std::max(0., m));
+        return std::string(s);
+    };
+    auto& p = g.active();
+    V face = forward(p.yaw);
+    auto cue = trip.cue(p.pos, face);
+    double x = 27., y = 112.;
+    bool missed = cue.off > 22. && !cue.arrived;
+    bool wrong = !missed && cue.reverse && !cue.arrived;
+    bool turn = cue.angle && cue.distance < 560. && !wrong && !missed;
+    bool warn =
+        turn &&
+        cue.distance < 25. + std::max(0., (g.velocity * g.velocity - cue.curveSpeed * cue.curveSpeed) / 5.3);
+    Color c = wrong || missed || warn ? amber : ice;
+    auto title = trip.destination;
+    while (title.size() > 6 && measure(title, 15.) > 129.) {
+        do
+            title.pop_back();
+        while (!title.empty() && (uint8_t(title.back()) & 192) == 128);
+        if (!title.empty() && uint8_t(title.back()) >= 192)
+            title.pop_back();
+    }
+    if (title != trip.destination)
+        title += "...";
+    tile(x, y, 249., 97., glass);
+    tile(x, y + 34., 249., 1., rule);
+    text(title, x + 13., y + 17., 15., white);
+    text(cue.arrived ? "已抵达" : distance(cue.remaining), x + 236., y + 17., 15., c, 1.);
+    double centre = x + 33., mid = y + 65.;
+    auto trace = [&](double u, double v, double a, double b) {
+        line(centre + u, mid + v, centre + a, mid + b, 3.4, c);
+    };
+    if (cue.arrived) {
+        circle(centre, mid, 17., c, 1.7);
+        trace(-9., 0., -3., 7.);
+        trace(-3., 7., 10., -7.);
+    } else if (wrong) {
+        trace(-10., 17., -10., -5.);
+        for (int k = 0; k < 13; ++k) {
+            double a = pi * k / 13., b = pi * (k + 1) / 13.;
+            trace(-10 * cos(a), -5. - 10 * sin(a), -10 * cos(b), -5. - 10 * sin(b));
+        }
+        trace(10., -5., 10., 8.);
+        for (int s : {-1, 1})
+            trace(10., 10., 10. + s * 7., 2.);
+    } else {
+        double angle = missed ? wrap(azimuth(cue.closest - p.pos) - p.yaw)
+                       : turn ? std::copysign(std::clamp(std::abs(cue.angle), .77, pi * .51), cue.angle)
+                              : 0.;
+        double dx = sin(angle), dy = -cos(angle);
+        if (!missed)
+            trace(0., 18., 0., 0.);
+        trace(0., 0., dx * 18., dy * 18.);
+        for (int k : {-1, 1})
+            trace(dx * 18., dy * 18., dx * 10. + k * dy * 7., dy * 10. - k * dx * 7.);
+    }
+    std::string instruction = cue.arrived ? "到达目的地"
+                              : missed    ? "返回公路"
+                              : wrong     ? "请掉头"
+                              : turn      ? (cue.angle > 0. ? "右转" : "左转")
+                                          : "沿路前行";
+    text(instruction, x + 65., y + 56., 17., c);
+    if (!cue.arrived && !wrong)
+        text(distance(missed ? cue.off : cue.distance), x + 236., y + 56., 18., white, 1.);
+    if (turn && cue.distance < 200.) {
+        auto speed = std::to_string(std::max(1, int(cue.curveSpeed * 3.6 / 5.)) * 5);
+        text("弯道建议   " + speed + " km/h", x + 65., y + 80., 13., warn ? amber : muted);
+    } else
+        text("M   选城镇     N   结束", x + 65., y + 80., 13., muted);
 }
 } // namespace tide
