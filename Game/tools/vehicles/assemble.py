@@ -215,6 +215,9 @@ def main():
     launch_mount(bank,root)
     from tender import launch
     launch(bank,root)
+    from quad import micro,cargo
+    micro(bank,root)
+    cargo(bank,root)
     bank.finish(opts.game)
 
 if __name__=="__main__":

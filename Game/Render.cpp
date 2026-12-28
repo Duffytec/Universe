@@ -323,7 +323,9 @@ TargetBuffer::~TargetBuffer() {
 View::View(const Game& g, int w, int h, const Pilot* camera) {
     auto p = camera ? *camera : g.observer();
     pos = p.pos;
-    exterior = g.following() && length(pos - g.eye()) > .45;
+    // The pilot eye is also the fallback when the camera boom hits a wall.
+    // A micro quad's entire tracking boom is shorter than half a metre.
+    exterior = g.following() && length(pos - g.eye()) > (g.mode == Mode::Drone ? .001 : .45);
     x = right(p.yaw);
     z = forward(p.yaw, p.pitch);
     y = x.Cross(z);
@@ -2013,17 +2015,19 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             ++stats.calls;
         }
     }
-    if (v.exterior && g.mode == Mode::Drone && g.quad.live && ground) {
+    if (v.exterior && g.mode == Mode::Drone && g.quad.live && ground &&
+        *std::max_element(g.quad.speed.begin(), g.quad.speed.end()) >= 70.) {
         const auto& q = g.quad;
         auto cameraSpace = [&](V d) { return V(d.Dot(v.x), d.Dot(v.y), d.Dot(v.z)); };
         rotor.use();
         rotor.frame("body", cameraSpace(q.q.turn({1., 0., 0.})), cameraSpace(q.top()), cameraSpace(-q.nose()));
         rotor.set("relative", cameraSpace(g.drone.pos - v.pos));
-        const F hubs[] = {floats(Quad::hub(0)), floats(Quad::hub(1)), floats(Quad::hub(2)),
-                          floats(Quad::hub(3))};
+        const F hubs[] = {floats(q.spec().hub(0)), floats(q.spec().hub(1)), floats(q.spec().hub(2)),
+                          floats(q.spec().hub(3))};
         static_assert(sizeof(F) == 3 * sizeof(float));
         glUniform3fv(rotor.get("hubs[0]"), 4, &hubs[0].x);
-        rotor.set("radius", float(Quad::radius));
+        rotor.set("radius", float(q.spec().radius));
+        rotor.set("micro", int(q.type == Quad::Micro));
         rotor.set("fov", float(v.sx), float(v.sy));
         rotor.set("illumination", float(.31 + .47 * smooth((groundLight.y + .03) * 6.) +
                                         .25 * saturate(q.top().Dot(groundLight))));

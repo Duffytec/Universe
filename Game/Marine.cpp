@@ -246,7 +246,7 @@ void Game::moveDeck(double dt) {
     if (swim.v.y < .26)
         carry(body.pos, 0., body.yaw);
     if (mode == Mode::Drone && quad.stopped) {
-        double a = carry(drone.pos, Quad::skids, drone.yaw);
+        double a = carry(drone.pos, quad.spec().skids, drone.yaw);
         if (a != 0.) {
             quad.heading = wrap(quad.heading + a);
             quad.q = Quaternion::view(a, 0.) * quad.q;

@@ -211,6 +211,7 @@ struct Game {
     bool quadTouchdown() const;
     bool chargingQuad() const;
     void switchMotors();
+    void changeQuad(int delta);
     bool canBuild(bool upgrade = false) const {
         return stage < 5 && work.store.can(plans[stage].bill(upgrade));
     }

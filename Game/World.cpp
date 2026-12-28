@@ -227,7 +227,7 @@ V Game::eye() const {
     if (sailing())
         return body.pos + V(0., 1.05, 0.);
     if (mode == Mode::Drone)
-        return quad.fpv && quad.live ? drone.pos + quad.q.turn(Quad::camera()) : drone.pos;
+        return quad.fpv && quad.live ? drone.pos + quad.q.turn(quad.spec().camera) : drone.pos;
     if (ski.on)
         return body.pos + V(0., 1.48 - .18 * ski.brake, 0.);
     return body.pos + V(0, 1.7 + .035 * sin(bob), 0);
@@ -258,8 +258,17 @@ Pilot Game::observer() const {
             pitch += (std::min(pitch, -.715) - pitch) * aft;
         }
     }
-    V center = a.pos + V(0., seat ? 1.38 : mode == Mode::Foot ? 1.42 : .028, 0.);
-    double lengthM = (seat ? 7.85 : mode == Mode::Foot ? 3.96 : 1.14) * distanceFactor;
+    V center = a.pos + V(0.,
+                         seat                  ? 1.38
+                         : mode == Mode::Foot  ? 1.42
+                         : mode == Mode::Drone ? .0245 * quad.spec().boom
+                                               : .028,
+                         0.);
+    double lengthM = (seat                  ? 7.85
+                      : mode == Mode::Foot  ? 3.96
+                      : mode == Mode::Drone ? quad.spec().boom
+                                            : 1.14) *
+                     distanceFactor;
     const V target = center;
     if (mode == Mode::Drone) {
         center.y = std::max(center.y, floorAt(a.pos) + .207);
@@ -299,7 +308,7 @@ Pilot Game::observer() const {
             break;
         pose = probe;
     }
-    if (length(pose - center) < (seat ? 2.42 : mode == Mode::Drone ? .51 : .56))
+    if (length(pose - center) < (seat ? 2.42 : mode == Mode::Drone ? .446 * quad.spec().boom : .56))
         return {eye(), a.yaw, a.pitch};
     if (mode == Mode::Drone)
         pitch = atan2(target.y - pose.y, flat(target, pose));
@@ -970,7 +979,10 @@ bool Game::clearSurface(V v, V p, Mode mode) const {
         return floorAt(v) < v.y + (mode == Mode::Car ? .48 : .31);
     }
     if (site()) {
-        if (streaming() && highlandObstacle(site(), v, mode == Mode::Car ? 1.12 : .31))
+        if (streaming() && highlandObstacle(site(), v,
+                                            mode == Mode::Car     ? 1.12
+                                            : mode == Mode::Drone ? quad.spec().clearance
+                                                                  : .31))
             return false;
         if (mode == Mode::Foot) {
             double support = floorAt(v);
@@ -985,7 +997,7 @@ bool Game::clearSurface(V v, V p, Mode mode) const {
         return (mode == Mode::Drone && v.y - pad().y > std::max(4., flight.kit.body().span.y + .28)) ||
                !hullBlocks(v, .4);
     }
-    double clearance = mode == Mode::Car ? 1.15 : .32;
+    double clearance = mode == Mode::Car ? 1.15 : mode == Mode::Drone ? quad.spec().clearance : .32;
     if ((outpost() || (stage == 5 && flight.kit.imported())) &&
         (mode != Mode::Drone || v.y < earthPad.y + std::max(4., flight.kit.body().span.y + .28)) &&
         hullBlocks(v, clearance))
@@ -998,10 +1010,15 @@ bool Game::clearSurface(V v, V p, Mode mode) const {
         return false;
     if (mode != Mode::Drone && floorAt(v) > v.y + (mode == Mode::Car ? .57 : .32))
         return false;
-    if (blockedByDonor(v, clearance, mode == Mode::Drone ? .213 : 1.73, taken))
+    if (blockedByDonor(v, clearance, mode == Mode::Drone ? (quad.spec().skids + quad.spec().crown.y) : 1.73,
+                       taken))
         return false;
     for (const auto& b : blocks)
-        if (inside(b, v, mode == Mode::Car ? 1.7 : .42) && (mode != Mode::Drone || v.y < 4.))
+        if (inside(b, v,
+                   mode == Mode::Car     ? 1.7
+                   : mode == Mode::Drone ? clearance
+                                         : .42) &&
+            (mode != Mode::Drone || v.y < 4.))
             return false;
     return true;
 }

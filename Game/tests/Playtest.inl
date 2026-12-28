@@ -330,12 +330,22 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     {
         auto site = harbourLot(0);
         press(GLFW_KEY_V);
-        g.drone.pos = site.centre + V(0., site.size.y + 1.8 + Quad::skids, 0.);
+        g.drone.pos = site.centre + V(0., site.size.y + 1.8 + g.quad.spec().skids, 0.);
         g.quad.start(g.drone);
         g.droneCharge = 50.;
         press(GLFW_KEY_G);
         advance(120);
         require(g.chargingQuad() && g.droneCharge > 54., "touch down and idle on the roof charger");
+        const bool chase = g.thirdPerson;
+        if (!chase)
+            press(GLFW_KEY_TAB);
+        for (auto model : {Quad::Micro, Quad::Survey, Quad::X2}) {
+            press(GLFW_KEY_RIGHT_BRACKET);
+            require(g.quad.type == model && g.quad.stopped && g.chargingQuad(), "change parked platform");
+            require(View(g, width, height).exterior, "chase camera uses model scale");
+        }
+        if (!chase)
+            press(GLFW_KEY_TAB);
         press(GLFW_KEY_G);
         Control in;
         in.lift = 1.;

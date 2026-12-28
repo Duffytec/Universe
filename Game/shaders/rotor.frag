@@ -2,6 +2,7 @@
 in vec2 position;
 flat in vec2 state;
 uniform float illumination;
+uniform bool micro;
 out vec4 pixel;
 const float pi=3.14159265;
 // Integral of a binary shutter with two blades per revolution.
@@ -10,6 +11,7 @@ float swept(float x,float halfAngle) {
     return floor(t/pi)*(2.*halfAngle)+min(mod(t,pi),2.*halfAngle);
 }
 void main(){
+    if(abs(state.y)<70.) discard;
     float r=length(position);
     float aa=clamp(fwidth(r),.00035,.019);
     if(r>.189+aa)discard;
@@ -24,6 +26,7 @@ void main(){
     float tip=smoothstep(.170-aa,.173+aa,r);
     float outer=smoothstep(.179-aa,.184+aa,r);
     vec3 blade=mix(vec3(.032,.044,.061),vec3(1.,.465,.093),tip);
+    if(micro) blade=vec3(.791,.827,.933);
     vec3 colour=mix(blade,vec3(.456,.535,.58),hub)*illumination;
     float cover=mix(clamp(t*(1.1+.45*tip),0.,1.),1.,hub);
     // Filled tip cap and central bolts stay visible at speed.

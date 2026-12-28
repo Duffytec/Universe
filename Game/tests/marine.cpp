@@ -135,7 +135,7 @@ int main(int argc, char** argv) {
     Game quad;
     quad.stage = 2;
     quad.command(Command::Drone);
-    quad.drone.pos = first.toWorld({0., 3.024, .127}) + V(0., Quad::skids, 0.);
+    quad.drone.pos = first.toWorld({0., 3.024, .127}) + V(0., quad.quad.spec().skids, 0.);
     quad.quad.start(quad.drone);
     quad.switchMotors();
     need(quad.quad.stopped, "stop on cabin roof");

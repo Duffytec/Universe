@@ -245,6 +245,76 @@
     "86d4559a75f41e35b7f0c6c6e86f014742ee96cd8d5a742051a711d466cad477"
   ],
   [
+    "menagerie/bitcraze_crazyflie_2/assets/cf2_0.obj",
+    "google-deepmind/mujoco_menagerie",
+    "0b8773ab17a2472e819ac366cd9f73d4df352435",
+    352369,
+    "b6e1424d8752f110324c22d06c40fb83cedf0de4cec3423560a7c411e1c2a8d4"
+  ],
+  [
+    "menagerie/bitcraze_crazyflie_2/assets/cf2_1.obj",
+    "google-deepmind/mujoco_menagerie",
+    "0b8773ab17a2472e819ac366cd9f73d4df352435",
+    6424,
+    "d28a2c6ebca05dc62f39334669c014a8ceb1a73ea1072d22d208a5f4fe5f0bc9"
+  ],
+  [
+    "menagerie/bitcraze_crazyflie_2/assets/cf2_2.obj",
+    "google-deepmind/mujoco_menagerie",
+    "0b8773ab17a2472e819ac366cd9f73d4df352435",
+    335694,
+    "712bee75469773c0d34bb09d3ae5af405617c1f0992be2ff2e80b0f436c323f2"
+  ],
+  [
+    "menagerie/bitcraze_crazyflie_2/assets/cf2_3.obj",
+    "google-deepmind/mujoco_menagerie",
+    "0b8773ab17a2472e819ac366cd9f73d4df352435",
+    2000,
+    "b8af754045ad9d4652072584b4fdfa127527c3de9d34c64614995c462b69fdc8"
+  ],
+  [
+    "menagerie/bitcraze_crazyflie_2/assets/cf2_4.obj",
+    "google-deepmind/mujoco_menagerie",
+    "0b8773ab17a2472e819ac366cd9f73d4df352435",
+    61396,
+    "c60f8c2b3c74bf7b9d300ed71ba983cedc79da817bafe2baba56e2daa5003d78"
+  ],
+  [
+    "menagerie/bitcraze_crazyflie_2/assets/cf2_5.obj",
+    "google-deepmind/mujoco_menagerie",
+    "0b8773ab17a2472e819ac366cd9f73d4df352435",
+    133367,
+    "88bd391a4c7fce1a07950799291123a952756903d4b648f5b6163ec94990e36f"
+  ],
+  [
+    "menagerie/bitcraze_crazyflie_2/assets/cf2_6.obj",
+    "google-deepmind/mujoco_menagerie",
+    "0b8773ab17a2472e819ac366cd9f73d4df352435",
+    168508,
+    "99063e076f297125c67ab49f86bac648f338667518b2f824005349d0ef2ab673"
+  ],
+  [
+    "menagerie/bitcraze_crazyflie_2/LICENSE",
+    "google-deepmind/mujoco_menagerie",
+    "0b8773ab17a2472e819ac366cd9f73d4df352435",
+    1082,
+    "fc2e3286b47f415c0724d1f82047501d738ef60cff3779b2f3998ea75d8aae99"
+  ],
+  [
+    "menagerie/bitcraze_crazyflie_2/cf2.xml",
+    "google-deepmind/mujoco_menagerie",
+    "0b8773ab17a2472e819ac366cd9f73d4df352435",
+    5712,
+    "c1260dd47cded49edd5c1c02226529a5452a73f70000515f83bf223814037933"
+  ],
+  [
+    "menagerie/bitcraze_crazyflie_2/README.md",
+    "google-deepmind/mujoco_menagerie",
+    "0b8773ab17a2472e819ac366cd9f73d4df352435",
+    1407,
+    "27239bf528a8abbf0ebb7da8c13c3ab5001d2391f3ca52804be52402f224dde5"
+  ],
+  [
     "tevy/personal-watercraft/v1/lod0.glb",
     "tevy.dev",
     "v1",
@@ -299,6 +369,13 @@
     "v1",
     1323580,
     "4dc8727582d975ffd93dfdc1ee94daf2f9e1522a027d21a7ca402dbd39988f11"
+  ],
+  [
+    "tevy/quad-rotor-recon-drone/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    1614272,
+    "d8fa49013bc00c7f5efcb8e87cd98d3135eee918ff83c081cd3dab05a6d74074"
   ],
   [
     "blender-vehicles-729850699941bc641c798d1437df8554d34609e1/out/cargovan75/cargovan75.glb",

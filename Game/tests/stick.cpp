@@ -132,7 +132,7 @@ int main(int argc, char** argv) {
     test(s.ready && u.collective < 1.e-9 && u.collective >= 0., "Absolute throttle accepted");
     // This rig hovers around one quarter collective, so 27% now climbs.
     constexpr double below = .19;
-    static_assert(below < Quad::weight / (4. * Quad::peak));
+    test(below < g.quad.spec().weight / (4. * g.quad.spec().peak), "X2 hover point");
     rc.axes[7] = -.88 + below * 1.84;
     run(g, inject(g, s, rc), 35);
     double slow = g.quad.rpm();

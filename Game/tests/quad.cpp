@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Practice.h"
 #include "Landscape.h"
 #include <iostream>
 #include <chrono>
@@ -19,6 +20,61 @@ int main(int argc, char** argv) {
     CHECK(argc > 1);
     loadRelief(argv[1]);
     loadLunarStates(argv[1]);
+    for (int i = 0; i < Quad::Count; ++i) {
+        Game machine;
+        startExercise(machine, Exercise::Quad);
+        for (int k = 0; k < i; ++k)
+            machine.changeQuad(1);
+        auto& d = machine.quad;
+        CHECK(int(d.type) == i && d.stopped && d.rpm() < 1.);
+        const auto& p = d.spec();
+        CHECK(std::abs(machine.drone.pos.y - machine.floorAt(machine.drone.pos) - p.skids) < .0001);
+        CHECK(std::abs(p.thrust(p.maxSpeed) - p.peak) < .00000001);
+        for (int k = 0; k < 101; ++k) {
+            const double r = p.maxSpeed * k * .01;
+            CHECK(std::abs(p.motor(p.thrust(r)) - r) < .00001);
+        }
+        const V roof = machine.drone.pos;
+        run(machine, {}, .5);
+        CHECK(std::abs(machine.drone.pos.y - roof.y) < .004);
+        machine.switchMotors();
+        Control jump{};
+        jump.lift = .81;
+        run(machine, jump, .8);
+        double gain = machine.drone.pos.y - roof.y;
+        CHECK(gain > .61 && d.velocity.y > 1.1);
+        machine.changeQuad(1);
+        CHECK(int(d.type) == i);
+        // Start all three in identical air over the same surveyed lane.
+        machine.drone = {{14., 65., -4.}, 0., -.14};
+        d.start(machine.drone);
+        const auto rpm = d.rpm();
+        d.plant(d.speed, 1. / 240., 0.);
+        CHECK(length(d.acceleration) < 1.e-6 && length(d.omega) < 1.e-7);
+        if (d.type == Quad::Micro)
+            CHECK(rpm > 16680. && rpm < 16710.);
+        const V start = machine.drone.pos;
+        run(machine, {}, 5.);
+        double drift = length(start - machine.drone.pos);
+        CHECK(drift < 1.14 && std::abs(machine.drone.pos.y - start.y) < .103);
+        Control c{};
+        c.move = 1.;
+        run(machine, c, 2.5);
+        const double speed = -d.velocity.z;
+        std::cout << p.name << " trim " << rpm << " rpm, liftoff " << gain << " m, hover drift " << drift
+                  << " m, 2.5s forward " << speed << " m/s" << std::endl;
+        CHECK(speed > 3.4 && speed < p.cruise * 1.21);
+        const auto path = std::filesystem::path("multirotor-roundtrip.sav");
+        CHECK(machine.save(path));
+        Game restore;
+        CHECK(restore.load(path));
+        std::filesystem::remove(path);
+        CHECK(restore.quad.type == d.type);
+        run(restore, {}, 6.);
+        run(machine, {}, 6.);
+        CHECK(length(machine.drone.pos - restore.drone.pos) < 1.e-6);
+        CHECK(length(d.velocity) < .46 && d.top().y > .987);
+    }
     Quad test;
     Pilot origin{{0, 10, 0}, 0., 0.};
     test.start(origin);
@@ -37,7 +93,8 @@ int main(int argc, char** argv) {
     cushion.start(origin);
     cushion.ground({.25, .25, .25, .25});
     cushion.plant(trim, 1. / 240., 0.);
-    CHECK(std::abs(cushion.acceleration.y - 9.80665 * 1.14 * Quad::radius * Quad::radius) < 1.e-6 &&
+    CHECK(std::abs(cushion.acceleration.y -
+                   9.80665 * 1.14 * Quad::standard().radius * Quad::standard().radius) < 1.e-6 &&
           length(cushion.omega) < 1.e-8);
     std::cout << "Level ground effect, rotor height 25 cm: " << cushion.acceleration.y << " m/s^2\n";
     cushion.ground({.25, .25, 1.6, 1.6});
@@ -45,13 +102,13 @@ int main(int argc, char** argv) {
     CHECK(cushion.omega.z < 0. && cushion.boost[0] > 0. && cushion.boost[3] == 0.);
     cushion.start(origin);
     cushion.velocity = {2., -3., 0.};
-    cushion.touch(Quad::leg(2), {0, 1, 0}, 0.);
+    cushion.touch(Quad::standard().leg(2), {0, 1, 0}, 0.);
     CHECK(cushion.impact > .1 && cushion.velocity.y > -3. && cushion.velocity.x < 2. && cushion.omega.z < 0.);
     // On this narrow skid the friction impulse above rolls the craft in
     // the opposite direction to a purely vertical touchdown.
     cushion.start(origin);
     cushion.velocity = {0., -3., 0.};
-    cushion.touch(Quad::leg(2), {0., 1., 0.}, 0.);
+    cushion.touch(Quad::standard().leg(2), {0., 1., 0.}, 0.);
     CHECK(cushion.omega.z > 0. && cushion.omega.x > 0. && cushion.velocity.y > -3.);
     Quad dropped;
     dropped.plant(off, 1. / 240., 0.);
@@ -141,7 +198,7 @@ int main(int argc, char** argv) {
         g.step(c);
         CHECK(g.mode == Mode::Drone && length(g.quad.velocity) <= 64.001);
         for (double a : g.quad.speed)
-            CHECK(a >= 0 && a <= Quad::maxSpeed);
+            CHECK(a >= 0 && a <= Quad::standard().maxSpeed);
         CHECK(std::abs(length(g.quad.top()) - 1.) < 1.e-8);
         CHECK(std::isfinite(g.quad.bank()) && g.drone.pos.y >= g.floorAt(g.drone.pos));
     }
@@ -198,8 +255,8 @@ int main(int argc, char** argv) {
         impact = std::max(impact, d.impact);
         V normal = d.q.local({0., 1., 0.});
         for (int j = 0; j < 4; ++j) {
-            V p = g.drone.pos + d.q.turn(Quad::hub(j));
-            minGap = std::min(minGap, p.y - g.floorAt(p) - Quad::radius * hypot(normal.x, normal.z));
+            V p = g.drone.pos + d.q.turn(Quad::standard().hub(j));
+            minGap = std::min(minGap, p.y - g.floorAt(p) - Quad::standard().radius * hypot(normal.x, normal.z));
         }
     }
     std::cout << "Banked contact, minimum clearance " << minGap << " m, impulse " << impact << "\n";
@@ -223,7 +280,7 @@ int main(int argc, char** argv) {
     c.collective = .11;
     run(g, c, 2.2);
     double rested = g.drone.pos.y - h;
-    CHECK(std::abs(rested - Quad::skids) < .003 && length(g.quad.velocity) < .2);
+    CHECK(std::abs(rested - Quad::standard().skids) < .003 && length(g.quad.velocity) < .2);
     g.droneCharge = 28.;
     g.switchMotors();
     CHECK(g.quad.stopped);
@@ -249,8 +306,8 @@ int main(int argc, char** argv) {
     g.quad.select(Quad::Rates, g.drone);
     c.collective = .87;
     run(g, c, 1.);
-    std::cout << "Touchdown on " << h << " m roof, skid clearance " << rested - Quad::skids << " m, liftoff "
-              << g.drone.pos.y - h << " m\n";
+    std::cout << "Touchdown on " << h << " m roof, skid clearance " << rested - Quad::standard().skids
+              << " m, liftoff " << g.drone.pos.y - h << " m\n";
     CHECK(g.drone.pos.y > h + 2.);
     g.switchMotors();
     CHECK(!g.quad.stopped);

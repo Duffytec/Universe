@@ -1859,6 +1859,32 @@ Game scene(int n) {
         g.drone = {camera, azimuth(toward), atan2(toward.y, hypot(toward.x, toward.z))};
         g.quad.start(g.drone);
     }
+    if (n >= 856 && n < 871) {
+        const int k = (n - 856) / 3, id = (n - 856) % 3;
+        g = Game();
+        startExercise(g, Exercise::Quad);
+        if (id)
+            g.changeQuad(id == 1 ? 1 : -1);
+        if (int(g.quad.type) != id)
+            throw std::runtime_error("unable to select drone on charger");
+        g.panSurface = k == 0 ? 2.64 : k == 1 ? -.76 : k == 2 ? 2.359 : .508;
+        g.tiltSurface = k == 0 ? .02 : k == 1 ? -.35 : k == 2 ? -.227 : -.219;
+        g.distanceFactor = k == 3 ? 1. : .745;
+        if (k >= 2) {
+            g.switchMotors();
+            Control in;
+            in.lift = .72;
+            in.strafe = k == 3 ? .68 : 0.;
+            in.move = k == 3 ? .56 : 0.;
+            for (int i = 0; i < 162; ++i)
+                g.step(in);
+            if (k == 4) {
+                g.quad.fpv = true;
+                g.thirdPerson = false;
+            }
+        }
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -3022,7 +3048,9 @@ struct Controller {
             break;
         case GLFW_KEY_RIGHT_BRACKET:
         case GLFW_KEY_LEFT_BRACKET:
-            if (game.roadSeat())
+            if (game.mode == Mode::Drone)
+                game.changeQuad(k == GLFW_KEY_RIGHT_BRACKET ? 1 : -1);
+            else if (game.roadSeat())
                 game.changeCoach(k == GLFW_KEY_RIGHT_BRACKET ? 1 : -1);
             else
                 game.nextField(k == GLFW_KEY_RIGHT_BRACKET ? 1 : -1);

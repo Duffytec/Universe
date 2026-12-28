@@ -6,20 +6,38 @@ struct Control;
 struct Pilot;
 // SI throughout. Local axes are starboard, up and aft. Motor order is
 // (-x,-z), (-x,+z), (+x,-z), (+x,+z), matching the four rendered arms.
-struct Quad {
-    // Menagerie X2 mass model and motor limits. Use measured disc centres
-    // from the OBJ for clearance, thrust and rendering. RPM and spool time
-    // are gameplay estimates, not a calibration of the manufacturer's ESC.
-    static constexpr double radius = .1322713, rotorInertia = .000017;
-    static constexpr double front = .188246, rear = .176473, gx = .5 * (front + rear), gz = .142619;
-    static constexpr double skids = .0591232, mass = 1.325, weight = mass * 9.80665;
-    static constexpr double maxSpeed = 1130., thrustConstant = 13. / (maxSpeed * maxSpeed), yawArm = .0201;
-    static V hub(int i) {
-        return {(i >= 2 ? 1. : -1.) * (i & 1 ? rear : front), i & 1 ? .02533 : -.00601, i & 1 ? gz : -gz};
+// Metres about centre of mass. Every contact, rotor, FPV camera, and
+// downwash emitter reads these same points. Propulsion is per motor.
+struct QuadProfile {
+    const char* name;
+    double mass, peak, maxSpeed;
+    V inertia;
+    double rotorInertia, yawArm, spoolUp, spoolDown, damping;
+    double radius, front, rear, gz, frontY, rearY;
+    double skids, skidX, skidFront, skidRear;
+    V camera, crown;
+    double lens, bodyRadius, clearance, boom;
+    V linear, quadratic;
+    double minutes, cruise, sprint, climb, descend;
+    bool measured = false;
+    double gx = (front + rear) * .5, weight = mass * 9.80665;
+    V hub(int i) const {
+        return {(i >= 2 ? 1. : -1.) * (i & 1 ? rear : front), i & 1 ? rearY : frontY, i & 1 ? gz : -gz};
     }
-    static V leg(int i) { return {i >= 2 ? .024 : -.024, -skids, i & 1 ? .101 : -.023}; }
-    static V camera() { return {0., .0105, -.154}; }
-    static constexpr double peak = thrustConstant * maxSpeed * maxSpeed;
+    V leg(int i) const { return {i >= 2 ? skidX : -skidX, -skids, i & 1 ? skidRear : skidFront}; }
+    double thrust(double omega) const;
+    double motor(double newtons) const;
+    V momentum(V velocity) const {
+        return {velocity.x * inertia.x, velocity.y * inertia.y, velocity.z * inertia.z};
+    }
+    V inverse(V j) const { return {j.x / inertia.x, j.y / inertia.y, j.z / inertia.z}; }
+};
+struct Quad {
+    enum Platform { X2, Micro, Survey, Count };
+    static const QuadProfile fleet[Count];
+    Platform type = X2;
+    const QuadProfile& spec() const { return fleet[type]; }
+    static const QuadProfile& standard() { return fleet[X2]; }
     enum Mode { Height, Angle, Rates };
     Mode mode = Height;
     bool live = false, fpv = false, stopped = false;

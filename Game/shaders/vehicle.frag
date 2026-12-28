@@ -114,6 +114,12 @@ void main(){
     if(cabin)fill=mix(fill,.013,space)*(.45+.55*daylight);
     if(world==4&&!showcase)fill=.028;
     vec3 ambient=vec3(.67,.829,1.)*fill;
+    if(terrestrial&&!cabin&&!showcase) {
+        // Open-sky diffuse plus low warm bounce. Keep soft shade on the
+        // hull when the sunlight is blocked by a building or service arm.
+        float sky=.5+.5*n.y;
+        ambient+=mix(vec3(.064,.058,.052),vec3(.122,.162,.216),sky)*daylight;
+    }
     if(world==1)ambient+=vec3(.03,.055,.092);
     if(world==2)ambient=vec3(.321,.143,.09)*(.63+.27*n.y);
     if(cabin) {

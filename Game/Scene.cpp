@@ -689,13 +689,32 @@ void explorer(Model& root, const Game& g) {
         sphere(body, hand, {.149, .192, .157}, pewter);
     }
 }
-void droneView(Model& d, double t, const Quad& q) {
-    d.stockPart(X2Frame);
-    // Motor hubs and the four force application points share the same axes.
+void droneView(Model& d, double t, const Quad& q, bool live = false) {
+    const auto& a = q.spec();
+    d.stockPart(q.type == Quad::Micro ? Crazyflie : q.type == Quad::Survey ? SurveyorFrame : X2Frame);
+    if (q.type == Quad::Survey) {
+        auto& info = stock(SurveyorCamera);
+        const Quaternion tilt = Quaternion::axis(X * (q.fpv ? q.cameraPitch() : -.18));
+        d.put(V(0., -.096, -.15) + tilt.turn(info.centre), X * info.span.x, tilt.turn(Y) * info.span.y,
+              tilt.turn(Z) * info.span.z, V(1.), Finish, SurveyorCamera);
+    }
+    // At rest use the solid blades. At speed the shutter shader uses
+    // these same axes and phases, and renders four discs in one call.
     for (int i = 0; i < 4; ++i) {
-        double sx = i >= 2 ? 1. : -1., sz = (i & 1) ? 1. : -1.;
-        double rotation = q.live ? q.theta[i] : t * sx * sz * 86.;
-        d.box(Quad::hub(i), {Quad::radius * 2., .009, .029}, V(1.), RoadCoat, SurveyRotor, rotation);
+        if (live && q.speed[i] >= 70.)
+            continue;
+        const double turn = (i >= 2 ? 1. : -1.) * ((i & 1) ? 1. : -1.);
+        const double angle = live ? -q.theta[i] : t * turn * 86.;
+        if (q.type == Quad::X2)
+            d.box(a.hub(i), {a.radius * 2., .009, .029}, V(1.), RoadCoat, SurveyRotor, angle);
+        else {
+            Shape mesh = q.type == Quad::Micro ? MicroBlade : SurveyorBlade;
+            Model blade = d;
+            blade.p += d.axis(a.hub(i));
+            blade.u = d.axis(right(angle));
+            blade.w = d.axis(-forward(angle));
+            blade.stockPart(mesh);
+        }
     }
 }
 void walker(Model& m, double t) {
@@ -1716,10 +1735,7 @@ void Scene::update(const Game& g, bool exterior) {
             flyer.v = q.top();
             flyer.w = -q.nose();
         }
-        if (q.live)
-            flyer.stockPart(X2Frame);
-        else
-            droneView(flyer, g.proper, q);
+        droneView(flyer, g.proper, q, q.live);
     }
 }
 double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& assembly, const Loadout* choice,

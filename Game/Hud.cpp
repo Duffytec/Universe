@@ -422,10 +422,10 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         for (int i = 0; i < 4; i++) {
             double col = x - w * .5 + 13. + step * i;
             tile(col, z - 11., step - 5., 3., lineColor);
-            tile(col, z - 11., (step - 5.) * d.speed[i] / Quad::maxSpeed, 3., aqua);
+            tile(col, z - 11., (step - 5.) * d.speed[i] / d.spec().maxSpeed, 3., aqua);
             text(fmt("%.0f", d.speed[i] * 30. / pi), col + step * .5 - 2., z + 5, 12.5, white, .5);
         }
-        text(fmt("RPM     油门   %.0f%%", 100 * d.collective), x, z + 23, 12.6, aqua, .5);
+        text(fmt("%s   RPM    %.0f%%", d.spec().name, 100 * d.collective), x, z + 23, 12.6, aqua, .5);
     }
     if (g.deep()) {
         V delta = g.cruiseGoal() - g.cruisePos;
@@ -618,9 +618,9 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                 next = fmt("FPV   %+.0f°    ", double(g.quad.uptilt)) + next;
             else
                 next = "F   广角    " + next;
-            tip = g.quad.stopped                ? "G 启动电机     V 返回"
+            tip = g.quad.stopped                ? "G 启动电机     [ ] 换机    V 返回"
                   : g.quadTouchdown()           ? "G 停桨     空格升高     V 返回"
-                  : g.quad.mode == Quad::Height ? "空格上升   Ctrl 下降   Q/E 航向   V 返回"
+                  : g.quad.mode == Quad::Height ? "空格 / Ctrl 升降   Q/E 航向   [ ] 换机   V 返回"
                                                 : "空格 / Ctrl 油门    X 定高   V 返回";
         } else if (onFoot && !g.site() && ShuttleBoat::atPier(g.body.pos)) {
             double wait = ShuttleBoat::schedule(g.earth);
