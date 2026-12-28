@@ -808,7 +808,7 @@ Sample inspect(double x, double z) {
                 double dx = q.x - t.xStreet(i + k);
                 double dz = q.z - std::clamp(q.z, t.zStreet(j), t.zStreet(j + 1));
                 V v = t.u * dx + t.v * dz;
-                s.offer(v.x, v.z, t.p.y, i + k == 0 ? (trunk(t.i, t.j) ? 5.43 : 5.06) : 3.58);
+                s.offer(v.x, v.z, t.p.y, i + k == 0 ? t.mainWidth() : 3.58);
                 along = std::min(along, std::abs(dx));
             }
             if (filled || t.occupied(i, j + 2 * k - 1)) {
@@ -845,6 +845,9 @@ Sample inspect(double x, double z) {
     return s;
 }
 } // namespace
+double Town::mainWidth() const {
+    return trunk(i, j) ? 5.43 : 5.06;
+}
 Pavement roadSample(double x, double z) {
     return inspect(x, z).pavement();
 }

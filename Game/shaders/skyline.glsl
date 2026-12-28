@@ -9,6 +9,29 @@ bool insideSkyline(vec2 pos){
     vec2 uv=abs(skylineUV(pos)-.5);
     return max(uv.x,uv.y)<.5;
 }
+// One depth surface follows the sun over the whole active settlement.
+// Only the dynamic inset needs a new rendering when the observer moves.
+// A negative y still selects the street layer after dusk.
+uniform sampler2DShadow sunBlocks;
+uniform vec3 townVector;
+float cityLight(vec3 pos,float cosine){
+    if(townVector.y<.5||cosine<=0.)return 1.;
+    vec3 q=pos-skylineOrigin;
+    vec2 uv=skylineUV(pos.xz-q.y*townVector.xz);
+    uv.y=1.-uv.y;
+    vec2 edge=abs(uv-.5);
+    float limit=max(edge.x,edge.y);
+    if(limit>=.499)return 1.;
+    float level=.5-(q.y+.24+1.29*(1.-cosine))/768.;
+    float cast=texture(sunBlocks,vec3(uv,level));
+    return mix(cast,1.,smoothstep(.476,.499,limit));
+}
+float urbanHaze(float dist, float h){
+    // Suppress overexposure through the short view distance on clear days.
+    float d=max(0.,dist);
+    float optical=d*(.000515*exp(-.0025*max(0.,h))+.000044);
+    return max(1.-exp(-optical),smoothstep(1340.,2010.,d));
+}
 float roofAt(vec2 pos,float level){
     return 255.*textureLod(skyline,skylineUV(pos),level).r;
 }

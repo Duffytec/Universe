@@ -19,13 +19,15 @@ out vec4 pixel;
 
 float visibility(float cosine){
     float edge=max(abs(shadowPos.x-.5),abs(shadowPos.y-.5));
-    if(edge>.498 || cosine<=0.)return 1.;
+    if(cosine<=0.)return 1.;
+    if(edge>.498)return cityLight(P,cosine);
     vec3 q=shadowPos-vec3(0,0,.00017+.00038*(1.-cosine));
     float s=texture(shadow,q);
     if(pass==0){
         s=.25*(s+textureOffset(shadow,q,ivec2(1,0))+textureOffset(shadow,q,ivec2(0,1))+textureOffset(shadow,q,ivec2(1,1)));
     }
-    return mix(s,1.,smoothstep(.415,.49,edge));
+    if(edge<.41)return s;
+    return mix(s,cityLight(P,cosine),smoothstep(.415,.49,edge));
 }
 vec3 environment(vec3 d,float rough,float outside,float day) {
     // Low-frequency irradiance plus long cabin and sky reflections. No
@@ -241,7 +243,7 @@ void main(){
             world==1?vec3(.263,.287,.326):vec3(.894,.573,.385);
         if(building) {
             haze=mix(vec3(.027,.062,.124),vec3(.738,.829,.865),daylight);
-            fog=max(fog,smoothstep(1510.,2170.,dist));
+            fog=townVector.y!=0.?urbanHaze(dist,P.y-skylineOrigin.y):max(fog,smoothstep(1510.,2170.,dist));
         }
         if(ascending!=0 && pass==0){
             float high=smoothstep(97.,622.,clearance);

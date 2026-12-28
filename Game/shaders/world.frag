@@ -60,18 +60,19 @@ float hash(vec2 s){
     p+=dot(p,p.yzx+33.33);
     return fract((p.x+p.y)*p.z);
 }
+#include "skyline.glsl"
 float visibility(float cosine){
     float edge=max(abs(shadowPos.x-.5),abs(shadowPos.y-.5));
-    if(edge>.498 || cosine<=0.)return 1.;
+    if(cosine<=0.)return 1.;
+    if(edge>.498)return cityLight(P,cosine);
     vec3 q=shadowPos-vec3(0,0,.00021+.00055*(1.-cosine));
     float s=texture(shadow,q);
     if(pass==0){
         s=.25*(s+textureOffset(shadow,q,ivec2(1,0))+textureOffset(shadow,q,ivec2(0,1))+textureOffset(shadow,q,ivec2(1,1)));
     }
-    return mix(s,1.,smoothstep(.415,.49,edge));
+    if(edge<.41)return s;
+    return mix(s,cityLight(P,cosine),smoothstep(.415,.49,edge));
 }
-// The port and the active town share one reflection and contact field.
-#include "skyline.glsl"
 #ifndef HEIGHTFIELD
 in vec2 texCoord;
 #include "facade.glsl"
@@ -376,6 +377,23 @@ void main(){
         asphalt+=.019*(1.-smoothstep(.0,.88,abs(inset-.36)));
         if(dist>40.)asphalt=mix(asphalt,vec3(.241,.249,.261),smoothstep(40.,360.,dist)*.48);
         base=mix(base,asphalt,road);
+#ifdef HEIGHTFIELD
+        // Recover distant streets after terrain grid points diverge by
+        // more than the width of a lane. Close to the player only the
+        // signed metric paving field determines the interaction boundary.
+        if(townVector.y!=0. && dist>82. && insideSkyline(P.xz)){
+            vec2 uv=skylineUV(P.xz);
+            float parcel=textureLod(skyline,uv,0.).g;
+            float remote=smoothstep(82.,217.,dist)*smoothstep(.009,.178,parcel);
+            float built=smoothstep(.273,.539,parcel);
+            float lane=smoothstep(.661,.898,parcel);
+            vec3 surface=mix(vec3(.162,.229,.115),vec3(.375,.364,.336),built);
+            surface=mix(surface,vec3(.169,.178,.191),lane)*(.91+.176*coarse.r+.154*field);
+            base=mix(base,surface,remote);
+            float lights=lane*(1.-smoothstep(.11,.49,day));
+            light+=remote*lights*vec3(.181,.132,.077);
+        }
+#endif
         if(geo.y< -120.&&geo.y> -300.&&abs(geo.x)<401.&&road<.1&&P.y<0.){
             vec2 bp=abs(mod(geo-vec2(0.,-152.),vec2(32.,41.))-vec2(16.,20.5));
             float st=1.-smoothstep(3.24,3.37,bp.y);
@@ -531,7 +549,7 @@ void main(){
             light+=base*local*(1.-day)*smoothstep(-.23,.45,P.y+1.2)*(.72+.28*n.y);
         }
     }
-    if(world==0 && insideSkyline(P.xz) && P.y-skylineOrigin.y<8. && dist<590. &&
+    if(world==0 && insideSkyline(P.xz) && P.y-skylineOrigin.y<8. && dist<2010. &&
        (kind==4||kind==19||kind==5||kind==6||kind==15||kind==35||kind==37||kind==12)){
         float walls=roofAt(P.xz,2.2);
         float deep=roofAt(P.xz,4.1);
@@ -634,6 +652,7 @@ void main(){
     float inland=world==0?smoothstep(210.,451.,max(abs(eye.x),abs(eye.z))):0.;
     float fog=1.-exp(-dist*(world==0?mix(.00116,.00108,inland):.0024)*exp(-.0031*h));
     if(world==0)fog=max(max(fog,smoothstep(1510.,2170.,dist)),1.-exp(-dist*.00044));
+    if(world==0 && townVector.y!=0.)fog=urbanHaze(dist,P.y-skylineOrigin.y);
     vec3 haze=world==2?vec3(.755,.39,.24):world==0?vec3(.738,.829,.865):vec3(.258,.304,.38);
     haze+=key*pow(max(0.,dot(ray,sun)),6.)*(world==0?.24:.13);
     if(world==3){haze=vec3(.574,.689,.838);fog=1.-exp(-dist*.00103);}

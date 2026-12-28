@@ -1586,7 +1586,7 @@ void Scene::streets(V eye, int quality) {
                                     float(tone), float(kind)});
         };
         cache.district = {};
-        double lightRange = flat(eye, initial) < 536. ? -1.e9 : 237.;
+        double lightRange = flat(eye, initial) < 536. ? -1.e9 : 1240.;
         for (auto t : nearbyTowns(eye, radius)) {
             V local = t.local(eye);
             double range = std::max(std::abs(local.x) - t.halfX(), std::abs(local.z) - t.halfZ());
@@ -1609,7 +1609,7 @@ void Scene::streets(V eye, int quality) {
                     double tallest = 0.;
                     if (dist < 409.)
                         streetItems(draft, t, plan, i, j, eye, quality);
-                    double major = t.i == 0 ? 5.31 : 4.94;
+                    double major = t.mainWidth() - .12;
                     double left = i == 0 ? major : 3.4, rightEdge = i == -1 ? major : 3.4;
                     double north = j == 0 ? 4.69 : 3.33, south = j == -1 ? 4.69 : 3.33;
                     double w = spanX - left - rightEdge, d = spanZ - north - south;

@@ -39,6 +39,7 @@ struct Town {
         return k + (z >= zStreet(k + 1)) - (z < zStreet(k));
     }
     bool exists() const { return nx != 0; }
+    double mainWidth() const;
     double halfX() const { return sx * nx; }
     double halfZ() const { return sz * nz; }
     V point(double x, double z) const { return p + u * x + v * z; }

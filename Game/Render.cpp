@@ -274,7 +274,7 @@ void PlanetMaps::earth(const Program& program, double elapsed) const {
     // 11.6 m/s at the equator. Keep the period independent of the short shader clock.
     program.set("cloudPhase", float(std::fmod(elapsed / 3456000., 1.)));
 }
-void TargetBuffer::resize(int width, int height, bool shadowOnly, bool readableDepth) {
+void TargetBuffer::resize(int width, int height, bool shadowOnly, bool readableDepth, bool compactDepth) {
     if (w == width && h == height)
         return;
     w = width;
@@ -284,7 +284,8 @@ void TargetBuffer::resize(int width, int height, bool shadowOnly, bool readableD
     bind();
     glDeleteTextures(1, &tex);
     if (shadowOnly) {
-        tex = texture(GL_DEPTH_COMPONENT24, GL_UNSIGNED_INT, GL_DEPTH_COMPONENT, w, h, nullptr, false, false);
+        tex = texture(compactDepth ? GL_DEPTH_COMPONENT16 : GL_DEPTH_COMPONENT24, GL_UNSIGNED_INT,
+                      GL_DEPTH_COMPONENT, w, h, nullptr, false, false);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, tex, 0);
@@ -769,6 +770,11 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         p->set("spacing", float(spacing));
     }
     terrainProgram.use();
+    for (auto* pr : {&terrainProgram, &world, &vehicle}) {
+        pr->use();
+        pr->set("sunBlocks", 5);
+    }
+    terrainProgram.use();
     terrainProgram.set("shadow", 1);
     leaves.use();
     leaves.set("shadow", 1);
@@ -962,51 +968,122 @@ void Render::finish() {
     }
     current = (current + 1) % 8;
 }
-// One byte per cell for the closest settlement. The map axes follow its
-// street grid, so fills are horizontal spans even for a rotated district.
-// It lives in the same sampler slot as the port. No work while looking around.
+// The town map contains roof elevation and a filtered description of streets
+// for distant terrain pixels. It depends on the town, never the camera origin.
+// Build coarse shadow casters in town coordinates at the same time.
 void Render::shadeTown(const Town& t) {
-    if (!t.exists() || (neighbourhood && mappedTown == t.p))
+    if (!t.exists())
         return;
-    mappedTown = t.p;
-    int edge = 512;
-    double width = std::max(1024., 2. * std::max(t.halfX(), t.halfZ()) + 56.);
-    townAxis = t.u / width;
-    std::vector<uint8_t> pixels(edge * edge, 0);
-    auto bin = [&](double p) { return std::clamp(int(std::round(edge * (.5 + p / width))), 0, edge); };
-    for (int j = -t.nz; j < t.nz; ++j)
-        for (int i = -t.nx; i < t.nx; ++i) {
-            auto plan = blockPlan(t, i, j);
-            for (int n = 0; n < plan.count; ++n) {
-                const auto& lot = plan.lots[n];
-                auto shape = structure(lot);
-                V p = t.local(lot.base);
-                for (int k = 0; k < shape.count(); ++k) {
-                    const auto& seg = shape.masses[k];
-                    V mid = p + seg.base, half = seg.size * .5;
-                    int x = bin(mid.x - half.x), x1 = bin(mid.x + half.x);
-                    int z0 = bin(mid.z - half.z), z1 = bin(mid.z + half.z);
-                    uint8_t value = uint8_t(std::clamp(int(std::round(seg.roof())), 0, 255));
-                    for (int z = z0; z < z1; ++z) {
-                        if (lot.shell == Exterior::Ordinary)
-                            std::fill(pixels.begin() + z * edge + x, pixels.begin() + z * edge + x1, value);
-                        else
+    const double width = std::max(1024., 2. * std::max(t.halfX(), t.halfZ()) + 56.);
+    if (!neighbourhood || mappedTown != t.p) {
+        mappedTown = t.p;
+        townAxis = t.u / width;
+        townSun = {};
+        silhouettes.clear();
+        using Cell = std::array<uint8_t, 2>;
+        int edge = width > 1520. ? 1024 : 512;
+        std::vector<Cell> pixels(edge * edge);
+        auto bin = [&](double p) { return std::clamp(int(std::round(edge * (.5 + p / width))), 0, edge); };
+        auto slab = [&](double l, double r, double s, double e, uint8_t surface) {
+            int left = bin(l), right = bin(r), bottom = bin(e);
+            for (int z = bin(s); z < bottom; ++z) {
+                auto* row = pixels.data() + z * edge;
+                for (int k = left; k < right; ++k)
+                    row[k][1] = surface;
+            }
+        };
+        for (int j = -t.nz; j < t.nz; ++j)
+            for (int i = -t.nx; i < t.nx; ++i) {
+                if (!t.occupied(i, j))
+                    continue;
+                auto plan = blockPlan(t, i, j);
+                double left = t.xStreet(i), right = t.xStreet(i + 1), north = t.zStreet(j),
+                       south = t.zStreet(j + 1);
+                double along = t.mainWidth();
+                double l = !i ? along : 3.58, r = i == -1 ? along : 3.58;
+                double n = !j ? 4.84 : 3.51, s = j == -1 ? 4.84 : 3.51;
+                // Shared edges end at the same texel. Code 255 is tarmac, 144
+                // stone, 61 planted land. Zero means leave the relief untouched.
+                slab(left - l, right + r, north - n, south + s, 255);
+                slab(left + l, right - r, north + n, south - s, 144);
+                bool lawn =
+                    std::none_of(plan.lots.begin(), plan.lots.begin() + plan.count, [](const Parcel& lot) {
+                        return lot.use != Use::House && lot.use != Use::Park;
+                    });
+                if (lawn)
+                    slab(left + l + 2.5, right - r - 2.5, north + n + 2.5, south - s - 2.5, 61);
+                for (int k = 0; k < plan.count; ++k) {
+                    const auto& lot = plan.lots[k];
+                    V p = t.local(lot.base);
+                    if (lot.use == Use::Park) {
+                        slab(p.x - lot.size.x * .5, p.x + lot.size.x * .5, p.z - lot.size.z * .5,
+                             p.z + lot.size.z * .5, parking(lot) ? 217 : 61);
+                        continue;
+                    }
+                    auto shape = structure(lot);
+                    for (int m = 0; m < shape.count(); ++m) {
+                        const auto& seg = shape.masses[m];
+                        V mid = p + seg.base, half = seg.size * .5;
+                        int x = bin(mid.x - half.x), x1 = bin(mid.x + half.x);
+                        int z0 = bin(mid.z - half.z), z1 = bin(mid.z + half.z);
+                        uint8_t value = uint8_t(std::clamp(int(std::round(seg.roof())), 0, 255));
+                        for (int z = z0; z < z1; ++z) {
                             for (int u = x; u < x1; ++u)
-                                pixels[z * edge + u] =
-                                    uint8_t(round(roofHeight(lot, ((u + .5) / edge - .5) * width - p.x,
-                                                             ((z + .5) / edge - .5) * width - p.z)));
+                                pixels[z * edge + u][0] =
+                                    lot.shell == Exterior::Ordinary
+                                        ? value
+                                        : uint8_t(round(roofHeight(lot, ((u + .5) / edge - .5) * width - p.x,
+                                                                   ((z + .5) / edge - .5) * width - p.z)));
+                        }
+                        V a = t.u * mid.x + t.v * mid.z + V(0., mid.y + half.y, 0.);
+                        silhouettes.push_back({floats(a),
+                                               floats(t.u * seg.size.x),
+                                               {0.f, float(seg.size.y), 0.f},
+                                               floats(t.v * seg.size.z),
+                                               {},
+                                               0.f});
                     }
                 }
             }
+        glActiveTexture(GL_TEXTURE6);
+        if (!neighbourhood || edge != skylineSize) {
+            glDeleteTextures(1, &neighbourhood);
+            skylineSize = edge;
+            neighbourhood = texture(GL_RG8, GL_UNSIGNED_BYTE, GL_RG, edge, edge, pixels.data(), false, true);
+        } else {
+            glBindTexture(GL_TEXTURE_2D, neighbourhood);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, edge, edge, GL_RG, GL_UNSIGNED_BYTE, pixels.data());
+            glGenerateMipmap(GL_TEXTURE_2D);
         }
-    glActiveTexture(GL_TEXTURE6);
-    if (!neighbourhood) {
-        neighbourhood = texture(GL_R8, GL_UNSIGNED_BYTE, GL_RED, edge, edge, pixels.data(), false, true);
-    } else {
-        glBindTexture(GL_TEXTURE_2D, neighbourhood);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, edge, edge, GL_RED, GL_UNSIGNED_BYTE, pixels.data());
-        glGenerateMipmap(GL_TEXTURE_2D);
     }
+    // A single instanced draw for the whole district. Project parallel to
+    // sunlight onto the street plane, keeping height as the comparison depth.
+    // The dynamic near map continues to handle traffic, props and fine trim.
+    const V s = groundLight;
+    if (s.y < .047 || (s - townSun).GetSquaredLength() < .00000196)
+        return;
+    townSun = s;
+    const V up(0., 1., 0.);
+    V x = t.u - up * (s.Dot(t.u) / s.y), y = -t.v + up * (s.Dot(t.v) / s.y);
+    const int edge = skylineSize * 3 / 2;
+    glActiveTexture(GL_TEXTURE5);
+    districtShade.resize(edge, edge, true, false, true);
+    districtShade.bind();
+    glClear(GL_DEPTH_BUFFER_BIT);
+    shadow.use();
+    shadow.frame("lightFrame", x, y, -up);
+    shadow.set("shadowExtent", V(width * .5, width * .5, 384.));
+    shadow.set("lightCenter", V{});
+    shadow.set("pass", 2);
+    shadow.set("world", 0);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(1.19f, 1.8f);
+    glBindVertexArray(vao[Box]);
+    glBindBuffer(GL_ARRAY_BUFFER, instances[Box]);
+    glBufferData(GL_ARRAY_BUFFER, silhouettes.size() * sizeof(Instance), silhouettes.data(), GL_STREAM_DRAW);
+    glDrawArraysInstanced(GL_TRIANGLES, 0, meshCount[Box], GLsizei(silhouettes.size()));
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    ++stats.calls;
 }
 void Render::geometry(const Game& g, const View& v, int pass) {
     const auto& s = scenes[g.site()];
@@ -1196,6 +1273,9 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle) {
                 if (&pr == &vehicle)
                     pr.set("streetDetail", stats.quality);
+                bool projected = localMap && pass != 3 && townSun.y > .04 && groundLight.y >= .047;
+                pr.set("townVector", projected ? V(townSun.x / townSun.y, 1., townSun.z / townSun.y)
+                                               : V(0., localMap ? -1. : 0., 0.));
                 pr.set("skylineOrigin", (localMap ? mappedTown : V{}) - shift);
                 pr.set("skylineAxis", localMap ? float(townAxis.x) : 1.f / 1024.f,
                        localMap ? float(townAxis.z) : 0.f);
@@ -1242,6 +1322,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         sample(0, tex[0]);
         sample(1, shade.tex);
         sample(3, snow);
+        sample(5, localMap && districtShade.tex ? districtShade.tex : shade.tex);
         sample(6, localMap ? neighbourhood : skyline);
     }
     for (auto& b : batch)

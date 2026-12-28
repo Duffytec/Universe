@@ -51,7 +51,8 @@ struct TargetBuffer {
     GLuint fb = 0, tex = 0, depth = 0;
     int w = 0, h = 0;
     bool sampledDepth = false;
-    void resize(int width, int height, bool shadowOnly = false, bool readableDepth = false);
+    void resize(int width, int height, bool shadowOnly = false, bool readableDepth = false,
+                bool compactDepth = false);
     void bind() const {
         glBindFramebuffer(GL_FRAMEBUFFER, fb);
         glViewport(0, 0, w, h);
@@ -173,7 +174,10 @@ struct Render {
     GLuint skins = 0;
     GLuint masonry[2]{};
     void shadeTown(const Town&);
-    V mappedTown{}, townAxis{};
+    V mappedTown{}, townAxis{}, townSun{};
+    std::vector<Instance> silhouettes;
+    TargetBuffer districtShade;
+    int skylineSize = 0;
     GLuint neighbourhood = 0;
     GLuint skyline = 0, snow = 0, landscape = 0, atlas = 0, spectrum = 0;
     // One 16-bit pattern, reused at the base vertex of each visible patch.
