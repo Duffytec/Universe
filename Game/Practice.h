@@ -19,6 +19,11 @@ enum class Exercise {
     Hole,
     Approach,
     Swell,
+    Prairie,
+    Forest,
+    Dunes,
+    Summit,
+    Foothills,
     Boulevard,
     Gardens,
     Metropolis,
@@ -36,5 +41,6 @@ struct Activity {
 };
 const Activity& activity(Exercise);
 void equipTrial(Game&);
+void startSurvey(Game&, int region, bool onFoot);
 void startExercise(Game&, Exercise, unsigned visit = 0);
 } // namespace tide

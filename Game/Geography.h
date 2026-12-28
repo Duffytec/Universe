@@ -21,8 +21,11 @@ void loadRelief(const std::filesystem::path& directory);
 double relief(Geo place);
 // Immutable after loadRelief, row 0 is the northernmost latitude.
 const unsigned char* elevationData(int& width, int& height);
+// MODIS IGBP class at the nearest 2024 GIBS sample. 0 water, 18 unavailable.
+int landClass(Geo place);
 struct Region {
     double mean, roughness, snow, dryness;
+    double forest = .47, crops = .42, urban = .0, conifer = .49, east = .0, south = .0;
 };
 Region regionAt(double x, double z);
 double frontier(double x, double z);

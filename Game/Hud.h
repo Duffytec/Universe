@@ -92,7 +92,8 @@ struct Hangar {
 constexpr int bindPad = 7360, alignPad = 7364, cyclePad = 7365, flipPad = 7370, settingPad = 7380,
               endPad = 7388;
 constexpr int workStep = 7280, workDrive = 7290;
-constexpr int practiceGroup = 7500, practicePick = 7510, practiceBegin = 7530;
+constexpr int practiceGroup = 7500, practicePick = 7510, practiceBegin = 7560;
+static_assert(practicePick + exerciseCount <= practiceBegin && practiceGroup + exerciseGroups <= practicePick);
 struct Worktable {
     int selection = -1;
     bool boost = false;

@@ -93,6 +93,12 @@ NOAA National Centers for Environmental Information. 2022. [ETOPO 2022 15 Arc-Se
 
 `Game/tools/relief.py` checks the source hash, averages each 5 × 5 block, then stores signed square-root encoded elevations in `relief.bin`. Grid spacing is five arc minutes, about 9.3 km at the equator. Heights at game scale include procedural detail. The harbour, its hinterland, the valley and its transport links are fictional. The global map artwork is independent of the elevation samples. The two coastlines can differ, especially on small islands. The game world is unsuitable for navigation.
 
+### Global land cover
+
+We acknowledge the use of data from NASA's Global Imagery Browse Services (GIBS), part of the NASA Earth Science Data and Information System (ESDIS). [WMTS documentation](https://nasa-gibs.github.io/gibs-api-docs/access-basics/). MODIS combined Terra/Aqua, annual IGBP Land Cover Type, 2024, [MCD12Q1.061](https://doi.org/10.5067/MODIS/MCD12Q1.061), Friedl, M. and Sulla-Menashe, D. Accessed 2026-12-28 via the GIBS EPSG:4326 layer `MODIS_Combined_L3_IGBP_Land_Cover_Type_Annual`, 2024-01-01, 500m tile matrix set, overview level 3. [Class legend](https://gibs.earthdata.nasa.gov/colormaps/v1.3/MODIS_IGBP_Land_Cover_Type.xml). No affiliation or endorsement implied.
+
+`Game/tools/landcover.py` checks the source bytes and converts 50 categorical tiles to runs in `landcover.bin`. The overview covers the world at 0.0703125° per cell, about 7.8 km at the equator. MODIS categories inform local canopy, settlement probability, fields and land colour. Their boundaries, individual plants, street plans, moisture, relief details and land use at player scale are generated. No satellite tiles are requested while playing.
+
 ## Terrain and vegetation
 
 The following assets come from [Poly Haven](https://polyhaven.com/), distributed under its [CC0 license](https://polyhaven.com/license).

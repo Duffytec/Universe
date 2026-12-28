@@ -1885,6 +1885,8 @@ Game scene(int n) {
         }
         g.toastTime = 0.;
     }
+    if (n >= 916 && n <= 927)
+        startSurvey(g, (n - 916) % 6, n >= 922);
     if (n >= 870 && n <= 891) {
         g.stage = 5;
         auto town = district(0, n < 876 ? 0 : n < 881 ? 1 : -1);
@@ -4349,6 +4351,14 @@ int main(int argc, char** argv) {
                         startExercise(g, Exercise(ui.exercise));
                         if (!ui.title)
                             ui.trial = true;
+                    }
+                    if (i >= 928 && i < 938) {
+                        ui.title = ui.practiceOpen = i < 933;
+                        ui.keyFocus = true;
+                        ui.exercise = int(Exercise::Prairie) + (i - 928) % 5;
+                        g = Game{};
+                        startExercise(g, Exercise(ui.exercise));
+                        ui.trial = !ui.title;
                     }
                     ui.hasSave = i == 67;
                     ui.map = i == 11 || (i >= 39 && i <= 55) || (i >= 68 && i <= 80 && i != 70) ||

@@ -1533,7 +1533,14 @@ void Render::drawLand(const Game& g, const View& v, int pass, V lx, V ly) {
     pr.set("terrainCentre", float(relative.x), float(relative.z));
     auto region = regionAt(v.pos.x, v.pos.z);
     pr.set("climate", float(region.snow), float(region.dryness));
+    pr.set("habitat", float(region.forest), float(region.conifer));
     auto shift = scenes[g.site()].moving.origin;
+    if (!g.site() && pass != 2) {
+        double u = shift.x * .918 + shift.z * .391, v = shift.z * .918 - shift.x * .391;
+        double a = floor(u / 586.), b = floor(v / 586.);
+        pr.set("holdingOrigin", float(u - a * 586.), float(v - b * 586.));
+        pr.set("holdingBase", float(a), float(b));
+    }
     pr.set("geoShift", float(shift.x), float(shift.z));
     if (!pass || pass == 1)
         sample(8, roadAtlas);

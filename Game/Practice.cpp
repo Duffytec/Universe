@@ -20,6 +20,11 @@ const Activity& activity(Exercise e) {
         {"黑洞近轨", "卡冈图雅", "句号 加快时间     X 驾驶     M 星图     H 追踪", ""},
         {"海岛垂降", "夜海", "W / S 推力     G 水平制动     空格 悬停推力", ""},
         {"迎浪游泳", "夜海", "WASD 游动     空格 上浮     Ctrl 下潜     R 回岸", ""},
+        {"田野航测", "内布拉斯加平原", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
+        {"雨林树冠", "亚马孙盆地", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
+        {"沙海低飞", "撒哈拉沙漠", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
+        {"雪峰穿行", "喜马拉雅山脉", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
+        {"山地勘探", "落基山脉", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
         {"北线进城", "北岸干线", "W 起步    A / D 转向    Tab 驾驶位    M 地图", ""},
         {"住宅区漫步", "南浦", "WASD 行走    C 接管汽车    V 无人机    M 地图", ""},
         {"上海上空", "上海 · 生成街区", "W / S 俯仰    Q / E 转向    Ctrl 下降    V 返回", ""},
@@ -35,6 +40,33 @@ void equipTrial(Game& g) {
     g.taken = 31;
     g.work.store = components(5400., 1200.);
 }
+void startSurvey(Game& g, int k, bool onFoot) {
+    equipTrial(g);
+    const Geo cases[] = {{-98., 41.}, {-60., -4.}, {14., 24.}, {86.925, 27.989}, {-105.27, 39.8}, {24., -80.}};
+    k = std::clamp(k, 0, 5);
+    Geo loc{cases[k].lon * pi / 180., cases[k].lat * pi / 180.};
+    if (!g.expedition(loc))
+        throw std::runtime_error("No ground in biome sample");
+    g.earth = g.proper =
+        std::fmod(86400. + ((k == 2 ? 15.37 : 14.43) - 7.5 - loc.lon * (12. / pi)) * 3600., 86400.);
+    if (!onFoot) {
+        g.command(Command::Drone);
+        g.drone = {g.body.pos + V(0.,
+                                  k == 1   ? 54.
+                                  : k == 3 ? 223.
+                                           : 136.,
+                                  0.),
+                   .628,
+                   k == 3   ? -.386
+                   : k == 0 ? -.772
+                            : -.527};
+        g.quad.start(g.drone);
+    } else {
+        g.body.yaw = .578;
+        g.body.pitch = -.103;
+    }
+    g.toastTime = 0.;
+}
 void startExercise(Game& g, Exercise e, unsigned visit) {
     equipTrial(g);
     auto parking = [&] {
@@ -49,6 +81,13 @@ void startExercise(Game& g, Exercise e, unsigned visit) {
         g.syncAttitude();
     };
     switch (e) {
+    case Exercise::Prairie:
+    case Exercise::Forest:
+    case Exercise::Dunes:
+    case Exercise::Summit:
+    case Exercise::Foothills:
+        startSurvey(g, int(e) - int(Exercise::Prairie), false);
+        break;
     case Exercise::Boulevard:
     case Exercise::Gardens:
     case Exercise::Metropolis:

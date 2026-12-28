@@ -47,6 +47,23 @@ int main(int argc, char** argv) {
             check(g.roadSeat() && flat(g.body.pos, g.car.pos) < 180., "local car");
             break;
         }
+        case Exercise::Prairie:
+        case Exercise::Forest:
+        case Exercise::Dunes:
+        case Exercise::Summit:
+        case Exercise::Foothills: {
+            check(g.mode == Mode::Drone && g.drone.pos.y - g.floorAt(g.drone.pos) >= 53.,
+                  "manual survey starts clear of terrain");
+            auto pos = g.drone.pos;
+            c.move = .3;
+            c.turn = .1;
+            move(320);
+            check(flat(pos, g.drone.pos) > 1. && std::isfinite(g.drone.pos.y), "manual survey pitch");
+            g.command(Command::Drone);
+            check(g.mode == Mode::Foot && std::abs(g.body.pos.y - g.floorAt(g.body.pos)) < .2,
+                  "return beneath survey");
+            break;
+        }
         case Exercise::Metropolis:
             check(g.mode == Mode::Drone && g.drone.pos.y > 113., "metropolis survey");
             break;

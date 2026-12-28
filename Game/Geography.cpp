@@ -9,6 +9,103 @@ namespace tide {
 namespace {
 constexpr int width = 4320, height = 2160;
 std::vector<unsigned char> raster;
+// Each row segment spans 128 cells. Skip the block in constant time, then
+// scan contiguous runs only. No expansion to a 12.5 MiB global byte grid.
+constexpr int coverX = 5120, coverY = 2560, bandWidth = 128;
+struct Cover {
+    std::vector<uint8_t> runs;
+    std::vector<uint32_t> starts;
+    void load(const std::filesystem::path& file) {
+        std::ifstream input(file, std::ios::binary | std::ios::ate);
+        auto size = input.tellg();
+        const char* error = "Bad Earth land cover grid";
+        if (!input || size < 9 || size > coverX * coverY + 8)
+            throw std::runtime_error(error);
+        input.seekg(0);
+        char tag[8];
+        runs.resize(size_t(size) - 8);
+        if (!input.read(tag, 8) || std::string(tag, 8) != "FTIGBP24" ||
+            !input.read(reinterpret_cast<char*>(runs.data()), std::streamsize(runs.size())))
+            throw std::runtime_error(error);
+        uint32_t p = 0;
+        starts.resize(coverX * coverY / bandWidth);
+        for (auto& offset : starts) {
+            offset = p;
+            int count = 0;
+            while (count < bandWidth) {
+                if (p >= runs.size() || (runs[p] >> 3) > 18)
+                    throw std::runtime_error(error);
+                int c = (runs[p++] & 7) + 1;
+                if (c == 8) {
+                    if (p >= runs.size())
+                        throw std::runtime_error(error);
+                    c += runs[p++];
+                }
+                count += c;
+            }
+            if (count != bandWidth)
+                throw std::runtime_error(error);
+        }
+        if (p != runs.size())
+            throw std::runtime_error(error);
+    }
+    int at(int x, int y) const {
+        if (runs.empty())
+            return 18;
+        x = (x + coverX) % coverX;
+        uint32_t p = starts[(std::clamp(y, 0, coverY - 1) * coverX + x) / bandWidth];
+        int left = x % bandWidth;
+        for (;;) {
+            int code = runs[p++], n = (code & 7) + 1;
+            if (n == 8)
+                n += runs[p++];
+            if (left < n)
+                return code >> 3;
+            left -= n;
+        }
+    }
+} surface;
+struct Biome {
+    double forest, crops, built, pine, arid, ice;
+};
+Biome biome(Geo g, double fallback) {
+    // IGBP land classes are observations; canopy fractions and compositions
+    // below are gameplay parameters. Interpolate attributes, never class IDs.
+    static constexpr Biome classes[] = {
+        {.21, .18, .0, .28, .073, .0}, // sea/coast
+        {.95, .01, .0, .942, .00, .0}, // evergreen needleleaf
+        {.98, .00, .0, .016, .00, .0},   {.81, .00, .0, .86, .012, .0},
+        {.86, .042, .0, .16, .00, .0},   {.87, .056, .0, .47, .00, .0}, // mixed forest
+        {.28, .041, .0, .13, .358, .0},  {.09, .052, .0, .18, .507, .0},
+        {.51, .195, .0, .13, .12, .0}, // woody savanna
+        {.23, .254, .0, .04, .258, .0},  {.105, .198, .0, .227, .164, .0},
+        {.35, .123, .0, .08, .0, .0}, // wetlands
+        {.064, .976, .0, .12, .038, .0}, {.091, .196, 1., .162, .063, .0},
+        {.35, .746, .0, .171, .046, .0}, {.0, .0, .0, .41, .0, 1.}, // permanent snow/ice
+        {.009, .007, .0, .0, .965, .0},  {.21, .18, .0, .28, .073, .0},
+        {.342, .22, .0, .42, .0, .0},
+    };
+    double x = (wrap(g.lon) / (pi * 2.) + .5) * coverX - .5;
+    double y = (.5 - g.lat / pi) * coverY - .5;
+    int i = int(floor(x)), j = int(floor(y));
+    double u = smooth(x - i), v = smooth(y - j);
+    Biome b{};
+    for (int a = 0; a <= 1; ++a)
+        for (int k = 0; k <= 1; ++k) {
+            int c = surface.at(i + k, j + a);
+            const Biome& z = classes[c];
+            double w = (k ? u : 1. - u) * (a ? v : 1. - v);
+            b.forest += w * z.forest;
+            b.crops += w * z.crops;
+            b.built += w * z.built;
+            b.pine += w * z.pine;
+            b.ice += w * z.ice;
+            b.arid += w * (c == 18                        ? fallback
+                           : c == 16 || c == 7 || c == 10 ? z.arid * (.36 + .64 * fallback)
+                                                          : z.arid);
+        }
+    return b;
+}
 const V up = harbour.normal();
 const V east(-sin(harbour.lon), 0., cos(harbour.lon));
 const V north(-cos(harbour.lon) * sin(harbour.lat), cos(harbour.lat), -sin(harbour.lon) * sin(harbour.lat));
@@ -21,8 +118,10 @@ double heightAt(int x, int y) {
 }
 Region blend(Region a, Region b, double t) {
     double r = 1. - t;
-    return {r * a.mean + t * b.mean, r * a.roughness + t * b.roughness, r * a.snow + t * b.snow,
-            r * a.dryness + t * b.dryness};
+    return {r * a.mean + t * b.mean,       r * a.roughness + t * b.roughness, r * a.snow + t * b.snow,
+            r * a.dryness + t * b.dryness, r * a.forest + t * b.forest,       r * a.crops + t * b.crops,
+            r * a.urban + t * b.urban,     r * a.conifer + t * b.conifer,     r * a.east + t * b.east,
+            r * a.south + t * b.south};
 }
 // Geographic trigonometry and climate estimates are amortized over
 // thousands of metre-scale terrain vertices in a thread-local lattice.
@@ -38,14 +137,23 @@ Region cell(int i, int j) {
         Geo p = geography({i * 2048., 0., j * 2048.});
         constexpr double step = pi / (180. * 12.);
         double h = relief(p);
-        double slope = std::abs(relief({p.lon + step, p.lat}) - relief({p.lon - step, p.lat})) +
-                       std::abs(relief({p.lon, p.lat + step}) - relief({p.lon, p.lat - step}));
+        double dx = relief({p.lon + step, p.lat}) - relief({p.lon - step, p.lat});
+        double dz = relief({p.lon, p.lat + step}) - relief({p.lon, p.lat - step});
+        double slope = std::abs(dx) + std::abs(dz);
         double lat = std::abs(p.lat) * 180. / pi;
         // A climatic proxy for biomes, not a historical weather record.
         double snow = 5100. * (1. - smooth((lat - 21.) / 54.)) - 26.;
         double dry = smooth((lat - 9.) / 14.) * smooth((42. - lat) / 12.) * smooth(h / 270.) *
                      smooth((750. - slope) / 670.);
-        c = {i, j, true, {h, smooth(slope / 950.), snow, dry}};
+        auto b = biome(p, dry);
+        double angle = gridNorth({i * 2048., 0., j * 2048.});
+        V gradient = (right(angle) * dx + forward(angle) * dz) / std::max(455., slope);
+        snow -= (snow + 31.) * smooth((b.ice - .25) / .67);
+        c = {i,
+             j,
+             true,
+             {h, smooth(slope / 950.), snow, b.arid, b.forest, b.crops, b.built, b.pine, gradient.x,
+              gradient.z}};
     }
     return c.region;
 }
@@ -101,7 +209,10 @@ void loadRelief(const std::filesystem::path& directory) {
             !in.read(reinterpret_cast<char*>(data.data()), data.size()) ||
             in.peek() != std::char_traits<char>::eof())
             throw std::runtime_error("Bad Earth relief grid");
+        Cover cover;
+        cover.load(directory / "landcover.bin");
         loadPlaces(directory);
+        surface = std::move(cover);
         raster = std::move(data);
     });
 }
@@ -109,6 +220,10 @@ const unsigned char* elevationData(int& w, int& h) {
     w = width;
     h = height;
     return raster.data();
+}
+int landClass(Geo p) {
+    return surface.at(int(floor((wrap(p.lon) / (pi * 2.) + .5) * coverX)),
+                      int(floor((.5 - p.lat / pi) * coverY)));
 }
 double relief(Geo p) {
     if (raster.empty())

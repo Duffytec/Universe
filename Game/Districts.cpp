@@ -107,6 +107,7 @@ Town propose(int i, int j) {
         t.p = index.places[t.place].pos;
     Region region = regionAt(t.p.x, t.p.z);
     t.aridity = region.dryness;
+    urban = std::max(urban, .96 * region.urban);
     const double local = 1. - smooth((std::max(std::abs(m.x), std::abs(m.z)) - 5200.) / 13000.);
     if (main) {
         t.intensity = j == 0 ? .56 : j == 1 ? .29 : rng.range(.11, .62);
@@ -117,6 +118,7 @@ Town propose(int i, int j) {
         t.p.y = std::max(4.6, naturalElevation(t.p.x, t.p.z));
     } else {
         double prob = (.114 + .904 * sqrt(urban)) * (1. - .78 * region.roughness) * (1. - .61 * region.dryness);
+        prob *= 1. - .69 * smooth((region.forest - .474) * 2.17);
         if (rng.next() > std::max(prob, local * .927) || region.mean < -22. || region.mean > region.snow + 440.)
             return t;
         // Try a few footprints before accepting a hill or a marsh. The best

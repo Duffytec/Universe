@@ -36,7 +36,7 @@ int main(int argc, char** argv) {
                 else if (portDeck(x, z) || cell.h < 0.)
                     cell.albedo = {.36, .41, .42};
                 else {
-                    V c = mix({.232, .348, .137}, {.105, .247, .168}, smooth((cell.h - 17.) / 91.));
+                    V c = overflightTint(x, z, cell.h);
                     if (step <= 32. && strip.paved(std::max(0., step * .35 - 3.5)))
                         c = {.41, .435, .456};
                     cell.albedo = c;
@@ -53,6 +53,7 @@ int main(int argc, char** argv) {
                             if (!lot.floors)
                                 continue;
                             double r = .5 * std::hypot(lot.size.x, lot.size.z) + step;
+                            auto form = structure(lot);
                             for (int j = idx(lot.base.z - r); j <= idx(lot.base.z + r); ++j)
                                 for (int i = idx(lot.base.x - r); i <= idx(lot.base.x + r); ++i) {
                                     V p = V(world(i), 0., world(j)) - lot.base;
@@ -61,7 +62,15 @@ int main(int argc, char** argv) {
                                         continue;
                                     auto& v = map[i + n * j];
                                     v.roof = true;
-                                    v.top = lot.base.y + lot.size.y;
+                                    for (int section = 0; section < form.count(); ++section) {
+                                        auto& part = form.masses[section];
+                                        if (std::abs(p.Dot(district.u) - part.base.x) >
+                                                part.size.x * .5 + .22 * step ||
+                                            std::abs(p.Dot(district.v) - part.base.z) >
+                                                part.size.z * .5 + .22 * step)
+                                            break;
+                                        v.top = std::max(v.top, lot.base.y + part.roof());
+                                    }
                                     v.albedo = (lot.use == Use::House && lot.id % 2 ? V(.482, .267, .192)
                                                                                     : V(.381, .39, .38)) *
                                                (.78 + .029 * (lot.id % 19));

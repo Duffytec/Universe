@@ -90,11 +90,11 @@ void Hud::drawPractice(const Display& u) {
     double wing = left + 454.;
     // The game camera is already drawing the player's exact initial state.
     // Only the left margin and control strip require a contrast gradient.
-    shadeEdge(0., 0., wing * .56, height, fade(ink, .978), fade(ink, .87));
-    shadeEdge(wing * .56, 0., wing * .44, height, fade(ink, .87), fade(ink, 0.));
+    shadeEdge(0., 0., wing * .73, height, fade(ink, .978), fade(ink, .78));
+    shadeEdge(wing * .73, 0., wing * .27, height, fade(ink, .78), fade(ink, 0.));
     shadeEdge(0., height - 212., width, 212., fade(ink, 0.), fade(ink, .97), true);
 
-    const char* tabs[exerciseGroups] = {"地表", "航天", "深空", "城市"};
+    const char* tabs[exerciseGroups] = {"地表", "航天", "深空", "地貌", "城市"};
     bool home = hotspot(left - 12., 37., 138., 42., GLFW_KEY_ESCAPE);
     for (double d : {-1., 1.})
         line(left, 58, left + 6., 58 + 6 * d, 1.5, home ? white : ice);
@@ -102,11 +102,11 @@ void Hud::drawPractice(const Display& u) {
     text("Esc", left + 89., 58., 13.5, muted);
     double top = mid - 175.;
     for (int j = 0; j < exerciseGroups; j++) {
-        double p = left + 93. * j;
+        double p = left + 76. * j;
         bool active = u.group() == j;
-        bool hover = hotspot(p - 9., top - 27., 88., 52., practiceGroup + j);
+        bool hover = hotspot(p - 9., top - 27., 71., 52., practiceGroup + j);
         text(tabs[j], p, top - 4., 17.5, active ? white : hover ? ice : muted);
-        tile(p, top + 17., 77., active ? 2.3 : 1., active ? ice : hover ? white : rule);
+        tile(p, top + 17., 59., active ? 2.3 : 1., active ? ice : hover ? white : rule);
     }
     for (int j = 0; j < exercisesPerGroup; j++) {
         int index = u.group() * exercisesPerGroup + j;

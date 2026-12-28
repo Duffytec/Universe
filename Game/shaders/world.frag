@@ -4,6 +4,38 @@ in vec4 paintedSurface;
 #ifdef HEIGHTFIELD
 in vec4 paving;
 #endif
+#ifdef HEIGHTFIELD
+uniform vec2 holdingOrigin,holdingBase;
+uint plotSeed(ivec2 cell){
+    uvec2 c=uvec2(cell);
+    uint a=c.x*1597334677u ^ c.y*3812015801u ^ 0x859a674bu;
+    a=(a^(a>>16))*0x7feb352du;
+    a=(a^(a>>15))*0x846ca68bu;
+    return a^(a>>16);
+}
+// Exact metric parcel edges independent of mesh spacing. Same subdivisions
+// as farmAt in Landscape.cpp. The local origin is split before rounding.
+vec3 fieldPattern(float amount,vec2 position){
+    vec2 q=mat2(.918,-.391,.391,.918)*position+holdingOrigin;
+    vec2 tile=floor(q/586.);
+    ivec2 at=ivec2(tile+holdingBase);
+    uint seed=plotSeed(at+ivec2(597,-86));
+    vec2 side=586./vec2(3u+seed%3u,2u+(seed>>6)%4u);
+    if((seed&1u)!=0u)side=side.yx;
+    vec2 p=q-tile*586.;
+    float wall=min(p.x,586.-p.x);
+    int j=int(p.y/side.y);
+    p.x+=side.x*.503*float((seed>>9)&uint(j)&1u);
+    ivec2 cell=ivec2(p/side);
+    uint code=plotSeed(at*ivec2(17,19)+cell+ivec2(-19,71));
+    vec2 within=p-vec2(cell)*side;
+    vec2 d=min(within,side-within);
+    float border=min(wall,min(d.x,d.y));
+    float chance=float(code&65535u)*(1./65536.);
+    float farm=smoothstep(.0,.113,amount-chance);
+    return vec3(farm,.026+float(code>>16)*(.946/65536.),border);
+}
+#endif
 vec4 mat;
 uniform sampler2DShadow shadow;
 uniform sampler2D noiseMap,snowMap;
@@ -12,7 +44,7 @@ uniform int hasTracks;
 uniform vec2 trackOffset,trackCenter;
 uniform sampler2DArray soilColor,soilSlope;
 uniform float seaLevel;
-uniform vec2 climate,geoShift;
+uniform vec2 climate,geoShift,habitat;
 uniform vec3 eye,sun;
 #include "lamps.glsl"
 uniform int pass,world,ascending;
@@ -265,32 +297,63 @@ void main(){
         float ds=clamp(length(fwidth(P.xz))*.42,.001,3.);
         float road=smoothstep(-.21-ds,.19+ds,inset);
         vec2 t=P.xz+P.y*vec2(.32,.12);
-        vec3 fine=texture(noiseMap,t*.143).rgb-.5;
-        vec3 coarse=texture(noiseMap,t*.0113).rgb-.5;
-        float field=texture(noiseMap,t*.00139).g;
+        vec3 fine=texture(noiseMap,t*(586./4096.)).rgb-.5;
+        vec3 coarse=texture(noiseMap,t*(46./4096.)).rgb-.5;
+        float field=texture(noiseMap,t*(6./4096.)).g;
         float grain=.24*fine.r+.31*fine.g+.39*coarse.r;
         float soil=smoothstep(.68,.9,n.y+grain*.19);
         vec3 meadow=mix(vec3(.159,.266,.123),vec3(.584,.552,.294),smoothstep(.11,.86,field+coarse.g*.66));
         meadow=mix(meadow,vec3(.648,.438,.257)+.19*coarse.rgb,climate.y);
         vec3 stone=mix(vec3(.131,.162,.17),vec3(.55,.498,.389),.53+.56*coarse.g);
-        vec2 cliffUV=vec2(abs(n.z)>abs(n.x)?P.x:P.z,P.y)*.113;
-        vec2 mixUV=P.xz*.036+P.y*vec2(.022,-.021);
-        vec2 smallUV=mat2(.64,-.768,.768,.64)*P.xz*.262;
+        vec2 cliffUV=vec2(abs(n.z)>abs(n.x)?P.x:P.z,P.y)*(463./4096.);
+        vec2 mixUV=P.xz*(147./4096.)+P.y*vec2(.022,-.021);
+        vec2 smallUV=mat2(687.,-824.,824.,687.)*P.xz/4096.;
         vec3 cliff=texture(soilColor,vec3(cliffUV,2.)).rgb;
         vec3 turf=texture(soilColor,vec3(mixUV,1.)).rgb;
         float close=1.-smoothstep(35.,177.,dist);
         vec3 herbs=texture(soilColor,vec3(smallUV,.0)).rgb;
         vec3 canopy=meadow*mix(vec3(1.),turf*1.79+.246,.808)*mix(vec3(1.),herbs*1.47+.38,.86*close);
+        // The distant tree cover follows the IGBP region when individual
+        // canopies become smaller than a few pixels. No far-tree geometry.
+        float woodland=smoothstep(.31,.91,habitat.x+coarse.g*.371+field*.292-.194);
+        vec3 broad=mix(vec3(.117,.256,.114),vec3(.101,.17,.154),habitat.y);
+        float remote=smoothstep(118.,372.,dist);
+        vec3 distant=broad*(.91+.538*coarse.r+.225*fine.g);
+        canopy=mix(canopy,distant,woodland*(.278+.623*remote));
+        // Parcel identity and strength are in spare off-road channels. Sample
+        // bent furrows only when visible. Mip-sized terrain already has a base.
+#ifdef HEIGHTFIELD
+        if(paving.w<-.007 && n.y>.942){
+            vec3 f=fieldPattern(-paving.w,P.xz);
+            float farm=f.x*smoothstep(.944,.996,n.y);
+            float cover=f.y;
+            vec3 feed=mix(vec3(.169,.332,.107),vec3(.457,.474,.167),smoothstep(.116,.614,cover));
+            vec3 wheat=mix(feed,vec3(.662,.549,.278),smoothstep(.492,.855,cover));
+            vec3 earth=mix(wheat,vec3(.368,.261,.163),smoothstep(.848,.952,cover));
+            float row=dot(P.xz,mix(vec2(3655.,1557.),vec2(-1557.,3655.),step(.51,cover)))/4096.;
+            float rows=cos((row+.106*fine.g)*6.283)*.092*(1.-smoothstep(.098,.63,ds));
+            float textureScale=.648+.46*turf.r+.352*field+.34*grain+rows-.081*coarse.g;
+            float lane=1.-smoothstep(.88-ds,2.41+ds,f.z-.58*coarse.g);
+            float hedge=1.-smoothstep(.41-ds,.86+ds,abs(f.z-2.62)+.83*coarse.b);
+            vec3 fieldMaterial=mix(earth*textureScale,vec3(.369,.314,.203)*(.91+.67*grain),lane*.74);
+            fieldMaterial=mix(fieldMaterial,vec3(.093,.203,.083)*(.91+.51*grain),hedge*.79);
+            canopy=mix(canopy,fieldMaterial,farm*.936);
+        }
+#endif
+        float arid=climate.y*smoothstep(.627,.892,n.y);
+        vec3 dune=mix(vec3(.64,.447,.273),vec3(.86,.688,.427),field);
+        float ripple=cos(dot(P.xz,vec2(25861.,13184.)*(6.2831853/4096.))+2.218*coarse.r);
+        canopy=mix(canopy,dune*(.941+coarse.r*.112+close*ripple*.052*(1.-smoothstep(.023,.081,ds))),arid*1.025);
         base=mix(stone*(.134+2.09*cliff),canopy,soil);
         vec2 slopes=mix(texture(soilSlope,vec3(cliffUV,2.)).rg,texture(soilSlope,vec3(smallUV,0.)).rg,soil)-.5;
         fine.rg+=slopes*1.56;
         float sand=1.-smoothstep(.64,3.9,P.y+grain*1.27);
         base=mix(base,vec3(.664,.583,.423),sand*soil);
-        base*=.96+.68*grain;
+        base*=.96+(.68-.452*arid)*grain;
         base*=.64+.36*smoothstep(-1.96,-.45,P.y+.36*grain);
         float snow=smoothstep(climate.x-5.,climate.x+45.,P.y+coarse.r*59.+fine.g*13.)*smoothstep(.53,.87,n.y+grain*.39);
         if(snow>0.){
-            vec4 ice=texture(snowMap,t*.128);
+            vec4 ice=texture(snowMap,t*(524./4096.));
             base=mix(base,vec3(.833,.912,.992)*(.145+.705*ice.b),snow);
             fine.rg+=ice.rg-.5;
         }

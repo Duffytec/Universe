@@ -10,6 +10,7 @@ namespace tide {
 double highway(double z);
 double earthKnot(double x, double z, Pavement* road = nullptr);
 double earthBase(double x, double z);
+V overflightTint(double x, double z, double h);
 bool portDeck(double x, double z);
 bool fieldObstacle(V p, double radius);
 struct CityLot {

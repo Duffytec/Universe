@@ -61,13 +61,78 @@ double wilderness(double x, double z) {
         local += altitude *
                  (246. * (cap - .46) + 27. * swell + 14. * hill - 26. * spurs - 5. * fold + .71 * surface);
     }
+    // Warp a drainage divide with the regional downhill direction. The
+    // valley scale stays in metres and doesn't rotate at a DEM cell edge.
+    double scrub = smooth((r.dryness - .43) * 2.31) * (1. - r.roughness);
+    double flats = saturate(r.crops * .87 + r.urban * .39) * (1. - r.roughness);
+    double coastal = 1. - smooth((std::abs(r.mean) - 8.) / 72.);
+    if (r.mean > -92.) {
+        double cut = noise(x * .000873 - z * .000572 + .17 * swell + .282 * r.east,
+                           z * .000736 + x * .000474 + .084 * continental + .338 * r.south);
+        double gorge = 1. - smooth((std::abs(cut) - .023) * 4.7);
+        double width = .752 + .213 * continental + .138 * hill;
+        local += width * (rough * (17. - 78. * gorge) + coastal * (4.2 - 8.1 * gorge));
+        local *= (1. - .564 * flats);
+        if (scrub > .001) {
+            // Asymmetric crests in dry, open lowlands. Downwind direction
+            // drifts gradually within a region, independently of the player.
+            double a = x * .0547 + z * .0213 + 7.24 * continental + 3.29 * swell + 1.034 * hill;
+            double drift = noise(.00415 * x - .00241 * z + .67 * continental, .00412 * z + .0011 * x);
+            double dune = sin(a + drift) + .324 * sin(2. * (a + drift) - .231);
+            local += scrub * ((4.42 + 3.8 * drift + 1.61 * continental) * dune + 3.46 * drift);
+        }
+    }
     double coast = smooth((r.mean + 16.) / 41.);
     return (1. - f) * home + f * (r.mean - 2. + local * (.16 + .84 * coast));
 }
 double rangeToCity(double x, double z) {
     return std::max(std::abs(x) - 352., std::abs(z + 32.) - 282.);
 }
+// A small set of adjoining holdings share field orientation and lane width.
+// Use metric coordinates before the render origin shifts. The same boundary
+// suppresses individual trees, drives the ground material and shapes hedges.
+struct Holding {
+    double cover = 0., shade = 0.;
+};
+Holding farmAt(double x, double z, const Region& climate) {
+    if (climate.crops < .084 || climate.roughness > .69 || rangeToCity(x, z) < 121.)
+        return {};
+    const double u = x * .918 + z * .391, v = z * .918 - x * .391;
+    constexpr double edge = 586.;
+    int a = int(floor(u / edge)), b = int(floor(v / edge));
+    uint32_t id = hash2(a + 597, b - 86);
+    double w = edge / (3 + id % 3), h = edge / (2 + (id >> 6) % 4);
+    if (id & 1u)
+        std::swap(w, h);
+    double lx = u - a * edge, lz = v - b * edge;
+    int j = int(lz / h);
+    double off = w * .503 * ((id >> 9) & 1) * (j & 1);
+    int i = int((lx + off) / w);
+    double dx = lx + off - i * w, dz = lz - j * h;
+    double margin = std::min({dx, w - dx, dz, h - dz, edge - lx, lx});
+    uint32_t field = hash2(a * 17 + i - 19, b * 19 + j + 71);
+    const double strength = climate.crops * (1. - climate.roughness * 1.36);
+    const double density = (field & 65535u) * (1. / 65536.);
+    if (density > strength)
+        return {};
+    return {smooth((strength - density) * 8.91) * smooth((margin - 1.15) / 5.36),
+            .026 + double(field >> 16) * (.946 / 65536.)};
+}
 } // namespace
+V overflightTint(double x, double z, double h) {
+    Region c = regionAt(x, z);
+    auto parcel = farmAt(x, z, c);
+    V grass = mix({.232, .348, .137}, {.105, .247, .168}, smooth((h - 17.) / 91.));
+    grass = mix(grass, {.091, .2, .118}, smooth((c.forest - .32) * 1.75));
+    if (parcel.cover > 0. && h > 1.6 && h + 16. < c.snow) {
+        V field = mix({.169, .332, .107}, {.457, .474, .167}, smooth((parcel.shade - .116) / .498));
+        field = mix(field, {.662, .549, .278}, smooth((parcel.shade - .492) / .363));
+        field = mix(field, {.368, .261, .163}, smooth((parcel.shade - .848) / .104));
+        grass = mix(grass, field * .917, parcel.cover * .924);
+    }
+    grass = mix(grass, {.66, .514, .341}, c.dryness);
+    return mix(grass, {.807, .853, .891}, smooth((h - c.snow + 5.) / 50.));
+}
 bool portDeck(double x, double z) {
     return x >= -7. && x <= 126. && z >= -110.5 && z <= 90.5;
 }
@@ -149,21 +214,28 @@ Prop vegetation(int i, int j) {
     if (rangeToCity(x, z) < 41. || developed(x, z, 3.6))
         return item;
     double woodland = noise(x * .0084, z * .0104);
-    if (rng.next() > .52 + woodland * .47)
+    const auto climate = regionAt(x, z);
+    const double field = farmAt(x, z, climate).cover;
+    double density = std::clamp(.185 + climate.forest * .737 + woodland * .472 - .825 * field, .026, .998);
+    if (rng.next() > density)
         return item;
     double y = surfaceHeight(0, x, z);
     if (y < -.38)
         return item;
     item.p.y = y;
     double v = rng.next();
-    auto climate = regionAt(x, z);
-    item.type = v < .21 || y > climate.snow - 10. || v < climate.dryness * .84 ? Prop::Boulder
-                : v < .41 || y < 2.                                            ? Prop::Shrub
-                : v < .69 || y > climate.snow * .4                             ? Prop::Pine
-                                                                               : Prop::Aspen;
+    item.type = v < .256 - .21 * climate.forest || y > climate.snow - 10. || v < climate.dryness * .96
+                    ? Prop::Boulder
+                : v < .718 - .607 * climate.forest || y < 2. || field > .24 ? Prop::Shrub
+                : rng.next() < climate.conifer || y > climate.snow * .586   ? Prop::Pine
+                                                                            : Prop::Aspen;
+    if (climate.dryness > .706 && item.type != Prop::Boulder)
+        item.type = Prop::Shrub;
     item.height = item.type == Prop::Boulder ? rng.range(.26, 1.73)
                   : item.type == Prop::Shrub ? rng.range(.35, 1.19)
                                              : rng.range(4.8, 13.7);
+    if (item.type == Prop::Aspen || item.type == Prop::Pine)
+        item.height *= 1. + (item.type == Prop::Aspen ? 1.043 : .71) * smooth((climate.forest - .51) * 2.36);
     item.angle = rng.next() * 2. * pi;
     item.tone = float(rng.next());
     return item;
@@ -279,6 +351,8 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
             }
         }
     float lo = 1.e9f, hi = -1.e9f;
+    // Off-road, the signed pavement channel is unused. Negative coverage
+    // encodes crops without another texture, sampler or GPU upload.
     for (int j = 0; j < samples; ++j)
         for (int i = 0; i < samples; ++i) {
             int index = (j + 1) * stride + i + 1;
@@ -287,7 +361,17 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
             float h = height[index];
             lo = std::min(lo, h);
             hi = std::max(hi, h);
-            data[j * samples + i] = {h, floats(unit(normal))};
+            int cell = j * samples + i;
+            F n = floats(unit(normal));
+            data[cell] = {h, n};
+            auto& field = data.roads[cell];
+            if (!site && field[2] < -66 && n.y > .957f && h > 1.6f && h < 3620.f) {
+                double u = x + i * step, v = z + j * step;
+                auto climate = regionAt(u, v);
+                if (h + 16. < climate.snow && rangeToCity(u, v) >= 121. && climate.crops >= .084 &&
+                    climate.roughness <= .69)
+                    field[3] = -int8_t(std::round(127. * climate.crops * (1. - climate.roughness * 1.36)));
+            }
         }
     tile.top = hi;
     tile.bottom = lo;

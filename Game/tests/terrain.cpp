@@ -13,6 +13,26 @@ using namespace tide;
     } while (0)
 int main(int argc, char** argv) {
     loadRelief(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("Game/data"));
+    // Check orientation and indexing, including variable-length runs on both
+    // sides of the 180-degree line and the first / last row.
+    uint64_t sum = 0, weighted = 0;
+    for (int j = 0; j < 2560; ++j)
+        for (int i = 0; i < 5120; ++i) {
+            int c = landClass({((i + .5) / 5120. - .5) * 2. * pi, (.5 - (j + .5) / 2560.) * pi});
+            sum += c;
+            weighted += uint64_t(1 + i + j * 5120) * c;
+        }
+    TEST(sum == 47553389 && weighted == 345690474429400ull);
+    auto bioregion = [](double lon, double lat) {
+        auto p = groundPoint({lon * pi / 180., lat * pi / 180.});
+        return regionAt(p.x, p.z);
+    };
+    auto dry = bioregion(14., 24.), rainy = bioregion(-60., -4.), plains = bioregion(-98., 41.);
+    std::cout << "MODIS 13,107,200 probes, Sahara aridity " << dry.dryness << ", Amazon canopy " << rainy.forest
+              << ", Nebraska farms " << plains.crops << "\n";
+    TEST(dry.dryness > .68 && rainy.forest > .85 && rainy.dryness < .13 && plains.crops > .74);
+    TEST(bioregion(121.5, 31.23).urban > .5);
+    TEST(landClass({pi, .275}) == landClass({-pi, .275}));
     Random rng{9328501};
     double err = 0.;
     for (int j = 0; j < 12000; ++j) {
