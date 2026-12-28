@@ -173,3 +173,89 @@ void street(inout vec3 base,inout vec3 light,inout vec3 n,inout float spec,inout
     light+=vec3(.917,.816,.545)*lineAA(limit-.12,.087,derivative)*lineAA(mod(path+1.,8.)-4.,.17,derivative)*straight;
     spec=.036+.124*rain+.136*white;shine=21.+57.*rain;
 }
+
+// Eight layers shared by every block. 512² BC1 reflectance and a half-resolution
+// BC4 glass mask, including all mip levels. No per-building texture or room mesh.
+uniform sampler2DArray wallColor,wallGlass;
+
+void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float shine,
+                  vec3 n,vec3 ray,vec3 ref,float dist,float fres,float day,float warm,int kind){
+    vec2 q=modelPos.xy;
+    float grain=texture(noiseMap,q*vec2(.78,.64)).r;
+    float dust=texture(noiseMap,q*vec2(.167,.093)).g;
+    float salt=texture(noiseMap,q*vec2(1.37,.089)).b;
+    vec2 filterM=max(fwidth(q)*.5,vec2(.0001));
+    if(abs(n.y)>.7||kind>=34){
+        float rain=smoothstep(.48,.85,dust*.71+.44*grain);
+        if(kind==37){
+            float band=1.-smoothstep(.255-filterM.x,.255+filterM.x,abs(mod(q.x,1.01)-.505));
+            base=mix(vec3(.102,.117,.127),vec3(.819,.813,.777),band*(.684+.41*grain));
+        }else if(kind==35){
+            vec2 seam=abs(fract(q/vec2(1.73,1.15)+.5)-.5)*vec2(1.73,1.15);
+            float line=max(lineAA(seam.x,.009,filterM.x),lineAA(seam.y,.009,filterM.y));
+            float tile=hash(floor(q/vec2(1.73,1.15)));
+            base*=.54+.19*dust+.28*grain+.094*tile-.37*line-.091*rain;
+        }else if(kind==36){
+            float joint=lineAA((fract(q.y/.21)-.5)*.21,.009,filterM.y);
+            base*=.721+.224*salt+.176*grain-.324*joint;
+        }else{
+            vec2 st=fract(q*vec2(.86,.26));
+            float lip=lineAA((st.x-.5),.009,filterM.x);
+            float flash=lineAA((st.y-.5)*4.,.022,filterM.y);
+            if(kind<34)base=base*vec3(.314,.308,.291);
+            base*=.71+.32*grain+.197*dust-.155*lip-.136*flash-.124*rain;
+        }
+        spec=.033+.077*rain; shine=28.;
+        return;
+    }
+    int slot=kind-26;
+    float id=texCoord.y;
+    // Integral numbers of window bays per face avoid half rooms at corners.
+    float floorM=slot>=6?3.79:3.16;
+    float rooms=max(1.,floor(modelPos.z/(slot>=6?3.46:3.09)+.5));
+    float levels=max(1.,floor(texCoord.x/floorM+.405));
+    vec2 bay=q*vec2(rooms/modelPos.z,levels/texCoord.x);
+    vec2 pos=fract(bay),cell=floor(bay);
+    float repeat=slot<4?3.:slot<6?6.:12.;
+    vec2 imageUV=(bay+floor(vec2(id,.37+id*.82)*repeat))/repeat;
+    vec3 uv=vec3(imageUV,float(slot));
+    vec3 pigment=texture(wallColor,uv).rgb;
+    float glaze=texture(wallGlass,uv).r;
+    float room=hash(cell+id*117.);
+    float band=hash(vec2(cell.x,id));
+    float weather=.835+.114*grain+.132*dust+.109*salt+.063*band;
+    float top=texCoord.x-q.y;
+    float soak=.46*exp(-q.y*1.6)+.31*exp(-top*2.4);
+    weather*=1.-soak-.156*exp(-q.y*.124)-.19*step(.815,salt)*exp(-top*.551);
+    float cast=dot(pigment,vec3(.27,.61,.12));
+    vec3 wall=mix(pigment,vec3(cast),slot<2?.72:slot<4?.22:.46);
+    wall*=base*weather;
+    vec2 m=min(q,vec2(modelPos.z,texCoord.x)-q);
+    float corner=1.-smoothstep(.086-filterM.x,.19+filterM.x,m.x);
+    float fascia=1.-smoothstep(.09-filterM.y,.157+filterM.y,m.y);
+    float trim=max(corner,fascia);
+    glaze*=1.-trim;
+    vec3 block=mix(wall,base*.437*(.78+.42*dust),trim);
+    // Painted sills, stained concrete and glass respond separately to low sun.
+    float close=pass==0?1.-smoothstep(23.,streetDetail==2?93.:streetDetail==1?64.:29.,dist):0.;
+    float shade=step(.69,room)*smoothstep(.94-room*.613,.984-room*.613,pos.y);
+    float on=smoothstep(.746,.762,room)*(1.-smoothstep(-.12,.273,sun.y));
+    vec3 field=vec3(.071,.082,.085)+cast*.16;
+    vec3 tint=mix(vec3(1.,.758,.487),vec3(.906,.952,1.),step(.88,band));
+    if(close*glaze>.01){
+        vec2 lateral=vec2(-n.z,n.x);
+        vec3 sight=vec3(dot(ray.xz,lateral),ray.y,max(.001,-dot(ray,n)));
+        vec3 roomRay=recessed(pos,sight,on,room,tint,day,false);
+        field=mix(field,roomRay,close*.666);
+    }
+    field=mix(field,vec3(.318,.313,.294)*(.84+.34*dust),shade*.718);
+    float reflectance=(slot>=6?.355:.258)+.575*fres;
+    vec3 sky=surroundings(P,ref,day,warm,(abs(P.x)<421.&&abs(P.z)<336.)?close:0.,id);
+    sky=mix(sky,vec3(dot(sky,vec3(.282,.51,.208))),.34);
+    vec3 pane=mix(field*(.083+.89*day),sky,reflectance)*(.695+.28*room);
+    pane+=tint*on*(.16+.48*cast+.239*shade);
+    base=mix(block,pigment*.201,glaze);
+    light+=pane*glaze;
+    spec=mix(.026,.66,glaze);
+    shine=mix(29.,171.,glaze);
+}

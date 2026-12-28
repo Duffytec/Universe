@@ -1,6 +1,9 @@
 #version 330 core
 in vec3 P,N,shadowPos,modelPos;
 in vec4 paintedSurface;
+#ifdef HEIGHTFIELD
+in vec4 paving;
+#endif
 vec4 mat;
 uniform sampler2DShadow shadow;
 uniform sampler2D noiseMap,snowMap;
@@ -38,6 +41,7 @@ float edge(vec2 coord,float thickness){
     return 1.-smoothstep(.0,thickness,min(f.x,f.y));
 }
 #ifndef HEIGHTFIELD
+in vec2 texCoord;
 #include "facade.glsl"
 #endif
 uniform vec3 cabinLight,dial,ram;
@@ -192,7 +196,9 @@ void main(){
     float warm=terra?smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y)):0.;
     vec3 light=vec3(0);
 #ifndef HEIGHTFIELD
-    if((kind==3||kind==18)&&abs(n.y)<.8){
+    if(kind>=26){
+        architecture(base,light,spec,shine,n,ray,ref,dist,fres,day,warm,kind);
+    }else if((kind==3||kind==18)&&abs(n.y)<.8){
         curtainWall(base,light,spec,shine,n,ray,ref,dist,fres,day,warm,kind==18);
     }else if(kind==19 && n.y>.75){
         street(base,light,n,spec,shine,dist,day,ref);
@@ -222,11 +228,15 @@ void main(){
         shine=18.;
     }else if(kind==15){
         vec2 geo=P.xz+geoShift;
-        float k=max(0.,abs(geo.y)-385.);
-        float highway=14.+smoothstep(0.,260.,k)*(63.*sin(k*.00311)+21.*sin(k*.0074));
-        float d=abs(geo.x-highway);
-        float ds=fwidth(d);
-        float road=(1.-smoothstep(5.12,5.65+ds*.71,d))*(1.-smoothstep(15200.,15400.,abs(geo.y)));
+#ifdef HEIGHTFIELD
+        float inset=paving.z*15.875;
+        float d=length(paving.xy)*15.875;
+        float clear=paving.w;
+#else
+        float inset=-100.,d=100.,clear=0.;
+#endif
+        float ds=clamp(length(fwidth(P.xz))*.42,.001,3.);
+        float road=smoothstep(-.21-ds,.19+ds,inset);
         vec2 t=P.xz+P.y*vec2(.32,.12);
         vec3 fine=texture(noiseMap,t*.143).rgb-.5;
         vec3 coarse=texture(noiseMap,t*.0113).rgb-.5;
@@ -257,18 +267,17 @@ void main(){
             base=mix(base,vec3(.833,.912,.992)*(.145+.705*ice.b),snow);
             fine.rg+=ice.rg-.5;
         }
-        float edgeLine=(1.-smoothstep(.045,.138+ds*.54,abs(d-4.91)))*min(1.,.21/max(ds,.001));
-        float lane=abs(fract(geo.y/9.)-.5);
-        float w=min(.264,.54*fwidth(geo.y/9.)+.001);
-        float dashed=(1.-smoothstep(.052,.126+ds*.61,d))*(1.-smoothstep(.238-w,.241+w,lane))*min(1.,.24/max(.001,ds));
-        float wheel=.038*exp(-abs(abs(d-2.51)-.96)*3.);
+        float edgeLine=(1.-smoothstep(.049,.119+ds*.56,abs(inset-.416)))*min(1.,.141/ds)*clear;
+        float mainRoute=smoothstep(3.69,4.52,d+inset);
+        float dashed=(1.-smoothstep(.044,.117+ds*.63,abs(d-.116)))*min(1.,.117/ds)*clear*mainRoute;
+        float wheel=.024*exp(-abs(abs(d-(inset+d)*.475)-.96)*3.);
         vec2 roadUV=P.xz*vec2(.217,.225);
         vec3 bitumen=texture(soilColor,vec3(roadUV,3.)).rgb;
         vec3 asphalt=vec3(.138,.155,.181)*(.372+1.55*bitumen)+grain*.053-wheel;
         fine.rg=mix(fine.rg,(texture(soilSlope,vec3(roadUV,3.)).rg-.5)*1.85,road);
         asphalt=mix(asphalt,vec3(.81,.87,.88),edgeLine);
         asphalt=mix(asphalt,vec3(1.,.741,.203),dashed);
-        asphalt+=.021*(1.-smoothstep(.0,.79,abs(d-4.94)));
+        asphalt+=.019*(1.-smoothstep(.0,.88,abs(inset-.36)));
         if(dist>40.)asphalt=mix(asphalt,vec3(.165,.187,.201),smoothstep(40.,360.,dist)*.51);
         base=mix(base,asphalt,road);
         if(geo.y< -120.&&geo.y> -300.&&abs(geo.x)<401.&&road<.1&&P.y<0.){
@@ -503,25 +512,19 @@ void main(){
         vec2 a=abs(p), q=abs(fract(p*.5)-.5);
         float grid=smoothstep(.494-aa*.25,.5,max(q.x,q.y));
         result*=.788-.266*grid*near;
-        float disk=1.-smoothstep(2.-aa,2.+aa,r);
-        result=mix(result,result*.689+vec3(.011,.036,.047),disk);
-        float ring=1.-smoothstep(.064-aa,.064+aa,abs(r-1.732));
-        float outer=1.-smoothstep(.09-aa,.09+aa,abs(r-2.011));
-        float cuts=step(.085,min(a.x,a.y));
-        float foot=1.-smoothstep(.045-aa,.045+aa,abs(r-.862));
-        float cross=1.-smoothstep(-aa,aa,max(min(a.x,a.y)-.055,max(a.x,a.y)-.355));
-        float bar=1.-smoothstep(-aa,aa,max(min(a.x,a.y)-.082,abs(max(a.x,a.y)-2.382)-.325));
-        vec2 z=abs(a-vec2(.486,.319));
-        float coil=(1.-smoothstep(.025-aa,.025+aa,abs(length(z)-.183)))*near;
-        float glow=exp(-abs(r-1.74)*4.)*.228+max(foot*.76,max(coil,cross));
-        vec3 led=vec3(.142,.83,1.);
-        result+=led*(glow+.65*ring*cuts)*(.78+.25*day);
-        result+=vec3(1.,.689,.28)*bar+vec3(.53,.63,.69)*outer*cuts*near;
+        float worn=.58+.42*texture(noiseMap,p*2.9).b;
+        float ring=1.-smoothstep(.058-aa,.058+aa,abs(r-1.796));
+        float h=1.-smoothstep(-aa,aa,min(max(abs(a.x-.371)-.092,a.y-.724),max(a.y-.087,a.x-.339)));
+        float bar=1.-smoothstep(-aa,aa,max(min(a.x,a.y)-.073,abs(max(a.x,a.y)-2.259)-.243));
+        vec3 chalk=vec3(.927,.891,.769)*(.22+.69*day)*(.59+.41*vis);
+        result=mix(result,chalk,clamp(worn*max(h,ring),0.,1.));
+        result+=vec3(.906,.574,.116)*bar*(.47+.54*(1.-day));
+        result+=vec3(.28,.81,.636)*(1.-day)*exp(-abs(r-1.766)*5.)*.288;
     }
 #endif
     float h=max(0.,P.y);
     float inland=world==0?smoothstep(210.,451.,max(abs(eye.x),abs(eye.z))):0.;
-    float fog=1.-exp(-dist*(world==0?mix(.00365,.00151,inland):.0024)*exp(-.0031*h));
+    float fog=1.-exp(-dist*(world==0?mix(.00116,.00108,inland):.0024)*exp(-.0031*h));
     if(world==0)fog=max(max(fog,smoothstep(1510.,2170.,dist)),1.-exp(-dist*.00044));
     vec3 haze=world==2?vec3(.755,.39,.24):world==0?vec3(.738,.829,.865):vec3(.258,.304,.38);
     haze+=key*pow(max(0.,dot(ray,sun)),6.)*(world==0?.24:.13);

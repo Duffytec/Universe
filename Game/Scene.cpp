@@ -42,7 +42,7 @@ void podium(Model& m, double width, double height, double depth, V frame) {
         double a = x * side;
         m.box({a, 1.34, 0.}, {.065, 2.68, 3.36}, V(.11, .224, .266), Lobby);
         m.box({a, 2.789, 0.}, {.271, .154, 3.87}, ink);
-        m.box({a + side * .135, 2.78, 0.}, {.03, .042, 3.77}, mint, Light);
+        m.box({a + side * .135, 2.78, 0.}, {.03, .042, 3.77}, sand, Paint);
         m.box({a + side * .618, 3.11, 0.}, {1.51, .097, 5.47}, ink);
         m.box({a + side * 1.36, 3.112, 0.}, {.045, .073, 5.43}, pewter);
         m.box({a + side * .321, .034, 0.}, {.87, .062, 4.08}, ink, Panel);
@@ -63,72 +63,126 @@ void podium(Model& m, double width, double height, double depth, V frame) {
             m.box({side * width * .268, height + .917, j * depth * .118}, {.98, .08, 2.1}, ink, Panel);
     }
 }
+Material wallFinish(int layer) {
+    return Material(int(Masonry) + layer);
+}
+V mineral(int layer, Random& r) {
+    // Multipliers for scanned plaster, brick, concrete and aluminium.
+    static const V paint[] = {{1.57, 1.68, 1.78}, {1.71, 1.79, 1.87}, {1.29, 1.34, 1.36}, {1.12, 1.31, 1.55},
+                              {1.55, 1.52, 1.39}, {1.31, 1.42, 1.43}, {1.11, 1.12, 1.21}, {1.66, 1.78, 1.86}};
+    V tone = paint[int(r.next() * 8.)];
+    if (layer == 2 || layer == 3)
+        tone = mix(tone, V(1.04, .95, .86), .78);
+    if (layer == 4 || layer == 5)
+        tone = mix(tone, V(1.1, 1.17, 1.21), .57);
+    if (layer >= 6)
+        tone = tone * 1.19;
+    return tone * r.range(.79, 1.21);
+}
+void ledges(Model& m, double w, double h, double d, int layer, V frame, int quality) {
+    // A shallow return on each corner, two real materials on the narrow elevations.
+    int levels = std::max(1, int(floor(h / (layer >= 6 ? 3.79 : 3.16) + .405)));
+    double floor = h / levels;
+    auto iron = V(.197, .202, .195);
+    for (int s : {-1, 1}) {
+        double a = s * w * .5;
+        m.box({a, h * .5, d * .31}, {.25, h, d * .146}, frame, Concrete);
+        if (quality)
+            m.box({a + s * .16, h * .5, -d * .38}, {.135, h, .161}, iron, Weatherboard);
+        if (layer >= 6) {
+            for (int u : {-1, 1})
+                m.box({a * .88, h * .5, d * .5 * u}, {.493, h, .44}, frame, Concrete);
+        } else if (layer < 2 && quality) {
+            for (int j = 1; j < levels; ++j) {
+                double y = j * floor;
+                double z = s * d * .13;
+                m.box({a + .572 * s, y, z}, {1.21, .189, 5.34}, frame, Concrete);
+                m.box({a + 1.09 * s, y + .41, z}, {.098, .778, 5.18}, frame * .72, Weatherboard);
+                m.box({a + 1.09 * s, y + .992, z}, {.093, .071, 5.3}, iron);
+                for (int off : {-1, 1}) {
+                    m.box({a + .581 * s, y + .53, z + off * 2.59}, {1.16, .89, .079}, iron, Weatherboard);
+                    m.box({a + .257 * s, y - .73, z + off * 3.39}, {.46, .607, .91}, frame, Panel);
+                }
+            }
+        }
+    }
+}
 void tower(Model& m, double w, double h, double d, Random& rng, bool far) {
-    V frame = mix(white, pewter, rng.next() * .87);
-    V pane = mix(V(.08, .18, .24), V(.29, .425, .47), rng.next());
-    if (rng.next() < .24)
-        pane = mix(pane, V(.48, .31, .22), .5);
+    bool service = !far && std::abs(m.p.x - 64.) < 67. && std::abs(m.p.z + 10.) < 90.;
+    double style = rng.next();
+    V frame = mix(V(.281, .267, .249), V(.825, .796, .725), rng.range(.18, .91));
+    int layer = h > 69.   ? 6 + int(style > .454)
+                : h > 39. ? 4 + int(style * 4.)
+                : h > 22. ? int(style * 2.) + 4 * int(style > .5)
+                          : int(style * 4.);
+    if (service && m.p.x < 46.)
+        layer = m.p.z < -50. ? 2 : m.p.z < -17. ? 1 : m.p.z < 22. ? 4 : 0;
+    V tone = mineral(layer, rng);
     int tiers = floorTiers(h);
-    double y0 = 0;
-    for (int i = 0; i < tiers; i++) {
+    double y0 = 0.;
+    for (int i = 0; i < tiers; ++i) {
         double y1 = h * (i + 1) / tiers;
         auto size = tierSize({w, h, d}, i);
         double a = size.x, b = size.z;
-        m.box({0, (y0 + y1) * .5, 0}, {a, y1 - y0, b}, pane, Windows);
-        m.box({0, y1 - .42, 0}, {a + .6, .95, b + .6}, frame);
-        if (!far) {
-            for (int s : {-1, 1}) {
-                m.box({s * (a * .5 - .45), (y0 + y1) * .5, 0}, {.89, y1 - y0, b + .4}, frame);
-                m.box({s * (a * .5 + .02), (y0 + y1) * .5, 0}, {.3, y1 - y0, b * .15}, frame);
-            }
-            if (rng.next() > .47)
-                for (double y = y0 + 4; y < y1; y += 5.9)
-                    m.box({0, y, 0}, {a + 1.25, .23, b + 1.25}, frame);
+        m.box({0., (y0 + y1) * .5, 0.}, {a, y1 - y0, b}, tone, wallFinish(layer));
+        m.box({0., y1 - .42, 0.}, {a + .6, .95, b + .6}, frame, GravelRoof);
+        if (!far || (i == 0 && h > 70.)) {
+            Model trim = m;
+            trim.p += Y * y0;
+            ledges(trim, a, y1 - y0, b, layer, frame, service);
+            if (service || h > 59.)
+                m.box({0., y1 - .71, 0.}, {a + .637, .125, b + .637}, ink, Metal);
         }
         y0 = y1;
     }
-    bool service = !far && std::abs(m.p.x - 64.) < 67. && fabs(m.p.z + 10.) < 90.;
-    m.box({0, h + .8, 0}, {w * .44, 2, d * .54}, pewter, service ? Dock : Metal);
+    m.box({0, h + .8, 0}, {w * .44, 2., d * .54}, service ? V(.421, .427, .418) : frame * .67,
+          service ? Dock : GravelRoof);
     if (service) {
         for (int i : {-1, 1})
             for (int j : {-1, 1}) {
-                m.box({i * (w * .22 - .185), h + 1.806, j * (d * .27 - .365)}, {.116, .022, .49}, cyan, Light);
-                m.box({i * (w * .22 - .37), h + 1.806, j * (d * .27 - .18)}, {.48, .022, .11}, cyan, Light);
+                m.box({i * (w * .22 - .185), h + 1.813, j * (d * .27 - .365)}, {.116, .022, .49}, sand, Paint);
+                m.box({i * (w * .22 - .37), h + 1.813, j * (d * .27 - .18)}, {.48, .022, .11}, sand, Paint);
             }
     }
-    if (h > 70) {
+    if (h > 70.) {
         m.rod({0, h, 0}, {0, h + 13, 0}, .18, ink);
-        m.box({0, h + 13, 0}, {.64, .65, .64}, red, Light);
+        m.box({0, h + 13, 0}, {.32, .41, .32}, red, Light);
     }
     if (!far) {
         m.box({0, 1.7, 0}, {w + .45, 3.3, d + .45}, glass, Lobby);
         if (service)
             podium(m, w, h, d, frame);
-        m.box({0, 3.55, 0}, {w + 2, .31, d + 2}, frame);
-        for (int s : {-1, 1})
-            m.box({s * (w * .5 + .24), 3.24, 0}, {.1, .095, d}, cyan, Light);
+        m.box({0, 3.55, 0}, {w + 2., .31, d + 2.}, frame, GravelRoof);
+        for (int s : {-1, 1}) {
+            m.box({s * (w * .5 + .27), 3.24, 0}, {.12, .21, d}, V(.212, .231, .235), Weatherboard);
+            for (int k = -2; k <= 2; ++k)
+                m.box({s * (w * .5 + .18), 1.71, k * d * .204}, {.42, 3.38, .38}, frame, Concrete);
+        }
     }
 }
 
 void spire(Model& t, double h, double r) {
-    // Tapered service core with a helical sequence of observation decks.
-    t.rod({}, Y * h, r * .49, pewter);
-    for (int i = 0; i < 18; i++) {
-        double y = i * h / 18, rad = r * (1. - .019 * i);
-        t.rod(Y * y, Y * (y + h / 18), rad, V(.119, .242, .329), Windows);
-        t.rod(Y * y, Y * (y + .39), rad + 1., white);
-        if (i % 5 == 4) {
-            t.rod(Y * y, Y * (y + 1.18), rad + 2., pewter);
-            t.rod(Y * (y + .36), Y * (y + .68), rad + 2.04, cyan, Light);
-        }
-        for (int j = 0; j < 4; j++) {
-            double a = i * .093 + j * pi * .5;
-            t.rod(Y * y + right(a) * (rad + .37), Y * (y + h / 18) + right(a + .093) * (rad + .22), .38, white,
-                  Metal, Box);
+    // Concrete service core and a recessed run of glazing. The circular
+    // footprint and the mast match the stepped collision hull.
+    V chalk(.691, .674, .612), slate(.221, .236, .241);
+    t.rod({}, Y * h, r * .491, slate);
+    for (int i = 0; i < 18; ++i) {
+        double y = i * h / 18., rad = r * (1. - .019 * i);
+        bool band = (i == 0 || i == 6 || i == 14 || i == 17);
+        t.rod(Y * y, Y * (y + h / 18.), rad, band ? slate : V(.18, .196, .173), band ? Weatherboard : Windows);
+        double height = i % 5 == 4 ? 1.18 : .39;
+        t.rod(Y * y, Y * (y + height), rad + (i % 5 == 4 ? 2. : 1.), band ? slate : chalk, Concrete);
+        int bays = band ? 8 : 16;
+        for (int j = 0; j < bays; ++j) {
+            double a = j * pi * 2. / bays;
+            t.box(Y * (y + h / 36.) + right(a) * (rad + .134), {.448, h / 18., band ? .58 : 1.46},
+                  band ? ink : chalk, Concrete, Box, a);
         }
     }
-    t.rod(Y * h, Y * (h + 6.), r * .36, white);
+    t.rod(Y * h, Y * (h + 6.), r * .36, slate);
     t.rod(Y * h, Y * (h + 26.), .29, ink);
+    for (int i = 0; i < 4; ++i)
+        t.rod(Y * (h + 9. + 4. * i), Y * (h + 11. + 4. * i), .32, red, Paint);
     t.rod(Y * (h + 25), Y * (h + 26.), .56, red, Light);
 }
 // Same 8 m centre radius and tangency points as the autonomous outer lane.
@@ -166,9 +220,9 @@ void lamp(Model& m) {
     m.rod(Y * .15, Y * 5.9, .082, ink);
     m.rod(Y * 5.1, Y * 6.45 + X * 1.9, .084, pewter, Metal, Box);
     m.gem({2, 6.46, 0}, {1.34, .115, .22}, white);
-    m.box({2, 6.37, 0}, {1.3, .05, .17}, cyan, Light);
+    m.box({2, 6.37, 0}, {1.3, .05, .17}, V(.81, .764, .616), Light);
     m.box({0, 3, 0}, {.275, .85, .23}, ink);
-    m.box({0, 3, .12}, {.13, .62, .04}, mint, Light);
+    m.box({0, 3, .12}, {.13, .62, .04}, amber, Paint);
 }
 void rail(Model& m, int n) {
     for (int i = 0; i <= n; ++i) {
@@ -1023,7 +1077,7 @@ void Scene::build(int id) {
     Model m(all);
     Random rng{0x2134859u};
     if (!system) {
-        m.box({59.5, -2.1, -10}, {133, 4.2, 201}, V(.58, .605, .60), Concrete);
+        m.box({59.5, -2.1, -10}, {133, 4.2, 201}, V(.532, .523, .497), PavementSlab);
         avenue.clear();
         boulevard(m);
         for (int j = 0; j < 12; j++) {
@@ -1069,7 +1123,7 @@ void Scene::build(int id) {
                 continue;
             m.box({x, 1.62, -133}, {10.8, 4., 7.5}, glass, Lobby);
             m.box({x, 3.71, -133}, {11.4, .34, 9.5}, white);
-            m.box({x, 3.54, -129.23}, {10., .19, .22}, j % 4 ? cyan : amber, Light);
+            m.box({x, 3.54, -129.23}, {10., .19, .22}, j % 4 ? ink : amber, Paint);
         }
         for (int i = 0; i < 22; i++) {
             double z = i * 8.6 - 101;
@@ -1198,7 +1252,7 @@ void Scene::build(int id) {
         for (int s : {-1, 1})
             m.box({-97, 9.05, -81. + s * 2.9}, {205, .91, .24}, ink);
         m.box({-97, 8, -81}, {205, 1.36, 6}, pewter, Concrete);
-        m.box({-97, 8.72, -77.91}, {205, .15, .14}, cyan, Light);
+        m.box({-97, 8.72, -77.91}, {205, .15, .14}, V(.48, .417, .28), Metal);
         // Two rails on slab track, with open inspection strips outside the
         // running envelope. Height includes the flange below the tread.
         m.box({-97, 8.735, -81.}, {205, .112, 2.68}, ink, Concrete);
@@ -1311,7 +1365,8 @@ std::vector<uint8_t> Scene::skyline() const {
     constexpr int edge = 512;
     std::vector<uint8_t> heights(edge * edge, 0);
     for (auto& a : staticObjects) {
-        if (a.mat != float(Windows) && a.mat != float(Lobby))
+        if (a.mat != float(Windows) && a.mat != float(Lobby) &&
+            (a.mat < float(Masonry) || a.mat >= float(GravelRoof)))
             continue;
         double x = a.center.x, z = a.center.z;
         int h = int(std::round(a.center.y + .5 * a.y.y));
@@ -1364,6 +1419,239 @@ void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
                           stem.x / 32.f, 3.f});
     }
 }
+
+// The full district is one reusable set of instances. Rebuild only after
+// moving away from the anchor. The terrain and car query the same blocks.
+void Scene::streets(V eye, int quality) {
+    auto& cache = urban;
+    if (cache.quality != quality || (cache.origin - moving.origin).GetSquaredLength() > .1 ||
+        (eye - cache.centre).GetSquaredLength() > 34. * 34.) {
+        cache.centre = eye;
+        cache.origin = moving.origin;
+        cache.quality = quality;
+        cache.parts.clear();
+        cache.blocks.clear();
+        cache.canopy.clear();
+        Lists draft;
+        draft.origin = moving.origin;
+        // Near, medium, horizon. A distant block never allocates railings or street props.
+        const double detailed = quality == 2 ? 157. : quality == 1 ? 112. : 79.;
+        const double middle = quality == 2 ? 431. : quality == 1 ? 342. : 231.;
+        const double radius = quality == 2 ? 1910. : quality == 1 ? 1460. : 1160.;
+        auto plant = [&](V p, double h, double angle, double tone, int kind) {
+            cache.canopy.push_back({floats(p - moving.origin), float(h), float(cos(angle)), float(sin(angle)),
+                                    float(tone), float(kind)});
+        };
+        for (auto t : nearbyTowns(eye, radius)) {
+            for (int j = -t.nz; j < t.nz; ++j)
+                for (int i = -t.nx; i < t.nx; ++i) {
+                    if (!t.occupied(i, j))
+                        continue;
+                    double spanX = t.xStreet(i + 1) - t.xStreet(i), spanZ = t.zStreet(j + 1) - t.zStreet(j);
+                    V centre = t.point(t.xStreet(i) + spanX * .5, t.zStreet(j) + spanZ * .5);
+                    double dist = length(centre - eye);
+                    if (dist > radius + 74.)
+                        continue;
+                    auto plan = blockPlan(t, i, j);
+                    bool near = dist < detailed, medium = dist < middle;
+                    Model block(draft, centre, t.yaw);
+                    double tallest = 0.;
+                    double major = t.i == 0 ? 5.31 : 4.94;
+                    double left = i == 0 ? major : 3.4, rightEdge = i == -1 ? major : 3.4;
+                    double north = j == 0 ? 4.69 : 3.33, south = j == -1 ? 4.69 : 3.33;
+                    double w = spanX - left - rightEdge, d = spanZ - north - south;
+                    V middlePoint((left - rightEdge) * .5, 0., (north - south) * .5);
+                    bool lawn =
+                        std::none_of(plan.lots.begin(), plan.lots.begin() + plan.count,
+                                     [](const Parcel& l) { return l.use != Use::House && l.use != Use::Park; });
+                    if (dist < 742.) {
+                        if (!lawn) {
+                            block.box(middlePoint - Y * .036, {w, .156, d}, V(.504, .487, .448), PavementSlab);
+                            if (medium)
+                                block.box(middlePoint - Y * .032, {w - 5.5, .174, d - 5.5}, V(.365, .363, .352),
+                                          PavementSlab);
+                        }
+                        for (int s : {-1, 1}) {
+                            if (lawn) {
+                                block.box(middlePoint + V(s * (w * .5 - 1.3), -.03, 0.), {2.6, .151, d},
+                                          sand * .82, PavementSlab);
+                                block.box(middlePoint + V(0., -.024, s * (d * .5 - 1.3)), {w - 5.2, .151, 2.6},
+                                          sand * .82, PavementSlab);
+                            }
+                            if (medium) {
+                                block.box(middlePoint + V(s * w * .5, .067, 0.), {.18, .145, d},
+                                          V(.536, .513, .467), Concrete);
+                                block.box(middlePoint + V(0., .067, s * d * .5), {w, .145, .18},
+                                          V(.536, .513, .467), Concrete);
+                            }
+                        }
+                    }
+                    // One crossing owner per junction. Streets remain one continuous
+                    // height field; markings have no physical thickness in the solver.
+                    if (medium && (!i || !j) && t.occupied(i - 1, j - 1)) {
+                        Model crossing(draft, t.point(t.xStreet(i), t.zStreet(j)), t.yaw);
+                        for (int s : {-1, 1}) {
+                            crossing.box({0., .012, s * (north + 2.31)}, {left * 1.82, .021, 2.67}, sand,
+                                         Crosswalk);
+                            crossing.box({s * (left + 2.31), .012, 0.}, {north * 1.82, .021, 2.67}, sand,
+                                         Crosswalk, Box, pi * .5);
+                            if (near) {
+                                V pole(s * (left + .96), 0., s * (north + .96));
+                                crossing.rod(pole, pole + Y * 4.46, .093, pewter);
+                                crossing.box(pole + Y * 3.92 + Z * .16, {.376, 1.21, .34}, ink);
+                                crossing.box(pole + Y * 2.91, {1.42, .326, .06}, V(.108, .251, .23), Paint);
+                                crossing.box(pole + Y * 4.249 + Z * .34, {.176, .164, .035},
+                                             V(.825, .135, .054), Light);
+                            }
+                        }
+                    }
+                    for (int k = 0; k < plan.count; ++k) {
+                        const auto& lot = plan.lots[k];
+                        Random r{lot.id};
+                        auto use = lot.use;
+                        V size = lot.size;
+                        double h = size.y;
+                        tallest = std::max(tallest, h);
+                        bool house = use == Use::House, works = use == Use::Works;
+                        bool office = use == Use::Business, terraced = use == Use::Terrace;
+                        Model home(draft, lot.base, t.yaw);
+                        if (use == Use::Park) {
+                            if (dist < 584.) {
+                                home.box(Y * .027, {size.x, .21, size.z},
+                                         mix(V(.24, .282, .166), sand, t.aridity * .48), Concrete);
+                                for (int l = 0; l < 11; ++l) {
+                                    V base = home.p + home.axis({r.range(-.39, .39) * size.x, .123,
+                                                                 r.range(-.39, .39) * size.z});
+                                    plant(base, l < 4 ? r.range(5., 10.) : r.range(.67, 1.4), r.range(0., 6.28),
+                                          r.next(), l < 4 ? 1 : 2);
+                                }
+                            }
+                            continue;
+                        }
+                        int layer = house      ? int(lot.id % 2) * 2 + 1
+                                    : works    ? 2 + (lot.id & 1u)
+                                    : office   ? 6 + (lot.id & 1u)
+                                    : terraced ? int(lot.id & 1u)
+                                               : 4 + int(lot.id & 1u);
+                        V tone = mineral(layer, r);
+                        if (house)
+                            tone = mix(tone, V(1.57, 1.64, 1.68), .33);
+                        double peak = ridge(lot);
+                        double roof = h - peak;
+                        V frame = mix(V(.31, .304, .284), V(.88, .862, .762), r.next());
+                        V cap = mix(V(.229, .23, .232), V(.422, .431, .432), r.next());
+                        if (house && r.next() > .37)
+                            cap = mix(V(.312, .153, .115), V(.612, .332, .185), r.next());
+                        home.box(Y * (roof * .5 - .16), {size.x, roof + .32, size.z}, tone, wallFinish(layer));
+                        if (house) {
+                            home.box(Y * (roof + .5 * peak - .08), {size.x + .88, peak + .16, size.z + .88},
+                                     cap, GravelRoof, Gable);
+                        } else if (dist < 823.) {
+                            home.box(Y * (h - .196), {size.x + .44, .394, size.z + .44}, cap, GravelRoof);
+                            if (works || office || h > 11.) {
+                                home.box({.148 * size.x, h + .41, 0.}, {size.x * .33, .82, size.z * .41},
+                                         frame * .86, GravelRoof);
+                                if (medium) {
+                                    for (double offset : {-.21, .21}) {
+                                        V p(-size.x * .272, h + .297, size.z * offset);
+                                        home.box(p, {2.01, .594, 1.84}, frame * .92, Panel);
+                                        home.rod(p + Y * .317, p + Y * .384, .67, ink, Panel);
+                                    }
+                                }
+                            }
+                        }
+                        if (!medium)
+                            continue;
+                        if (works) {
+                            for (double side : {-1., 1.}) {
+                                double plane = side * size.z * .5;
+                                home.box({0., 2.28, plane}, {std::min(14., size.x * .64), 4.56, .218},
+                                         V(.271, .308, .321), Weatherboard);
+                                home.box({0., 4.64, plane + side * .84}, {size.x * .62, .17, 2.01}, frame);
+                            }
+                            for (int l = -1; l <= 1; ++l)
+                                home.box({l * size.x * .19, h + .125, 0.}, {size.x * .12, .39, size.z * .62},
+                                         V(.46, .508, .522), Panel);
+                        } else {
+                            double side = (lot.base - centre).Dot(t.v) < 0. ? -1. : 1.;
+                            double z = side * size.z * .5;
+                            V accent = house ? cap : V(.221, .226, .212);
+                            home.box({0., 1.33, z}, {house ? 1.42 : 3.89, 2.73, .213}, accent,
+                                     house ? Weatherboard : Lobby);
+                            home.box({0., 2.836, z + .62 * side}, {house ? 2.24 : 5.19, .201, 1.59}, frame,
+                                     GravelRoof);
+                            if (house) {
+                                home.box({size.x * .277, h - .49, -size.z * .14}, {.63, 1.97, .69}, frame,
+                                         Weatherboard);
+                                home.box({0., .068, z + 1.29 * side}, {1.9, .264, 2.61}, frame, Concrete);
+                                double walk = std::max(
+                                    1., d * .5 - std::abs((lot.base - centre).Dot(t.v) - middlePoint.z) -
+                                            std::abs(z) - 1.91);
+                                home.box({0., .009, z + side * walk * .5}, {1.64, .068, walk}, frame,
+                                         PavementSlab);
+                                home.box({0., .294, 0.}, {size.x + .19, .59, size.z + .19}, V(.468, .445, .402),
+                                         Concrete);
+                                V shrub = home.p + home.axis({-size.x * .31, .07, z + side * 1.38});
+                                plant(shrub, r.range(.59, 1.41), r.range(0., pi), r.next(), 2);
+                            } else if (near || office) {
+                                home.box(Y * .402, {size.x + .153, .816, size.z + .153}, frame * .728,
+                                         PavementSlab);
+                                if (near && h > 8.) {
+                                    home.box(Y * 3.261, {size.x + .49, .162, size.z + .49}, frame, Concrete);
+                                    for (int s : {-1, 1}) {
+                                        home.box({s * size.x * .5, 1.62, 0.}, {.31, 2.84, size.z * .69},
+                                                 V(.191, .21, .221), Lobby);
+                                        home.box({s * (size.x * .5 + .539), 3.041, 0.},
+                                                 {1.36, .227, size.z * .756}, accent, Metal);
+                                        for (int n = -2; n <= 2; n++)
+                                            home.box({s * (size.x * .5 + .124), 1.55, n * size.z * .159},
+                                                     {.27, 2.917, .21}, frame, Concrete);
+                                    }
+                                }
+                                ledges(home, size.x, h, size.z, layer, frame, near && quality > 0);
+                            }
+                            if (near) {
+                                home.box({0., 1.36, z + side * .139}, {.08, 2.69, .052}, frame);
+                                home.box({0., 2.671, z + .97 * side}, {1.08, .041, .123}, V(.618, .478, .316),
+                                         Light);
+                                for (int l : {-1, 1})
+                                    home.box({l * (house ? .84 : 2.), 1.37, z + .27 * side}, {.163, 2.731, .41},
+                                             frame, Concrete);
+                            }
+                        }
+                    }
+                    if (medium) {
+                        for (int l : {-1, 1}) {
+                            V verge = middlePoint + V(l * (w * .5 - 1.5), .113, 0.);
+                            double height = 6.1 + 1.3 * sin(i * 5.2 + j * 3.14 + l);
+                            for (int u = -1; u <= 1; u++) {
+                                V p = centre + block.axis(verge + Z * (u * d * .345));
+                                if (t.aridity < .74 || u == 0)
+                                    plant(p, height + u * .461, i + j * 3.11 + u, .44 + .146 * u, 1);
+                            }
+                            if (dist < 234.) {
+                                V p = centre + block.axis(verge + Z * (d * .191));
+                                Model pole(draft, p, t.yaw + (l < 0 ? pi : 0.));
+                                lamp(pole);
+                            }
+                        }
+                    }
+                    for (int shape : {int(Box), int(Tube), int(Bevel), int(Gable)}) {
+                        auto& items = draft[shape];
+                        if (items.empty())
+                            continue;
+                        cache.blocks.push_back({centre + Y * (tallest * .5),
+                                                .5 * length({spanX, tallest, spanZ}) + 9., radius,
+                                                int(cache.parts.size()), int(items.size()), Shape(shape)});
+                        cache.parts.insert(cache.parts.end(), items.begin(), items.end());
+                        items.clear();
+                    }
+                }
+        }
+    }
+    plants.insert(plants.end(), cache.canopy.begin(), cache.canopy.end());
+}
+
 void Scene::landingShadow(const Game& g) {
     Model hull(moving, g.ship.pos + Y * g.lunarCabin());
     auto q = g.vessel();
@@ -2069,7 +2357,13 @@ std::array<std::vector<Vertex>, Count> meshes() {
             tri(a, b, c);
             tri(a, c, d);
         };
-        if (k == Box || k == Bevel) {
+        if (k == Gable) {
+            for (double s : {-1., 1.}) {
+                tri({s * .5, -.5, -.5}, {s * .5, .5, 0.}, {s * .5, -.5, .5});
+                quad({-.5, -.5, s * .5}, {.5, -.5, s * .5}, {.5, .5, 0.}, {-.5, .5, 0.});
+            }
+            quad({-.5, -.5, -.5}, {-.5, -.5, .5}, {.5, -.5, .5}, {.5, -.5, -.5});
+        } else if (k == Box || k == Bevel) {
             double b = k == Box ? .5 : .411;
             for (int j = 0; j < 3; j++) {
                 V a = j == 0 ? X : j == 1 ? Y : Z, v = j == 0 ? Y : j == 1 ? Z : X, w = a.Cross(v);

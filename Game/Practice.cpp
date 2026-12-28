@@ -20,6 +20,11 @@ const Activity& activity(Exercise e) {
         {"黑洞近轨", "卡冈图雅", "句号 加快时间     X 驾驶     M 星图     H 追踪", ""},
         {"海岛垂降", "夜海", "W / S 推力     G 水平制动     空格 悬停推力", ""},
         {"迎浪游泳", "夜海", "WASD 游动     空格 上浮     Ctrl 下潜     R 回岸", ""},
+        {"北线进城", "北岸干线", "W 起步    A / D 转向    Tab 驾驶位    M 地图", ""},
+        {"住宅区漫步", "南浦", "WASD 行走    C 接管汽车    V 无人机    M 地图", ""},
+        {"上海上空", "上海 · 生成街区", "W / S 俯仰    Q / E 转向    Ctrl 下降    V 返回", ""},
+        {"纽约夜行", "纽约 · 生成街区", "W 起步    A / D 转向    Tab 驾驶位    M 地图", ""},
+        {"随机城市", "全球 · 随机选址", "C 接管汽车    V 无人机    F6 换一个地点", ""},
     };
     static_assert(sizeof(list) / sizeof(list[0]) == exerciseCount);
     return list[std::clamp(int(e), 0, exerciseCount - 1)];
@@ -30,7 +35,7 @@ void equipTrial(Game& g) {
     g.taken = 31;
     g.work.store = components(5400., 1200.);
 }
-void startExercise(Game& g, Exercise e) {
+void startExercise(Game& g, Exercise e, unsigned visit) {
     equipTrial(g);
     auto parking = [&] {
         g.board();
@@ -44,6 +49,59 @@ void startExercise(Game& g, Exercise e) {
         g.syncAttitude();
     };
     switch (e) {
+    case Exercise::Boulevard:
+    case Exercise::Gardens:
+    case Exercise::Metropolis:
+    case Exercise::NightStreet:
+    case Exercise::Roam: {
+        auto& places = townSites();
+        Town t = district(0, e == Exercise::Gardens ? 1 : 0);
+        const bool flight = e == Exercise::Metropolis, night = e == Exercise::NightStreet;
+        if ((flight || night || e == Exercise::Roam) && !places.empty()) {
+            Random draw{0xca7e91a7u + visit * 0x9e3779b9u};
+            size_t first = e == Exercise::Roam ? size_t(draw.next() * places.size()) : 0;
+            for (size_t n = 0; n < places.size(); ++n) {
+                const auto& q = places[(first + n) % places.size()];
+                if (flight  ? q.name != "Shanghai"
+                    : night ? q.name != "New York"
+                            : (q.rank < 8 || std::abs(q.location.lat) > 1.18))
+                    continue;
+                auto s = district(int(floor(q.pos.x / townPitch + .5)),
+                                  int(floor((q.pos.z - townOffset) / townPitch + .5)));
+                if (s.exists() && s.place >= 0 && flat(q.pos, s.p) < .1) {
+                    t = s;
+                    break;
+                }
+            }
+        }
+        double lon = geography(t.p).lon;
+        g.earth = g.proper = std::fmod(86400. + ((night    ? 21.43
+                                                  : flight ? 14.53
+                                                           : 15.18) -
+                                                 7.5 - lon * (12. / pi)) *
+                                                    3600.,
+                                       86400.);
+        double z = e == Exercise::Boulevard ? t.halfZ() + 58. : std::min(.72 * t.halfZ(), 94.);
+        g.car = {t.point(2.27, z), t.yaw};
+        g.car.pos.y = surfaceHeight(0, g.car.pos.x, g.car.pos.z);
+        g.body = {t.point(4.72, 21.), t.yaw - .48, -.035};
+        if (flight) {
+            g.command(Command::Drone);
+            g.drone = {t.point(1., 174.) + V(0., 131., 0.), t.yaw - .21, -.491};
+            g.quad.start(g.drone);
+        } else if (night || e == Exercise::Boulevard) {
+            g.command(Command::Car);
+            g.thirdPerson = true;
+            g.tiltSurface = -.13;
+            g.panSurface = -.16;
+            g.distanceFactor = .85;
+        }
+        if (e == Exercise::Roam && t.place >= 0) {
+            g.say((places[t.place].name + "    /    C 汽车    V 无人机    M 地图").c_str());
+            return;
+        }
+        break;
+    }
     case Exercise::Drive:
         g.command(Command::Car);
         g.thirdPerson = true;

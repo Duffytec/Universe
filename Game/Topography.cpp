@@ -52,7 +52,9 @@ void Render::Topography::Page::fill(V centre, int step, int zone) {
             double z = centre.z + step * (j - n / 2);
             for (int i = from; i < to; i++) {
                 double x = centre.x + step * (i - n / 2);
-                out[i] = float(zone ? surfaceHeight(zone, x, z) : earthKnot(x, z));
+                out[i] = float(zone        ? surfaceHeight(zone, x, z)
+                               : step > 32 ? naturalElevation(x, z)
+                                           : earthKnot(x, z));
             }
         };
         if (!reuse)

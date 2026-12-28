@@ -6,7 +6,8 @@ layout(location=0) in vec2 gridPoint;
 layout(location=1) in vec4 patchOrigin;
 uniform int streamed;
 uniform vec2 terrainCentre;
-uniform sampler2D elevation;
+uniform sampler2D elevation,roads;
+out vec4 paving;
 uniform float spacing;
 #else
 layout(location=0) in vec3 local;
@@ -36,10 +37,12 @@ void main(){
 #ifdef HEIGHTFIELD
     vec2 xz;
     vec4 terrain;
+    paving=vec4(0.,0.,-1.,0.);
     if(streamed!=0){
         int slot=int(patchOrigin.w+.5);
         ivec2 coord=ivec2(gridPoint)+ivec2(slot%24,slot/24)*17;
         terrain=texelFetch(elevation,coord,0);
+        if(pass!=2&&world==0)paving=texelFetch(roads,coord,0);
         xz=patchOrigin.xy+gridPoint*patchOrigin.z;
         // Collapse odd edge vertices onto the next coarser triangle before
         // the quadtree merges. Both sides converge to the same boundary.
@@ -48,7 +51,10 @@ void main(){
         if(radius>2.64 && patchOrigin.z<64.){
             ivec2 offset=(ivec2(gridPoint)&ivec2(1))*ivec2(1,-1);
             vec4 coarse=(texelFetch(elevation,coord+offset,0)+texelFetch(elevation,coord-offset,0))*.5;
-            terrain=mix(terrain,coarse,smoothstep(2.64,3.2,radius));
+            float morph=smoothstep(2.64,3.2,radius);
+            terrain=mix(terrain,coarse,morph);
+            if(pass!=2&&world==0)
+                paving=mix(paving,(texelFetch(roads,coord+offset,0)+texelFetch(roads,coord-offset,0))*.5,morph);
         }
     }else{
         ivec2 coord=ivec2(gridPoint+patchOrigin.xy);
@@ -81,6 +87,18 @@ void main(){
     if(material.w==14.)modelPos=local*2.;
     if(material.w==20.)modelPos=vec3(P.x-center.x,P.z-center.z,center.y);
     if(material.w==3.||material.w==18.)modelPos=vec3(center.x,center.z,ay.y);
+    if(material.w>=26.){
+        // Local metres on the actual face, even on rotated plots 10000 km from home.
+        float w=abs(normal.x)>.5?length(az):length(ax);
+        float u=abs(normal.x)>.5?local.z*sign(normal.x):-local.x*sign(normal.z);
+        float h=abs(ay.y);
+        if(abs(normal.y)>.5){
+            modelPos=vec3((local.x+.5)*length(ax),(local.z+.5)*length(az),length(ax));
+        }else{
+            modelPos=vec3((u+.5)*w,(local.y+.5)*h,w);
+        }
+        texCoord=vec2(h,fract(length(ax)*.917+length(az)*.397+h*.311));
+    }
     if(paintedSurface.w<0.){paintedSurface=vec4(paintedSurface.rgb*painted,-1.-paintedSurface.w);modelPos=local;}
 #endif
     vec3 p=P;

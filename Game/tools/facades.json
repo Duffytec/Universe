@@ -1,0 +1,70 @@
+{
+  "Facade018A_1K-JPG.zip": [
+    "https://ambientcg.com/get?file=Facade018A_1K-JPG.zip",
+    "b0d5bdc619b181985b8bb64e55624a780b19faeefd43073bd9dafbee11ebc2ac"
+  ],
+  "Facade020A_1K-JPG.zip": [
+    "https://ambientcg.com/get?file=Facade020A_1K-JPG.zip",
+    "99d4a83fbd19dd9e12bd5bf8a3d73ac3628bf27a9c083b2644bc43cb88cabc73"
+  ],
+  "Facade022A_1K-JPG.zip": [
+    "https://ambientcg.com/get?file=Facade022A_1K-JPG.zip",
+    "32cf296d7b5a30c7b5260c96ddacdd4c26e44cc8aa38c0ca4209edb0954d1b3d"
+  ],
+  "Facade025A_1K-JPG.zip": [
+    "https://ambientcg.com/get?file=Facade025A_1K-JPG.zip",
+    "6a6fd0670c6cf97c9fdca8936d50509c054f567339191dfae1af0456f9189546"
+  ],
+  "apt/main.gltf": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/modular_urban_apartments_facade/modular_urban_apartments_facade_1k.gltf",
+    "1a5a17dffd27fb9e1236dea7e51c4e0393a9d88ed0885a0621e67a37f80b27eb"
+  ],
+  "apt/modular_urban_apartments_facade.bin": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/modular_urban_apartments_facade/modular_urban_apartments_facade.bin",
+    "f041e71b6bd31864f20dd64d3a82519454a603c300686161e0349ff44f838bf2"
+  ],
+  "apt/textures/modular_urban_apartments_facade_objects_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/modular_urban_apartments_facade/modular_urban_apartments_facade_objects_diff_1k.jpg",
+    "038083f96e63d92e6a30685f1a7f5b5b01a6448118dfecd6ed364d31088db7df"
+  ],
+  "apt/textures/modular_urban_apartments_facade_plaster_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/modular_urban_apartments_facade/modular_urban_apartments_facade_plaster_diff_1k.jpg",
+    "aac6cb79d9a3f73ad360077a439e1b81b1e919d6ace658a27225b20858bcad3c"
+  ],
+  "apt/textures/modular_urban_apartments_facade_trim_01_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/modular_urban_apartments_facade/modular_urban_apartments_facade_trim_01_diff_1k.jpg",
+    "62510c9e167363da1ff101b03d0c7705c74cb0e20bb02fc7bc0596f9da26ac8c"
+  ],
+  "apt/textures/modular_urban_apartments_facade_trim_02_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/modular_urban_apartments_facade/modular_urban_apartments_facade_trim_02_diff_1k.jpg",
+    "10097392fa107eb3723fff229f1f9522dedd2f91e4bdc3eaac884325d42ddf8e"
+  ],
+  "mill/main.gltf": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/modular_factory_facade/modular_factory_facade_1k.gltf",
+    "41ff58b722f9cb3e9db8bcacae3163946603ae99a1d42bb6f9045d7c4ec0f179"
+  ],
+  "mill/modular_factory_facade.bin": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/modular_factory_facade/modular_factory_facade.bin",
+    "12702fb065a838695e0621e1aac3947af92d32c439fb965c8b0563ad691fed70"
+  ],
+  "mill/textures/modular_factory_facade_brick_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/modular_factory_facade/modular_factory_facade_brick_diff_1k.jpg",
+    "852b01c61efc07fd8e60e59767657ef51112bf65f5eaf184f02c27ea5170582d"
+  ],
+  "mill/textures/modular_factory_facade_doors_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/modular_factory_facade/modular_factory_facade_doors_diff_1k.jpg",
+    "157b59b9d1c929e51e2747f4f9481389743acba539308cecbb98c17294b6c7e1"
+  ],
+  "mill/textures/modular_factory_facade_garage_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/modular_factory_facade/modular_factory_facade_garage_diff_1k.jpg",
+    "d1cf6239c7364900b02279600937a4c9bf0a21d315efabf18f16d5637020e39f"
+  ],
+  "mill/textures/modular_factory_facade_trim_01_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/modular_factory_facade/modular_factory_facade_trim_01_diff_1k.jpg",
+    "beff49832938c5493a4b5bbb82eeabd138c29c6523e5228e006f702859bbc87f"
+  ],
+  "mill/textures/modular_factory_facade_windows_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/modular_factory_facade/modular_factory_facade_windows_diff_1k.jpg",
+    "d361dacbd23095dacf1d82eb5a509a305c44b007f8adfb221dc2e5efe56180e0"
+  ]
+}

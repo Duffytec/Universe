@@ -29,19 +29,47 @@ int main(int argc, char** argv) {
             for (int i = 0; i < n; i++) {
                 double x = world(i), z = world(j);
                 auto& cell = map[i + n * j];
-                cell.h = cell.top = earthKnot(x, z);
+                Pavement strip;
+                cell.h = cell.top = earthKnot(x, z, &strip);
                 if (cell.h < -2.)
                     cell.albedo = {.022, .204, .273};
                 else if (portDeck(x, z) || cell.h < 0.)
                     cell.albedo = {.36, .41, .42};
                 else {
                     V c = mix({.232, .348, .137}, {.105, .247, .168}, smooth((cell.h - 17.) / 91.));
-                    if (std::abs(x - highway(z)) < std::max(step * .5, 6.) && std::abs(z) < 16500. &&
-                        step <= 16.)
+                    if (step <= 32. && strip.paved(std::max(0., step * .35 - 3.5)))
                         c = {.41, .435, .456};
                     cell.albedo = c;
                 }
             }
+        if (step <= 32.) {
+            // Bake the same oriented lots into the launch/entry clipmap.
+            for (const auto& district : nearbyTowns({}, n * step * .72)) {
+                for (int b = -district.nz; b < district.nz; ++b)
+                    for (int a = -district.nx; a < district.nx; ++a) {
+                        auto plan = blockPlan(district, a, b);
+                        for (int k = 0; k < plan.count; ++k) {
+                            const auto& lot = plan.lots[k];
+                            if (!lot.floors)
+                                continue;
+                            double r = .5 * std::hypot(lot.size.x, lot.size.z) + step;
+                            for (int j = idx(lot.base.z - r); j <= idx(lot.base.z + r); ++j)
+                                for (int i = idx(lot.base.x - r); i <= idx(lot.base.x + r); ++i) {
+                                    V p = V(world(i), 0., world(j)) - lot.base;
+                                    if (std::abs(p.Dot(district.u)) > lot.size.x * .5 + .22 * step ||
+                                        std::abs(p.Dot(district.v)) > lot.size.z * .5 + .22 * step)
+                                        continue;
+                                    auto& v = map[i + n * j];
+                                    v.roof = true;
+                                    v.top = lot.base.y + lot.size.y;
+                                    v.albedo = (lot.use == Use::House && lot.id % 2 ? V(.482, .267, .192)
+                                                                                    : V(.381, .39, .38)) *
+                                               (.78 + .029 * (lot.id % 19));
+                                }
+                        }
+                    }
+            }
+        }
         if (step <= 32.)
             for (const auto& shape : town.staticObjects) {
                 double w = 0, d = 0, h = 0;

@@ -146,3 +146,14 @@ Rebuild with `Game/tools/starfield.py` and put the EXR and the OpenNGC checkout 
 ### Urban traffic and architecture
 
 The port uses our own instanced facade geometry, directional room-depth shader, and a 512² single-channel skyline. The design draws on [Joost van Dongen's interior mapping technique](https://www.proun-game.com/Oogst3D/CODING/InteriorMapping/InteriorMapping.pdf). Longitudinal traffic control adapts the speed, relative-speed and stopping-gap terms in [Treiber and colleagues' Intelligent Driver Model](https://traffic-simulation.de/info/info_IDM.html), with our own curve limits, obstacle prediction, jerk limits and collision response. These are independent implementations.
+
+### Procedural cities and country roads
+
+The small settlement seed file `places.bin` is derived from the [Natural Earth 1:10m populated places simple dataset](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-populated-places/), v5.1.2. [Natural Earth data are in the public domain](https://www.naturalearthdata.com/about/terms-of-use/). Each record stores longitude and latitude to a microdegree, an approximate population rank and a compact label. Run `python Game/tools/places.py` to reproduce the file from the pinned source archive. Nearby settlements may share a town centre when projected to the same cell. Other villages, buildings, roads, road names and land parcels are fictional. The local plane distorts distances toward the antipode. Coasts and settlement elevations are approximate.
+
+The eight wall finishes in `walls.bin` use these CC0 sources.
+
+- [Poly Haven Modular Urban Apartments Facade](https://polyhaven.com/a/modular_urban_apartments_facade) and [Modular Factory Facade](https://polyhaven.com/a/modular_factory_facade) under the [Poly Haven asset license](https://polyhaven.com/license). We combine matching wall and window sections, rasterise the meshes in orthographic projection and bake occlusion, paint and a separate glass mask.
+- ambientCG [Facade018A](https://ambientcg.com/view?id=Facade018A), [Facade020A](https://ambientcg.com/view?id=Facade020A), [Facade022A](https://ambientcg.com/view?id=Facade022A) and [Facade025A](https://ambientcg.com/view?id=Facade025A) under the [ambientCG asset license](https://docs.ambientcg.com/license/). The offline tool processes base colour, normal, ambient occlusion and metalness maps.
+
+With the vehicle tools environment, run `python Game/tools/facades.py build/wall-sources`. Input URLs and SHA-256 hashes are in `Game/tools/facades.json`. The original model files and source textures stay outside the runtime package. The two arrays contain 512² BC1 colour and 256² BC4 window masks with mipmaps for each layer. The runtime shader computes reflections, room lighting, dirt and scale filtering. The offline launch atlas uses the same road and lot functions as the surface.

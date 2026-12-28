@@ -114,7 +114,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     roadPitch += (grade - roadPitch) * follow;
     roadBank += (bank - roadBank) * follow;
     bool tarmac =
-        !site() && (fabs(p.x - highway(p.z)) < 5.1 || (p.x >= -6.9 && p.x < 129. && p.z > -114. && p.z < 88.));
+        !site() && (roadSample(p.x, p.z).paved() || (p.x >= -6.9 && p.x < 129. && p.z > -114. && p.z < 88.));
     bool snow = alpine || (!site() && !tarmac && y > regionAt(p.x, p.z).snow);
     double mu = tarmac ? .966 : snow ? (rover ? .44 : .33) : rover ? .818 : .643;
     double gravity = luna.landed ? lunarMu * 1.e9 / std::pow(seleneM + luna.radar.ground, 2.) : 9.80665;

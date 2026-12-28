@@ -469,7 +469,7 @@ bool Game::expedition(Geo destination) {
             local.y -= valleyDatum();
         if (trial.y < -.7 || (ridge ? (highlandObstacle(3, local, .89) ||
                                        siteScenery(3).support(local.x, local.z, local.y) > local.y + .045)
-                                    : fieldObstacle(trial, .89)))
+                                    : (fieldObstacle(trial, .89) || cityObstacle(trial, .89))))
             continue;
         double variation = 0.;
         for (int k = 0; k < 4; ++k) {
@@ -492,6 +492,35 @@ bool Game::expedition(Geo destination) {
         proper += trip;
         earth += trip;
         stepSatellites(trip);
+        // Only the stock, idle car takes the settlement shuttle. Printed
+        // vehicles, assemblies and any moving uncrewed car stay in the world.
+        if (!ridge && flat(trial, initial) > 420. && !work.stripped && !work.pilot &&
+            length(streetSpeed) < .2 && flat(car.pos, trial) > 350.) {
+            for (const auto& t : nearbyTowns(trial, 155.)) {
+                V d = t.local(trial);
+                if (std::max(std::abs(d.x) - t.halfX(), std::abs(d.z) - t.halfZ()) > 28.)
+                    continue;
+                int i = std::clamp(t.xBlock(d.x), -t.nx, t.nx - 1);
+                int j = std::clamp(t.zBlock(d.z), -t.nz, t.nz - 1);
+                if (!t.occupied(i, j))
+                    continue;
+                int lane = i + (std::abs(t.xStreet(i + 1) - d.x) < std::abs(t.xStreet(i) - d.x));
+                double z = std::clamp(d.z + 16., t.zStreet(j) + 12., t.zStreet(j + 1) - 12.);
+                if (std::abs(z - d.z) < 6.)
+                    z = std::max(t.zStreet(j) + 12., d.z - 17.);
+                V parked = t.point(t.xStreet(lane) + (lane ? 1.67 : 2.27), z);
+                if (!roadSample(parked.x, parked.z).paved() || cityObstacle(parked, 1.4) ||
+                    flat(parked, trial) < 4.)
+                    continue;
+                parked.y = surfaceHeight(0, parked.x, parked.z);
+                car = {parked, t.yaw};
+                motion = {};
+                streetSpeed = {};
+                steering = wheelAngle = turnRate = lateralG = longG = roadPitch = roadBank = 0.;
+                say("接驳舱着陆    C 接管随行车辆    V 无人机");
+                return true;
+            }
+        }
         say(ridge ? "接驳舱着陆    /    P 雪岭列车" : "接驳舱着陆    /    R 返回昼岸港");
         return true;
     }

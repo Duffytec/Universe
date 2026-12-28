@@ -1885,6 +1885,42 @@ Game scene(int n) {
         }
         g.toastTime = 0.;
     }
+    if (n >= 870 && n <= 891) {
+        g.stage = 5;
+        auto town = district(0, n < 876 ? 0 : n < 881 ? 1 : -1);
+        if (n >= 881 && n < 889) {
+            const char* names[] = {"Shanghai", "New York", "Paris",  "Rome",
+                                   "Tokyo",    "Cairo",    "Sydney", "Cape Town"};
+            for (const auto& city : townSites())
+                if (city.name == names[n - 881]) {
+                    auto options = nearbyTowns(city.pos, 150.);
+                    for (auto q : options)
+                        if (flat(q.p, city.pos) < 1.)
+                            town = q;
+                }
+        }
+        V p = town.p;
+        g.body = {p, town.yaw, -.031};
+        g.earth = g.proper = n == 875 || n == 880 ? 4367. : n == 890 ? 18126. : 871.;
+        if (n == 870 || n == 876 || n == 889) {
+            g.mode = Mode::Car;
+            g.car = g.body;
+            g.car.pos += town.v * (town.halfZ() * .82);
+            g.body = {initial};
+        } else if (n == 871 || n == 877) {
+            g.body.pos += town.u * 4. + town.v * 27.;
+            g.body.yaw = town.yaw - .43;
+        } else {
+            g.mode = Mode::Drone;
+            V v = n == 872 || n == 878 || n == 875 ? p + town.u * 9. + town.v * 72. + V(0., 24., 0.)
+                  : n == 873 || n == 879           ? p - town.u * 233. + town.v * 463. + V(0., 235., 0.)
+                  : n >= 881 && n < 889            ? p + town.u * 36. + town.v * 178. + V(0., 98., 0.)
+                                                   : p + town.u * 90. + town.v * 151. + V(0., 500., 0.);
+            V look = unit(p - v);
+            g.drone = {v, azimuth(look), asin(look.y)};
+        }
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -1971,11 +2007,12 @@ struct Controller {
     Game game;
     std::unique_ptr<Game> suspended, preview;
     int prepared = -1, runningExercise = -1;
+    unsigned visits = 0;
     bool fromPractice = false;
     const Game& practiceView() {
         if (!preview || prepared != ui.exercise) {
             preview = std::make_unique<Game>();
-            startExercise(*preview, Exercise(ui.exercise));
+            startExercise(*preview, Exercise(ui.exercise), visits);
             prepared = ui.exercise;
         }
         return *preview;
@@ -1984,6 +2021,8 @@ struct Controller {
         ui.exercise = chosen;
         practiceView();
         game = std::move(*preview);
+        if (chosen == int(Exercise::Roam))
+            ++visits;
         preview.reset();
         prepared = -1;
         ui.lunarPractice = chosen == int(Exercise::Descent);
@@ -2297,6 +2336,20 @@ struct Controller {
                 while (i && (uint8_t(ui.query[i]) & 0xc0) == 0x80)
                     --i;
                 ui.query.resize(i);
+            } else if (!game.orbit() && !game.system &&
+                       (k == GLFW_KEY_ENTER || (k >= townResult && k < townResult + 5))) {
+                const auto& found = matchPlace(ui.query);
+                size_t n = k == GLFW_KEY_ENTER ? 0 : size_t(k - townResult);
+                if (n < found.size()) {
+                    auto place = townSites()[found[n]].location;
+                    ui.search = ui.alternate = ui.flatMap = ui.drag = false;
+                    ui.pointAway = true;
+                    ui.panX = ui.panZ = ui.wheel = 0.;
+                    ui.angle = place.lon;
+                    ui.incline = place.lat;
+                    ui.zoom = 2.39;
+                    ui.actions.clear();
+                }
             } else if (k == GLFW_KEY_ENTER) {
                 // A commit and Enter can arrive in a single poll interval.
                 int result = catalog.lookup(ui.query);
@@ -2305,7 +2358,7 @@ struct Controller {
                     ui.search = false;
                     ui.zoom = 1.32;
                 }
-            } else if (k >= pickStar) {
+            } else if (game.orbit() && k >= pickStar) {
                 ui.star = k - pickStar;
                 ui.search = false;
             }
@@ -2626,6 +2679,13 @@ struct Controller {
                     ui.zoom = 1.;
                     ui.actions.clear();
                 }
+                return;
+            }
+            if (k == GLFW_KEY_SLASH && !game.system && !game.orbit()) {
+                ui.search = true;
+                ui.query.clear();
+                ui.wheel = 0.;
+                ui.drag = false;
                 return;
             }
             if (k == GLFW_KEY_L && !game.system && !game.orbit() && game.mode == Mode::Foot &&
@@ -4238,10 +4298,10 @@ int main(int argc, char** argv) {
                         }
                     }
                     ui.title = home;
-                    if (i >= 691 && i < 691 + 2 * exerciseCount) {
-                        ui.title = ui.practiceOpen = i < 691 + exerciseCount;
+                    if ((i >= 691 && i < 721) || (i >= 900 && i < 910)) {
+                        ui.title = ui.practiceOpen = i >= 900 ? i < 905 : i < 706;
                         ui.keyFocus = true;
-                        ui.exercise = (i - 691) % exerciseCount;
+                        ui.exercise = i >= 900 ? int(Exercise::Boulevard) + (i - 900) % 5 : (i - 691) % 15;
                         g = Game{};
                         startExercise(g, Exercise(ui.exercise));
                         if (!ui.title)
@@ -4473,6 +4533,22 @@ int main(int argc, char** argv) {
                         ui.resetView(g);
                         if (i == 685)
                             ui.incline = 1.1;
+                    }
+                    if (i >= 910 && i <= 915) {
+                        g = Game{};
+                        startExercise(g, i == 914 ? Exercise::Metropolis : Exercise::Gardens);
+                        ui.map = true;
+                        ui.resetView(g);
+                        ui.search = i == 913;
+                        if (ui.search)
+                            ui.query = "Shang";
+                        ui.zoom = i == 910   ? 2.09
+                                  : i == 911 ? 2.438
+                                  : i == 912 ? 2.668
+                                  : i == 914 ? 2.47
+                                  : i == 915 ? 1.33
+                                             : 1.;
+                        ui.alternate = i == 915;
                     }
                     if (i == 689 || i == 690)
                         ui.hidden = true;

@@ -1,5 +1,6 @@
 #pragma once
 #include "Basis.h"
+#include "Districts.h"
 #include <functional>
 #include <future>
 #include <memory>
@@ -7,7 +8,7 @@
 
 namespace tide {
 double highway(double z);
-double earthKnot(double x, double z);
+double earthKnot(double x, double z, Pavement* road = nullptr);
 double earthBase(double x, double z);
 bool portDeck(double x, double z);
 bool fieldObstacle(V p, double radius);
@@ -18,7 +19,7 @@ CityLot backLot(int i, int j);
 CityLot harbourLot(int slot);
 CityLot bankLot(int i, int side);
 inline bool isSpire(int i, int j) {
-    return (j == 1 && i == -2) || (j == 0 && i == -4);
+    return j == 1 && i == -2;
 }
 inline int floorTiers(double h) {
     return h > 70 ? 3 : h > 25 ? 2 : 1;
@@ -50,7 +51,9 @@ class Landscape {
         float y;
         F normal;
     };
-    using Pixels = std::array<Height, samples * samples>;
+    struct Pixels : std::array<Height, samples * samples> {
+        std::array<std::array<int8_t, 4>, samples * samples> roads;
+    };
     struct Key {
         int x, z, step;
         uint64_t tag() const {

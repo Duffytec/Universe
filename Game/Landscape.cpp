@@ -68,22 +68,23 @@ double rangeToCity(double x, double z) {
     return std::max(std::abs(x) - 352., std::abs(z + 32.) - 282.);
 }
 } // namespace
-double highway(double z) {
-    double t = std::max(0., std::abs(z) - 385.);
-    double w = smooth(t / 260.);
-    return 14. + w * (63. * sin(t * .00311) + 21. * sin(t * .0074));
-}
 bool portDeck(double x, double z) {
     return x >= -7. && x <= 126. && z >= -110.5 && z <= 90.5;
 }
-double earthKnot(double x, double z) {
+double earthKnot(double x, double z, Pavement* road) {
     auto centre = valleyOrigin();
     if (std::abs(x - centre.x) < 8900. && std::abs(z - centre.z) < 8900. &&
         std::hypot(x - centre.x, z - centre.z) < 8900.)
         return valleyDatum() + surfaceHeight(3, x - centre.x, z - centre.z);
-    return earthBase(x, z);
+    if (portDeck(x, z))
+        return 0.;
+    return gradeLandscape(x, z, naturalElevation(x, z), road);
 }
 double earthBase(double x, double z) {
+    double y = naturalElevation(x, z);
+    return portDeck(x, z) ? 0. : gradeLandscape(x, z, y);
+}
+double naturalElevation(double x, double z) {
     if (portDeck(x, z))
         return 0.;
     double boundary = rangeToCity(x, z);
@@ -100,32 +101,25 @@ double earthBase(double x, double z) {
         double edge = boundary + 16. * noise(x * .018, z * .018);
         base += (wild - base) * smooth((edge + 3.) / 74.);
     }
-    double d = std::abs(x - highway(z));
-    if (d < 186. && std::abs(z) < 16800.) {
-        double grade = smooth((std::abs(z) - 320.) / 310.);
-        double y = grade * (14. + 6. * sin(z * .005) + 3. * sin(z * .013));
-        // Cut and fill with longer shoulders on steep mountain slopes.
-        double shoulder = std::clamp(14. + std::abs(base - y) * .86, 17., 176.);
-        double t = std::max(0., d - 6.25);
-        double slope = std::clamp(base - y, -t * .65, t * .814);
-        double gradeY = y + slope * smooth(t / 12.);
-        double c = smooth(t / shoulder);
-        double road = gradeY + (base - gradeY) * c;
-        base = road + (base - road) * smooth((std::abs(z) - 15300.) / 1500.);
-    }
     return base;
 }
 CityLot backLot(int i, int j) {
     Random r{hash2(i + 710, j)};
     double x = i * 32. + r.range(-2., 2.), z = -152. - j * 41. + r.range(-2., 2.);
-    double width = r.range(18., 28.), depth = r.range(21., 28.), height = r.range(17., 76.) * (1. + j * .42);
+    double width = r.range(18., 28.), depth = r.range(20., 28.);
+    // Lower sheds at the wharf, offices and housing behind the railway.
+    double centre = std::max(0., 1. - std::abs(i + 2.5) * .115);
+    double height = 6.3 + 3.19 * floor(r.range(1., 5. + 2.4 * j) + centre * j * r.range(1., 6.));
+    if (j >= 2 && i % 5 == 0)
+        height += r.range(24., 56.);
     if (j == 1 && i == -2) {
         width = depth = 16;
         height = 137;
     }
     if (j == 0 && i == -4) {
-        width = depth = 14.3;
-        height = 89;
+        width = 25.8;
+        depth = 23.4;
+        height = 23.26;
     }
     if (std::abs(x - 14.) < 9. + width * .5)
         width = 0.;
@@ -133,7 +127,15 @@ CityLot backLot(int i, int j) {
 }
 CityLot bankLot(int i, int side) {
     Random rng{hash2(i + 1150, side)};
-    return {{side * (193. + (i % 4) * 44.), -3., 33. * (i / 4) - 100.}, {26., rng.range(20., 123.), 28.}};
+    int row = i % 4;
+    double x = side * (189. + row * 43. + rng.range(-4., 4.)), z = 33. * (i / 4) - 100. + rng.range(-1.2, 1.2);
+    double width = rng.range(22., 34.), depth = rng.range(19., 28.);
+    double height = 6.6 + 3.25 * floor(rng.range(1., 4. + row * 4.6));
+    if (row == 3 && (i / 4 + (side < 0)) % 3 == 1)
+        height = rng.range(110., 162.);
+    if (row == 2 && i / 4 == 6)
+        height = 94.;
+    return {{x, -3., z}, {width, height, depth}};
 }
 CityLot harbourLot(int slot) {
     constexpr double height[] = {17.7472, 14.5058, 43.8052, 15.8158, 18.4445, 75,
@@ -144,7 +146,7 @@ Prop vegetation(int i, int j) {
     Random rng{hash2(i, j)};
     double x = (i + rng.range(.12, .88)) * 8., z = (j + rng.range(.12, .88)) * 8.;
     Prop item{{x, 0, z}, 0., 0., Prop::None, 0.f};
-    if (rangeToCity(x, z) < 41. || (std::abs(z) < 16000. && std::abs(x - highway(z)) < 9.))
+    if (rangeToCity(x, z) < 41. || developed(x, z, 3.6))
         return item;
     double woodland = noise(x * .0084, z * .0104);
     if (rng.next() > .52 + woodland * .47)
@@ -167,7 +169,7 @@ Prop vegetation(int i, int j) {
     return item;
 }
 bool fieldObstacle(V p, double r) {
-    if (rangeToCity(p.x, p.z) < 36. || (std::abs(p.z) < 16000. && std::abs(p.x - highway(p.z)) < 6.))
+    if (rangeToCity(p.x, p.z) < 36. || developed(p.x, p.z, .62))
         return false;
     double pad = r + 1.34;
     for (int j = int(floor((p.z - pad) / 8.)); j <= int(floor((p.z + pad) / 8.)); ++j)
@@ -252,16 +254,30 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
     auto [x, z, step] = tile.origin;
     const int width = step * edge;
     constexpr int stride = samples + 2;
+    Pixels data;
     std::array<float, stride * stride> height;
     for (int j = -1; j <= samples; ++j)
         for (int i = -1; i <= samples; ++i) {
             double u = x + i * step, v = z + j * step;
             // The harbour is an authored solid quay with its own walls.
+            Pavement road;
             height[(j + 1) * stride + i + 1] = float(site             ? surfaceHeight(site, u, v)
                                                      : portDeck(u, v) ? -.14
-                                                                      : earthKnot(u, v));
+                                                                      : earthKnot(u, v, &road));
+            if (i < 0 || i >= samples || j < 0 || j >= samples)
+                continue;
+            // Signed distances around the centreline preserve a subpixel stripe.
+            // The separate edge distance prevents bands where two roads compete.
+            auto& dst = data.roads[j * samples + i];
+            if (road.width == 0 || (road.dx * road.dx + road.dz * road.dz) > 1024.f)
+                dst = {0, 0, -127, 0};
+            else {
+                float dist = std::sqrt(road.dx * road.dx + road.dz * road.dz);
+                auto pack = [](float q) { return int8_t(std::clamp(std::round(q), -127.f, 127.f)); };
+                dst = {pack(road.dx * 8.f), pack(road.dz * 8.f), pack((road.width - dist) * 8.f),
+                       pack(127.f * std::clamp((road.junction + .48f) * .43f, 0.f, 1.f))};
+            }
         }
-    Pixels data;
     float lo = 1.e9f, hi = -1.e9f;
     for (int j = 0; j < samples; ++j)
         for (int i = 0; i < samples; ++i) {
@@ -311,7 +327,7 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
                     if (q->normal.y < .72 || q->y < .48 || q->y > area.snow - 4.)
                         continue;
                     double s = x + i * 2. + 1., t = z + j * 2. + 1.;
-                    if (rangeToCity(s, t) < 34. || (std::abs(t) < 15570. && std::abs(s - highway(t)) < 6.94))
+                    if (rangeToCity(s, t) < 34. || developed(s, t, 1.48))
                         continue;
                     double mask = noise(s * .163, t * .134) + .76 * noise(s * .037, t * .051);
                     int n = int((3.8 + mask * 3.4) * (1. - area.dryness));

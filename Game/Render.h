@@ -129,7 +129,7 @@ struct Render {
     } moonMesh;
     void drawSelene(const Game&, const View&);
     Landscape land;
-    GLuint landAtlas = 0;
+    GLuint landAtlas = 0, roadAtlas = 0;
     struct Topography {
         static constexpr int count = 6;
         struct Page {
@@ -171,6 +171,7 @@ struct Render {
         bool update(bool visible, bool wait = false);
     } lunarTiles;
     GLuint skins = 0;
+    GLuint masonry[2]{};
     GLuint skyline = 0, snow = 0, landscape = 0, atlas = 0, spectrum = 0;
     // One 16-bit pattern, reused at the base vertex of each visible patch.
     static constexpr int side = 16, grid = (terrainN - 1) / side, patches = grid * grid;
@@ -197,6 +198,7 @@ struct Render {
     void installMesh(int index, const Geometry&);
     void loadFleet(const fs::path&);
     void loadVehicles(const fs::path&);
+    void loadWalls(const fs::path&);
     void design(int index, const Game&);
     struct BenchMarks {
         V mass{}, buoyancy{};

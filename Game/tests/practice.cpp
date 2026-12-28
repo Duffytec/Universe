@@ -12,6 +12,7 @@ static void check(bool ok, const char* what) {
 int main(int argc, char** argv) {
     check(argc > 1, "missing path");
     loadLunarStates(argv[1]);
+    loadRelief(argv[1]);
     std::cout << std::unitbuf;
     for (int i = 0; i < exerciseCount; i++) {
         Exercise e = Exercise(i);
@@ -28,6 +29,27 @@ int main(int argc, char** argv) {
                 g.step(c);
         };
         switch (e) {
+        case Exercise::Boulevard:
+        case Exercise::NightStreet: {
+            check(g.roadSeat(), "city starter");
+            V p = g.car.pos;
+            c.move = 1.;
+            move(720);
+            check(flat(g.car.pos, p) > 14. && g.velocity > 3., "driven in city");
+            break;
+        }
+        case Exercise::Roam:
+        case Exercise::Gardens: {
+            check(g.mode == Mode::Foot, "street walk");
+            c.move = 1.;
+            move(84);
+            g.command(Command::Car);
+            check(g.roadSeat() && flat(g.body.pos, g.car.pos) < 180., "local car");
+            break;
+        }
+        case Exercise::Metropolis:
+            check(g.mode == Mode::Drone && g.drone.pos.y > 113., "metropolis survey");
+            break;
         case Exercise::Drive: {
             check(g.roadSeat() && g.coach == 0, "road body");
             auto pos = g.car.pos;

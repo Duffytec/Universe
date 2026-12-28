@@ -1,4 +1,5 @@
 #include "Geography.h"
+#include "Districts.h"
 #include "World.h"
 #include <fstream>
 #include <mutex>
@@ -100,6 +101,7 @@ void loadRelief(const std::filesystem::path& directory) {
             !in.read(reinterpret_cast<char*>(data.data()), data.size()) ||
             in.peek() != std::char_traits<char>::eof())
             throw std::runtime_error("Bad Earth relief grid");
+        loadPlaces(directory);
         raster = std::move(data);
     });
 }

@@ -28,7 +28,12 @@ enum Material {
     Finish,
     StopLights,
     Parked,
-    Backing
+    Backing,
+    Masonry, // 26..33 select the baked facade layer
+    GravelRoof = 34,
+    PavementSlab,
+    Weatherboard,
+    Crosswalk
 };
 enum Shape {
     Box,
@@ -38,6 +43,7 @@ enum Shape {
     Fir,
     Gore,
     Ball,
+    Gable,
     Sedan,
     Suv,
     Van,
@@ -154,6 +160,14 @@ struct Scene {
     std::vector<Bounds> bounds;
     Lists moving;
     std::vector<Plant> plants, avenue;
+    struct Urban {
+        std::vector<Instance> parts;
+        std::vector<Chunk> blocks;
+        std::vector<Plant> canopy;
+        V centre{1.e9, 1.e9, 1.e9}, origin{};
+        int quality = -1;
+    } urban;
+    void streets(V eye, int quality);
     std::vector<uint8_t> skyline() const;
     std::vector<Instance> moonRocks;
     V rockAnchor{}, rockCell{}, rockBase{};

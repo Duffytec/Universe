@@ -12,6 +12,7 @@ struct HotArea {
     int action;
     bool has(double u, double v) const { return u >= x && v >= y && u <= x + w && v <= y + h; }
 };
+constexpr int townResult = 130000;
 constexpr int pickMouth = 1097, chartTime = 1095, chartNow = 1096;
 constexpr int pickBody = 1100, pickStar = 2000, switchA = 1060, switchB = 1061;
 inline double localSpan(const Game& g) {
@@ -361,6 +362,13 @@ struct Hud {
     void drawOrrery(const Game&, const Display&);
     void drawAtlas(const Game&, const Catalog&, const Display&);
     void drawStars(const Game&, const Catalog&, const Display&, double, double, double);
+    struct DistrictChart {
+        V centre{1.e9, 0., 1.e9};
+        double range = 0.;
+        std::vector<Town> areas;
+        std::vector<Link> roads;
+    } streets;
+    void roadChart(V origin, double span, double cx, double cy, double pane);
     void drawTerrainMap(const Game&, const Display&, double, double, double);
     GLuint vao = 0, buffer = 0, atlas = 0;
     double width = 0, height = 0, scale = 1;

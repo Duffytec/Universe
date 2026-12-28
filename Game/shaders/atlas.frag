@@ -166,12 +166,7 @@ vec3 streets(vec2 p,out float coverage){
         x+=walkOrigin.x;
         z+=walkOrigin.y;
         vec2 absolute=vec2(x,z);
-        float k=max(0.,abs(z)-385.);
-        float highway=14.+smoothstep(0.,260.,k)*(63.*sin(k*.00311)+21.*sin(k*.0074));
-        float d=abs(x-highway);
-        float laneD=1.-smoothstep(4.22,5.48,d);
-        col=mix(col,vec3(.343,.486,.53),laneD*(1.-smoothstep(15200.,15400.,abs(z))));
-        col+=.14*exp(-2.*abs(d-4.4))*step(abs(z),15300.);
+        // The vector overlay uses the same polylines as the tyre and height samplers.
         if(abs(x)<403.&&abs(z)<310.){
         delta=absolute;
         float edges=max(abs(z+10.)-100.,abs(x-59.5)-66.5);

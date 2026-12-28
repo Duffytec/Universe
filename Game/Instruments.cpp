@@ -92,7 +92,12 @@ void Hud::drawDeck(const Game& g, const View& v, const Display& ui, bool regiona
                                            : g.system    ? "回声   /   夜海"
                                            : regional    ? "地球   /   地表勘探"
                                                          : "地球   /   昼岸港");
-    text(site, 67, 36, 20, white);
+    std::string place =
+        regional && !space && !g.site() && g.streaming() ? regionLabel(g.active().pos) : std::string{};
+    if (place.empty())
+        text(site, 67, 36, 20, white);
+    else
+        text("地球   /   " + place, 67, 36, place.size() > 16 ? 15. : 20., white);
     std::string local;
     if (!space && !g.system) {
         bool solar = regional && flat(g.active().pos, initial) > 25000.;

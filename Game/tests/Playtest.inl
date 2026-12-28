@@ -271,7 +271,8 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                     "restore practice");
         }
     }
-    press(GLFW_KEY_LEFT);
+    for (int i = 1; i < exerciseGroups - 1; ++i)
+        press(GLFW_KEY_LEFT);
     press(GLFW_KEY_DOWN);
     require(app.ui.exercise == int(Exercise::Orbit), "keyboard activity selection");
     press(GLFW_KEY_ENTER);
@@ -1094,6 +1095,36 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     }
     press(GLFW_KEY_2);
     require(app.ui.map && g.route == 1, "route must wait for space");
+    {
+        Game original = g;
+        clickAction(GLFW_KEY_SLASH);
+        require(app.ui.search, "ground gazetteer");
+        app.character(U'上');
+        app.character(U'海');
+        paint();
+        clickAction(townResult);
+        require(!app.ui.search && app.ui.pointAway && app.ui.layer(g) == 0, "city search location");
+        auto dest = app.ui.destination(g);
+        require(std::abs(dest.lon * 180. / pi - 121.43) < .1 && std::abs(dest.lat * 180. / pi - 31.2) < .1,
+                "Shanghai");
+        require(flat(g.body.pos, original.body.pos) < .1, "search moves only the chart");
+        if(g.stage<2){
+            press(GLFW_KEY_L);
+            require(app.ui.map && flat(g.body.pos,original.body.pos)<.1,"shuttle waits for unlock");
+            g.stage=2;paint();
+        }
+        clickAction(GLFW_KEY_L);
+        require(!app.ui.map && flat(g.body.pos, groundPoint(dest)) < 1. && !cityObstacle(g.body.pos, .38),
+                "Shanghai shuttle");
+        require(flat(g.car.pos, g.body.pos) < 40. && roadSample(g.car.pos.x, g.car.pos.z).paved(),
+                "local shuttle EV");
+        press(GLFW_KEY_C);
+        require(g.roadSeat(), "remote car at selected city");
+        g = original;
+        press(GLFW_KEY_M);
+        paint();
+        log << "Gazetteer, Shanghai camera, landing and local vehicle OK\n";
+    }
     clickAction(GLFW_KEY_P);
     require(g.alpine && !app.menu(), "train to mountains");
     {

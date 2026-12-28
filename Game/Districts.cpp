@@ -1,0 +1,799 @@
+#include "Districts.h"
+#include "Landscape.h"
+#include <fstream>
+#include <mutex>
+#include <stdexcept>
+#include <unordered_map>
+
+namespace tide {
+namespace {
+constexpr int empty = -1000000;
+constexpr double catchment = townPitch * 12;
+constexpr double pad = 240.;
+int cx(double x) {
+    return int(floor(x / townPitch + .5));
+}
+int cz(double z) {
+    return cx(z - townOffset);
+}
+int bin(double x) {
+    return int(floor(x / catchment));
+}
+uint64_t key(int i, int j) {
+    return (uint64_t(uint32_t(i)) << 32) | uint32_t(j);
+}
+uint32_t mixBits(uint32_t a) {
+    a = (a ^ (a >> 16)) * 0x7feb352du;
+    a = (a ^ (a >> 15)) * 0x846ca68bu;
+    return a ^ (a >> 16);
+}
+uint32_t seedFor(int x, int z) {
+    return mixBits(uint32_t(x) * 0x9e3779b9u + uint32_t(z) * 0x27d4eb2du + 0x1a0b7193u);
+}
+double square(double x) {
+    return x * x;
+}
+double d2(V a, V b) {
+    return square(a.x - b.x) + square(a.z - b.z);
+}
+constexpr int first = -5, last = 6;
+bool trunk(int i, int j) {
+    return !i && j >= first && j <= last;
+}
+double trunkX(int j) {
+    Random rng{seedFor(0, j)};
+    return rng.range(-388., 388.) * (std::abs(j) < 2 ? .37 : 1.);
+}
+double trunkY(int j) {
+    Random rng{seedFor(0, j) ^ 0xec0a376au};
+    return j == 0 ? 13. : j == 1 ? 18. : rng.range(10., 42.);
+}
+constexpr double northEnd = townOffset + first * townPitch, southEnd = townOffset + last * townPitch;
+double trunkHeight(double z) {
+    int j = std::clamp(cz(z), first, last);
+    double at = townOffset + j * townPitch;
+    if (std::abs(z) <= 382.)
+        return 0.;
+    if (z > townOffset && z < townOffset + townPitch)
+        return trunkY(z < 0 ? 0 : 1) * smooth((std::abs(z) - 382.) / 564.);
+    double dy = z - at;
+    int next = std::clamp(j + (dy < 0 ? -1 : 1), first, last);
+    double t = std::clamp((std::abs(dy) - 498.) / (townPitch - 996.), 0., .5);
+    int lower = std::min(j, next);
+    double roll = double(int(seedFor(4, lower) % 17) - 8);
+    return trunkY(j) + (trunkY(next) - trunkY(j)) * smooth(t) + roll * square(sin(pi * t));
+}
+struct Gazetteer {
+    std::vector<TownSite> places;
+    std::unordered_map<uint64_t, std::vector<int>> bins;
+};
+Gazetteer index;
+double nearest(int x, int z, V p, int& focus) {
+    int a = bin(p.x), b = bin(p.z);
+    double attraction = 0.;
+    for (int j = b - 1; j <= b + 1; ++j)
+        for (int i = a - 1; i <= a + 1; ++i) {
+            auto it = index.bins.find(key(i, j));
+            if (it == index.bins.end())
+                continue;
+            for (int n : it->second) {
+                auto& q = index.places[n];
+                if (cx(q.pos.x) == x && cz(q.pos.z) == z && (focus < 0 || q.rank > index.places[focus].rank))
+                    focus = n;
+                double strength = q.rank / 16.;
+                double r = 6300. + strength * strength * 30000.;
+                double k = d2(p, q.pos) / square(r);
+                if (k < 1.)
+                    attraction = std::max(attraction, (.38 + .62 * strength) * square(1. - k));
+            }
+        }
+    return attraction;
+}
+Town propose(int i, int j) {
+    Town t;
+    t.i = i;
+    t.j = j;
+    t.seed = seedFor(i, j);
+    Random rng{t.seed};
+    const bool main = trunk(i, j);
+    V m{i * townPitch, 0., j * townPitch + townOffset};
+    t.p = m + V(rng.range(-768., 768.), 0., rng.range(-768., 768.));
+    if (main)
+        t.p = {trunkX(j), trunkY(j), m.z};
+    if (d2(t.p, valleyOrigin()) < square(11000.) || d2(t.p, {}) > square(pi * sphereM - 3100.))
+        return t;
+    double urban = nearest(i, j, m, t.place);
+    if (!main && t.place >= 0)
+        t.p = index.places[t.place].pos;
+    Region region = regionAt(t.p.x, t.p.z);
+    t.aridity = region.dryness;
+    const double local = 1. - smooth((std::max(std::abs(m.x), std::abs(m.z)) - 5200.) / 13000.);
+    if (main) {
+        t.intensity = j == 0 ? .56 : j == 1 ? .29 : rng.range(.11, .62);
+    } else if (t.place >= 0) {
+        t.intensity = .33 + .67 * index.places[t.place].rank / 16.;
+        // A five-minute DEM can put a real harbour on an underwater pixel.
+        // Restore only the small inhabited terrace, never a causeway across an ocean.
+        t.p.y = std::max(4.6, naturalElevation(t.p.x, t.p.z));
+    } else {
+        double prob = (.114 + .904 * sqrt(urban)) * (1. - .78 * region.roughness) * (1. - .61 * region.dryness);
+        if (rng.next() > std::max(prob, local * .927) || region.mean < -22. || region.mean > region.snow + 440.)
+            return t;
+        // Try a few footprints before accepting a hill or a marsh. The best
+        // compact shelf wins. No surfaceHeight calls from this layer.
+        double cost = 1.e10;
+        for (int k = 0; k < 6; ++k) {
+            V q = k == 0 ? t.p : m + V(rng.range(-962., 962.), 0., rng.range(-962., 962.));
+            q.y = naturalElevation(q.x, q.z);
+            if (q.y < 1.15 || q.y > 4730.)
+                continue;
+            double variation = 0., height = q.y;
+            for (auto off : {V(151., 0., 83.), V(-151., 0., -83.), V(83., 0., -151.), V(-83., 0., 151.)}) {
+                double h = naturalElevation(q.x + off.x, q.z + off.z);
+                variation += std::abs(q.y - h) + std::max(0., -h) * 2.;
+                height += h;
+            }
+            if (variation < cost) {
+                t.p = q;
+                t.p.y = std::max(3.6, height * .2);
+                cost = variation;
+                if (variation < 7.)
+                    break;
+            }
+        }
+        if (cost > 89. + local * 245. + urban * 50.)
+            return t;
+        t.intensity =
+            std::clamp(.05 + .66 * urban + .33 * local + rng.range(-.16, .13) - cost * .001, .04, .88);
+    }
+    // Streets loosely follow the local contour rather than sharing one global grid.
+    if (!main) {
+        double dx = naturalElevation(t.p.x + 120., t.p.z) - naturalElevation(t.p.x - 120., t.p.z);
+        double dz = naturalElevation(t.p.x, t.p.z + 120.) - naturalElevation(t.p.x, t.p.z - 120.);
+        t.yaw = std::remainder(atan2(dz, dx) + rng.range(-.24, .24), .5 * pi);
+        t.u = right(t.yaw);
+        t.v = forward(t.yaw) * -1.;
+    }
+    t.sx = round(rng.range(73., 105.));
+    t.sz = round(rng.range(64., 97.));
+    t.nx = std::clamp(int(1.2 + t.intensity * 4.9 + rng.range(-.6, .65)), 1, 6);
+    t.nz = std::clamp(int(1.45 + t.intensity * 5.3 + rng.range(-.6, .65)), 1, 6);
+    if (main)
+        t.nz = std::min(t.nz, 4);
+    // Shift interior streets without disturbing the four arterial gates.
+    for (int k = -t.nx; k <= t.nx; ++k)
+        t.xLines[k + 6] = int16_t(k * t.sx + (k && std::abs(k) < t.nx ? round(rng.range(-13., 13.)) : 0.));
+    for (int k = -t.nz; k <= t.nz; ++k)
+        t.zLines[k + 6] = int16_t(k * t.sz + (k && std::abs(k) < t.nz ? round(rng.range(-11., 11.)) : 0.));
+    // Rows grow out from the main junction, thinning into farmsteads and woodlots.
+    double bias = rng.range(-.286, .286);
+    for (int b = -t.nz; b < t.nz; ++b) {
+        double dz = (b + .5) / t.nz;
+        for (int sign : {-1, 1}) {
+            double factor = 1.07 - .88 * dz * dz + sign * bias * dz + rng.range(-.36, .24);
+            int n = std::abs(b + .5) < 1. ? t.nx : std::clamp(int(round(t.nx * factor)), 1, t.nx);
+            for (int k = 0; k < n; ++k) {
+                int a = sign < 0 ? -k - 1 : k;
+                t.occupancy[b + 6] |= uint16_t(1u << (a + 6));
+            }
+        }
+    }
+    return t;
+}
+} // namespace
+
+void loadPlaces(const std::filesystem::path& directory) {
+    std::ifstream f(directory / "places.bin", std::ios::binary);
+    char tag[8];
+    uint32_t count;
+    if (!f.read(tag, 8) || std::string(tag, 8) != "FTTOWN01" || !f.read(reinterpret_cast<char*>(&count), 4) ||
+        !count || count > 50000)
+        throw std::runtime_error("Invalid Earth settlement table");
+    Gazetteer result;
+    result.places.reserve(count);
+    for (uint32_t n = 0; n < count; ++n) {
+        int32_t x, y;
+        uint8_t rank, length;
+        if (!f.read(reinterpret_cast<char*>(&x), 4) || !f.read(reinterpret_cast<char*>(&y), 4) ||
+            !f.read(reinterpret_cast<char*>(&rank), 1) || !f.read(reinterpret_cast<char*>(&length), 1) ||
+            std::abs(double(x)) > 180000000. || std::abs(double(y)) > 90000000. || rank > 16 || length > 63)
+            throw std::runtime_error("Bad settlement record");
+        std::string name(length, ' ');
+        if (!f.read(name.data(), length))
+            throw std::runtime_error("Truncated settlement name");
+        Geo g{x * (pi / 180000000.), y * (pi / 180000000.)};
+        V p = groundPoint(g);
+        result.places.push_back({g, p, std::move(name), rank});
+        result.bins[key(bin(p.x), bin(p.z))].push_back(int(n));
+    }
+    if (f.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("Trailing data in settlement table");
+    index = std::move(result);
+}
+const std::vector<TownSite>& townSites() {
+    return index.places;
+}
+double highway(double z) {
+    if (std::abs(z) <= 382.)
+        return 14.;
+    if (z > townOffset && z < townOffset + townPitch)
+        return 14. + (trunkX(z < 0 ? 0 : 1) - 14.) * smooth((std::abs(z) - 382.) / 573.);
+    int j = std::clamp(cz(z), first, last);
+    double delta = z - townOffset - j * townPitch;
+    int next = std::clamp(j + (delta < 0 ? -1 : 1), first, last);
+    double t = std::clamp((std::abs(delta) - 493.) / (townPitch - 986.), 0., .5);
+    double k = double(int(seedFor(18, std::min(j, next)) % 311) - 155);
+    return trunkX(j) + (trunkX(next) - trunkX(j)) * smooth(t) + k * square(sin(pi * t));
+}
+Town district(int i, int j) {
+    struct Slot {
+        int i = empty, j = empty;
+        bool loaded = false;
+        Town t{};
+    };
+    thread_local std::array<Slot, 256> cache;
+    auto& q = cache[(i & 15) + 16 * (j & 15)];
+    bool loaded = !index.places.empty();
+    if (q.i != i || q.j != j || q.loaded != loaded)
+        q = {i, j, loaded, propose(i, j)};
+    return q.t;
+}
+std::vector<Town> nearbyTowns(V eye, double range) {
+    std::vector<Town> out;
+    const double boundary = std::min(range, 40000.) + 970.;
+    for (int j = cz(eye.z - boundary); j <= cz(eye.z + boundary); ++j)
+        for (int i = cx(eye.x - boundary); i <= cx(eye.x + boundary); ++i) {
+            auto t = district(i, j);
+            if (t.exists() && d2(t.p, eye) < square(boundary))
+                out.push_back(t);
+        }
+    return out;
+}
+
+namespace {
+constexpr int cells = 32;
+constexpr double step = townPitch / cells;
+constexpr double shoulder = 128.;
+struct Cut {
+    V a, b;
+    double width;
+    V axis;
+    double inv;
+};
+struct Ref {
+    uint16_t line, next;
+};
+struct Page {
+    int i = empty, j = empty;
+    bool loaded = false;
+    V corner;
+    std::vector<Town> towns;
+    std::vector<Cut> paths;
+    std::vector<Ref> refs;
+    std::array<uint16_t, cells * cells> heads{};
+    int cell(double dx) const { return std::clamp(int(dx / step), 0, cells - 1); }
+    int bucket(double x, double z) const { return cell(x - corner.x) + cells * cell(z - corner.z); }
+    bool near(V a, V b, double gap) const {
+        return std::min(a.x, b.x) < corner.x + townPitch + gap && std::max(a.x, b.x) > corner.x - gap &&
+               std::min(a.z, b.z) < corner.z + townPitch + gap && std::max(a.z, b.z) > corner.z - gap;
+    }
+    void segment(V a, V b, double width) {
+        if (!near(a, b, shoulder) || d2(a, b) < 1.e-6)
+            return;
+        auto id = uint16_t(paths.size());
+        paths.push_back({a, b, width, b - a, 1. / d2(a, b)});
+        int i0 = cell(std::min(a.x, b.x) - corner.x - shoulder),
+            i1 = cell(std::max(a.x, b.x) - corner.x + shoulder);
+        int j0 = cell(std::min(a.z, b.z) - corner.z - shoulder),
+            j1 = cell(std::max(a.z, b.z) - corner.z + shoulder);
+        for (int y = j0; y <= j1; ++y)
+            for (int x = i0; x <= i1; ++x) {
+                auto& head = heads[y * cells + x];
+                if (refs.size() >= 65535)
+                    throw std::runtime_error("Street cell capacity");
+                refs.push_back({id, head});
+                head = uint16_t(refs.size());
+            }
+    }
+};
+struct Gate {
+    V foot, tip;
+};
+Gate gate(const Town& t, V goal) {
+    V d = t.local(goal);
+    bool across = std::abs(d.x) > std::abs(d.z);
+    if (trunk(t.i, t.j) && std::abs(d.x) > 1000.)
+        across = true;
+    V direction = across ? t.u * (d.x < 0 ? -1. : 1.) : t.v * (d.z < 0 ? -1. : 1.);
+    V p = t.p + direction * (across ? t.halfX() : t.halfZ());
+    return {p, p + direction * 118.};
+}
+bool neighbours(const Town& a, const Town& b) {
+    if (!b.exists() || (trunk(a.i, a.j) && trunk(b.i, b.j)))
+        return false;
+    if (a.i * b.i < 0 && std::max(a.j, b.j) >= first && std::min(a.j, b.j) <= last)
+        return false;
+    const double dd = d2(a.p, b.p);
+    if (dd > square(8280.) || dd < square(1020.))
+        return false;
+    // Relative neighbourhood test. Evaluate the same unordered edge in
+    // every page, so generating grids in a different order cannot break a link.
+    V mid = (a.p + b.p) * .5;
+    double r = sqrt(dd) * .89;
+    for (int j = cz(mid.z - r); j <= cz(mid.z + r); ++j)
+        for (int i = cx(mid.x - r); i <= cx(mid.x + r); ++i) {
+            if ((i == a.i && j == a.j) || (i == b.i && j == b.j))
+                continue;
+            Town c = district(i, j);
+            if (c.exists() && std::max(d2(a.p, c.p), d2(b.p, c.p)) < dd * .939)
+                return false;
+        }
+    return true;
+}
+// Pick a curved valley route, then smooth and grade its vertical profile.
+// Route fitting only samples raw relief. A route must never depend on itself.
+void connect(Page& out, const Town& a, const Town& b) {
+    auto from = gate(a, b.p), to = gate(b, a.p);
+    V p = from.tip, q = to.tip;
+    const double run = flat(p, q);
+    if (run < 220. || std::abs(p.y - q.y) > run * .082)
+        return;
+    V side{(q.z - p.z) / run, 0., (p.x - q.x) / run};
+    Random rng{mixBits(a.seed ^ b.seed)};
+    const double sway = rng.range(-193., 193.), bend = rng.range(-107., 107.);
+    const int n = std::clamp(int(round(run / 151.)), 4, 64);
+    const double ds = run / n;
+    std::array<V, 67> nodes;
+    nodes[0] = from.foot;
+    nodes[1] = p;
+    nodes[n + 1] = q;
+    nodes[n + 2] = to.foot;
+    double prev = 0.;
+    for (int k = 1; k < n; ++k) {
+        double t = double(k) / n;
+        double guess = (sway + bend * 2. * cos(pi * t)) * square(sin(pi * t));
+        double cost = 1.e12, delta = 0.;
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            double off = guess + double(attempt - 2) * 69. * sin(pi * t);
+            V s = mix(p, q, t) + side * off;
+            double h = naturalElevation(s.x, s.z);
+            if (h < -34.)
+                continue;
+            double w = std::abs(h - s.y) * .37 + std::abs(h - nodes[k].y) * .79 + std::abs(off - guess) * .072 +
+                       square(off - prev) * .0025 + std::max(0., 2. - h) * 3.5;
+            if (w < cost) {
+                cost = w;
+                s.y = std::max(3.1, h);
+                nodes[k + 1] = s;
+                delta = off;
+            }
+        }
+        if (cost > 1.e10)
+            return;
+        prev = delta;
+    }
+    for (int pass = 0; pass < 5; ++pass) {
+        V last = p;
+        for (int k = 2; k <= n; ++k) {
+            auto& cur = nodes[k];
+            V tmp = cur;
+            cur = cur * .5 + (last + nodes[k + 1]) * .25;
+            cur.y = std::clamp(cur.y, last.y - ds * .064, last.y + ds * .064);
+            double cap = (n + 1 - k) * ds * .082;
+            cur.y = std::clamp(cur.y, q.y - cap, q.y + cap);
+            last = tmp;
+        }
+    }
+    // Two causal passes enforce endpoint slopes even for an isolated ridge.
+    for (int k = 2; k <= n; ++k)
+        nodes[k].y = std::clamp(nodes[k].y, nodes[k - 1].y - ds * .083, nodes[k - 1].y + ds * .083);
+    for (int k = n; k >= 2; --k)
+        nodes[k].y = std::clamp(nodes[k].y, nodes[k + 1].y - ds * .083, nodes[k + 1].y + ds * .083);
+    double width = (a.intensity + b.intensity > .72) ? 4.78 : 3.91;
+    V last = nodes[0];
+    for (int k = 0; k <= n + 1; k++) {
+        V A = nodes[k], B = nodes[k + 1];
+        V U = k ? (B - nodes[k - 1]) * .5 : B - A;
+        V W = k < n + 1 ? (nodes[k + 2] - A) * .5 : B - A;
+        if (k <= 1)
+            U = p - from.foot;
+        if (k >= n)
+            W = to.foot - q;
+        int count = std::clamp(int(ceil(flat(A, B) / 33.)), 3, 10);
+        for (int s = 1; s <= count; ++s) {
+            double t = double(s) / count;
+            V p1 = mix(A, B, smooth(t)) + (U * (1. - t) - W * t) * (t * (1. - t));
+            out.segment(last, p1, width);
+            last = p1;
+        }
+    }
+}
+void prepare(Page& out, int ix, int iz) {
+    out.i = ix;
+    out.j = iz;
+    out.loaded = !index.places.empty();
+    out.corner = V((ix - .5) * townPitch, 0., (iz - .5) * townPitch + townOffset);
+    for (int j = iz - 1; j <= iz + 1; ++j)
+        for (int i = ix - 1; i <= ix + 1; ++i) {
+            auto a = district(i, j);
+            if (a.exists() && out.near(a.p, a.p, 1150.))
+                out.towns.push_back(a);
+        }
+    for (int j = iz - 3; j <= iz + 3; ++j)
+        for (int i = ix - 3; i <= ix + 3; ++i) {
+            auto a = district(i, j);
+            if (!a.exists())
+                continue;
+            for (int dz = 0; dz <= 2; ++dz)
+                for (int dx = dz ? -2 : 1; dx <= 2; ++dx) {
+                    auto b = district(i + dx, j + dz);
+                    if (b.exists() && out.near(a.p, b.p, 1280.) && neighbours(a, b))
+                        connect(out, a, b);
+                }
+        }
+}
+// Fixed-size shared working set. The terrain workers are short lived; they
+// hold a small hot set of immutable pages without locking the sampling loop.
+const Page& page(double x, double z) {
+    int i = cx(x), j = cz(z);
+    using Ptr = std::shared_ptr<Page>;
+    thread_local std::array<Ptr, 16> hot;
+    static std::array<Ptr, 16 * 16> shared;
+    static std::mutex guard;
+    auto matches = [=](const Ptr& p) {
+        return p && p->i == i && p->j == j && p->loaded == !index.places.empty();
+    };
+    auto& item = hot[(i & 3) + 4 * (j & 3)];
+    if (matches(item))
+        return *item;
+    auto& wide = shared[(i & 15) + 16 * (j & 15)];
+    {
+        std::lock_guard<std::mutex> hold(guard);
+        if (matches(wide)) {
+            item = wide;
+            return *item;
+        }
+    }
+    auto fresh = std::make_shared<Page>();
+    prepare(*fresh, i, j);
+    std::lock_guard<std::mutex> hold(guard);
+    if (!matches(wide))
+        wide = std::move(fresh);
+    item = wide;
+    return *item;
+}
+constexpr double missed = 1.e7;
+struct Sample {
+    double d = missed, h = 0., dx = 0., dz = 0., width = 0., cross = 80., urban = 0., foundation = 0.;
+    bool built = false;
+    void offer(double x, double z, double elevation, double half) {
+        double distance = std::sqrt(x * x + z * z);
+        if (distance - half < d - width) {
+            if (d < 64. && std::abs(x * dz - z * dx) > .49 * d * distance)
+                cross = std::min(cross, d - width);
+            d = distance;
+            h = elevation;
+            dx = x;
+            dz = z;
+            width = half;
+        } else if (distance < 64. && std::abs(x * dz - z * dx) > .49 * d * distance)
+            cross = std::min(cross, distance - half);
+    }
+    Pavement pavement() const {
+        if (d > 64.)
+            return {};
+        return {float(dx), float(dz), float(width), float(cross)};
+    }
+};
+double terrace(const Town& t, V p) {
+    return std::max(std::abs(p.x) - t.halfX(), std::abs(p.z) - t.halfZ());
+}
+Sample inspect(double x, double z) {
+    Sample s;
+    if (z >= northEnd && z <= southEnd && std::abs(x) < 959.) {
+        double u = x - highway(z);
+        if (std::abs(u) < 189.)
+            s.offer(u, 0., trunkHeight(z), 5.43);
+    }
+    if (std::abs(x) < 430. && std::abs(z) < 326.)
+        return s;
+    const auto& a = page(x, z);
+    V p{x, 0., z};
+    for (auto& t : a.towns) {
+        V q = t.local(p);
+        double edge = terrace(t, q);
+        if (edge > pad)
+            continue;
+        double factor = 1. - smooth((edge - 14.) / (pad - 14.));
+        if (factor > s.urban) {
+            s.urban = factor;
+            s.foundation = t.p.y;
+        }
+        if (edge > 83.)
+            continue;
+        const int i = std::clamp(t.xBlock(q.x), -t.nx, t.nx - 1),
+                  j = std::clamp(t.zBlock(q.z), -t.nz, t.nz - 1);
+        bool filled = t.occupied(i, j);
+        s.built |= filled && edge < 7.;
+        double along = missed, across = missed;
+        for (int k = 0; k <= 1; ++k) {
+            if (filled || t.occupied(i + 2 * k - 1, j)) {
+                double dx = q.x - t.xStreet(i + k);
+                double dz = q.z - std::clamp(q.z, t.zStreet(j), t.zStreet(j + 1));
+                V v = t.u * dx + t.v * dz;
+                s.offer(v.x, v.z, t.p.y, i + k == 0 ? (trunk(t.i, t.j) ? 5.43 : 5.06) : 3.58);
+                along = std::min(along, std::abs(dx));
+            }
+            if (filled || t.occupied(i, j + 2 * k - 1)) {
+                double dx = q.x - std::clamp(q.x, t.xStreet(i), t.xStreet(i + 1));
+                double dz = q.z - t.zStreet(j + k);
+                V v = t.u * dx + t.v * dz;
+                s.offer(v.x, v.z, t.p.y, j + k == 0 ? 4.84 : 3.51);
+                across = std::min(across, std::abs(dz));
+            }
+        }
+        // A re-entrant corner may have only a diagonal neighbour. The rounded
+        // road endpoint still occupies its share of the junction in this cell.
+        if (!filled) {
+            int a = q.x > .5 * (t.xStreet(i) + t.xStreet(i + 1)),
+                b = q.z > .5 * (t.zStreet(j) + t.zStreet(j + 1));
+            if (t.occupied(i + 2 * a - 1, j + 2 * b - 1)) {
+                V v = t.u * (q.x - t.xStreet(i + a)) + t.v * (q.z - t.zStreet(j + b));
+                s.offer(v.x, v.z, t.p.y, 3.58);
+            }
+        }
+        s.cross = std::min(s.cross, std::max(along, across) - 4.);
+    }
+    uint16_t head = a.heads[a.bucket(x, z)];
+    for (; head;) {
+        auto ref = a.refs[head - 1];
+        head = ref.next;
+        const auto& lane = a.paths[ref.line];
+        double t = saturate(((x - lane.a.x) * lane.axis.x + (z - lane.a.z) * lane.axis.z) * lane.inv);
+        V near = lane.a + lane.axis * t;
+        double dx = x - near.x, dz = z - near.z;
+        if (dx * dx + dz * dz < square(std::min(shoulder, s.d + 2.)))
+            s.offer(dx, dz, near.y, lane.width);
+    }
+    return s;
+}
+} // namespace
+Pavement roadSample(double x, double z) {
+    return inspect(x, z).pavement();
+}
+bool developed(double x, double z, double margin) {
+    auto s = inspect(x, z);
+    return s.built || s.d < s.width + margin;
+}
+double gradeLandscape(double x, double z, double natural, Pavement* paint) {
+    auto s = inspect(x, z);
+    if (paint)
+        *paint = s.pavement();
+    double base = natural + s.urban * (s.foundation - natural);
+    if (s.d > shoulder)
+        return base;
+    double dist = std::max(0., s.d - s.width - 1.44);
+    if (dist < .01)
+        return s.h;
+    double k = std::clamp(15. + std::abs(base - s.h) * 1.18, 19., shoulder - s.width - 1.5);
+    if (dist >= k)
+        return base;
+    double cut = s.h + std::clamp(base - s.h, -dist * .61, dist * .78) * smooth(dist / 12.);
+    return cut + (base - cut) * smooth(dist / k);
+}
+
+std::vector<Link> regionalRoads(V eye, double range) {
+    std::vector<Link> result;
+    range = std::min(22000., range);
+    const double limit = square(range + 28.);
+    for (int j = cz(eye.z - range); j <= cz(eye.z + range); ++j)
+        for (int i = cx(eye.x - range); i <= cx(eye.x + range); ++i) {
+            const auto& a = page(i * townPitch, j * townPitch + townOffset);
+            for (const auto& line : a.paths) {
+                V m = (line.a + line.b) * .5;
+                if (cx(m.x) == i && cz(m.z) == j && d2(eye, m) < limit)
+                    result.push_back({line.a, line.b, line.width});
+            }
+        }
+    if (std::abs(eye.x) < range + 720.) {
+        double z = std::max(northEnd, 32. * floor((eye.z - range) / 32.));
+        for (; z < std::min(southEnd, eye.z + range); z += 32.) {
+            double next = std::min(southEnd, z + 32.);
+            result.push_back({{highway(z), trunkHeight(z), z}, {highway(next), trunkHeight(next), next}, 5.43});
+        }
+    }
+    return result;
+}
+
+Block blockPlan(const Town& t, int i, int j) {
+    Block out;
+    if (!t.occupied(i, j))
+        return out;
+    uint32_t code = mixBits(t.seed ^ seedFor(i + 18, j - 24));
+    Random rng{code};
+    const double radius = std::max(std::abs(i + .5) / t.nx, std::abs(j + .5) / t.nz);
+    const double intensity = t.intensity * (1.18 - .86 * radius * radius);
+    const double zoning = rng.next();
+    const bool works = radius > .48 && zoning > .744;
+    const bool houses = intensity < .24 || (intensity < .51 && zoning < .27);
+    const bool cbd = intensity > .54 && zoning > .41;
+    const bool park = zoning < .068 && t.nx + t.nz > 2;
+    double sx = t.xStreet(i + 1) - t.xStreet(i), sz = t.zStreet(j + 1) - t.zStreet(j);
+    const int mx = works ? 1 : houses ? (sx > 77. ? 3 : 2) : cbd ? 2 : (sx > 89. ? 3 : 2);
+    const int mz = works && sz < 82. ? 1 : 2;
+    double dx = (sx - 16.) / mx, dz = (sz - 16.) / mz;
+    int base = 1 + int(rng.next() * 2. + intensity * intensity * 12.);
+    for (int b = 0; b < mz; ++b)
+        for (int a = 0; a < mx; ++a) {
+            double u = 8. + (a + .5) * dx, v = 8. + (b + .5) * dz;
+            double r = rng.next();
+            Use kind = park || r < .077 ? Use::Park
+                       : works          ? Use::Works
+                       : houses         ? Use::House
+                       : cbd && r > .37 ? Use::Business
+                       : r < .54        ? Use::Terrace
+                                        : Use::Flats;
+            int levels = kind == Use::Park       ? 0
+                         : kind == Use::House    ? (r > .66 ? 2 : 1)
+                         : kind == Use::Works    ? 1 + (r > .85)
+                         : kind == Use::Business ? std::min(41, base + int(rng.range(2., 19.) * intensity))
+                                                 : std::clamp(base + int(rng.range(-1.4, 2.6)), 2, 14);
+            double w = dx * (kind == Use::Park    ? .8
+                             : kind == Use::House ? rng.range(.57, .8)
+                                                  : rng.range(.71, .93));
+            double d = dz * (kind == Use::Park      ? .8
+                             : kind == Use::House   ? rng.range(.48, .69)
+                             : kind == Use::Terrace ? rng.range(.55, .75)
+                                                    : rng.range(.71, .91));
+            double h = levels * (kind == Use::Business ? 3.83 : kind == Use::Works ? 6.4 : 3.16) + .64;
+            u += rng.range(-.31, .31) * (dx - w);
+            v += (b ? .37 : -.37) * (dz - d);
+            V p = t.point(t.xStreet(i) + u, t.zStreet(j) + v);
+            out.lots[out.count++] = {p, {w, h, d}, mixBits(code + uint32_t(a + b * 4 + 1)), kind, levels};
+        }
+    return out;
+}
+namespace {
+double probe(V p, double radius, bool landing) {
+    const auto& a = page(p.x, p.z);
+    double best = -1.e6;
+    for (auto& t : a.towns) {
+        V q = t.local(p);
+        if (q.y < -1. || q.y > 205. || terrace(t, q) > radius)
+            continue;
+        for (int j = t.zBlock(q.z - radius); j <= t.zBlock(q.z + radius); ++j)
+            for (int i = t.xBlock(q.x - radius); i <= t.xBlock(q.x + radius); ++i) {
+                auto plan = blockPlan(t, i, j);
+                for (int k = 0; k < plan.count; ++k) {
+                    auto& lot = plan.lots[k];
+                    if (!lot.floors)
+                        continue;
+                    V delta = p - lot.base;
+                    if (std::abs(delta.Dot(t.u)) > lot.size.x * .5 + radius ||
+                        std::abs(delta.Dot(t.v)) > lot.size.z * .5 + radius)
+                        continue;
+                    double top = lot.size.y + lot.base.y;
+                    double across = std::max(0., std::abs(delta.Dot(t.v)) - radius);
+                    top -= ridge(lot) * saturate(across * 2. / lot.size.z);
+                    if (landing ? top <= p.y + .46 : top > p.y)
+                        best = std::max(best, top);
+                }
+            }
+    }
+    return best;
+}
+} // namespace
+bool districtObstacle(V p, double r) {
+    return probe(p, r, false) > -1.e5;
+}
+double districtSupport(V p) {
+    return probe(p, 0., true);
+}
+} // namespace tide
+
+namespace tide {
+namespace {
+struct LocalName {
+    const char* ascii;
+    const char* local;
+};
+constexpr LocalName translations[] = {{"Shanghai", "上海"},       {"New York", "纽约"},
+                                      {"Tokyo", "东京"},          {"Paris", "巴黎"},
+                                      {"Sydney", "悉尼"},         {"Beijing", "北京"},
+                                      {"Shenzhen", "深圳"},       {"Guangzhou", "广州"},
+                                      {"Hangzhou", "杭州"},       {"Nanjing", "南京"},
+                                      {"Ningbo", "宁波"},         {"Chengdu", "成都"},
+                                      {"Changsha", "长沙"},       {"Chongqing", "重庆"},
+                                      {"Tianjin", "天津"},        {"Hong Kong", "香港"},
+                                      {"Wuhan", "武汉"},          {"Xian", "西安"},
+                                      {"Lhasa", "拉萨"},          {"Harbin", "哈尔滨"},
+                                      {"Suzhou", "苏州"},         {"Xiamen", "厦门"},
+                                      {"Qingdao", "青岛"},        {"Dalian", "大连"},
+                                      {"Wuxi", "无锡"},           {"London", "伦敦"},
+                                      {"Vienna", "维也纳"},       {"San Francisco", "旧金山"},
+                                      {"Los Angeles", "洛杉矶"},  {"Rome", "罗马"},
+                                      {"Cairo", "开罗"},          {"Moscow", "莫斯科"},
+                                      {"Berlin", "柏林"},         {"Amsterdam", "阿姆斯特丹"},
+                                      {"Singapore", "新加坡"},    {"Osaka", "大阪"},
+                                      {"Seoul", "首尔"},          {"Cape Town", "开普敦"},
+                                      {"Bangkok", "曼谷"},        {"New Delhi", "新德里"},
+                                      {"Melbourne", "墨尔本"},    {"Madrid", "马德里"},
+                                      {"Vancouver", "温哥华"},    {"Toronto", "多伦多"},
+                                      {"Istanbul", "伊斯坦布尔"}, {"Hong Kong SAR", "香港"}};
+std::string normalise(std::string input) {
+    for (auto& ch : input)
+        if (ch >= 'A' && ch <= 'Z')
+            ch += 'a' - 'A';
+    input.erase(
+        std::remove_if(input.begin(), input.end(), [](char c) { return c == ' ' || c == '-' || c == 39; }),
+        input.end());
+    return input;
+}
+} // namespace
+std::string placeName(const TownSite& p) {
+    for (auto q : translations)
+        if (p.name == q.ascii)
+            return q.local;
+    return p.name;
+}
+std::string townLabel(const Town& t) {
+    if (!t.exists())
+        return {};
+    if (t.place >= 0)
+        return placeName(index.places[t.place]);
+    if (!t.i && !t.j)
+        return "北岸";
+    if (!t.i && t.j == 1)
+        return "南浦";
+    if (std::abs(t.p.x) < 27000. && std::abs(t.p.z) < 27000.) {
+        const char* start[] = {"西", "临", "东", "石", "沙", "南", "青", "上",
+                               "松", "北", "长", "龙", "盐", "金", "新", "白"};
+        const char* end[] = {"浦", "湾", "桥", "浜", "港", "河", "镇", "山",
+                             "洲", "岗", "里", "渡", "村", "塘", "溪", "田"};
+        return std::string(start[(t.seed >> 10) & 15]) + end[(t.seed >> 18) & 15];
+    }
+    return {};
+}
+std::string regionLabel(V p) {
+    for (const auto& t : page(p.x, p.z).towns) {
+        if (terrace(t, t.local(p)) < 148.)
+            return townLabel(t);
+    }
+    return {};
+}
+const std::vector<int>& matchPlace(const std::string& query) {
+    struct Results {
+        std::string key;
+        std::vector<int> list;
+        size_t count = 0;
+    };
+    thread_local Results prev;
+    if (prev.count == index.places.size() && prev.key == query)
+        return prev.list;
+    prev = {query, {}, index.places.size()};
+    std::string wanted = normalise(query);
+    std::string translated;
+    for (auto q : translations)
+        if (q.local == query) {
+            translated = normalise(q.ascii);
+            break;
+        }
+    std::vector<std::pair<int, int>> found;
+    for (size_t i = 0; i < index.places.size(); ++i) {
+        const auto& city = index.places[i];
+        std::string name = normalise(city.name);
+        if (name.empty())
+            continue;
+        auto pos = name.find(translated.empty() ? wanted : translated);
+        if (pos == std::string::npos)
+            continue;
+        int score = (pos == 0 ? 100 : 0) + (name == wanted || name == translated ? 500 : 0) + city.rank * 3;
+        found.emplace_back(-score, int(i));
+    }
+    auto n = std::min<size_t>(found.size(), 5);
+    std::partial_sort(found.begin(), found.begin() + n, found.end());
+    for (size_t i = 0; i < n; ++i)
+        prev.list.push_back(found[i].second);
+    return prev.list;
+}
+} // namespace tide

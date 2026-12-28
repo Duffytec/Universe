@@ -19,6 +19,11 @@ enum class Exercise {
     Hole,
     Approach,
     Swell,
+    Boulevard,
+    Gardens,
+    Metropolis,
+    NightStreet,
+    Roam,
     Count
 };
 constexpr int exerciseCount = int(Exercise::Count), exercisesPerGroup = 5;
@@ -31,5 +36,5 @@ struct Activity {
 };
 const Activity& activity(Exercise);
 void equipTrial(Game&);
-void startExercise(Game&, Exercise);
+void startExercise(Game&, Exercise, unsigned visit = 0);
 } // namespace tide

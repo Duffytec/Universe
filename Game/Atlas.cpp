@@ -706,6 +706,12 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                        : g.system                             ? "夜海"
                        : flat(g.active().pos, initial) > 420. ? "地表勘探"
                                                               : "昼岸港";
+    std::string settlement;
+    if (!g.site() && g.streaming() && groundChart && span < 22000.) {
+        settlement = regionLabel(origin);
+        if (!settlement.empty() && settlement.size() < 17)
+            surfaceName = settlement.c_str();
+    }
     if (layer == 7) {
         const double fraction = u.fraction, delay = present.period * fraction;
         const double elapsedHours = delay / 3600., periodHours = present.period / 3600.;
@@ -792,6 +798,8 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     }
 
     if (layer == 0 || layer == 1 || layer == 5 || layer == 6) {
+        if (!g.site() && g.streaming() && (layer == 0 || layer == 1))
+            roadChart(origin, span, cx, cy, pane);
         if (layer == 1)
             drawTerrainMap(g, u, cx, cy, pane);
         if ((layer == 0 || layer == 5) && span <= localSpan(g) * 2.4 && !g.orbit()) {
@@ -994,7 +1002,12 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                     circle(cx, cy, 10., mint, 1.5);
                 }
                 if (can) {
-                    button(x0, 401, 269, 42, "L    接驳舱前往准星", GLFW_KEY_L, true);
+                    button(x0, 401, 269, 42,
+                           settlement.empty() || g.work.stripped || length(g.streetSpeed) > .2 ||
+                                   flat(origin, g.car.pos) < 350.
+                               ? "L    接驳舱前往准星"
+                               : "L    携车接驳至街区",
+                           GLFW_KEY_L, true);
                     if (u.uiTime - u.refusedAt < 3.)
                         text("水域或陡坡，请移动准星", x0, 467, 14, gold);
                     else
@@ -1062,6 +1075,35 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
             mapLink(q, 36, 102., "地表", switchA);
         else if (!g.mapped() && u.alternate)
             mapLink(q, 36, 143, "Tab  卫星轨迹", switchA);
+    }
+    if (!g.system && !g.orbit() && g.streaming()) {
+        mapLink(372., 36., 158., "/    查找城市", GLFW_KEY_SLASH, u.search);
+        if (u.search) {
+            auto& choices = matchPlace(u.query);
+            double sx = std::min(364., pane - 411.), sy = 66.;
+            tile(sx, sy, 395., 98. + choices.size() * 48., alpha(navy, .983));
+            tile(sx, sy, 395., 2., mint);
+            auto name = u.query.empty() ? "城市名或英文拼写" : u.query;
+            text(name, sx + 17., sy + 28., 18., u.query.empty() ? muted : paper);
+            text("Esc", sx + 375., sy + 28., 14., muted, 1.);
+            for (size_t n = 0; n < choices.size(); n++) {
+                auto& town = townSites()[choices[n]];
+                double y = sy + 74. + 48. * n;
+                bool over = hotspot(sx + 6., y - 22., 383., 44., townResult + int(n));
+                if (!n || over)
+                    tile(sx + 6., y - 21., 383., 42., alpha(mint, over ? .219 : .11));
+                std::string label = placeName(town);
+                if (label != town.name)
+                    label += "   " + town.name;
+                if (label.size() > 28)
+                    label = label.substr(0, 24) + "...";
+                text(label, sx + 17., y, 15., n && !over ? paper : mint);
+                text(f("%.2f   %.2f", town.location.lat * 180. / pi, town.location.lon * 180. / pi), sx + 373.,
+                     y, 13., muted, 1.);
+            }
+            text(choices.empty() ? "未找到，试试英文拼写" : "Enter 定位    L 接驳    Esc 取消", sx + 18.,
+                 sy + 75. + 48. * choices.size(), 14., muted);
+        }
     }
     mapLink(width - 121., 36, 99., "M   返回", GLFW_KEY_M);
     std::string note = layer == 7    ? "拖动曲线或滚轮调整时间"

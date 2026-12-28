@@ -154,7 +154,7 @@ bool inCity(V p, double r) {
 } // namespace
 bool cityObstacle(V p, double radius) {
     if (!inCity(p, radius))
-        return false;
+        return districtObstacle(p, radius);
     return skyline().test(p, radius, [&](const Solid& s) {
         return s.top > .15 && p.y < s.top && p.y + std::min(radius, .24) > s.bottom;
     });
@@ -177,7 +177,7 @@ int roofCharger(V p, V& centre) {
 double citySupport(V p) {
     double h = -1.e6;
     if (!inCity(p, 0.))
-        return h;
+        return districtSupport(p);
     skyline().test(p, 0., [&](const Solid& s) {
         if (s.top <= p.y + .46)
             h = std::max(h, double(s.top));

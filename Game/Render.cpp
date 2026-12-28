@@ -567,6 +567,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     }
     loadFleet(assets);
     loadVehicles(assets);
+    loadWalls(assets);
     grove.init(assets / "data");
     // All three local landscapes reuse the same indexed patch for depth and colour.
     struct Sample {
@@ -626,6 +627,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     }
     constexpr int page = Landscape::samples * Landscape::rows;
     landAtlas = texture(GL_RGBA32F, GL_FLOAT, GL_RGBA, page, page, nullptr, false, false);
+    roadAtlas = texture(GL_RGBA8_SNORM, GL_BYTE, GL_RGBA, page, page, nullptr, false, false);
     streamLand(View(seed, 1280, 720));
     glGenVertexArrays(1, &landVao);
     glBindVertexArray(landVao);
@@ -785,12 +787,15 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     leaves.set("crown", 5);
     terrainProgram.use();
     terrainProgram.set("noiseMap", 0);
+    terrainProgram.set("roads", 8);
     world.use();
     world.set("shadow", 1);
     world.set("noiseMap", 0);
     world.use();
     world.set("snowMap", 3);
     world.set("skyline", 6);
+    world.set("wallColor", 8);
+    world.set("wallGlass", 9);
     vehicle.use();
     vehicle.set("shadow", 1);
     vehicle.set("skin", 7);
@@ -1128,8 +1133,14 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             }
         }
         if (pass != 2) {
-            if (&pr == &world)
+            if (&pr == &world) {
                 pr.set("streetDetail", stats.quality);
+                for (int i = 0; i < 2; ++i) {
+                    glActiveTexture(GL_TEXTURE8 + i);
+                    glBindTexture(GL_TEXTURE_2D_ARRAY, masonry[i]);
+                }
+                glActiveTexture(GL_TEXTURE0);
+            }
             pr.set("sun", light);
             if (&pr == &world || &pr == &terrainProgram) {
                 pr.set("streetLamps", lamps);
@@ -1216,6 +1227,23 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 submit(chunk.shape, obj, p, bound.radius);
             }
         }
+    if (!g.site() && g.streaming() && pass != 3) {
+        for (auto& block : s.urban.blocks) {
+            auto c = block.center;
+            if (pass == 2) {
+                if (length(c - lightCenter) > block.radius + 1.74 * shadowExtent.x)
+                    continue;
+            } else {
+                if (pass == 1)
+                    c.y = 2. * waterline - c.y;
+                if (!v.visible(c, block.radius) || (pass == 1 && length(c - v.pos) > 535. + block.radius))
+                    continue;
+            }
+            auto& list = batch[block.shape];
+            const auto first = s.urban.parts.begin() + block.first;
+            list.insert(list.end(), first, first + block.count);
+        }
+    }
     if (pass < 2 && g.site() < 2 && (pass == 1 || eyeDepth < -.03 || (!g.site() && eyeDepth > .035)))
         glEnable(GL_CLIP_DISTANCE0);
     glFrontFace(pass == 1 ? GL_CW : GL_CCW);
@@ -1387,6 +1415,12 @@ void Render::streamLand(const View& v, int site) {
         [&](int slot, const Landscape::Pixels& tile) {
             glTexSubImage2D(GL_TEXTURE_2D, 0, (slot % Landscape::rows) * d, (slot / Landscape::rows) * d, d, d,
                             GL_RGBA, GL_FLOAT, tile.data());
+            if (!site) {
+                glBindTexture(GL_TEXTURE_2D, roadAtlas);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, (slot % Landscape::rows) * d, (slot / Landscape::rows) * d, d,
+                                d, GL_RGBA, GL_BYTE, tile.roads.data());
+                glBindTexture(GL_TEXTURE_2D, landAtlas);
+            }
         },
         site);
 }
@@ -1427,6 +1461,8 @@ void Render::drawLand(const Game& g, const View& v, int pass, V lx, V ly) {
     pr.set("climate", float(region.snow), float(region.dryness));
     auto shift = scenes[g.site()].moving.origin;
     pr.set("geoShift", float(shift.x), float(shift.z));
+    if (!pass || pass == 1)
+        sample(8, roadAtlas);
     sample(2, landAtlas);
     glBindVertexArray(landVao);
     if (g.site())
@@ -1558,6 +1594,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         s.update(g, v.exterior);
         if (g.streaming()) {
             streamLand(v, g.site());
+            if (!g.site())
+                s.streets(v.pos, stats.quality);
             stats.tiles = int(land.active.size());
             stats.uploaded = land.generated;
             bool wet = false;
@@ -1582,6 +1620,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             patchVisible = patchVisible && wet;
         }
         stats.total = int(s.staticObjects.size() + s.plants.size());
+        if (!g.site() && g.streaming())
+            stats.total += int(s.urban.parts.size());
         for (auto& a : s.moving)
             stats.total += int(a.size());
         // No sunlight reaches Earth's night side. The matching shader branch
@@ -2262,8 +2302,10 @@ Render::BenchMarks Render::displayPart(const Game& g, int id, Order order, const
 }
 Render::~Render() {
     glDeleteTextures(1, &landAtlas);
+    glDeleteTextures(1, &roadAtlas);
     glDeleteTextures(1, elevation);
     glDeleteTextures(1, &skins);
+    glDeleteTextures(2, masonry);
     glDeleteTextures(1, &skyline);
     glDeleteTextures(1, &snow);
     glDeleteTextures(2, soil);
