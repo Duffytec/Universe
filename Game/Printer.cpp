@@ -454,8 +454,12 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
             double kg = 0.;
             for (auto& item : b.assembly)
                 kg += item.kg;
-            text(str("%s  %d   /   %s", b.selected.onboard() ? "货架" : "组合", int(b.assembly.size()),
-                     mass(kg).c_str()),
+            text(str("%s  %d   /   %s",
+                     b.selected.onboard() ? (g.rackFor(b.assembly).inside ? "舱内"
+                                             : g.flight.kit.imported()    ? "外置架"
+                                                                          : "货架")
+                                          : "组合",
+                     int(b.assembly.size()), mass(kg).c_str()),
                  right - 23, 104, 14, b.conflict ? gold : teal, 1.);
         }
         if (b.subject > 0 && b.conflict && b.report.empty())

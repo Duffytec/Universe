@@ -252,6 +252,19 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             require(app.ui.trial && !app.ui.title && app.runningExercise == which && !g.autoNav,
                     "launch exercise");
             advance(3);
+            if (which == int(Exercise::Drive)) {
+                int previous = g.coach;
+                press(GLFW_KEY_RIGHT_BRACKET);
+                require(g.coach == (previous + 1) % Game::coachCount, "parked car selection");
+                press(GLFW_KEY_TAB);
+                require(!g.thirdPerson, "cockpit view");
+                g.velocity = 4.;
+                press(GLFW_KEY_LEFT_BRACKET);
+                require(g.coach == (previous + 1) % Game::coachCount, "in motion lock");
+                g.velocity = 0.;
+                press(GLFW_KEY_LEFT_BRACKET);
+                require(g.coach == previous, "vehicle restored");
+            }
             press(GLFW_KEY_F6);
             require(app.ui.title && app.ui.practiceOpen && app.ui.exercise == which && !app.ui.trial &&
                         !fs::exists(app.path) && g.earth == 0.,
@@ -643,6 +656,12 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     }
     press(GLFW_KEY_U);
     require(app.ui.hangar.active && app.menu(), "shipyard");
+    clickAction(shipFamily);
+    require(app.ui.hangar.kit.orbiter(), "orbiter selection");
+    clickAction(shipHatch);
+    require(app.ui.hangar.open, "opening cargo bay");
+    press(GLFW_KEY_TAB);
+    require(app.ui.hangar.kit.pick[0] == 0 && !app.ui.hangar.open, "cycle airframe library");
     clickAction(shipVariant + 1);
     clickAction(shipSlot + 2);
     clickAction(shipVariant + 2);

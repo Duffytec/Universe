@@ -13,6 +13,48 @@ static void same(Matter a, Matter b) {
         CHECK(std::abs(a.kg[i] - b.kg[i]) < 1.e-7);
 }
 int main() {
+    {
+        Game g;
+        g.stage = 5;
+        g.body.pos = g.pad();
+        g.work.store = components(4400., 1300.);
+        CHECK(g.refit({{3, 0, 0, 0, 0}}));
+        CHECK(g.hatchAvailable() && !g.rack.loaded && g.rack.inside);
+        CHECK(g.hullBlocks(g.pad() + V(0., 0., -5.), .32));
+        CHECK(!g.hullBlocks(g.pad() + V(3.71, 0., -4.), .32));
+        CHECK(g.hullBlocks(g.pad() + V(3.51, 0., 2.89), .32));
+        Piece cargo;
+        cargo.order.socket = Hull;
+        cargo.base = -1;
+        cargo.size = {1.1, .81, 1.8};
+        cargo.offset = {.04, .405, 0.};
+        g.work.pieces = {cargo};
+        g.attach();
+        CHECK(g.rack.loaded && g.rack.inside && !g.rack.dorsal);
+        CHECK(g.work.pieces[0].p.y < g.pad().y + 2.);
+        g.hatchOpen = true;
+        g.hatch = 1.;
+        g.work.pieces[0].twist = pi * .5;
+        g.attach();
+        CHECK(g.rack.dorsal && !g.hatchOpen && !g.hatchAvailable() && g.hatch == 0.);
+        CHECK(g.work.pieces[0].p.y > g.pad().y + 3.);
+        for (int i = 4; i < 6; i++) {
+            CHECK(g.refit({{i, 0, 0, 0, 0}}));
+            CHECK(g.rack.dorsal && g.work.pieces[0].p.y > g.pad().y + 4.);
+        }
+        g.work.pieces.clear();
+        CHECK(g.refit({{3, 0, 0, 0, 0}}));
+        g.hatchOpen = true;
+        g.hatch = .54;
+        auto path = std::filesystem::path("cargo-door.sav");
+        CHECK(g.save(path));
+        Game h;
+        CHECK(h.load(path));
+        std::filesystem::remove(path);
+        CHECK(h.hatchOpen && h.hatch == g.hatch && !h.rack.dorsal);
+        h.startLaunch();
+        CHECK(!h.hatchOpen && h.hatch == 0.);
+    }
     int covered = 0, ok = 0;
     double bottom = 1.e8, top = 0.;
     for (bool fast : {false, true}) {
@@ -25,12 +67,20 @@ int main() {
         CHECK(g.flight.kit.pick == Loadout{}.pick);
         g.work.store = components(2200., 750.);
         auto initial = g.shipBill({}).add(g.work.store);
-        for (int code = 0; code < 243; code++) {
+        for (int code = 0; code < Loadout::choices(0) * 81; code++) {
             Loadout k;
             int digits = code;
-            for (int& i : k.pick) {
-                i = digits % 3;
-                digits /= 3;
+            for (int j = 0; j < Loadout::Count; ++j) {
+                int options = Loadout::choices(j);
+                k.pick[j] = digits % options;
+                digits /= options;
+            }
+            CHECK(k.valid());
+            for (int j = 0; j < k.mainCount(); ++j) {
+                auto port = k.exhaustPoint(j);
+                CHECK(std::isfinite(length(port)) && port.z > 0. && port.z < 7.);
+                if (k.imported())
+                    CHECK(std::abs(length(port - k.mount(j)) - k.engineLength()) < 1.e-8);
             }
             CHECK(g.refit(k));
             auto ship = g.inspect(scanHull);
@@ -61,16 +111,17 @@ int main() {
         CHECK(g.reclaim(scanHull) && g.stage == 2);
         same(g.work.store, initial);
     }
-    std::cout << "243 kits, dv " << bottom << " to " << top << " m/s; guided 300 km " << covered
+    std::cout << "486 kits, dv " << bottom << " to " << top << " m/s; guided 300 km " << covered
               << "; height-only +/-2km " << ok << std::endl;
-    CHECK(covered >= 100 && ok >= 80);
-    for (int i = 0; i < 3; i++) {
+    CHECK(covered >= 175 && ok >= 140);
+    for (int variant = 0; variant < Loadout::choices(0); ++variant) {
+        int i = variant % 3;
         Game g;
         g.stage = 5;
         g.boost = g.work.turbo = i != 0;
         g.work.store = components(2200., 750.);
         g.startLaunch();
-        Loadout k{{2 - i, i, 2, (i + 1) % 3, 2}};
+        Loadout k{{variant, i, 2, (i + 1) % 3, 2}};
         CHECK(g.refit(k));
         auto file = std::filesystem::path("modular-ship.sav");
         CHECK(g.save(file));

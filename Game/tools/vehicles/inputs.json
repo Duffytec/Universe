@@ -147,6 +147,48 @@
     "6c44497bce54ee0b09d0edb8e33a6f484762a320dab1c54b383e434f5bba06b5"
   ],
   [
+    "nasa/3D Models/Space Shuttle (D)/Space Shuttle (D).glb",
+    "nasa/NASA-3D-Resources",
+    "11ebb4ee043715aefbba6aeec8a61746fad67fa7",
+    2471932,
+    "d0015681ff092d36062fdfed78e2bd1ca0f86e90862840d25bae11c686ce3549"
+  ],
+  [
+    "nasa/3D Models/Space Shuttle (D)/Space Shuttle (D) door-prt.glb",
+    "nasa/NASA-3D-Resources",
+    "11ebb4ee043715aefbba6aeec8a61746fad67fa7",
+    36044,
+    "cd8e84f3b108137f573ef260b5be8c35816fbb89e273b4648b20e35aee1ed419"
+  ],
+  [
+    "nasa/3D Models/Space Shuttle (D)/Space Shuttle (D) door-stb.glb",
+    "nasa/NASA-3D-Resources",
+    "11ebb4ee043715aefbba6aeec8a61746fad67fa7",
+    36024,
+    "f48cf6e5f11ec13f28b143526cdd27751a5fe7117b45472b5d49b185c9ac45dc"
+  ],
+  [
+    "nasa/3D Models/Space Shuttle (D)/Space Shuttle (D) eng.glb",
+    "nasa/NASA-3D-Resources",
+    "11ebb4ee043715aefbba6aeec8a61746fad67fa7",
+    480216,
+    "e31cfb57e3365f036d40cee79ac9e2f8b5f4c48849f6aa9e19aee4075846a0bc"
+  ],
+  [
+    "nasa/3D Models/Gemini/Gemini.glb",
+    "nasa/NASA-3D-Resources",
+    "11ebb4ee043715aefbba6aeec8a61746fad67fa7",
+    1387812,
+    "e580e90ac2eb13d029e262e9d638c32980d7f8a48a6830d272ce080576110758"
+  ],
+  [
+    "nasa/3D Models/Apollo Soyuz/Apollo Soyuz.glb",
+    "nasa/NASA-3D-Resources",
+    "11ebb4ee043715aefbba6aeec8a61746fad67fa7",
+    952608,
+    "4d7d37c8ee02c6649b578900fa3533d92b89e125380a2efaa75f5a66e81d43db"
+  ],
+  [
     "blender-vehicles-729850699941bc641c798d1437df8554d34609e1/out/cargovan75/cargovan75.glb",
     "mcfletch/blender-vehicles",
     "generated",

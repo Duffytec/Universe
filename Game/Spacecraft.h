@@ -8,9 +8,10 @@ namespace tide {
 struct Loadout {
     enum Slot { Cabin, Motor, Reservoir, Booster, Upper, Count };
     std::array<int, Count> pick{};
+    static constexpr int choices(int slot) { return slot == Cabin ? 6 : 3; }
     bool valid() const {
-        for (int i : pick)
-            if (i < 0 || i > 2)
+        for (int i = 0; i < Count; ++i)
+            if (pick[i] < 0 || pick[i] >= choices(i))
                 return false;
         return true;
     }
@@ -39,9 +40,21 @@ struct Loadout {
         double thrust(double atm) const { return newtons - airLoss * atm; }
         double isp(double atm) const { return impulse - ispLoss * atm; }
     };
-    inline static const Body hulls[] = {{{"远潮", 1510, 120}, {6.42, 2.891, 6.354}, {1., 1.3, .68}, 34.},
-                                        {{"雨燕", 1300, 98}, {7.68, 2.76, 7.14}, {1.09, 1.58, .89}, 39.5},
-                                        {{"天港", 1790, 161}, {6.04, 3.22, 7.82}, {1.62, 1.49, .71}, 36.}};
+    inline static const Body hulls[] = {
+        {{"远潮", 1510, 120}, {6.42, 2.891, 6.354}, {1., 1.3, .68}, 34.},
+        {{"雨燕", 1300, 98}, {7.68, 2.76, 7.14}, {1.09, 1.58, .89}, 39.5},
+        {{"天港", 1790, 161}, {6.04, 3.22, 7.82}, {1.62, 1.49, .71}, 36.},
+        {{"轨道翼", 2020, 206}, {7.496, 4.869, 11.769}, {2.46, 2.98, 1.09}, 47.4},
+        {{"双子座", 1168, 119}, {3.586, 4.008, 6.796}, {.846, .848, .532}, 21.6},
+        {{"阿波罗", 1450, 158}, {3.382, 3.828, 7.813}, {1.067, 1.09, .639}, 23.2}};
+    static_assert(std::size(hulls) == 6);
+    bool orbiter() const { return pick[Cabin] == 3; }
+    bool imported() const { return pick[Cabin] >= 3; }
+    double gearShift() const {
+        constexpr double mount[] = {.004, .51, .846, .52, .352, .236};
+        return mount[pick[Cabin]];
+    }
+    double stackShift() const { return imported() ? std::max(.0, .5 * body().span.z - 2.67) : 0.; }
     inline static constexpr Engine motors[] = {{{"双流", 620, 110}, 408000., 8120., 615000., 9150.},
                                                {{"长弧", 360, 180}, 253000., 10640., 387000., 11800.},
                                                {{"炬火", 790, 145}, 628000., 6970., 892000., 7630.}};
@@ -83,6 +96,29 @@ struct Loadout {
     // used for the detailed mesh, inspection view and exhaust emitters.
     double upperEnd() const { return 3.5 + 14.3 * stack(1).length; }
     double firstEnd() const { return upperEnd() + 3.4 + 30.65 * stack(0).length; }
+    // Main propulsor count and rear interfaces. Engine choice is total
+    // installed thrust, split across all the nozzles of a particular body.
+    int mainCount() const { return orbiter() ? 3 : pick[Cabin] == 5 ? 1 : 2; }
+    V mount(int i) const {
+        if (orbiter())
+            return !i ? V(0., -.48, 3.957) : V(i == 1 ? -.522 : .522, -1.384, 4.344);
+        if (pick[Cabin] == 4)
+            return {i ? .68 : -.68, .213, 3.28};
+        if (pick[Cabin] == 5)
+            return {0., .213, 2.07173};
+        return mainPort(i ? 1 : -1);
+    }
+    double engineLength() const {
+        double length = pick[Cabin] == 5 ? 1.833009 : orbiter() ? .820442 : .697;
+        return length * (pick[Motor] == 1 ? 1.233 : pick[Motor] == 2 ? .854 : 1.);
+    }
+    double engineRadius() const {
+        double r = pick[Cabin] == 5 ? .96 : orbiter() ? .388 : .321;
+        return r * (pick[Motor] == 1 ? 1.063 : pick[Motor] == 2 ? .92 : 1.);
+    }
+    V exhaustPoint(int i) const {
+        return imported() ? mount(i) + V(0., 0., engineLength()) : plume(i ? 1 : -1);
+    }
     V mainPort(int side) const {
         int i = pick[Cabin];
         return {side * 1.71, i == 0 ? .012 : i == 1 ? .053 : -.18, i == 0 ? 2.701 : i == 1 ? 3.1985 : 3.536};

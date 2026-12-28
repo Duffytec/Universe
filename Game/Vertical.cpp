@@ -56,8 +56,7 @@ V assist(const Game& g, V drag) {
 // Ground probes use the same gear extents and belly reference as the hull.
 // The terrain is queried on demand, never rasterised for a full region.
 V Game::landingGround(V p, double yaw, double& grade, bool& unstable) const {
-    double offset[] = {.004, .51, .846};
-    V centre = p - forward(yaw) * offset[flight.kit.pick[0]];
+    V centre = p - forward(yaw) * flight.kit.gearShift();
     double h = floorAt(p), low = h, high = h, dx = 0., dz = 0.;
     auto forwardAxis = forward(yaw) * 1.72, across = right(yaw) * 1.19;
     for (int side : {-1, 1})

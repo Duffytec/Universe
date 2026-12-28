@@ -1691,6 +1691,50 @@ Game scene(int n) {
         g.tiltShip = n == 769 ? 1.484 : n == 771 ? .934 : n == 776 ? .9 : 0.;
         g.panShip = n == 770 ? pi : n == 771 ? -.936 : n == 777 ? -2.5 : n == 776 ? -.92 : 0.;
     }
+    if (n >= 778 && n <= 798) {
+        const int j = (n - 778) % 3;
+        g = Game();
+        g.stage = 5;
+        g.boost = g.work.turbo = true;
+        g.body.pos = g.pad();
+        g.work.store = components(5400., 1200.);
+        if (!g.refit({{3 + j, n >= 790 ? 2 : j, n >= 790 ? 2 : 0, 0, 0}}))
+            throw std::runtime_error("crew scene");
+        if (n < 784)
+            g.startLaunch();
+        g.hatchOpen = (n == 781 || n == 784 || n == 793);
+        g.hatch = g.hatchOpen ? 1. : 0.;
+        if (n >= 784 && n < 787) {
+            g.body.pos = g.pad() + V(5.8, 0., -10.2);
+            g.body.yaw = azimuth(g.pad() - g.body.pos);
+            g.body.pitch = .082;
+        }
+        if (n >= 787 && n < 796) {
+            g.board();
+            g.phase = Phase::Space;
+            g.ship.pos = landing;
+            g.setParking();
+            g.external = true;
+            g.flight.burn = n >= 790 && n < 793 ? .68 : 0.;
+            g.panShip = n >= 793 ? .25 : n >= 790 ? -.95 : 2.054;
+            g.zoomShip = 1.;
+            if (n == 793) {
+                g.hatchOpen = true;
+                g.hatch = 1.;
+                g.tiltShip = -.54;
+            }
+        }
+        if (n >= 796) {
+            g.startLaunch(true);
+            g.fireStage();
+            g.launch.warp = 3;
+            for (int step = 0; step < 4000 && g.powered() && g.launch.running && g.launch.age < 24.; ++step)
+                g.step({});
+            if (g.launch.age < 24.)
+                throw std::runtime_error("crew launch scene");
+        }
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -2852,7 +2896,14 @@ struct Controller {
             }
             break;
         case GLFW_KEY_Y:
-            game.command(Command::TideWait);
+            if (game.hatchAvailable() && (game.phase == Phase::Space || game.system != 1)) {
+                game.hatchOpen = !game.hatchOpen;
+                game.say(game.hatchOpen ? "货舱正在开启" : "货舱正在关闭");
+            } else if (game.flight.kit.orbiter() && game.rack.dorsal &&
+                       (game.phase == Phase::Space || game.system != 1))
+                game.say("外置货架已锁定舱门");
+            else
+                game.command(Command::TideWait);
             break;
         case GLFW_KEY_P:
             game.command(Command::Peaks);
@@ -3517,6 +3568,14 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             ui.beginPlan(g, true);
         if (n == 320)
             ui.curve.begin(g);
+        if (n >= 778 && n <= 783) {
+            ui.hangar.begin(g);
+            ui.hangar.open = n == 781;
+            if (n >= 781) {
+                ui.hangar.spin = .63;
+                ui.hangar.tilt = .71;
+            }
+        }
         if (n == 326 || n == 330) {
             ui.hangar.begin(g);
             ui.hangar.kit = n == 330 ? Loadout{{2, 2, 2, 2, 2}} : Loadout{{1, 1, 1, 1, 1}};
@@ -4161,6 +4220,14 @@ int main(int argc, char** argv) {
                             ui.planAction(g, GLFW_KEY_4);
                         if (i == 195)
                             ui.planAction(g, GLFW_KEY_3);
+                    }
+                    if (i >= 778 && i <= 783) {
+                        ui.hangar.begin(g);
+                        ui.hangar.open = i == 781;
+                        if (i >= 781) {
+                            ui.hangar.spin = .63;
+                            ui.hangar.tilt = .71;
+                        }
                     }
                     if (i >= 326 && i <= 330) {
                         auto& b = ui.hangar;

@@ -190,7 +190,6 @@ struct Flotation {
 };
 Flotation flotation(const std::vector<Piece>&);
 V riderOffset(const Piece& pod);
-void poseRig(std::vector<Piece>&, int system, V pad, int site);
 const char* composeRig(std::vector<Piece>& pieces, bool validate = true);
 bool orientable(int product);
 constexpr int scanHull = -1, scanEV = -2, scanDonor = -3;

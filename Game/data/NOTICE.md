@@ -65,6 +65,8 @@ The `vehicles.bin` meshes are offline conversions of the individual works below.
 
 - **Boosters, upper stages and engine bells**. NASA, [Saturn V](https://github.com/nasa/NASA-3D-Resources/tree/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Models/Saturn%20V). The stages were split, resized, repainted without identification markings, paired with new couplers and fitted with separate F-1 mesh instances. The selectable clusters, propellants and thrust curves are fictional, with no claim to reproduce a Saturn V mission.
 
+- **Winged orbiter and return capsules**. Courtesy NASA, [Space Shuttle (D), Gemini and Apollo Soyuz](https://github.com/nasa/NASA-3D-Resources/tree/11ebb4ee043715aefbba6aeec8a61746fad67fa7). Only the Apollo portion of the docking mission model is used. The orbiter is split into airframe, port and starboard doors and engines. Meshes have been simplified, resized, reoriented and retextured. Landing supports, door linkage, fittings, propulsion and performance are game adaptations. No affiliation or endorsement by NASA.
+
 ### Legacy mesh library
 
 The original road vehicles and drone remain in the library for older previews. The present road and flight scenes use the vehicle pack above.

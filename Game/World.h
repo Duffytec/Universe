@@ -209,6 +209,16 @@ struct Game {
     bool print(const Order&);
     bool dismantle(int piece);
     bool relocate(int piece, const Order& order);
+    // Positions are local to the craft's visual centre. Rebuild the rack
+    // on an assembly or airframe change, never as part of the render loop.
+    struct Rack {
+        V deck{0., 1.5345, .954};
+        bool loaded = false, inside = false, dorsal = false;
+    } rack;
+    Rack rackFor(const std::vector<Piece>& parts) const;
+    void placeRig(std::vector<Piece>& parts, const Rack& r) const;
+    double hullYaw() const { return onMoon() ? luna.heading : system ? approach.yaw : 0.; }
+    bool hullBlocks(V v, double margin) const;
     void attach();
     void collect();
     std::vector<int> inspectable() const;
@@ -522,6 +532,12 @@ struct Game {
     // These road bodies share one wheelbase, drivetrain and collision frame.
     static constexpr int coachCount = 9;
     int coach = 0;
+    bool hatchOpen = false;
+    double hatch = 0.;
+    bool hatchAvailable() const {
+        return stage == 5 && flight.kit.orbiter() && !rack.dorsal &&
+               (phase == Phase::Space || (phase == Phase::Ground && mode == Mode::Foot));
+    }
     const char* coachName() const;
     V driverEye() const;
     bool roadSeat() const { return mode == Mode::Car && !work.pilot && !system && !onMoon(); }

@@ -439,6 +439,8 @@ void Game::startLaunch(bool guided) {
         say("超出发射架承载上限   /   先卸下载荷");
         return;
     }
+    hatchOpen = false;
+    hatch = 0.;
     board();
     external = true;
     launch.running = false;
@@ -620,6 +622,8 @@ Game::Tracking Game::trackingView() const {
         angle = .71;
         tilt = lowFlight() ? -.42 - .44 * smooth((luna.radar.clearance - 28.) / 450.) : -.39;
     }
+    if (!powered() && flight.kit.orbiter())
+        distance *= 1.29;
     angle += panShip;
     tilt = std::clamp(tilt + tiltShip, -1.50, 1.50);
     V z = (front * cos(angle) + side * sin(angle)) * cos(tilt) + up * sin(tilt);

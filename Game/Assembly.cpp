@@ -98,7 +98,8 @@ const char* Game::prepare(const Order& a, Piece& p, std::vector<Piece>* draft) c
             for (auto& b : blocks)
                 if (inside(b, item.p, item.radius()))
                     return "前方有建筑或泊位";
-        if ((system || outpost()) && inside({pad(), {2., 0., 3.2}}, item.p, item.radius()))
+        if ((system || outpost() || (stage == 5 && !alpine && flight.kit.imported())) &&
+            hullBlocks(item.p, item.radius()))
             return "请避开飞船";
         for (auto& q : trial)
             if (item.id != q.id && q.site == site() && q.root() &&
@@ -113,7 +114,7 @@ const char* Game::prepare(const Order& a, Piece& p, std::vector<Piece>* draft) c
             return "底部部件穿过地面";
         root.p.y = std::max(root.p.y, ground);
     }
-    poseRig(trial, system, pad(), site());
+    placeRig(trial, rackFor(trial));
     p = item;
     if (!moving && !work.store.can(r.bill))
         return "元素不足";
@@ -173,7 +174,12 @@ bool Game::dismantle(int id) {
     return false;
 }
 void Game::attach() {
-    poseRig(work.pieces, system, pad(), site());
+    rack = rackFor(work.pieces);
+    if (rack.dorsal) {
+        hatchOpen = false;
+        hatch = 0.;
+    }
+    placeRig(work.pieces, rack);
     flight.cargo = work.payload();
 }
 void Game::collect() {
@@ -262,6 +268,10 @@ bool Game::refit(const Loadout& choice) {
         return false;
     work.store = store;
     flight.kit = launch.kit = choice;
+    if (!choice.orbiter()) {
+        hatchOpen = false;
+        hatch = 0.;
+    }
     flight.propellant = choice.capacity();
     work.turbo = boost;
     attach();

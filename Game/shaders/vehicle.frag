@@ -92,6 +92,13 @@ void main(){
         paint*=.986+fade*(smoothstep(.18,.37,az)-.47)*(.068+.212*stiff);
         paint*=1.-.24*hf*smoothstep(.476,.494,seam);
     }
+    if(effect==10 || effect==11) {
+        vec2 p=texCoord*vec2(56.,24.);
+        vec2 rim=abs(fract(p)-.5);
+        vec2 line=smoothstep(vec2(.452),vec2(.493),rim)*(1.-smoothstep(vec2(.13),vec2(.76),fwidth(p)));
+        paint*=1.-.282*max(line.x,line.y);
+        if(effect==11)paint*=.75+.25*smoothstep(.036,.092,abs(fract(texCoord.x*8.)-.5));
+    }
     if(effect==9) {
         float rib=texCoord.y*31.;
         paint*=1.-.24*(1.-smoothstep(.134,.657,fwidth(rib)))*smoothstep(.306,.454,abs(fract(rib)-.5));

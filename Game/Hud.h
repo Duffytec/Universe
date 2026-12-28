@@ -75,9 +75,9 @@ struct CurveEditor {
     void drag(double, double, double, double);
     void project(const Game&);
 };
-constexpr int shipSlot = 7200, shipVariant = 7210;
+constexpr int shipSlot = 7200, shipVariant = 7210, shipFamily = 7220, shipHatch = 7221;
 struct Hangar {
-    bool active = false;
+    bool active = false, open = false;
     int slot = 0;
     double spin = .79, tilt = .34, magnify = 1.04;
     Loadout kit;

@@ -2129,9 +2129,12 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                 }
             } else if (!g.powered()) {
                 const auto& kit = g.flight.kit;
-                for (int s : {-1, 1})
-                    port(kit.plume(s));
-                cluster(5.8 * sqrt(kit.thrust(g.boost) / 408000.), kit.pick[1] == 1 ? .593 : .456, 2.11);
+                for (int i = 0; i < kit.mainCount(); ++i)
+                    port(kit.exhaustPoint(i));
+                const double aperture = kit.imported()     ? kit.engineRadius() * .928
+                                        : kit.pick[1] == 1 ? .593
+                                                           : .456;
+                cluster(5.8 * sqrt(kit.thrust(g.boost) / 408000. * (2. / kit.mainCount())), aperture, 2.11);
             } else {
                 auto& kit = g.launch.kit;
                 int level = g.launch.level;

@@ -695,7 +695,104 @@ void walker(Model& m, double t) {
         m.gem({s * .31, 1.16, 0}, {.19, .19, .21}, white);
     }
 }
-void shipShell(Model m, const Loadout& kit, bool far, double power, int focus = -1, double gear = 0.) {
+// The NASA bodies share the game's drive choices and landing assembly.
+// The actual number, positions and sizes of the bells are hull-specific.
+void crewShip(Model& m, const Loadout& kit, bool far, double power, int focus, double gear, double hatch) {
+    const int cabin = kit.pick[0], fuel = kit.pick[2];
+    Shape hull = cabin == 3 ? Orbiter : cabin == 4 ? GeminiPod : ServicePod;
+    m.stockPart(hull);
+    if (kit.orbiter()) {
+        for (int sign : {-1, 1}) {
+            const Shape shape = sign == 1 ? HatchR : HatchL;
+            const auto& a = stock(shape);
+            V hinge(sign * .8567, -.7455, 0.);
+            Quaternion q = Quaternion::axis(Z * (-sign * 2.481 * smooth(hatch)));
+            m.put(hinge + q.turn(a.centre - hinge), q.turn(X) * a.span.x, q.turn(Y) * a.span.y, Z * a.span.z,
+                  V(1.), Finish, shape);
+        }
+    }
+    for (int i = 0; i < kit.mainCount(); ++i) {
+        const V root = kit.mount(i), rim = kit.exhaustPoint(i);
+        double r = kit.engineRadius();
+        m.box((root + rim) * .5, {r * 2., r * 2., kit.engineLength()}, V(1.),
+              power > .013 ? StopLights : Finish, cabin == 5 ? ServiceBell : OrbiterEngine);
+        if (!far) {
+            m.rod(root - Z * .21, root + Z * .045, r * .546, ink);
+            m.rod(root + Z * .029, root + Z * .068, r * .565,
+                  kit.pick[1] == 1   ? blue
+                  : kit.pick[1] == 2 ? brass
+                                     : pewter);
+            V hub = root + Z * .097;
+            m.rod(hub, hub + Z * .012, r * .385,
+                  power > .013 ? cyan
+                  : focus == 1 ? brass
+                               : black,
+                  power > .013 ? Light : Metal);
+        }
+    }
+    if (far)
+        return;
+    if (gear > .001) {
+        double ground = -.5 * kit.body().span.y;
+        V pivot(0., ground + .836 - .4175 * gear, kit.gearShift());
+        m.box(pivot, {2.669, .8351 * gear, 3.9583}, V(1.), HullCoat, LandingGear);
+        if (!kit.orbiter())
+            for (int sign : {-1, 1}) {
+                V pivot1(sign * .942, ground + .623, kit.gearShift());
+                m.rod(pivot1 - Z * 1.41, pivot1 + Z * 1.46, .108, ink);
+                for (int end : {-1, 1}) {
+                    V a = pivot1 + Z * (end * 1.39);
+                    m.rod(a, a + V(-sign * .469, 1.15, 0.), .119, pewter);
+                }
+            }
+    }
+    for (int sign : {-1, 1}) {
+        if (kit.orbiter()) {
+            m.box({sign * 3.73, -1.83, 2.74}, {.065, .056, .269}, sign < 0 ? red : mint, Light);
+            if (fuel == 2) {
+                V a(sign * 1.432, -1.146, -.68), b = a + Z * 2.91;
+                m.rod(a, b, .319, white);
+                for (auto p : {a, b}) {
+                    m.box(p, V(.64), ink, Metal, Ball);
+                    m.rod(p, p - X * (sign * .613), .088, ink);
+                }
+            }
+        } else {
+            V base(sign * (cabin == 4 ? 1.662 : 1.615), .214, .917);
+            double size = fuel == 2 ? 1.416 : fuel == 1 ? .485 : .916;
+            V a = base - Z * size, b = base + Z * size;
+            m.rod(a, b, .184, pewter);
+            for (auto p : {a, b}) {
+                m.box(p, V(.371), ink, Metal, Ball);
+                m.rod(p, p - X * (sign * .467), .068, brass);
+            }
+            m.box(a - Z * .192, {.117, .072, .029}, sign < 0 ? red : mint, Light);
+        }
+    }
+}
+
+void cradle(Model& m, const Game::Rack& rack) {
+    if (!rack.loaded || (!rack.inside && !rack.dorsal))
+        return;
+    V base = rack.deck;
+    const double w = rack.inside ? .611 : 1.89;
+    m.box(base - Y * .033, {w * 2., .066, 4.622}, ink, Metal);
+    for (int sign : {-1, 1}) {
+        m.box(base + X * (sign * (w - .034)) - Y * .032, {.056, .061, 4.63}, pewter, Metal);
+        for (int k = -1; k <= 1; k++) {
+            V foot = base + Z * (k * 1.76) + X * (sign * (rack.inside ? .265 : .574));
+            m.rod(foot - Y * (rack.inside ? .319 : .829), foot - Y * .062, rack.inside ? .056 : .087, pewter);
+            if (rack.dorsal)
+                m.rod(foot - Y * .546, foot + X * (sign * 1.17) - Y * .066, .063, pewter);
+        }
+    }
+}
+void shipShell(Model m, const Loadout& kit, bool far, double power, int focus = -1, double gear = 0.,
+               double hatch = 0.) {
+    if (kit.imported()) {
+        crewShip(m, kit, far, power, focus, gear, hatch);
+        return;
+    }
     int type = kit.pick[0], motor = kit.pick[1], fuel = kit.pick[2];
     const Shape nearHull[] = {Tender, Kestrel, Foundry}, farHull[] = {TenderFar, KestrelFar, FoundryFar};
     const double clearance[] = {.473, .399, .3275};
@@ -703,7 +800,7 @@ void shipShell(Model m, const Loadout& kit, bool far, double power, int focus = 
     auto dimensions = kit.body().span;
     m.box(Y * (gap * .5), dimensions - Y * gap, V(1.), HullCoat, far ? farHull[type] : nearHull[type]);
     if (gear > .001 && !far) {
-        V pivot(0., .836 - .5 * dimensions.y - .4175 * gear, type == 0 ? .004 : type == 1 ? .51 : .846);
+        V pivot(0., .836 - .5 * dimensions.y - .4175 * gear, kit.gearShift());
         m.box(pivot, {2.669, .8351 * gear, 3.9583}, V(1.), HullCoat, LandingGear);
     }
     if (far)
@@ -1172,10 +1269,11 @@ void Scene::landingShadow(const Game& g) {
     hull.w = q.turn(Z);
     shipShell(hull, g.flight.kit, false, 0., -1, smooth((400. - g.luna.radar.clearance) / 300.));
     jets(hull, g, 0.);
+    cradle(hull, g.rack);
     for (const auto& p : g.work.pieces)
         if (p.onboard()) {
             Model a = hull;
-            a.p += a.axis(V(0., 1.545, .954) + p.offset);
+            a.p += a.axis(g.rack.deck + p.offset);
             part(a, p, 1., 0.);
         }
 }
@@ -1191,12 +1289,13 @@ void Scene::update(const Game& g, bool exterior) {
         if (g.luna.landed) {
             if (flat(eye, {}) < 500.) {
                 Model hull(moving, {0., g.lunarCabin(), 0.}, g.luna.heading);
-                shipShell(hull, g.flight.kit, flat(eye, {}) > 80., 0., -1, 1.);
+                shipShell(hull, g.flight.kit, flat(eye, {}) > 80., 0., -1, 1., g.hatch);
                 jets(hull, g, 0.);
+                cradle(hull, g.rack);
                 for (const auto& p : g.work.pieces)
                     if (p.onboard()) {
                         Model a = hull;
-                        a.p += a.axis(V(0., 1.545, .954) + p.offset);
+                        a.p += a.axis(g.rack.deck + p.offset);
                         part(a, p, flat(eye, {}), 0.);
                     }
             }
@@ -1423,14 +1522,15 @@ void Scene::update(const Game& g, bool exterior) {
         for (const auto& p : g.work.pieces)
             if (p.onboard() && p.site == system && length(p.p - eye) < 228.) {
                 Model obj = hull;
-                obj.p += obj.axis(p.p - g.pad());
+                obj.p += obj.axis(g.rack.deck + V(0., g.lunarCabin(), -.094) + p.offset);
                 part(obj, p, length(p.p - eye), 0.);
             }
         if (g.stage < 5)
             craft(hull, g.stage);
         else {
             hull.p += hull.axis({0, g.flight.kit.body().span.y * .5 + .04, -.094});
-            shipShell(hull, g.flight.kit, flat(eye, g.pad()) > 64., 0., -1, 1.);
+            shipShell(hull, g.flight.kit, flat(eye, g.pad()) > 64., 0., -1, 1., g.hatch);
+            cradle(hull, g.rack);
         }
     }
     for (auto& p : g.work.pieces) {
@@ -1512,10 +1612,10 @@ double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& 
             craft(m, focus + 1);
         else
             shipShell(m, g.flight.kit, false, 0., focus == 5 ? 1 : -1, 1.);
-    } else if (choice && focus >= 3)
+    } else if (choice && (focus == 3 || focus == 4))
         launchStack(m, *choice, 0, 0., focus);
     else if (id == scanHull)
-        shipShell(m, choice ? *choice : g.flight.kit, false, 0., focus);
+        shipShell(m, choice ? *choice : g.flight.kit, false, 0., focus, 0., focus == 6 ? 1. : 0.);
     else if (id == scanEV)
         courierEV(m, nullptr, 0., 0., coachPaint(g.coach), false, true, g.coach, 0.);
     else if (id <= scanDonor && id > scanDonor - int(nodes.size()))
@@ -1523,8 +1623,10 @@ double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& 
     else if (!assembly.empty()) {
         if (assembly.front().onboard()) {
             Model hull = m;
-            hull.p = {0., -1.475, -.094};
-            shipShell(hull, g.flight.kit, false, 0.);
+            auto rack = g.rackFor(assembly);
+            hull.p = -rack.deck;
+            shipShell(hull, g.flight.kit, false, 0., -1, 0., rack.inside ? 1. : 0.);
+            cradle(hull, rack);
         }
         for (auto& p : assembly) {
             Model item(moving, p.p);
@@ -1577,19 +1679,28 @@ void Scene::vehicleView(const Game& g) {
         shipShell(h, g.flight.kit, view.distance > 89., g.flight.burn, -1,
                   g.onThrusters() ? smooth((400. - g.luna.radar.clearance) / 300.)
                   : g.entering()  ? smooth((480. - g.descent.clearance) / 357.)
-                                  : 0.);
+                                  : 0.,
+                  g.hatch);
         if (g.onThrusters())
             jets(h, g, g.luna.nozzle);
+        cradle(h, g.rack);
         for (auto& p : g.work.pieces)
             if (p.onboard()) {
                 Model a = h;
-                a.p += a.axis(V(0, 1.545, .954) + p.offset);
+                a.p += a.axis(g.rack.deck + p.offset);
                 part(a, p, 1., 0.);
             }
     };
     if (g.entering())
         m.p -= m.axis(q.local(Y)) * (10. * g.descent.canopy);
-    hull(m);
+    Model crew = m;
+    if (g.powered()) {
+        const double shift = g.flight.kit.stackShift();
+        crew.p -= m.w * shift;
+        if (shift > .01)
+            m.rod(Z * 1.962, Z * 3.151, 1.391, ink);
+    }
+    hull(crew);
     if (g.entering() && g.descent.canopy > .002) {
         // Each of the three reefing canopies shares one curved cloth panel.
         // Cords use the same edge points as the opening hem.

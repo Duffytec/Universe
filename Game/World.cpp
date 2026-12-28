@@ -289,7 +289,8 @@ Pilot Game::observer() const {
                 }
             }
         }
-        if (!alpine && stage == 5 && inside({pad(), {2., 0., 3.19}}, probe, .15) && probe.y < pad().y + 3.02)
+        if (!alpine && stage == 5 && hullBlocks(probe, .15) &&
+            probe.y < pad().y + std::max(3.02, flight.kit.body().span.y + .06))
             blocked = true;
         if (blocked)
             break;
@@ -519,7 +520,7 @@ void Game::dock() {
     water = {};
     ripples.stop();
     attach();
-    body = {pad() + V(0, 0, 6), system ? pi : 0, system == 1 ? .29 : .035};
+    body = {pad() + V(0, 0, flight.kit.orbiter() ? 6.34 : 6.), system ? pi : 0, system == 1 ? .29 : .035};
     body.pos.y = floorAt(body.pos);
     say(system == 2 ? "比邻星 b   /   赤原勘探区"
         : system    ? "夜海   /   地球时钟正在走快"
@@ -621,6 +622,8 @@ void Game::command(Command c) {
             say("本星球已有测绘卫星");
         else if (satellites[system] < 0.) {
             satellites[system] = 0.;
+            if (hatchAvailable())
+                hatchOpen = true;
             say("测绘卫星已释放   /   预计 18 秒完成");
         } else
             say("正在拼接地形数据");
@@ -931,10 +934,28 @@ void Game::look(double dx, double dy) {
 void Game::moveGround(V diff) {
     moveSurface(active().pos, diff, mode);
 }
+bool Game::hullBlocks(V v, double margin) const {
+    V d = v - pad();
+    const double yaw = hullYaw();
+    V rel{d.Dot(right(yaw)), d.y, -d.Dot(forward(yaw))};
+    const auto& kit = flight.kit;
+    if (!kit.imported())
+        return inside({{}, onMoon() ? V(2.07, 0., 3.12) : V(2., 0., 3.2)}, rel, margin);
+    rel.z += onMoon() ? 0. : .094;
+    double width = kit.body().span.x * .5 + .102;
+    if (kit.orbiter()) {
+        // A tapered footprint for the nose, delta wing and engine pod.
+        width = std::clamp(1.02 + .58 * (rel.z + 2.07 + margin), 1.02, width);
+        if (rel.z > 3.48 + margin)
+            width = 1.57;
+        if (std::abs(rel.z - kit.gearShift()) < 2.03 + margin)
+            width = std::max(1.39, width);
+    }
+    return std::abs(rel.z) < kit.body().span.z * .5 + margin && std::abs(rel.x) < width + margin;
+}
 bool Game::clearSurface(V v, V p, Mode mode) const {
     if (luna.landed) {
-        V rel{v.Dot(right(luna.heading)), v.y, -v.Dot(forward(luna.heading))};
-        if (inside({{}, {2.07, 0., 3.12}}, rel, mode == Mode::Car ? 1.36 : .36))
+        if (hullBlocks(v, mode == Mode::Car ? 1.36 : .36))
             return false;
         if (mode == Mode::Foot && flat(v, car.pos) < 1.2)
             return false;
@@ -953,13 +974,13 @@ bool Game::clearSurface(V v, V p, Mode mode) const {
             return false;
         if (alpine)
             return true;
-        V d = v - pad();
-        V rel{d.Dot(right(approach.yaw)), d.y, -d.Dot(forward(approach.yaw))};
-        return (mode == Mode::Drone && rel.y > 4.) || !inside({{}, {2, 0, 3.2}}, rel, .4);
+        return (mode == Mode::Drone && v.y - pad().y > std::max(4., flight.kit.body().span.y + .28)) ||
+               !hullBlocks(v, .4);
     }
     double clearance = mode == Mode::Car ? 1.15 : .32;
-    if (outpost() && (mode != Mode::Drone || v.y < earthPad.y + 4.) &&
-        inside({earthPad, {2., 0., 3.2}}, v, clearance))
+    if ((outpost() || (stage == 5 && flight.kit.imported())) &&
+        (mode != Mode::Drone || v.y < earthPad.y + std::max(4., flight.kit.body().span.y + .28)) &&
+        hullBlocks(v, clearance))
         return false;
     if (auto boat = nearFerry(v); boat && boat->blocked(v, clearance))
         return false;
@@ -1082,6 +1103,9 @@ void Game::fly(const Control& in, double dt) {
     ship.pos = q;
 }
 void Game::step(const Control& in, double dt) {
+    if (!hatchAvailable())
+        hatchOpen = false;
+    hatch = std::clamp(hatch + dt * (hatchOpen ? .32 : -.476), 0., 1.);
     if (lowFlight()) {
         stepVertical(in, dt);
         return;

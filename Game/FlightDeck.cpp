@@ -1131,9 +1131,11 @@ void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
              : g.autoNav          ? "F 取消接驳"
                                   : "Tab 驾驶舱    W/S 油门    空格切断    V 视角",
              rightX + 16, y + 66, 14., quiet);
-        text(g.autoNav  ? "O 轨道    M 星图"
-             : g.system ? "L 手动着陆   F 接驳   O 轨道   G 目标   M 星图"
-                        : "O 轨道    F 接驳    G 目标    J 巡航    M 星图",
+        text(g.autoNav                                  ? "O 轨道    M 星图"
+             : g.flight.kit.orbiter() && !g.rack.dorsal ? (g.hatchOpen ? "Y 关舱    O 轨道    J 巡航    M 星图"
+                                                                       : "Y 开舱    O 轨道    J 巡航    M 星图")
+             : g.system                                 ? "L 手动着陆   F 接驳   O 轨道   G 目标   M 星图"
+                                                        : "O 轨道    F 接驳    G 目标    J 巡航    M 星图",
              rightX + 16, y + 101, 14., quiet);
     }
     double yc = height - 85.;

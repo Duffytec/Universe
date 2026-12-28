@@ -206,6 +206,9 @@ def main():
     moon_truck(bank,root,components)
     from launch import stack
     stack(bank,root)
+    from crew import orbiter,capsules
+    orbiter(bank,root)
+    capsules(bank,root)
     bank.finish(opts.game)
 
 if __name__=="__main__":

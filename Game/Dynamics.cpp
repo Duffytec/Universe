@@ -644,7 +644,7 @@ void Game::groundForces(const Control& in, double dt) {
 
     nearby.resolve();
     if (!nearby.pairs.empty())
-        poseRig(work.pieces, system, pad(), site());
+        placeRig(work.pieces, rack);
     struct Contact {
         V* pos;
         V* speed;

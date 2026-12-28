@@ -289,13 +289,39 @@ Flotation flotation(const std::vector<Piece>& parts) {
 bool Workshop::recount() {
     return composeRig(pieces, false) == nullptr;
 }
-void poseRig(std::vector<Piece>& parts, int system, V pad, int site) {
+Game::Rack Game::rackFor(const std::vector<Piece>& parts) const {
+    const auto& kit = flight.kit;
+    Rack out;
+    out.inside = kit.orbiter();
+    for (const auto& p : parts) {
+        if (!p.onboard())
+            continue;
+        out.loaded = true;
+        // Inscribe the *entire* assembly in the measured curved bay. Leave
+        // a gap both at the door liner and where the cradle meets the floor.
+        if (out.inside &&
+            (std::abs(p.offset.x) + support(p, {1., 0., 0.}) > .606 || p.offset.y + .5 * p.size.y > .906 ||
+             std::abs(p.offset.z) + support(p, {0., 0., 1.}) > 2.31))
+            out.inside = false;
+    }
+    out.dorsal = out.loaded && kit.imported() && !out.inside;
+    if (out.inside)
+        out.deck = {0., -1.294, -.216};
+    else if (out.dorsal)
+        out.deck = kit.orbiter() ? V(0., .317, -.426) : V(0., kit.body().span.y * .5 + .11, -.12);
+    else
+        out.deck = {0., 3.02 - lunarCabin(), .954};
+    return out;
+}
+void Game::placeRig(std::vector<Piece>& parts, const Rack& rack) const {
+    int site = this->site();
+    V anchor = rack.deck + V(0., lunarCabin(), onMoon() ? 0. : -.094);
     for (auto& p : parts) {
         if (p.root())
             continue;
         if (p.onboard()) {
             p.site = system;
-            p.p = pad + V(0., 3.02, .86) + p.offset;
+            p.p = pad() + yawed(anchor + p.offset, hullYaw());
             p.v = {};
             p.yaw = p.twist;
             p.pitch = p.bank = 0.;
