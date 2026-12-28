@@ -8,6 +8,8 @@ flat in vec2 channel;
 uniform sampler2DArray skin;
 uniform sampler2DShadow shadow;
 uniform int pass, world,ascending,pilotCar;
+uniform int poleCount;
+uniform vec3 streetPoles[10];
 uniform vec3 eye,sun,cabinLight,ram,dial,planetDirection;
 uniform float planetFlux;
 uniform float eclipse,seaLevel,clearance,draft,cruise;
@@ -131,6 +133,16 @@ void main(){
     vec3 illumination=key*(nl*vis*daylight);
     vec3 result=base*(1.-.75*metallic)*(ambient+illumination*.81);
     result+=F*(D*V)*illumination;
+    if(world==0&&pass==0&&poleCount>0&&dist<95.){
+        for(int i=0;i<poleCount;++i){
+            vec3 gap=streetPoles[i]-P;
+            float sq=dot(gap,gap);
+            vec3 l=gap*inversesqrt(sq+.01);
+            float irradiance=max(0.,dot(n,l));
+            float coat=pow(max(0.,dot(reflect(-l,n),normalize(E-P))),46.);
+            result+=vec3(1.,.797,.601)*(.58*base*irradiance+.371*coat)*(1.-daylight)/(1.+.033*sq);
+        }
+    }
     result+=env*env*indirect*(1.-.58*rough);
     if(effect==1||glass){
         float stripe=exp(-86.*abs(ray.y+.334*ray.x-.225))*(.37+.63*abs(ray.z));

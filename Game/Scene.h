@@ -33,7 +33,9 @@ enum Material {
     GravelRoof = 34,
     PavementSlab,
     Weatherboard,
-    Crosswalk
+    Crosswalk,
+    SignalNorth,
+    SignalEast
 };
 enum Shape {
     Box,
@@ -164,6 +166,7 @@ struct Scene {
         std::vector<Instance> parts;
         std::vector<Chunk> blocks;
         std::vector<Plant> canopy;
+        std::vector<F> lights;
         V centre{1.e9, 1.e9, 1.e9}, origin{};
         int quality = -1;
     } urban;

@@ -93,9 +93,10 @@ void startExercise(Game& g, Exercise e, unsigned visit) {
             g.command(Command::Car);
             g.thirdPerson = true;
             g.tiltSurface = -.13;
-            g.panSurface = -.16;
+            g.panSurface = night ? .045 : -.16;
             g.distanceFactor = .85;
         }
+        g.traffic.neighbourhood(0., g.earth, g.active().pos, g.body.pos, g.car.pos, {}, g.car.yaw, {});
         if (e == Exercise::Roam && t.place >= 0) {
             g.say((places[t.place].name + "    /    C 汽车    V 无人机    M 地图").c_str());
             return;

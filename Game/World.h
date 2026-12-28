@@ -168,12 +168,39 @@ struct Traffic {
     double accumulator = 0.;
     Traffic();
     void update(double dt, V walker, V remote, V remoteVel = {}, double yaw = 0., V walkerVel = {});
+    // Four nearby delivery circuits share the same steering, gap and impact model.
+    // A distant district has no agents and consumes no simulation steps.
+    struct Lane {
+        V p{}, u{}, v{};
+        double x = 0., z = 0., yaw = 0., phase = 0.;
+        static constexpr int capacity = 3;
+        struct Crossing {
+            double s;
+            bool alongX;
+        };
+        std::array<Crossing, 16> stops{};
+        int intersections = 0;
+        double clock = 0.;
+        double signalGap(double s, double v) const;
+        std::array<Vehicle, capacity> cars{};
+        double lap() const;
+        double arc(double d) const;
+        double nextTurn(double d) const;
+        Pilot pose(double d) const;
+    };
+    std::array<Lane, 4> routes{};
+    V seen{1.e9, 0., 1.e9};
+    uint32_t settlement = 0;
+    int used = 0;
+    double localStep = 0.;
+    int total() const { return count + used * Lane::capacity; }
+    void neighbourhood(double dt, double epoch, V eye, V walker, V remote, V velocity, double yaw, V walkerVel);
     double speed(int i) const;
     double travel(int i) const;
     double steer(int i) const;
     bool braking(int i) const;
     Pilot pose(int i) const;
-    // Actor-centred broad phase, only the 12-metre cell of the caller is read.
+    // Harbour broad phase reads a 12 m cell. Away from the port the set is bounded by four local lanes.
     double contact(V& p, double yaw, double width, double depth, double height, double mass, V& velocity,
                    double* spin = nullptr);
     void save(std::ostream& f) const;

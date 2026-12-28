@@ -1014,6 +1014,28 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     // One six-float lamp pair per nearby vehicle, packed into two vec4s.
     // No full-scene light pass for traffic, and no draw lists for far cars.
     std::array<float, 40> motors{};
+    int numPoles = 0;
+    std::array<F, 10> lights;
+    if (!g.site() && g.streaming() && !pass && light.y < .18) {
+        F observer = floats(v.pos - shift);
+        std::array<float, 10> ranks{};
+        int limit = stats.quality == 2 ? 10 : stats.quality == 1 ? 6 : 3;
+        for (auto pos : s.urban.lights) {
+            auto d = pos - observer;
+            float r = d.Dot(d);
+            if (r > 103.f * 103.f || (numPoles == limit && r >= ranks[limit - 1]))
+                continue;
+            int slot = std::min(numPoles, limit - 1);
+            while (slot && ranks[slot - 1] > r) {
+                lights[slot] = lights[slot - 1];
+                ranks[slot] = ranks[slot - 1];
+                --slot;
+            }
+            ranks[slot] = r;
+            lights[slot] = pos;
+            numPoles = std::min(limit, numPoles + 1);
+        }
+    }
     int lamps = 0;
     if (pass == 0 && g.phase == Phase::Ground && g.streaming() && (g.site() == 0 || g.mode == Mode::Car)) {
         auto headlights = [&](const Pilot& car, double pitch, double intensity, double rear) {
@@ -1032,11 +1054,11 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         };
         if (g.mode == Mode::Car)
             headlights(g.car, g.roadPitch + g.motion.pitch, 1.24, g.longG < -.1 ? 1. : .16);
-        if (!g.site() && flat(v.pos, initial) < 252.) {
-            std::array<std::pair<double, int>, Traffic::count> list;
+        if (!g.site() && (flat(v.pos, initial) < 252. || g.traffic.used)) {
+            std::array<std::pair<double, int>, Traffic::count + 4 * Traffic::Lane::capacity> list;
             int n = 0;
             double radius = light.y < .13 ? 62. : 38.;
-            for (int i = 0; i < Traffic::count; i++) {
+            for (int i = flat(v.pos, initial) < 252. ? 0 : Traffic::count; i < g.traffic.total(); i++) {
                 auto p = g.traffic.pose(i);
                 double dist = (p.pos - v.pos).GetSquaredLength();
                 if (dist < radius * radius)
@@ -1135,6 +1157,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         if (pass != 2) {
             if (&pr == &world) {
                 pr.set("streetDetail", stats.quality);
+                pr.set("crossingTime", float(fmod(g.earth, 48.)));
                 for (int i = 0; i < 2; ++i) {
                     glActiveTexture(GL_TEXTURE8 + i);
                     glBindTexture(GL_TEXTURE_2D_ARRAY, masonry[i]);
@@ -1142,6 +1165,11 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 glActiveTexture(GL_TEXTURE0);
             }
             pr.set("sun", light);
+            if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle) {
+                pr.set("poleCount", numPoles);
+                if (numPoles)
+                    glUniform3fv(pr.get("streetPoles[0]"), numPoles, &lights[0].x);
+            }
             if (&pr == &world || &pr == &terrainProgram) {
                 pr.set("streetLamps", lamps);
                 if (lamps)

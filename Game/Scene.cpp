@@ -1432,6 +1432,7 @@ void Scene::streets(V eye, int quality) {
         cache.parts.clear();
         cache.blocks.clear();
         cache.canopy.clear();
+        cache.lights.clear();
         Lists draft;
         draft.origin = moving.origin;
         // Near, medium, horizon. A distant block never allocates railings or street props.
@@ -1498,10 +1499,12 @@ void Scene::streets(V eye, int quality) {
                             if (near) {
                                 V pole(s * (left + .96), 0., s * (north + .96));
                                 crossing.rod(pole, pole + Y * 4.46, .093, pewter);
-                                crossing.box(pole + Y * 3.92 + Z * .16, {.376, 1.21, .34}, ink);
+                                crossing.box(pole + Y * 3.92 + Z * (.19 * s), {.46, 1.27, .267}, ink,
+                                             SignalNorth);
+                                crossing.box(pole + Y * 3.92 + X * (.19 * s), {.46, 1.27, .267}, ink,
+                                             SignalEast, Box, pi * .5);
                                 crossing.box(pole + Y * 2.91, {1.42, .326, .06}, V(.108, .251, .23), Paint);
-                                crossing.box(pole + Y * 4.249 + Z * .34, {.176, .164, .035},
-                                             V(.825, .135, .054), Light);
+                                crossing.box(pole + Y * 4.597, {.65, .104, .62}, ink);
                             }
                         }
                     }
@@ -1629,10 +1632,19 @@ void Scene::streets(V eye, int quality) {
                                 if (t.aridity < .74 || u == 0)
                                     plant(p, height + u * .461, i + j * 3.11 + u, .44 + .146 * u, 1);
                             }
-                            if (dist < 234.) {
-                                V p = centre + block.axis(verge + Z * (d * .191));
-                                Model pole(draft, p, t.yaw + (l < 0 ? pi : 0.));
-                                lamp(pole);
+                            if (dist < 214.) {
+                                auto streetLight = [&](V point, double azimuth) {
+                                    V p = centre + block.axis(point);
+                                    Model pole(draft, p, t.yaw + azimuth);
+                                    lamp(pole);
+                                    cache.lights.push_back(
+                                        floats(p + pole.axis({2., 6.37, 0.}) - moving.origin));
+                                };
+                                streetLight(verge + Z * (l * d * .21), l < 0 ? pi : 0.);
+                                streetLight(middlePoint + V(-l * w * .23, .113, l * (d * .5 - 1.52)),
+                                            l * pi * .5);
+                                if (near && (i == 0 || i == -1))
+                                    streetLight(verge - Z * (l * d * .21), l < 0 ? pi : 0.);
                             }
                         }
                     }
@@ -1821,6 +1833,19 @@ void Scene::update(const Game& g, bool exterior) {
             }
             courierEV(car, live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0., coachPaint(g.coach),
                       false, true, g.coach, flat(ev.pos, eye));
+        }
+    }
+    if (!system && g.streaming()) {
+        static constexpr int model[] = {1, 6, 5, 2, 3, 8, 6, 1, 7, 5, 4, 6};
+        for (int k = Traffic::count; k < g.traffic.total(); k++) {
+            auto car = g.traffic.pose(k);
+            double d = length(car.pos - eye);
+            if (d > 378.)
+                continue;
+            int type = model[(k - Traffic::count) % std::size(model)];
+            Model agent(moving, car.pos, car.yaw);
+            courierEV(agent, nullptr, g.traffic.travel(k) / .344, g.traffic.steer(k), coachPaint(type),
+                      g.traffic.braking(k), true, type, d);
         }
     }
     if (!system && flat(eye, initial) < 600.) {

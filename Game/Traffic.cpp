@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Districts.h"
 #include <istream>
 #include <ostream>
 
@@ -80,19 +81,37 @@ Traffic::Traffic() {
     refresh();
 }
 double Traffic::travel(int i) const {
+    if (i >= count) {
+        auto& lane = routes[(i - count) / Lane::capacity];
+        auto& car = lane.cars[(i - count) % Lane::capacity];
+        return lane.arc(car.arcLength + shift(car, localStep));
+    }
     return arc(cars[i].arcLength + shift(cars[i], accumulator));
 }
 double Traffic::speed(int i) const {
+    if (i >= count) {
+        auto& car = routes[(i - count) / Lane::capacity].cars[(i - count) % Lane::capacity];
+        return std::max(0., car.speed + car.accel * localStep);
+    }
     return std::max(0., cars[i].speed + cars[i].accel * accumulator);
 }
 bool Traffic::braking(int i) const {
+    if (i >= count)
+        return routes[(i - count) / Lane::capacity].cars[(i - count) % Lane::capacity].accel < -.69 ||
+               speed(i) < .61;
     return cars[i].accel < -.69 || speed(i) < .61;
 }
 double Traffic::steer(int i) const {
     auto s = travel(i);
+    if (i >= count) {
+        auto& lane = routes[(i - count) / Lane::capacity];
+        return atan(2.79 * wrap(lane.pose(s + 1.56).yaw - lane.pose(s - 1.56).yaw) / 3.12);
+    }
     return atan(2.79 * wrap(roadAt(s + 1.56).yaw - roadAt(s - 1.56).yaw) / 3.12);
 }
 Pilot Traffic::pose(int i) const {
+    if (i >= count)
+        return routes[(i - count) / Lane::capacity].pose(travel(i));
     return roadAt(travel(i));
 }
 void Traffic::refresh() {
@@ -106,91 +125,265 @@ void Traffic::refresh() {
                 field[j * columns + i] |= 1u << k;
     }
 }
+
+namespace {
+constexpr double tightRadius = 4.43, tightArc = tightRadius * pi * .5;
+double offsetFor(int street, bool vertical) {
+    return street == 0 ? (vertical ? 2.824 : 2.44) : 1.671;
+}
+} // namespace
+double Traffic::Lane::lap() const {
+    return 2. * (x + z) + 4. * tightArc;
+}
+double Traffic::Lane::signalGap(double s, double speed) const {
+    double ahead = lap();
+    for (int k = 0; k < intersections; ++k) {
+        auto& stop = stops[k];
+        double t = std::fmod(clock + (stop.alongX ? 24. : 0.), 48.);
+        if (t < 20.)
+            continue;
+        double distance = arc(stop.s - s);
+        // Continue through amber if braking would require more than 3.8 m/s².
+        if (t < 23. && distance < .45 * speed + speed * speed / 7.6)
+            continue;
+        ahead = std::min(ahead, distance);
+    }
+    return ahead;
+}
+double Traffic::Lane::arc(double s) const {
+    double length = lap();
+    return s - floor(s / length) * length;
+}
+double Traffic::Lane::nextTurn(double s) const {
+    double d = arc(s);
+    if (d >= lap() * .5)
+        d -= lap() * .5;
+    if (d < z)
+        return z - d;
+    if (d < z + tightArc)
+        return 0.;
+    return std::max(0., z + x + tightArc - d);
+}
+Pilot Traffic::Lane::pose(double s) const {
+    double d = arc(s);
+    bool reverse = d >= lap() * .5;
+    if (reverse)
+        d -= lap() * .5;
+    double a, b, theta;
+    if (d < z) {
+        a = -tightRadius;
+        b = -d;
+        theta = 0.;
+    } else if (d < z + tightArc) {
+        theta = (d - z) / tightRadius;
+        a = -tightRadius * cos(theta);
+        b = -z - tightRadius * sin(theta);
+    } else if (d < z + tightArc + x) {
+        theta = pi * .5;
+        a = d - z - tightArc;
+        b = -z - tightRadius;
+    } else {
+        double k = (d - z - tightArc - x) / tightRadius;
+        a = x + tightRadius * sin(k);
+        b = -z - tightRadius * cos(k);
+        theta = pi * .5 + k;
+    }
+    if (reverse) {
+        a = x - a;
+        b = -z - b;
+        theta += pi;
+    }
+    return {p + u * a + v * b, wrap(yaw + theta), 0.};
+}
+namespace {
+template <size_t N>
+void follow(std::array<Traffic::Vehicle, N>& cars, const Traffic::Lane* lane, V walker, V remote, V remoteVel,
+            double yaw, V walkerVel) {
+    constexpr int count = N;
+    constexpr double period = Traffic::period;
+    auto cycle = [lane](double s) { return lane ? lane->arc(s) : arc(s); };
+    auto atDistance = [lane](double s) { return lane ? lane->pose(s) : roadAt(s); };
+    for (auto& car : cars) {
+        car.arcLength = cycle(car.arcLength + shift(car, period));
+        car.speed = std::max(0., car.speed + car.accel * period);
+    }
+    auto next = cars;
+    for (int i = 0; i < count; i++) {
+        auto& car = cars[i];
+        auto& lead = cars[(i + 1) % count];
+        double s = car.arcLength, v = car.speed, front = lead.speed;
+        double gap = cycle(lead.arcLength - s) - 5.04;
+        if (lane) {
+            double halt = lane->signalGap(s, v);
+            if (halt < gap) {
+                gap = halt;
+                front = 0.;
+            }
+        }
+        auto here = atDistance(s);
+        auto detect = [&](V point, V velocity, double width, double length, double heading) {
+            V delta = point - here.pos;
+            if (delta.y > 2.32 || delta.y < -2. || delta.Dot(delta) > 42. * 42. || gap < 0.)
+                return;
+            for (double d = 0.; d < std::min(36., gap + 6.); d += 2.) {
+                auto at = atDistance(s + d);
+                V f = forward(at.yaw), r = right(at.yaw);
+                double a = std::abs(sin(heading - at.yaw)), b = std::abs(cos(heading - at.yaw));
+                V predicted = point - at.pos;
+                double longitudinal = predicted.Dot(f);
+                double time = std::clamp((longitudinal + d - 2.) / std::max(3., v), 0., .87);
+                if (fabs(longitudinal) > 1.32 ||
+                    fabs(predicted.Dot(r) + time * velocity.Dot(r)) > 1.212 + width * b + length * a)
+                    continue;
+                double travel = d + longitudinal;
+                if (travel < -.63)
+                    return;
+                double free = travel - 2.54 - length * b - width * a;
+                if (free < gap) {
+                    gap = free;
+                    front = std::max(0., velocity.Dot(f));
+                }
+                break;
+            }
+        };
+        detect(walker, walkerVel, .32, .32, 0.);
+        detect(remote, remoteVel, 1.033, 2.309, yaw);
+        constexpr double maxAccel = 2.29, comfortable = 2.88;
+        double cap = lane ? std::min(9.78, sqrt(13.54 + lane->nextTurn(s) * 3.21))
+                          : std::min(11.42, sqrt(27.6 + corner(s) * 3.84));
+        double approach = std::max(0., v * 1.036 + v * (v - front) / (2. * sqrt(maxAccel * comfortable)));
+        double goal = 1.54 + approach;
+        double freeDrive = v / cap;
+        double braking = std::min(10., goal / std::max(.1, gap));
+        double a = maxAccel * (1. - freeDrive * freeDrive * freeDrive * freeDrive - braking * braking);
+        bool emergency = gap < 1.33 + std::max(.0, (v * v - front * front) / 11.2);
+        a = std::clamp(a, car.accel - (emergency ? 2.17 : .54), car.accel + .466);
+        a = std::clamp(a, -9.12, maxAccel);
+        if (gap < .26 + v * period) {
+            // Last resort for a pedestrian or printed vehicle entering
+            // between two ticks. Do not invert the order on the ring.
+            next[i].speed = std::clamp((gap - .06) / period, 0., v);
+            a = std::min(0., a);
+        }
+        next[i].accel = std::max(a, -next[i].speed / period);
+    }
+    cars = next;
+}
+} // namespace
+void Traffic::neighbourhood(double dt, double epoch, V eye, V walker, V remote, V velocity, double yaw,
+                            V walkerVel) {
+    if (std::abs(eye.x - seen.x) > 137. || std::abs(eye.z - seen.z) > 137.) {
+        seen = eye;
+        Town closest;
+        double best = 577.;
+        for (const auto& t : nearbyTowns(eye, 682.)) {
+            V q = t.local(eye);
+            double d = std::max(std::abs(q.x) - t.halfX(), std::abs(q.z) - t.halfZ());
+            if (d < best) {
+                closest = t;
+                best = d;
+            }
+        }
+        if (!closest.exists()) {
+            used = 0;
+            return;
+        }
+        const auto& t = closest;
+        if (!used || settlement != t.seed) {
+            settlement = t.seed;
+            used = 0;
+            localStep = 0.;
+            Random random{t.seed ^ 0x2fbb971u};
+            for (int b : {-1, 1})
+                for (int a : {-1, 1}) {
+                    // Only use a complete rectangle of streets. Adjacent loops use
+                    // opposite lanes and all turns stay on the near side of the junction.
+                    int nx = std::min(t.nx, 1 + int(random.next() * 3.4));
+                    int nz = std::min(t.nz, 1 + int(random.next() * 3.4));
+                    for (int step = 0; step < nz; ++step) {
+                        int j = b < 0 ? -step - 1 : step;
+                        while (nx > 1 && !t.occupied(a < 0 ? -nx : nx - 1, j))
+                            --nx;
+                    }
+                    auto& lane = routes[used++];
+                    int i0 = a < 0 ? -nx : 0, i1 = a < 0 ? 0 : nx, j0 = b < 0 ? -nz : 0, j1 = b < 0 ? 0 : nz;
+                    double x0 = t.xStreet(i0) + offsetFor(i0, true), x1 = t.xStreet(i1) - offsetFor(i1, true);
+                    double z0 = t.zStreet(j0) + offsetFor(j0, false), z1 = t.zStreet(j1) - offsetFor(j1, false);
+                    lane.p = t.point(x0 + tightRadius, z1 - tightRadius);
+                    lane.x = x1 - x0 - 2. * tightRadius;
+                    lane.z = z1 - z0 - 2. * tightRadius;
+                    lane.u = t.u;
+                    lane.v = t.v;
+                    lane.yaw = t.yaw;
+                    lane.phase = random.next() * lane.lap();
+                    lane.intersections = 0;
+                    auto stop = [&](int i, int j, double s, bool across) {
+                        if ((!i || !j) && t.occupied(i, j) && t.occupied(i - 1, j - 1))
+                            lane.stops[lane.intersections++] = {lane.arc(s - 11.4), across};
+                    };
+                    for (int n = 0; n < nz; ++n) {
+                        stop(i0, j0 + n, z1 - tightRadius - t.zStreet(j0 + n), false);
+                        stop(i1, j1 - n, lane.lap() * .5 + t.zStreet(j1 - n) - z0 - tightRadius, false);
+                    }
+                    for (int n = 0; n < nx; ++n) {
+                        stop(i1 - n, j0, lane.z + tightArc + t.xStreet(i1 - n) - x0 - tightRadius, true);
+                        stop(i0 + n, j1,
+                             lane.lap() * .5 + lane.z + tightArc + x1 - tightRadius - t.xStreet(i0 + n), true);
+                    }
+                    for (int i = 0; i < Lane::capacity; ++i) {
+                        double d = lane.arc(lane.phase + epoch * 6.1 + lane.lap() * i / Lane::capacity);
+                        for (int avoid = 0; avoid < 6; ++avoid) {
+                            auto q = lane.pose(d).pos;
+                            if (flat(q, walker) > 13. && flat(q, remote) > 18.)
+                                break;
+                            d = lane.arc(d - 9.1);
+                        }
+                        lane.cars[i] = {d, std::min(8.1, sqrt(13.54 + lane.nextTurn(d) * 3.21)), 0.};
+                    }
+                }
+        }
+    }
+    if (!used)
+        return;
+    localStep += dt;
+    while (localStep >= period - 1.e-12) {
+        localStep = std::max(0., localStep - period);
+        for (int i = 0; i < used; ++i) {
+            routes[i].clock = epoch - localStep;
+            follow(routes[i].cars, &routes[i], walker, remote, velocity, yaw, walkerVel);
+        }
+    }
+}
 void Traffic::update(double dt, V walker, V remote, V remoteVel, double yaw, V walkerVel) {
     // Smooth constant-acceleration interpolation between controller ticks.
     // Longitudinal control uses relative speed and a dynamic bumper gap (IDM).
     accumulator += dt;
     while (accumulator >= period - 1.e-12) {
         accumulator = std::max(0., accumulator - period);
-        for (auto& car : cars) {
-            car.arcLength = arc(car.arcLength + shift(car, period));
-            car.speed = std::max(0., car.speed + car.accel * period);
-        }
-        auto next = cars;
-        for (int i = 0; i < count; i++) {
-            auto& car = cars[i];
-            auto& lead = cars[(i + 1) % count];
-            double s = car.arcLength, v = car.speed, front = lead.speed;
-            double gap = arc(lead.arcLength - s) - 5.04;
-            auto here = roadAt(s);
-            auto detect = [&](V point, V velocity, double width, double length, double heading) {
-                V delta = point - here.pos;
-                if (point.y > 2.32 || point.y < -2. || delta.Dot(delta) > 42. * 42. || gap < 0.)
-                    return;
-                for (double d = 0.; d < std::min(36., gap + 6.); d += 2.) {
-                    auto at = roadAt(s + d);
-                    V f = forward(at.yaw), r = right(at.yaw);
-                    double a = std::abs(sin(heading - at.yaw)), b = std::abs(cos(heading - at.yaw));
-                    V predicted = point - at.pos;
-                    double longitudinal = predicted.Dot(f);
-                    double time = std::clamp((longitudinal + d - 2.) / std::max(3., v), 0., .87);
-                    if (fabs(longitudinal) > 1.32 ||
-                        fabs(predicted.Dot(r) + time * velocity.Dot(r)) > 1.212 + width * b + length * a)
-                        continue;
-                    double travel = d + longitudinal;
-                    if (travel < -.63)
-                        return;
-                    double free = travel - 2.54 - length * b - width * a;
-                    if (free < gap) {
-                        gap = free;
-                        front = std::max(0., velocity.Dot(f));
-                    }
-                    break;
-                }
-            };
-            detect(walker, walkerVel, .32, .32, 0.);
-            detect(remote, remoteVel, 1.033, 2.309, yaw);
-            constexpr double maxAccel = 2.29, comfortable = 2.88;
-            double cap = std::min(11.42, sqrt(27.6 + corner(s) * 3.84));
-            double approach = std::max(0., v * 1.036 + v * (v - front) / (2. * sqrt(maxAccel * comfortable)));
-            double goal = 1.54 + approach;
-            double freeDrive = v / cap;
-            double braking = std::min(10., goal / std::max(.1, gap));
-            double a = maxAccel * (1. - freeDrive * freeDrive * freeDrive * freeDrive - braking * braking);
-            bool emergency = gap < 1.33 + std::max(.0, (v * v - front * front) / 11.2);
-            a = std::clamp(a, car.accel - (emergency ? 2.17 : .54), car.accel + .466);
-            a = std::clamp(a, -9.12, maxAccel);
-            if (gap < .26 + v * period) {
-                // Last resort for a pedestrian or printed vehicle entering
-                // between two ticks. Do not invert the order on the ring.
-                next[i].speed = std::clamp((gap - .06) / period, 0., v);
-                a = std::min(0., a);
-            }
-            next[i].accel = std::max(a, -next[i].speed / period);
-        }
-        cars = next;
+        follow(cars, nullptr, walker, remote, remoteVel, yaw, walkerVel);
         refresh();
     }
 }
 double Traffic::contact(V& p, double yaw, double width, double depth, double height, double mass, V& velocity,
                         double* spin) {
-    if (p.y > 2.43 || p.y + height < 0.)
-        return 0.;
     int i = tileX(p.x), j = tileZ(p.z);
-    if (i < 0 || j < 0 || i >= columns || j >= rows)
+    bool port = i >= 0 && j >= 0 && i < columns && j < rows;
+    if (port && (p.y > 2.43 || p.y + height < 0.))
         return 0.;
-    uint32_t mask = field[j * columns + i];
+    uint32_t mask = port ? field[j * columns + i] : ((1u << (used * Lane::capacity)) - 1u);
     if (!mask)
         return 0.;
     V f = forward(yaw), r = right(yaw);
     double peak = 0.;
-    for (int k = 0; mask; ++k, mask >>= 1) {
+    for (int k = port ? 0 : count; mask; ++k, mask >>= 1) {
         if (!(mask & 1u))
             continue;
         Pilot other = pose(k);
         V d = p - other.pos;
+        if (d.y + height < 0. || d.y > (k % 4 == 2 ? 2.327 : 1.889))
+            continue;
         d.y = 0.;
-        if (d.Dot(d) > 34. || p.y > (k % 4 == 2 ? 2.327 : 1.889))
+        if (d.Dot(d) > 34.)
             continue;
         V g = forward(other.yaw), s = right(other.yaw);
         double penetration = 1.e12;
@@ -221,7 +414,10 @@ double Traffic::contact(V& p, double yaw, double width, double depth, double hei
         double align = g.Dot(axis);
         double impulse = closing * 1.041 / (1. / mass + align * align / 1660.);
         double after = std::clamp(v - align * impulse / 1660., 0., 13.72);
-        double room = arc(travel((k + 1) % count) - travel(k)) - 5.04;
+        auto* district = port ? nullptr : &routes[(k - count) / Lane::capacity];
+        int idx = port ? 0 : (k - count) % Lane::capacity;
+        double room = port ? arc(travel((k + 1) % count) - travel(k)) - 5.04
+                           : district->arc(travel(k - idx + (idx + 1) % Lane::capacity) - travel(k)) - 5.04;
         after = std::min(after, std::max(0., (room - .06) / period));
         double next = after * align - velocity.Dot(axis) + .041 * closing;
         velocity += axis * std::max(0., next);
@@ -230,7 +426,10 @@ double Traffic::contact(V& p, double yaw, double width, double depth, double hei
                          std::clamp(d.Dot(r), -width, width) * axis.Dot(f);
             *spin = std::clamp(*spin - .157 * arm * next, -1.63, 1.63);
         }
-        cars[k] = {arc(travel(k) - after * accumulator), after, 0.};
+        if (port)
+            cars[k] = {arc(travel(k) - after * accumulator), after, 0.};
+        else
+            district->cars[idx] = {district->arc(travel(k) - after * localStep), after, 0.};
     }
     return peak;
 }

@@ -108,6 +108,53 @@ int main(int argc, char** argv) {
               << ", actual " << rough << " at " << worst.x << ", " << worst.z << "\n";
     CHECK(path > 11000 && lateral > 120 && !miss && !blocked);
     CHECK(grade < .145 && rough < .175);
+    {
+        Traffic::Lane testLane;
+        testLane.x = 200.;
+        testLane.z = 96.;
+        testLane.stops[0] = {30., false};
+        testLane.stops[1] = {130., true};
+        testLane.intersections = 2;
+        for (double epoch : {0., 48., 85920.}) {
+            testLane.clock = epoch + 4.;
+            CHECK(testLane.signalGap(10., 9.) == 120.); // through green, wait across it
+            testLane.clock = epoch + 21.;
+            CHECK(testLane.signalGap(10., 9.) == 20.);  // amber, can stop
+            CHECK(testLane.signalGap(25., 9.) == 105.); // too close, clear junction
+            testLane.clock = epoch + 23.;
+            CHECK(testLane.signalGap(25., 9.) == 5.); // all-red interval
+            testLane.clock = epoch + 24.;
+            CHECK(testLane.signalGap(125., 9.) == testLane.lap() - 95.);
+        }
+        Traffic flow;
+        auto t = district(0, 0);
+        V remote = t.p + V(0., 0., 140.);
+        V stop = t.point(2.824, 27.);
+        flow.neighbourhood(0., 0., t.p, stop, remote, {}, 0., {});
+        CHECK(flow.total() == Traffic::count + 12);
+        double closest = 1.e8, velocity = 0., gap = 1.e8;
+        for (int j = 0; j < 1800; ++j) {
+            flow.neighbourhood(.1, j * .1, t.p, stop, remote, {}, 0., {});
+            for (int i = Traffic::count; i < flow.total(); ++i) {
+                auto car = flow.pose(i);
+                auto r = roadSample(car.pos.x, car.pos.z);
+                CHECK(r.paved() && !districtObstacle(car.pos, 1.18));
+                closest = std::min(closest, flat(car.pos, stop));
+                velocity = std::max(velocity, flow.speed(i));
+                for (int k = i + 1; k < flow.total(); ++k)
+                    gap = std::min(gap, flat(car.pos, flow.pose(k).pos));
+            }
+        }
+        std::cout << "City crews, 180 s, top speed " << velocity << " m/s, pedestrian " << closest
+                  << " m, centres " << gap << " m\n";
+        CHECK(closest > 2.65 && closest < 8. && gap > 2.56 && velocity > 5.);
+        auto q = flow.pose(Traffic::count);
+        V p = q.pos + right(q.yaw) * 1.3, v = -right(q.yaw) * 6.7;
+        double contact = flow.contact(p, q.yaw, .95, 2.1, 1.64, 1680., v);
+        CHECK(contact > 6. && flat(p, q.pos) > 1.93);
+        flow.neighbourhood(.1, 181., initial, initial, remote, {}, 0., {});
+        CHECK(flow.total() == Traffic::count);
+    }
     auto inspect = [](int begin, int end, int sign) {
         double sum = 0.;
         for (int n = begin; n != end; n += sign) {

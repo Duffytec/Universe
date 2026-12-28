@@ -1236,13 +1236,16 @@ void Game::step(const Control& in, double dt) {
         }
         return;
     }
-    if (!site() && (flat(active().pos, initial) < 650. || flat(body.pos, initial) < 650.)) {
+    if (!site()) {
         const auto& ev = work.pilot && mode != Mode::Car ? roadCar : car;
         V speed = mode == Mode::Car ? forward(ev.yaw) * velocity + right(ev.yaw) * motion.lateral : streetSpeed;
         V pace = mode == Mode::Foot
                      ? (forward(body.yaw) * in.move + right(body.yaw) * in.strafe) * (in.sprint ? 7.5 : 4.2)
                      : V{};
-        traffic.update(dt, body.pos, work.stripped && !work.pilot ? V(1.e6) : ev.pos, speed, ev.yaw, pace);
+        V remote = work.stripped && !work.pilot ? V(1.e6) : ev.pos;
+        if (flat(active().pos, initial) < 650. || flat(body.pos, initial) < 650.)
+            traffic.update(dt, body.pos, remote, speed, ev.yaw, pace);
+        traffic.neighbourhood(dt, earth, active().pos, body.pos, remote, speed, ev.yaw, pace);
     }
     if (!site() && flat(active().pos, {3, 0, -12}) < 55.)
         relay.step(dt);

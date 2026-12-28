@@ -3756,7 +3756,9 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         trace.open("frames.csv", std::ios::trunc);
         if (!trace)
             throw std::runtime_error("Cannot open frames.csv");
-        trace << "scene,frame,wall_ms,cpu_ms,gpu_ms,present_ms\n" << std::fixed << std::setprecision(5);
+        trace << "scene,frame,wall_ms,cpu_ms,gpu_ms,present_ms,simulation_ms,query_ms,draw_ms,hud_ms,finish_ms,"
+                 "poll_ms,uploaded,visible,calls\n"
+              << std::fixed << std::setprecision(5);
     }
     bool measured = false;
     ui.automatic = false;
@@ -3790,6 +3792,10 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             continue;
         measured = true;
         auto g = scene(n);
+        if (n >= 905 && n <= 909) {
+            g = Game{};
+            startExercise(g, Exercise(int(Exercise::Boulevard) + n - 905));
+        }
         g.message.clear();
         ui.curve.active = ui.hangar.active = ui.printer.active = ui.planning = false;
         ui.plot.open = n >= 799 && n <= 805;
@@ -3840,6 +3846,11 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         // Associate each delayed timer result with its actual measured frame.
         // Incomplete queries can occupy a slot for more than one ring cycle.
         std::vector<Render::GpuMarkers::Trace> traces(passes ? frames : 0);
+        struct FrameTimes {
+            double sim, query, draw, hud, finish, poll;
+            int pages, visible, calls;
+        };
+        std::vector<FrameTimes> phases(timings ? frames : 0);
         std::array<int, 8> tag;
         tag.fill(-1);
         present.reserve(frames);
@@ -3869,6 +3880,20 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 }
                 g.step(in);
                 g.step(in);
+            } else if (n >= 905 && n <= 909) {
+                Control input;
+                if (g.mode == Mode::Car) {
+                    input.move = unitTime < .79 ? .91 : .15;
+                    input.sprint = true;
+                } else if (g.mode == Mode::Drone) {
+                    input.move = .144;
+                    input.turn = .16;
+                } else {
+                    input.move = .38;
+                    g.body.yaw = angle + .46 * sin(unitTime * pi * 2.);
+                }
+                g.step(input);
+                g.step(input);
             } else if (n >= 462 && n <= 487) {
                 Control c;
                 if (g.mode == Mode::Car)
@@ -3958,6 +3983,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                     g.step({});
                 }
             }
+            const double simulationDone = timings ? glfwGetTime() : 0.;
             int slot = r.current;
             bool previous = r.pending[slot];
             r.begin();
@@ -3974,6 +4000,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 }
                 tag[slot] = i;
             }
+            const double queryDone = timings ? glfwGetTime() : 0.;
             if (!ui.map && !ui.printer.active && !ui.hangar.active && !ui.livePlot(g))
                 r.draw(g, w, h);
             else {
@@ -3986,7 +4013,9 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 r.stats.selectedFaces = r.stats.fullFaces = 0;
                 r.stats.celestialBodies = r.stats.terrainPatches = 0;
             }
+            const double drawDone = timings ? glfwGetTime() : 0.;
             hud.render(g, cat, ui, r.stats, w, h);
+            const double hudDone = timings ? glfwGetTime() : 0.;
             if (passes) {
                 r.mark(Render::GpuMarkers::Interface);
                 r.gpuMarks.active = nullptr;
@@ -3997,9 +4026,20 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 glFinish();
             else
                 glfwSwapBuffers(window);
+            const double beforePoll = timings ? glfwGetTime() : 0.;
             glfwPollEvents();
             if (i >= 0) {
                 double now = glfwGetTime();
+                if (timings)
+                    phases[i] = {1000. * (simulationDone - t),
+                                 1000. * (queryDone - simulationDone),
+                                 1000. * (drawDone - queryDone),
+                                 1000. * (hudDone - drawDone),
+                                 1000. * (submitted - hudDone),
+                                 1000. * (now - beforePoll),
+                                 r.stats.uploaded,
+                                 r.stats.visible,
+                                 r.stats.calls};
                 present.push_back(1000 * (now - submitted));
                 times.push_back(1000 * (now - last));
                 last = now;
@@ -4034,7 +4074,10 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 trace << n << ',' << i << ',' << times[i] << ',' << cpu[i] << ',';
                 if (perFrameGpu[i] >= 0.)
                     trace << perFrameGpu[i];
-                trace << ',' << present[i] << '\n';
+                auto& phase = phases[i];
+                trace << ',' << present[i] << ',' << phase.sim << ',' << phase.query << ',' << phase.draw << ','
+                      << phase.hud << ',' << phase.finish << ',' << phase.poll << ',' << phase.pages << ','
+                      << phase.visible << ',' << phase.calls << '\n';
             }
         }
         checkGL("benchmark");

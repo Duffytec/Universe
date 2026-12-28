@@ -18,7 +18,9 @@ uniform vec3 eye,sun;
 uniform int pass,world,ascending;
 uniform float clearance,draft;
 uniform vec4 contacts[8];
-uniform int footprints,streetLamps;
+uniform int footprints,streetLamps,poleCount;
+uniform vec3 streetPoles[10];
+uniform float crossingTime;
 uniform vec4 streetCars[10];
 out vec4 pixel;
 float hash(vec2 s){
@@ -196,7 +198,17 @@ void main(){
     float warm=terra?smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y)):0.;
     vec3 light=vec3(0);
 #ifndef HEIGHTFIELD
-    if(kind>=26){
+    if(kind==38||kind==39){
+        vec2 q=modelPos.xy-vec2(.23,.635);
+        float t=mod(crossingTime+(kind==39?24.:0.),48.);
+        vec3 bulb=t<20.?vec3(.12,1.,.49):t<23.?vec3(1.,.63,.07):vec3(1.,.063,.024);
+        float signalY=t<20.?-.379:t<23.?0.:.379;
+        float fw=max(.001,fwidth(q.y));
+        float radius=length(q-vec2(0.,signalY));
+        base*=.56;
+        light+=bulb*(1.-smoothstep(.112-fw,.14+fw,radius))*1.68;
+        light+=bulb*exp(-radius*6.23)*(.382-.32*day);
+    }else if(kind>=26){
         architecture(base,light,spec,shine,n,ray,ref,dist,fres,day,warm,kind);
     }else if((kind==3||kind==18)&&abs(n.y)<.8){
         curtainWall(base,light,spec,shine,n,ray,ref,dist,fres,day,warm,kind==18);
@@ -460,7 +472,17 @@ void main(){
         }
         result*=1.-ao*(1.-smoothstep(29.,42.,dist));
     }
-    if(streetLamps>0 && dist<69. && (kind==19||kind==4||kind==5||kind==6||kind==12||kind==15)){
+    if(poleCount>0 && dist<87. && kind!=1){
+        vec3 pool=vec3(0.);
+        for(int i=0;i<poleCount;++i){
+            vec3 gap=streetPoles[i]-P;
+            float sq=dot(gap,gap);
+            float focus=max(.0,dot(n,gap))*inversesqrt(sq+.01);
+            pool+=vec3(1.,.802,.619)*(focus*smoothstep(-.1,4.,gap.y)/(1.+.0194*sq))*(1.-smoothstep(236.,513.,sq));
+        }
+        result+=(base+.048)*pool*(1.-day)*2.69*(1.-smoothstep(56.,87.,dist));
+    }
+    if(streetLamps>0 && dist<69. && (kind==19||kind==4||kind==5||kind==6||kind==12||kind==15||kind==35||kind==37)){
         vec3 pool=vec3(0.);
         float blocked=0.;
         float dim=1.-smoothstep(-.09,.17,sun.y);
