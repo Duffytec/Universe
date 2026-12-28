@@ -13,6 +13,15 @@ using namespace tide;
     } while (0)
 int main(int argc, char** argv) {
     loadRelief(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("Game/data"));
+    int rw = 0, rh = 0;
+    auto values = elevationData(rw, rh);
+    TEST(values && rw == 4320 && rh == 2160);
+    uint64_t total = 0, moment = 0;
+    for (int i = 0; i < rw * rh; ++i) {
+        total += values[i];
+        moment += uint64_t(i + 1) * values[i];
+    }
+    TEST(total == 906345088 && moment == 4236233303209137ull);
     // Check orientation and indexing, including variable-length runs on both
     // sides of the 180-degree line and the first / last row.
     uint64_t sum = 0, weighted = 0;

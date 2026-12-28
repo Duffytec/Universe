@@ -2,6 +2,7 @@
 #include "Districts.h"
 #include "World.h"
 #include <fstream>
+#include <cstring>
 #include <mutex>
 #include <stdexcept>
 
@@ -9,6 +10,56 @@ namespace tide {
 namespace {
 constexpr int width = 4320, height = 2160;
 std::vector<unsigned char> raster;
+// The map is expanded once for the CPU sampler and the GPU. Eight samples
+// share a bit width, so decoding never needs a per-sample entropy table.
+std::vector<unsigned char> unpackRelief(const std::filesystem::path& path) {
+    constexpr size_t total = width * height, control = total / 16;
+    static_assert(width % 16 == 0);
+    constexpr char error[] = "Bad Earth relief grid";
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    auto size = file.tellg();
+    if (!file || size < std::streamoff(8 + control) || size > std::streamoff(8 + control + total))
+        throw std::runtime_error(error);
+    file.seekg(0);
+    char head[8];
+    // Pad the last group so the unaligned read is valid for all widths.
+    std::vector<unsigned char> bytes(size_t(size), 0);
+    if (!file.read(head, 8) || std::memcmp(head, "FTREL006", 8) ||
+        !file.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(size) - 8))
+        throw std::runtime_error(error);
+    size_t at = control;
+    std::vector<unsigned char> data(total);
+    for (int y = 0; y < height; ++y) {
+        unsigned last = 128;
+        for (int x = 0; x < width; x += 8) {
+            size_t base = y * width + x;
+            unsigned b = (bytes[base / 16] >> ((x & 8) >> 1)) & 15;
+            if (b > 8 || at + b > bytes.size() - 8)
+                throw std::runtime_error(error);
+            if (b == 0) {
+                std::memset(data.data() + base, int(last & 255), 8);
+                continue;
+            }
+            uint64_t word;
+            std::memcpy(&word, bytes.data() + at, sizeof(word));
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+            word = __builtin_bswap64(word);
+#endif
+            at += b;
+            unsigned mask = (1u << b) - 1;
+            for (unsigned k = 0; k < 8; ++k) {
+                unsigned z = unsigned(word) & mask;
+                last += (z >> 1) ^ (0u - (z & 1u));
+                data[base + k] = uint8_t(last);
+                word >>= b;
+            }
+        }
+    }
+    if (at != bytes.size() - 8)
+        throw std::runtime_error(error);
+    return data;
+}
+
 // Each row segment spans 128 cells. Skip the block in constant time, then
 // scan contiguous runs only. No expansion to a 12.5 MiB global byte grid.
 constexpr int coverX = 5120, coverY = 2560, bandWidth = 128;
@@ -202,13 +253,7 @@ double flightDistance(Geo a, Geo b) {
 void loadRelief(const std::filesystem::path& directory) {
     static std::once_flag once;
     std::call_once(once, [&] {
-        std::ifstream in(directory / "relief.bin", std::ios::binary);
-        char head[8];
-        std::vector<unsigned char> data(width * height);
-        if (!in.read(head, 8) || std::string(head, 8) != "FTREL005" ||
-            !in.read(reinterpret_cast<char*>(data.data()), data.size()) ||
-            in.peek() != std::char_traits<char>::eof())
-            throw std::runtime_error("Bad Earth relief grid");
+        auto data = unpackRelief(directory / "relief.bin");
         Cover cover;
         cover.load(directory / "landcover.bin");
         loadPlaces(directory);

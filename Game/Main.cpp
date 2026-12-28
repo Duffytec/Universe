@@ -4351,7 +4351,7 @@ int main(int argc, char** argv) {
     int onlyScene = -1;
     std::vector<int> captureList;
     bool shots = false, bench = false, clean = false, selftest = false, noSwap = false, fullMeshes = false,
-         fullMirrors = false;
+         fullMirrors = false, unpackMaps = false;
     int width = 1366, height = 768, frames = 360, quality = 2, firstShot = 0, lastShot = 92;
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -4385,6 +4385,8 @@ int main(int argc, char** argv) {
                 cur = end + int(*end != 0);
             }
         }
+        if (arg == "--unpack-maps")
+            unpackMaps = true;
         if (arg == "--full-mirrors")
             fullMirrors = true;
         if (arg == "--full-mesh")
@@ -4498,6 +4500,8 @@ int main(int argc, char** argv) {
             hud.chart.submit(base / "shaders", "screen.vert", "atlas.frag");
             startup(1);
             cat.read(base / "data");
+            r.useBptc = !unpackMaps && (GLEW_VERSION_4_2 || GLEW_ARB_texture_compression_bptc);
+            log << "Earth, snow and mountain storage " << (r.useBptc ? "BC7" : "expanded RGBA") << "\n";
             r.adaptiveMeshes = !fullMeshes;
             r.waterfront.enabled = !fullMirrors;
             r.init(base, cat, startup);

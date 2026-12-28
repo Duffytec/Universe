@@ -201,6 +201,8 @@ struct Render {
     void installMesh(int index, const Geometry&);
     void loadFleet(const fs::path&);
     void loadVehicles(const fs::path&);
+    bool useBptc = true;
+    GLuint packedMap(const fs::path&, int, int, int, bool);
     void loadWalls(const fs::path&);
     void design(int index, const Game&);
     struct BenchMarks {

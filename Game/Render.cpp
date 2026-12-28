@@ -664,23 +664,12 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     rippleField = texture(GL_RG16F, GL_FLOAT, GL_RG, Ripples::side, Ripples::side, nullptr, false, false);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sea.size() * sizeof(GLushort), sea.data(), GL_STATIC_DRAW);
     progress(3);
-    auto raster = [&](const char* name, int w, int h, int n, bool repeat) {
-        auto file = assets / "data" / name;
-        std::vector<unsigned char> data(size_t(w) * h * n);
-        if (!std::ifstream(file, std::ios::binary).read((char*)data.data(), data.size()))
-            throw std::runtime_error(std::string("Incomplete data: ") + name);
-        GLuint id = texture(n == 4 ? GL_RGBA8 : GL_RGB8, GL_UNSIGNED_BYTE, n == 4 ? GL_RGBA : GL_RGB, w, h,
-                            data.data(), true, true);
-        if (!repeat)
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        return id;
-    };
     planets.init(assets / "data");
     surfaceMaterials(assets);
-    snow = raster("snow.rgba", 1024, 1024, 4, true);
+    snow = packedMap(assets / "data" / "snow.bc7", 1024, 1024, 11, true);
     spectrum = texture(GL_RGBA16F, GL_FLOAT, GL_RGBA, thermalSamples, 1, makeSpectrum().data(), false, false);
-    landscape = raster("range.rgba", 3072, 512, 4, false);
-    atlas = raster("earth.rgb", 2048, 1024, 3, false);
+    landscape = packedMap(assets / "data" / "range.bc7", 3072, 512, 3, false);
+    atlas = packedMap(assets / "data" / "earth.bc7", 2048, 1024, 12, false);
     {
         std::ifstream f(assets / "data" / "air.bin", std::ios::binary);
         std::vector<unsigned short> table(320 * 160 * 4);
