@@ -3,6 +3,21 @@
 #include <ostream>
 
 namespace tide {
+RailLine RailLine::at(double seconds) {
+    // Quintic rest-to-rest motion. Speed and acceleration go to zero at
+    // the stops, so the car never snaps into reverse or leaves the bridge.
+    constexpr double hold = 6., travel = 24., west = -165., span = 136.;
+    double t = fmod(seconds, 2. * (hold + travel));
+    if (t < 0.)
+        t += 2. * (hold + travel);
+    const bool east = t < hold + travel;
+    if (!east)
+        t -= hold + travel;
+    const double u = saturate((t - hold) / travel), v = 1. - u;
+    double x = span * u * u * u * (10. + u * (-15. + 6. * u));
+    double dx = (span / travel) * 30. * u * u * v * v;
+    return {east ? west + x : west + span - x, east ? dx : -dx};
+}
 namespace {
 // The lane follows the outer edge of the 8 m centre-line bends.
 // Track distance is monotonically increasing, modulo a complete lap.

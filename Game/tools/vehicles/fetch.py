@@ -22,7 +22,9 @@ def verify(base, download=False, sources_only=False):
         elif rev=='generated':
             raise FileNotFoundError(f"{p}: export the CC0 models first (see README.md)")
         elif download:
-            url=f"https://raw.githubusercontent.com/{repo}/{rev}/"+quote(key.split('/',1)[1])
+            path=quote(key.split('/',1)[1])
+            url=(f"https://tevy.dev/models/{path}" if repo=='tevy.dev'
+                 else f"https://raw.githubusercontent.com/{repo}/{rev}/"+path)
             with urlopen(url, timeout=120) as response:
                 data=response.read(size+1)
             if len(data)!=size or sha256(data).hexdigest()!=digest:

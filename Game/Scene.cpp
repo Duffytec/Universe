@@ -334,10 +334,14 @@ V coachPaint(int index) {
 void courierEV(Model frame, const Game* g, double advance, double angle, V shade, bool stopping, bool lamps,
                int index, double distance);
 void wreck(Model& m, int i, double distance = 0.) {
-    if (i == 2 || (i >= 8 && i <= 11)) {
-        const int index = i == 2 ? 4 : i == 8 ? 2 : i == 9 ? 3 : i == 10 ? 6 : 5;
-        courierEV(m, nullptr, .4, i == 2 ? -.18 : 0., i == 2 ? V(.574, .746, .618) : V(.72, .776, .85), false,
-                  false, index, distance);
+    if (i == 2 || i == 7 || i == 11) {
+        auto d = nodes[i].size;
+        m.box(Y * (d.y * .5), d, V(1.), Parked, i == 2 ? DonorEV : i == 7 ? EarthMover : FlatTruck);
+        return;
+    }
+    if (i >= 8 && i <= 10) {
+        const int index = i == 8 ? 2 : i == 9 ? 3 : 6;
+        courierEV(m, nullptr, .4, 0., V(.72, .776, .85), false, false, index, distance);
         return;
     }
     constexpr Shape meshes[] = {Axle,  SolarPanel, Suv, Freighter, Generator,  Dish, Miner,    Digger,
@@ -411,6 +415,30 @@ void courierEV(Model frame, const Game* g, double advance, double angle, V shade
         }
     }
 }
+V yokePivot() {
+    return {0., .37183, -.35141};
+}
+V yokePoint(V p, double steering) {
+    V d = p - yokePivot();
+    return yokePivot() + right(steering * .52) * d.x + Y * d.y - forward(steering * .52) * d.z;
+}
+V grip(int sign, double steering) {
+    return yokePoint({.254 * sign, .459, -.278}, steering);
+}
+void waterJet(Model& m, const PumpDrive& feed, double distance) {
+    m.stockPart(HydroJet);
+    if (distance > 56.)
+        return;
+    auto& bar = stock(HydroYoke);
+    m.box(yokePoint(bar.centre, feed.vane), bar.span, V(1.), Finish, HydroYoke, feed.vane * .52);
+    auto& nozzle = stock(HydroBell);
+    double a = -atan(.165 * feed.vane);
+    for (int sign : {-1, 1}) {
+        V root = PumpDrive::outlet(sign);
+        m.rod(root - Z * .388 + Y * .121 - X * (sign * .144), root, .087, ink);
+        m.box(root - forward(a) * nozzle.centre.z, nozzle.span, V(1.), Finish, HydroBell, a);
+    }
+}
 void part(Model& m, const Piece& p, double distance, double spin, double steering = 0.,
           const Game::RoadMotion* d = nullptr, bool lunar = false) {
     int id = p.order.product;
@@ -468,7 +496,7 @@ void part(Model& m, const Piece& p, double distance, double spin, double steerin
                   (w * cos(spin) + Y * sin(spin)) * (side * rim.span.z), V(1.), Finish, tyres);
         }
     } else if (id == JetPod)
-        m.box({}, size, V(1.), RoadCoat, Manta);
+        waterJet(m, p.drive, distance);
     else if (id == Collector)
         m.box({}, size, V(1.), distance < 122. ? Photovoltaic : Metal, distance < 122. ? Helio : SolarPanel,
               pi);
@@ -596,15 +624,8 @@ void explorer(Model& root, const Game& g) {
             blade.u = unit(blade.u + Y * (tan(sk.bank) - .162 * sk.edge));
             blade.v = unit(blade.w.Cross(blade.u));
             blade.u = blade.v.Cross(blade.w);
-            blade.gem({0., 0., 0.}, {.137, .035, 1.69}, ink);
-            blade.box({0., .018, 0.}, {.114, .013, 1.68}, side > 0 ? blue : amber);
-            blade.box({0., .026, -.56}, {.077, .009, .42}, shell);
-            for (int h = 0; h < 3; h++)
-                blade.box({0., .027, .44 + .072 * h}, {.088, .009, .044}, white, Metal, Box, .32);
-            blade.put({0., .03, -.877}, X * .136, V(0., .027, .012), V(0., -.06, .134), ink, Metal, Box);
-            blade.gem({0., .071, -.936}, {.137, .041, .061}, amber);
-            for (double pos : {-.158, .129})
-                blade.gem({0., .063, pos}, {.149, .113, .082}, pewter);
+            auto& ski = stock(AlpineSki);
+            blade.box(ski.centre - Y * .017, ski.span, V(1.), Finish, AlpineSki);
             boot = local(blade.p + blade.v * .161 + blade.w * .033);
             V chord = boot - hip;
             V aim = unit(chord);
@@ -612,7 +633,7 @@ void explorer(Model& root, const Game& g) {
             knee = hip + chord * .52 + bend * sqrt(std::max(.003, .129 - chord.Dot(chord) * .25));
         }
         if (g.sailing()) {
-            boot = local(root.p + root.axis({.327 * side, .174, .179}));
+            boot = local(root.p + root.axis({.349 * side, .047, .148}));
             knee = local(root.p + root.axis({.277 * side, .384, -.076}));
         }
         body.rod(hip, knee, .107, fabric);
@@ -653,7 +674,7 @@ void explorer(Model& root, const Game& g) {
             }
         }
         if (g.sailing()) {
-            hand = local(root.p + root.axis({.307 * side, .448, -.266}));
+            hand = local(root.p + root.axis(grip(side, g.helmPod()->drive.vane)));
             V chord = hand - neck;
             V aim = unit(chord), out = V(.78 * side, -.5, .53);
             elbow = neck + chord * .51 +
@@ -1119,17 +1140,40 @@ void Scene::build(int id) {
             m.box({-97, 9.05, -81. + s * 2.9}, {205, .91, .24}, ink);
         m.box({-97, 8, -81}, {205, 1.36, 6}, pewter, Concrete);
         m.box({-97, 8.72, -77.91}, {205, .15, .14}, cyan, Light);
+        // Two rails on slab track, with open inspection strips outside the
+        // running envelope. Height includes the flange below the tread.
+        m.box({-97, 8.735, -81.}, {205, .112, 2.68}, ink, Concrete);
+        for (int s : {-1, 1}) {
+            m.box({-97, 8.816, -81. + s * .751}, {205., .16, .071}, pewter);
+            m.box({-97, 8.79, -81. + s * 2.04}, {205., .015, .053}, amber);
+            m.box({-97, 9.68, -81. + s * 2.9}, {205., .064, .084}, pewter);
+        }
+        m.box({-97, 13.69, -81.}, {205., .023, .024}, black);
+        for (int p = 0; p <= 10; p++) {
+            double x = -197. + p * 20.;
+            m.box({x, 11.88, -83.83}, {.129, 6.52, .14}, pewter);
+            m.box({x, 14.33, -82.03}, {.099, .107, 3.61}, ink);
+            m.rod({x, 13.69, -81.}, {x, 14.33, -81.}, .024, pewter);
+            m.rod({x, 14.33, -82.36}, {x, 13.21, -83.83}, .044, ink);
+            for (int s : {-1, 1})
+                m.box({x, 9.42, -81. + s * 2.9}, {.057, .65, .057}, pewter);
+        }
+        for (double x : {-198., 4.}) {
+            m.box({x, 9.266, -81.}, {.67, 1.12, 2.44}, ink);
+            for (int s : {-1, 1})
+                m.box({x, 9.87, -81. + s * .86}, {.184, .07, .35}, red, Light);
+        }
         for (int i = 0; i < 2; i++) {
             double x = -53 - 89 * i;
             for (int s : {-1, 1}) {
-                V top(x, 54, -81. + s * 1.3);
-                m.rod({x, -5, -81. + s * 3.2}, top, 1.15, white, Concrete, Box);
+                V top(x, 54, -81. + s * 1.87);
+                m.rod({x, -5, -81. + s * 3.64}, top, 1.02, white, Concrete, Box);
                 for (int j = 1; j <= 9; j++)
                     for (int k : {-1, 1})
                         m.rod(top - Y * (j * .85), {x + k * j * 4.38, 8.35, -81. + s * 2.36}, .048, white,
                               Metal, Box);
             }
-            m.box({x, 54, -81}, {2.3, 1., 5}, amber);
+            m.box({x, 54, -81}, {2.3, 1., 5.87}, amber);
             m.box({x, 54.7, -81}, {.55, .47, .56}, red, Light);
         }
         for (int j = 0; j < 3; j++) {
@@ -1495,9 +1539,32 @@ void Scene::update(const Game& g, bool exterior) {
                 m.rod(p, p + V(cos(a) * 18, sin(a) * 18, 0), .45, white, Metal, Box);
             }
         }
-        for (int i = 0; i < 4; i++) {
-            V p(fmod(t * 14., 320.) - 250 - i * 11., 10.1, -81);
-            m.box(p, {3.12, 2.61, 10.86}, V(1.), Metal, i ? RailCar : RailCab, pi * .5);
+        RailLine train = RailLine::at(g.earth);
+        if (flat({train.x, 0., -81.}, eye) < 630.) {
+            for (int sign : {-1, 1}) {
+                V p{train.x + sign * 10.174, 8.24, -81.};
+                Model unit(moving, p, sign * pi * .5);
+                unit.stockPart(RailPower);
+                if (sign == 1)
+                    unit.stockPart(RailCoach);
+                // Only the near wheels need independent angular motion.
+                auto& ax = stock(RailAxle);
+                bool close = flat(p, eye) < 92.;
+                double a = close ? -sign * train.x / .458 : 0.;
+                V up(0., cos(a), sin(a)), back = X.Cross(up);
+                for (double z : {-15.45, -12.45, -4.25, -1.25, 2.3, 4.8, 15.6, 18.1}) {
+                    if (z > 0. && sign < 0)
+                        break;
+                    V pos{0., 1.096, z};
+                    if (close || flat(unit.p + unit.axis(pos), eye) < 186.)
+                        unit.put(pos, X * ax.span.x, up * ax.span.y, back * ax.span.z, V(1.), Finish, RailAxle);
+                }
+                if (close)
+                    for (int s : {-1, 1}) {
+                        unit.box({s * .713, 2.187, -18.23}, {.36, .08, .078},
+                                 train.speed * sign >= 0. ? white : red, Light);
+                    }
+            }
         }
     }
     if ((system == 1 || system == 2) && g.satellites[system] >= 0. && g.satellites[system] < 8.) {
@@ -1548,9 +1615,10 @@ void Scene::update(const Game& g, bool exterior) {
                 explorer(obj, g);
             else
                 for (int k : {-1, 1}) {
-                    obj.gem({k * .302, .45, -.262}, {.129, .1, .119}, pewter);
-                    obj.rod({k * .302, .45, -.218}, {k * .415, .67, .183}, .081, white);
-                    obj.rod({k * .318, .481, -.156}, {k * .339, .514, -.101}, .083, amber);
+                    V hand = grip(k, p.drive.vane);
+                    obj.gem(hand, {.129, .1, .119}, pewter);
+                    obj.rod(hand + Z * .044, {k * .415, .67, .183}, .081, white);
+                    obj.rod(hand + Z * .105 + Y * .03, hand + Z * .16 + Y * .064, .083, amber);
                 }
         }
     }

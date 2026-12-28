@@ -235,7 +235,7 @@ V Game::eye() const {
 Pilot Game::observer() const {
     const auto& a = active();
     if (!following() && sailing())
-        return {eye(), wrap(a.yaw + panSurface), std::clamp(a.pitch * .78 + tiltSurface - .285, -1.23, 1.19)};
+        return {eye(), wrap(a.yaw + panSurface), std::clamp(a.pitch * .78 + tiltSurface - .458, -1.23, 1.19)};
     if (!following() && mode == Mode::Car) {
         return {eye(), wrap(a.yaw + panSurface),
                 std::clamp(a.pitch + tiltSurface + roadPitch * .83 + motion.pitch * .89, -1.28, 1.28)};
@@ -981,6 +981,8 @@ bool Game::clearSurface(V v, V p, Mode mode) const {
     if ((outpost() || (stage == 5 && flight.kit.imported())) &&
         (mode != Mode::Drone || v.y < earthPad.y + std::max(4., flight.kit.body().span.y + .28)) &&
         hullBlocks(v, clearance))
+        return false;
+    if (v.y > 8.22 && std::abs(v.z + 81.) < 3. && RailLine::at(earth).occupied(v, clearance))
         return false;
     if (auto boat = nearFerry(v); boat && boat->blocked(v, clearance))
         return false;

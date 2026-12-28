@@ -1757,6 +1757,29 @@ Game scene(int n) {
         }
         g.toastTime = 0.;
     }
+    if (n >= 806 && n <= 814) {
+        g = Game();
+        g.earth = g.proper = n < 808 ? 0. : 18.;
+        auto train = RailLine::at(g.earth);
+        V target{train.x + 23., 10.52, -81.};
+        V offset = n == 806   ? V(13., 3.15, -5.6)
+                   : n == 807 ? V(11., -.25, 2.41)
+                   : n == 808 ? V(31., 11., 43.)
+                              : V(22., 3., 9.);
+        if (n >= 810 && n <= 812) {
+            int id = n == 810 ? 2 : n == 811 ? 7 : 11;
+            target = nodes[id].pos + V(0., 1., 0.) * (nodes[id].size.y * .534);
+            offset = right(nodes[id].yaw) * 3.1 + forward(nodes[id].yaw) * 4.33 + V(0., 1., 0.) * 1.11;
+        }
+        if (n >= 813) {
+            g = scene(635);
+            g.panSurface = n == 813 ? 1.812 : -.867;
+            g.distanceFactor = .56;
+            g.tiltSurface = .10;
+        } else
+            g.body = {target + offset - V(0., 1.7, 0.), azimuth(-offset), asin(-offset.y / length(offset))};
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace

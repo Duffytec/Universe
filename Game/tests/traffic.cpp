@@ -14,6 +14,17 @@ void check(bool c, const char* msg) {
 }
 } // namespace
 int main() {
+    for (int i = 0; i <= 7200; i++) {
+        double t = i * .02;
+        auto r = RailLine::at(t), next = RailLine::at(t + .01), prev = RailLine::at(t - .01);
+        check(r.x - 29.73 >= -199.5 && r.x + 29.73 <= 5.5, "train remains on track");
+        check(fabs((next.x - prev.x) / .02 - r.speed) < .0001 && fabs(next.speed - prev.speed) < .03,
+              "continuous timetable");
+        check(std::abs(RailLine::at(t + 60.).x - r.x) < 1.e-8, "periodic rail line");
+        check(r.occupied({r.x, 8.68, -81.}, .32) && !r.occupied({r.x, 8.68, -78.36}, .32) &&
+                  !r.occupied({r.x, 1.7, -81.}, .32),
+              "rail clearance");
+    }
     Traffic flow;
     double peak = 0., gap = 1.e8, bend = 0., worst = 0., close = 1.e8, step = 0.;
     V off{500., 0., 500.};

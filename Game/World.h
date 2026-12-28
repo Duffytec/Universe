@@ -148,6 +148,16 @@ struct Pilot {
     V pos;
     double yaw = 0, pitch = 0;
 };
+// West and east stops share one single-track harbour span. One analytic
+// schedule drives the train, contact checks and both directions of wheel spin.
+struct RailLine {
+    double x = 0., speed = 0.;
+    static RailLine at(double seconds);
+    bool occupied(V v, double clearance) const {
+        return v.y > 8.22 && v.y < 12.82 && std::abs(v.z + 81.) < 1.49 + clearance &&
+               std::abs(v.x - x) < 29.73 + clearance;
+    }
+};
 struct Traffic {
     struct Vehicle {
         double arcLength = 0., speed = 0., accel = 0.;

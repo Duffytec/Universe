@@ -189,6 +189,48 @@
     "4d7d37c8ee02c6649b578900fa3533d92b89e125380a2efaa75f5a66e81d43db"
   ],
   [
+    "tevy/personal-watercraft/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    1046888,
+    "b72d725fea2d36e03b706f104c337c046a809637301d825ad4eb7c92e2cb2c59"
+  ],
+  [
+    "tevy/high-speed-train/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    2944684,
+    "1deeaa8267c6dc280bf03435798c14ee1efc997982b2a835d047de6592bf1123"
+  ],
+  [
+    "tevy/carving-skis/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    744404,
+    "5955a97e6671984e1f2ac252cdb05157a68404fba9fe0c78349ce215d0afec69"
+  ],
+  [
+    "tevy/bulldozer/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    2819912,
+    "8b2928ba007195629b81e5dfa513d70e2058716422ff2e5f6c49b52efcdd79f9"
+  ],
+  [
+    "tevy/pickup-truck/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    934072,
+    "aad5d59ed3c8dc914a42957f7b40d031b04d69cf33921e41c7f24b6381024d89"
+  ],
+  [
+    "tevy/wrecked-sedan/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    2322728,
+    "fc0c296c6cb89b8a68ed0f3c2a4088448cc84c36cebcc37d665beb43622d0e14"
+  ],
+  [
     "blender-vehicles-729850699941bc641c798d1437df8554d34609e1/out/cargovan75/cargovan75.glb",
     "mcfletch/blender-vehicles",
     "generated",

@@ -149,8 +149,10 @@ struct PumpDrive {
     double energy = 0., port = 0., starboard = 0.;
     double turn = 0., trim = 0., roll = 0.;
     double wet = 0., watts = 0., solar = 0.;
+    double vane = 0.; // current speed-limited deflection command, reconstructed by the flow solver
+    static V outlet(int sign) { return {sign * .347, -.424, .96}; }
     static constexpr double joules = 1.26e3 * 3600., pilotMass = 91.;
-    void park() { port = starboard = turn = trim = roll = wet = watts = solar = 0.; }
+    void park() { port = starboard = turn = trim = roll = wet = watts = solar = vane = 0.; }
 };
 struct Piece {
     Order order;

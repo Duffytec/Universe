@@ -262,6 +262,7 @@ Probe skiffMotion(Game& g, const Sea& sea, Piece& hull, const Control& keys, dou
     // Speed-sensitive jet deflectors. Preserve pivot turns at a standstill,
     // reduce maximum lateral acceleration at speed and avoid lever reversal.
     steering *= 1. / (1. + .068 * u * u);
+    h.vane = steering;
     double differential = steering * (.615 - .219 * std::abs(drive));
     // Water jet thrust goes as shaft speed squared. A rate-limited impeller
     // crosses zero before the reversing bucket starts producing reverse force.
@@ -277,7 +278,8 @@ Probe skiffMotion(Game& g, const Sea& sea, Piece& hull, const Control& keys, dou
     double torque = 0., thrust = 0., lateral = 0.;
     h.wet = h.watts = 0.;
     auto jet = [&](int sign, double rpm) {
-        V pos = pod.p + sled.x * (sign * .347) - sled.f * .96 - sled.y * .424;
+        V local = PumpDrive::outlet(sign);
+        V pos = pod.p + sled.x * local.x - sled.f * local.z + sled.y * local.y;
         double head = sea.level(pos.x, pos.z) - pos.y;
         double prime = smooth((head + .024) / .156);
         h.wet += .5 * prime;
@@ -635,6 +637,7 @@ void Game::groundForces(const Control& in, double dt) {
             if (boat) {
                 auto& drive = all[p.helm].drive;
                 drive.turn *= exp(-dt * 5.);
+                drive.vane = 0.;
                 drive.trim *= exp(-dt * 7.);
                 drive.roll *= exp(-dt * 7.);
             }
