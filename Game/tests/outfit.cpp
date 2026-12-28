@@ -76,6 +76,12 @@ int main() {
                 digits /= options;
             }
             CHECK(k.valid());
+            for (int level : {0, 1}) {
+                for (int bell = 0; bell < k.stack(level).bells; ++bell) {
+                    double gap = k.stackHeight(level) - k.stagePort(level, bell).z - 1.388 * k.bellSize(level);
+                    CHECK(std::abs(gap - .2) < 1.e-8);
+                }
+            }
             for (int j = 0; j < k.mainCount(); ++j) {
                 auto port = k.exhaustPoint(j);
                 CHECK(std::isfinite(length(port)) && port.z > 0. && port.z < 7.);
@@ -123,6 +129,12 @@ int main() {
         g.startLaunch();
         Loadout k{{variant, i, 2, (i + 1) % 3, 2}};
         CHECK(g.refit(k));
+        for (double zoom : {.52, 1., 3.})
+            for (double tilt : {-.92, -.08, .452, 1.58}) {
+                g.zoomShip = zoom;
+                g.tiltShip = tilt;
+                CHECK(g.eye().y >= 2.19);
+            }
         auto file = std::filesystem::path("modular-ship.sav");
         CHECK(g.save(file));
         Game h;

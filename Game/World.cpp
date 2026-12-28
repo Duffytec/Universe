@@ -206,7 +206,7 @@ V Game::eye() const {
     if (powered()) {
         auto mount = trackingView();
         // The stack point follows the engines. Move the eye to the command module.
-        V cabin = ship.pos + launch.direction() * (launch.level ? 20.8 : 55.);
+        V cabin = ship.pos + launch.direction() * launch.kit.stackHeight(launch.level);
         return tracking()
                    ? cabin - launch.direction() * mount.offset - mount.z * mount.distance - mount.y * mount.rise
                    : cabin;

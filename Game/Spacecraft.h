@@ -144,6 +144,10 @@ struct Loadout {
                         : stack(0).bells == 7 ? 1.16
                                               : 1.046);
     }
+    // Stage reference is the aft lip of the longest bell plus 20 cm for
+    // the hold-downs. The injector-to-lip length is packed in Vehicles.inc.
+    static constexpr double nozzleLength = 1.388;
+    double stackHeight(int level) const { return stagePort(level, 0).z + bellSize(level) * nozzleLength + .2; }
     V inertia() const {
         double pod = (capacity() - 9600.) / 9600.;
         double bell = (motor().part.frame - 620.) / 620.;

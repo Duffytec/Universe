@@ -689,10 +689,21 @@ Game::Tracking Game::trackingView() const {
         distance *= 1.29;
     angle += panShip;
     tilt = std::clamp(tilt + tiltShip, -1.50, 1.50);
-    V z = (front * cos(angle) + side * sin(angle)) * cos(tilt) + up * sin(tilt);
+    const V horizontal = front * cos(angle) + side * sin(angle);
+    const double range = distance * zoomShip;
+    const double rise = range * (powered() ? .118 + .026 * smooth((launch.pitch - 35.) / 45.) : .118 * fade);
+    if (powered() && ship.pos.y < range + 64.) {
+        // Solve the orbiting camera's vertical coordinate including its
+        // off-centre framing. Near the floating pad cap the elevation of
+        // the sightline instead of allowing the eye to go under the sea.
+        double centre = ship.pos.y + launch.direction().y * (launch.kit.stackHeight(launch.level) - offset);
+        double c = range * horizontal.y + rise * up.y, s = range * up.y - rise * horizontal.y;
+        double limit = (centre - 2.2) / std::max(1.e-5, hypot(s, c));
+        if (limit < 1.)
+            tilt = std::max(-1.5, std::min(tilt, asin(std::max(-1., limit)) - atan2(c, s)));
+    }
+    V z = horizontal * cos(tilt) + up * sin(tilt);
     V x = unit(z.Cross(up));
-    double rise =
-        distance * zoomShip * (powered() ? .118 + .026 * smooth((launch.pitch - 35.) / 45.) : .118 * fade);
-    return {x, x.Cross(z), z, distance * zoomShip, offset, rise};
+    return {x, x.Cross(z), z, range, offset, rise};
 }
 } // namespace tide

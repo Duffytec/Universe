@@ -1662,7 +1662,7 @@ Game scene(int n) {
         g.toastTime = 0.;
     }
     if (n >= 768 && n <= 777) {
-        g = scene(n == 768 ? 711 : n == 769 ? 321 : n < 776 ? 322 : 323);
+        g = scene(n == 768 ? 317 : n == 769 ? 321 : n < 776 ? 322 : 323);
         if (n >= 772 && n < 776) {
             auto& l = g.launch;
             while (g.powered() && !l.level && l.fuel > 1.e-6 && l.age < 180.)
@@ -1778,6 +1778,34 @@ Game scene(int n) {
             g.tiltSurface = .10;
         } else
             g.body = {target + offset - V(0., 1.7, 0.), azimuth(-offset), asin(-offset.y / length(offset))};
+        g.toastTime = 0.;
+    }
+    if (n >= 815 && n <= 825) {
+        g = Game();
+        g.stage = 5;
+        g.work.store = components(5400., 1200.);
+        g.startLaunch();
+        if (n >= 820 && !g.refit({{n - 820, 0, 0, (n - 820) % 3, (n - 820) % 3}}))
+            throw std::runtime_error("pad test");
+        if (n >= 816 && n < 820) {
+            g.launch.setPower(1.);
+            g.fireStage();
+            for (int j = 0; j < (n == 816 ? 46 : n == 817 ? 148 : n == 818 ? 387 : 806); ++j)
+                g.step({});
+        }
+        g.panShip = n == 815   ? -.49
+                    : n == 816 ? -1.31
+                    : n == 817 ? -2.
+                    : n == 818 ? 2.64
+                    : n == 819 ? 1.34
+                               : .26;
+        g.tiltShip = n == 815   ? .458
+                     : n == 816 ? .166
+                     : n == 817 ? -.24
+                     : n == 818 ? .48
+                     : n == 819 ? -.35
+                                : .18;
+        g.zoomShip = n == 815 ? .865 : n < 820 ? .78 : .99;
         g.toastTime = 0.;
     }
     return g;

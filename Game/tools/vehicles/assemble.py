@@ -209,8 +209,9 @@ def main():
     from crew import orbiter,capsules
     orbiter(bank,root)
     capsules(bank,root)
-    from tevy import harbour
+    from tevy import harbour,launch_mount
     harbour(bank,root)
+    launch_mount(bank,root)
     bank.finish(opts.game)
 
 if __name__=="__main__":

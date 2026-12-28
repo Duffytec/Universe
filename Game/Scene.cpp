@@ -1406,7 +1406,7 @@ void Scene::update(const Game& g, bool exterior) {
     }
     if (g.phase != Phase::Ground && g.ship.pos.y > 240)
         return;
-    if (g.powered()) {
+    if (g.powered() && g.launch.altitude() < 2.) {
         // A mobile launch barge appears only for a staged departure.
         Model rig(moving, launchDeck);
         rig.gem({0., -6.62, 0.}, {25., 7.34, 34.}, ink);
@@ -1414,8 +1414,6 @@ void Scene::update(const Game& g, bool exterior) {
         rig.box({0., -2.815, 0.}, {13., .17, 15.}, black);
         for (int s : {-1, 1}) {
             rig.box({s * 10.4, -2.78, 0.}, {.3, .16, 32.}, amber, Paint);
-            rig.box({s * 2.75, -1.29, 0.}, {1.95, 2.82, 7.}, ink);
-            rig.box({s * 2.75, .13, 0.}, {2.04, .21, 7.}, brass);
             for (int i = -1; i <= 1; i += 2) {
                 rig.rod({s * 11.8, -2.9, i * 16.1}, {s * 11.8, 1.8, i * 16.1}, .082, white);
                 rig.gem({s * 11.8, 1.86, i * 16.1}, {.24, .29, .24}, amber, Light);
@@ -1428,32 +1426,33 @@ void Scene::update(const Game& g, bool exterior) {
                     rig.rod(p + Y * 1.05, p + Y * 1.05 + Z * 2.2, .038, amber);
             }
         }
-        V base(1., 0., -10.);
-        for (int s : {-1, 1})
-            for (int n : {-1, 1}) {
-                auto a = base + V(2.03 * s, 0, 1.83 * n);
-                rig.rod(a - Y * 3., a + Y * 53.8, .29, sand, Metal, Box);
-                for (int j = 0; j < 10; j++) {
-                    V start = a + Y * (j * 5.2);
-                    V p = start + (s == n ? X * (-4.06 * s) : Z * (-3.66 * n));
-                    rig.rod(start, p + Y * 5.2, .117, pewter, Metal, Box);
-                    rig.rod(p, start + Y * 5.2, .10, pewter, Metal, Box);
-                }
-            }
-        for (int i = 0; i <= 10; i++) {
-            V a = base + Y * (i * 5.2);
-            rig.box(a, {5.1, .36, 4.59}, i == 10 || i == 1 ? amber : ink);
-            rig.box(a + Z * 2.30, {4.7, .069, .09}, amber, Paint);
-            if (i == 8 || i == 4) {
-                double reach = 5.8 - 4.5 * smooth(g.launch.age / 2.);
-                rig.box(a + Z * (2.26 + reach * .5), {1.42, 1.07, reach}, sand);
-                rig.box(a + Z * (2.26 + reach * .5) + Y * .44, {1.5, .14, reach}, amber);
+        const auto& k = g.launch.kit;
+        auto mount = rig;
+        mount.p -= Y * 2.752;
+        mount.v = Y * 1.158;
+        mount.stockPart(HoldDown);
+        // A scaled launch tower faces the vehicle from the far end of the
+        // barge. The hinge follows the selected upper and booster lengths.
+        Model tower(moving, launchDeck + V(0., -2.814, -4.291), pi);
+        tower.w = -Z * .68;
+        tower.u = -X * .832;
+        tower.v = Y * ((k.stackHeight(0) + k.stackShift()) * .0207);
+        tower.stockPart(PadTower);
+        V armPivot = tower.p + tower.axis({.8, 50., 7.});
+        double swing = 1.514 * smooth(g.launch.age / 1.709);
+        Model arm(moving, armPivot, pi - swing);
+        arm.w *= std::clamp((9.051 - k.body().span.y * .5 - .32) / 4.31, 1.22, 1.692);
+        arm.u *= .86;
+        arm.v *= .72;
+        arm.stockPart(WhiteRoom);
+        if (flat(eye, launchDeck) < 330.) {
+            rig.rod({-8.8, -2.568, -14.}, {-8.8, -2.568, 9.}, .235, pewter);
+            rig.rod({-8.8, -2.568, 9.}, {0., -2.568, 9.}, .235, pewter);
+            for (int i = 0; i <= 5; i++) {
+                V p{-8.8, -2.568, 8.8 - 4.525 * i};
+                rig.rod(p + Z * .11, p - Z * .11, .27, amber);
             }
         }
-        rig.box(base + Y * 49., {3.65, 5.78, 4.1}, white);
-        rig.box(base + Y * 50., {3.71, 1.38, 4.18}, glass, Glass);
-        rig.rod(base + Y * 51., base + Y * 61.8, .14, pewter);
-        rig.gem(base + Y * 61.89, {.52, .42, .52}, red, Light);
     }
     Model m(moving);
     double t = fmod(g.earth, 3600.);

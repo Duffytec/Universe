@@ -89,3 +89,28 @@ def harbour(bank,root):
                          ('wrecked-sedan','DonorEV',14200)]:
         f=Tevy(root,key,bank.work)
         bank.add(n,f.parts(),f.palette(bank),(budget,3190,475),10)
+
+
+def launch_mount(bank,root):
+    bridge=Tevy(root,'launch-tower',bank.work)
+    pieces=bridge.parts()
+    # Most of the paint is tileable rust-red steel. Skip the large separate
+    # concrete, scorch and trench images for a tower on a floating platform.
+    red=bank.texture('Gantry',bridge.image(0))
+    finishes={
+        'steel':Finish(rough=.558,metal=.477,layer=red),
+        'cladding':Finish((.87,.884,.884),.388,.44),
+        'grating':Finish((.371,.415,.438),.37,.62),
+        'bumper_seal':Finish((.078,.119,.123),.56,.11),
+        'arm_panel':Finish((.91,.927,.932),.451,.32),
+        'beacon_red':Finish((.931,.126,.089),.126,.12,effect=3),
+        'floodlight':Finish((.975,.889,.713),.21,.09,effect=3),
+        'dark_window':Finish((.095,.176,.255),.106,.78)}
+    def color(p):
+        return finishes.get(p.mat,albedo(bridge.materials[p.material]))
+    fixed=[q for q in pieces if q.node in ('tower','tower_lights')]
+    bank.add('PadTower',fixed,color,(14440,5540,1150),12)
+    arm=[q.transform(np.eye(3),(-.8,-50.,-7.)) for q in pieces if q.node=='crew_access_arm_mesh']
+    bank.add('WhiteRoom',arm,color,(975,356,112),12)
+    table=[q for q in pieces if q.node=='launch_table']
+    bank.add('HoldDown',table,color,(370,134,59),10)
