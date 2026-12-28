@@ -63,6 +63,8 @@ The `vehicles.bin` meshes are offline conversions of the individual works below.
 - **E24, Estate 79, Scout 90, Cargo 75, Bus 75, GT 72 and City 84**. Blender exports from [mcfletch/blender-vehicles](https://github.com/mcfletch/blender-vehicles/tree/729850699941bc641c798d1437df8554d34609e1), [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) for the generated models. The upstream Blender generators are GPL-3.0-or-later and are not distributed in this game.
 - **Lunar truck and printable rover**. [NASA 3D Resources](https://github.com/nasa/NASA-3D-Resources/tree/11ebb4ee043715aefbba6aeec8a61746fad67fa7), Space Exploration Vehicle and Mars 2020 Perseverance Rover, courtesy NASA, NASA/JPL-Caltech. See the [agency's usage guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/). Adapted to the game mounting space, including an unmarked survey variant at 80% scale. Six suspension trucks with paired wheels on the lunar vehicle, six single wheels on the survey vehicle.
 
+- **Boosters, upper stages and engine bells**. NASA, [Saturn V](https://github.com/nasa/NASA-3D-Resources/tree/11ebb4ee043715aefbba6aeec8a61746fad67fa7/3D%20Models/Saturn%20V). The stages were split, resized, repainted without identification markings, paired with new couplers and fitted with separate F-1 mesh instances. The selectable clusters, propellants and thrust curves are fictional, with no claim to reproduce a Saturn V mission.
+
 ### Legacy mesh library
 
 The original road vehicles and drone remain in the library for older previews. The present road and flight scenes use the vehicle pack above.

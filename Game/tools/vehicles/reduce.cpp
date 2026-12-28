@@ -76,7 +76,7 @@ int main(int argc, char** argv) {
         }
         for (int j = 0; j < 2; j++) {
             ensure(std::isfinite(in.uv[j]) && std::abs(in.uv[j]) < 1000);
-            p[6 + j] = in.layer > 0 ? in.uv[j] : 0.f;
+            p[6 + j] = in.uv[j];
             out.uv[j] = meshopt_quantizeHalf(p[6 + j]);
         }
         out.layer = in.layer;

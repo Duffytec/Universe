@@ -29,6 +29,42 @@ V momentum(const Ascent& l) {
 int main() {
     using Ax = Ascent::Axes;
     {
+        // Same vectors for steering torque, net thrust and visible bells.
+        for (int level : {0, 1})
+            for (int variant = 0; variant < 3; ++variant) {
+                Ascent s;
+                s.kit.pick[3 + level] = variant;
+                s.setup(22200.);
+                if (level)
+                    s.separate();
+                s.selectHold(Ax::Off);
+                s.running = true;
+                s.setPower(1.);
+                s.p.r = {0., 6671., 0.};
+                s.p.v = {7.72, 0., 0.};
+                Control c;
+                c.bodyAxes = true;
+                c.tilt = c.strafe = c.roll = 1.;
+                s.integrate(c, 1. / 120., 22200.);
+                V sum{}, mom{};
+                for (int i = 0; i < s.stage().bells; ++i) {
+                    V axis = s.nozzleAxis(i);
+                    REQUIRE(std::abs(length(axis) - 1.) < 1.e-11);
+                    REQUIRE(axis.z >= cos((level ? 5.8 : 6.3) * pi / 180.) - 1.e-10);
+                    sum += axis;
+                    mom -= s.kit.stagePort(level, i).Cross(axis);
+                }
+                REQUIRE(s.exhaustMean.x > .02 && s.exhaustMean.y > .02);
+                REQUIRE(length(s.exhaustMean - sum / double(s.stage().bells)) < 1.e-10);
+                REQUIRE(length(s.propulsiveAxis() - s.direction()) > .04);
+                REQUIRE(s.stage().bells == 1 ? std::abs(mom.z) < 1.e-9 : mom.z < -.01);
+                s.setPower(0.);
+                s.integrate(c, 1. / 120., 22200.);
+                REQUIRE(!length(s.vectoring) && length(s.propulsiveAxis() - s.direction()) < 1.e-10);
+            }
+        std::cout << "Nozzle mounts, gimbal cone, mass flow and zero-power recenter OK\n";
+    }
+    {
         Game g = pad();
         auto& l = g.launch;
         l.axes.locked = true;

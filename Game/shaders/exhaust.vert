@@ -4,7 +4,8 @@ uniform vec2 fov;
 uniform vec3 settings;
 out vec2 uv;
 flat out vec3 nozzle;
-uniform vec3 ports[14];
+uniform vec3 ports[14],directions[14];
+uniform int individual;
 out vec3 normalV,viewV;
 flat out float shell;
 const vec2 quad[6]=vec2[6](vec2(-1,0),vec2(1,0),vec2(1,1),vec2(-1,0),vec2(1,1),vec2(-1,1));
@@ -42,17 +43,19 @@ void main(){
         // Camera space is +Z forward. Inward winding puts the entry
         // surface of the closed cone on CCW faces, including both caps.
         nozzle=ports[gl_InstanceID];
+        vec3 thrustAxis=individual!=0?directions[gl_InstanceID]:axis;
+        normalV=thrustAxis;
         int cell=gl_VertexID/12, corner=gl_VertexID%12;
         const int corners[12]=int[12](0,2,3,0,3,1,4,0,1,5,3,2);
         int k=corners[corner];
         float z=k==5 || k==2 || k==3 ? 1.:0.;
         vec3 radial=vec3(0.);
         if(k<4){
-            vec3 u=normalize(cross(axis,abs(axis.y)<.86?vec3(0,1,0):vec3(1,0,0)));
+            vec3 u=normalize(cross(thrustAxis,abs(thrustAxis.y)<.86?vec3(0,1,0):vec3(1,0,0)));
             float a=6.28318530718*(float(cell)+float(k%2))/16.;
-            radial=u*cos(a)+cross(axis,u)*sin(a);
+            radial=u*cos(a)+cross(thrustAxis,u)*sin(a);
         }
-        p=nozzle+axis*(settings.x*z)+radial*(settings.y+settings.z*z);
+        p=nozzle+thrustAxis*(settings.x*z)+radial*(settings.y+settings.z*z);
     }
     viewV=p;
     gl_Position=vec4(p.xy/fov,p.z*1.00007273-.160006,p.z);

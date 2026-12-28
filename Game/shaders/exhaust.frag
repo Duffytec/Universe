@@ -3,7 +3,7 @@ uniform sampler2D noiseMap;
 uniform vec3 power;
 in vec2 uv;
 flat in vec3 nozzle;
-uniform vec3 axis,settings;
+uniform vec3 settings;
 uniform float expansion;
 in vec3 normalV,viewV;
 flat in float shell;
@@ -37,6 +37,7 @@ void main(){
     // The viewer is on the near surface. Clip the line of sight against
     // the expanding cone and both end planes. A finite path avoids the
     // zero-width plume that a flat ribbon produces when viewed aft.
+    vec3 axis=normalV;
     vec3 ray=normalize(viewV), rel=viewV-nozzle;
     float h=dot(rel,axis), inc=dot(ray,axis);
     float slope=settings.z/settings.x;

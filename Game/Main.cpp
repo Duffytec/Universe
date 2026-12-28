@@ -1661,6 +1661,36 @@ Game scene(int n) {
         g.distanceFactor = n < 764 ? .835 : .536;
         g.toastTime = 0.;
     }
+    if (n >= 768 && n <= 777) {
+        g = scene(n == 768 ? 711 : n == 769 ? 321 : n < 776 ? 322 : 323);
+        if (n >= 772 && n < 776) {
+            auto& l = g.launch;
+            while (g.powered() && !l.level && l.fuel > 1.e-6 && l.age < 180.)
+                g.step({});
+            g.fireStage();
+            l.setPower(1.);
+            for (int j = 0; j < (n == 772 ? 12 : n == 773 ? 97 : n == 774 ? 271 : 756); ++j)
+                g.step({});
+        }
+        if (n == 771) {
+            g.launch.program = false;
+            Control c;
+            c.bodyAxes = true;
+            c.tilt = 1.;
+            c.roll = .15;
+            c.strafe = .2;
+            for (int j = 0; j < 25; ++j)
+                g.step(c);
+        }
+        g.zoomShip = n == 769   ? .69
+                     : n == 770 ? .89
+                     : n == 771 ? .792
+                     : n == 776 ? .562
+                     : n == 777 ? .762
+                                : .924;
+        g.tiltShip = n == 769 ? 1.484 : n == 771 ? .934 : n == 776 ? .9 : 0.;
+        g.panShip = n == 770 ? pi : n == 771 ? -.936 : n == 777 ? -2.5 : n == 776 ? -.92 : 0.;
+    }
     return g;
 }
 } // namespace

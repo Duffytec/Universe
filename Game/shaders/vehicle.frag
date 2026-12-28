@@ -8,7 +8,8 @@ flat in vec2 channel;
 uniform sampler2DArray skin;
 uniform sampler2DShadow shadow;
 uniform int pass, world,ascending,pilotCar;
-uniform vec3 eye,sun,cabinLight,ram,dial;
+uniform vec3 eye,sun,cabinLight,ram,dial,planetDirection;
+uniform float planetFlux;
 uniform float eclipse,seaLevel,clearance,draft,cruise;
 #include "lamps.glsl"
 out vec4 pixel;
@@ -38,7 +39,9 @@ vec3 environment(vec3 d,float rough,float outside,float day) {
     }else if(world==4 || outside>.001){
         float blue=world==4?0.:1.;
         vec3 globe=mix(vec3(.28,.255,.219),vec3(.20,.415,.69),blue);
-        vec3 orbit=globe*(.26+.52*horizon)*(1.-smoothstep(-.43,.06,d.y));
+        float facing=pass==3?dot(d,planetDirection):-d.y;
+        vec3 orbit=globe*(.26+.52*horizon)*smoothstep(-.06,.43,facing);
+        if(pass==3)orbit*=sqrt(max(0.,planetFlux)*4.);
         result=mix(result,orbit,world==4?1.:outside);
     }else if(world==1){
         result=mix(vec3(.113,.205,.295),vec3(.966,.402,.095),exp(-7.6*abs(d.y+.2*d.x)));
@@ -76,6 +79,23 @@ void main(){
     float k=nh*nh*(aa-1.)+1.;
     float D=aa/max(.000001,3.14159265*k*k);
     float V=.5/max(.021,nl*(nv*(1.-a)+a)+nv*(nl*(1.-a)+a));
+    if(effect==8){
+        // Saturn stage metalwork. Width-limited beads and insulation
+        // courses become their mean albedo before subpixel aliasing.
+        float rib=texCoord.x*144.;
+        float ring=texCoord.y*13.;
+        float az=abs(fract(rib)-.5);
+        float seam=abs(fract(ring)-.5);
+        float fade=1.-smoothstep(.15,.8,fwidth(rib));
+        float hf=1.-smoothstep(.18,.86,fwidth(ring));
+        float stiff=max(1.-smoothstep(.12,.14,texCoord.y),smoothstep(.868,.895,texCoord.y));
+        paint*=.986+fade*(smoothstep(.18,.37,az)-.47)*(.068+.212*stiff);
+        paint*=1.-.24*hf*smoothstep(.476,.494,seam);
+    }
+    if(effect==9) {
+        float rib=texCoord.y*31.;
+        paint*=1.-.24*(1.-smoothstep(.134,.657,fwidth(rib)))*smoothstep(.306,.454,abs(fract(rib)-.5));
+    }
     vec3 base=paint*paint;
     vec3 f0=mix(vec3(.04),base,metallic);
     vec3 F=f0+(1.-f0)*pow(max(0.,1.-vh),5.);
@@ -84,11 +104,15 @@ void main(){
     vec3 key=world==1?vec3(1.,.548,.25):world==2?vec3(1.,.59,.382):vec3(1.,.934,.82);
     if(showcase)key=vec3(1.,.971,.93);
     float fill=max(.02,.19+.09*n.y)*(.12+.88*daylight);
-    if(cabin)fill=mix(fill,.062,space)*(.45+.55*daylight);
+    if(cabin)fill=mix(fill,.013,space)*(.45+.55*daylight);
     if(world==4&&!showcase)fill=.028;
     vec3 ambient=vec3(.67,.829,1.)*fill;
     if(world==1)ambient+=vec3(.03,.055,.092);
     if(world==2)ambient=vec3(.321,.143,.09)*(.63+.27*n.y);
+    if(cabin) {
+        float facing=dot(n,planetDirection);
+        ambient+=vec3(.58,.801,1.)*planetFlux*(.21+.79*smoothstep(-.68,.933,facing));
+    }
     if(showcase)ambient=vec3(.176,.222,.274)*(.91+.22*n.y);
     if(world==4&&!cabin&&!showcase)ambient+=deckLight(P,n);
     vec3 illumination=key*(nl*vis*daylight);
@@ -108,6 +132,7 @@ void main(){
     // Shoulder preserves a readable edge on the clearcoat.
     vec3 excess=max(result-.74,vec3(0.));
     result-=excess*excess/(excess+.39);
+    if(effect==9 && lamps==23)result+=vec3(.244,.096,.022)*smoothstep(.758,1.408,texCoord.y);
     if(lamps!=24){
         if(effect==3)result+=paint*(.62+.685*(1.-daylight));
         if(effect==4)result+=paint*(lamps==23?1.36:.37+.16*(1.-daylight));

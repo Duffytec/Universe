@@ -128,7 +128,7 @@ double Ascent::cutoffSeconds(double orbiter) const {
     const auto& motor = stage();
     double thrust = motor.thrust(0.) * throttle;
     double closing =
-        thrust / mass(orbiter) * direction().Dot(unit(horizontal)) - (vt - .5 * vc) * vr * 1000. / r;
+        thrust / mass(orbiter) * propulsiveAxis().Dot(unit(horizontal)) - (vt - .5 * vc) * vr * 1000. / r;
     if (closing <= .01 || vt > vc)
         return -1.;
     double seconds = 1000. * (vc - vt) / closing;
@@ -285,6 +285,8 @@ bool Ascent::separate() {
     if (level != 0)
         return false;
     level = 1;
+    vectoring = {};
+    exhaustMean = {0., 0., 1.};
     fuel = kit.stack(1).loadedFuel;
     since = 0.;
     if (guided)
@@ -383,7 +385,7 @@ Ascent::Result Ascent::integrate(const Control& in, double dt, double orbiter) {
     double accel = exhaust * log1p(burn / (m - burn)) / dt;
     // Midpoint force evaluation in inertial axes, including atmospheric
     // corotation. The logarithmic thrust increment is exact for this mass loss.
-    const V powered = direction() * accel;
+    const V powered = propulsiveAxis() * accel;
     const V a0 = (powered - up * g - rel * (.5 * air.density * airSpeed * area / m)) * .001;
     const V rmid = p.r + p.v * (.5 * dt), vmid = p.v + a0 * (.5 * dt);
     const V wind = (vmid - spin.Cross(rmid)) * 1000.;

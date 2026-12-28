@@ -74,7 +74,7 @@ def interleave(parts,resolve,rays):
     for p,f in prepared:
         v=verts[offset:offset+len(p.pos)]
         v['normal']=p.nrm
-        v['uv']=p.uv if f.layer else 0.
+        v['uv']=p.uv if f.layer or f.effect in (8,9) else 0.
         v['rgb']=rgb8(f.rgb)
         v['layer']=f.layer
         v['effect']=f.effect

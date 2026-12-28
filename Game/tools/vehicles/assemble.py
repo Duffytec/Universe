@@ -204,6 +204,8 @@ def main():
     from exploration import perseverance,moon_truck
     perseverance(bank,root)
     moon_truck(bank,root,components)
+    from launch import stack
+    stack(bank,root)
     bank.finish(opts.game)
 
 if __name__=="__main__":

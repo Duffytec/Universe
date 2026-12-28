@@ -768,51 +768,41 @@ void jets(Model& hull, const Game& g, double power) {
             }
         }
 }
-void launchStack(Model m, const Loadout& kit, int level, double since, int focus = -1) {
-    const V coat(.917, .915, .855), blackBand(.064, .082, .102), tile(.81, .821, .783);
-    auto band = [](Model& m, double z, double w, double r, V col) { m.rod(Z * z, Z * (z + w), r, col); };
-    auto tank = [&](Model& a, double low, double high, double r, int count) {
-        for (int i = 0; i < count; i++) {
-            double pitch = (high - low) / count, z = low + pitch * i;
-            band(a, z, pitch, r, i % 3 == 0 ? tile : coat);
-            band(a, z, .042, r + .014, pewter);
-            if (i == 2 || i == count - 2)
-                band(a, z + .10, .10, r + .014, amber);
-        }
-        for (int i = 0; i < 4; ++i) {
-            V side = right(i * pi / 2. + .2);
-            V offset = V(side.x, side.z, 0) * (r - .04);
-            a.rod(offset + Z * low, offset + Z * high, .085, i % 2 == 0 ? pewter : ink);
-            for (int n = 0; n < 4; ++n) {
-                auto pos = offset + Z * (low + (high - low) * (n + .5) / 4);
-                a.rod(pos, pos + Z * .13, .116, coat);
-            }
-        }
-        band(a, low, .52, r + .022, blackBand);
-        band(a, high - .24, .23, r + .022, ink);
+void launchStack(Model m, const Loadout& kit, int level, double since, int focus = -1,
+                 const Ascent* flight = nullptr) {
+    auto collar = [](Model& h, double z, double width, double radius, V col) {
+        h.rod(Z * z, Z * (z + width), radius, col);
     };
-    auto bell = [](Model& a, V root, double scale) {
-        V v = Z * scale;
-        a.rod(root, root + v * .77, .26 * scale, black);
-        a.rod(root + v * .66, root + v * .98, .37 * scale, pewter);
-        a.rod(root + v * .94, root + v * 1.33, .46 * scale, ink);
-        a.rod(root + v * 1.32, root + v * 1.38, .49 * scale, brass);
-        a.rod(root + v * 1.376, root + v * 1.395, .412 * scale, amber, Light);
+    // S-IC/S-II surface coordinates in the asset pack use one radius in
+    // the transverse plane and one unit of length along the aft axis.
+    auto tank = [](Model& h, Shape shape, double z, double radius, double length) {
+        const auto& skin = stock(shape);
+        V scale(radius, radius, length);
+        h.box(Z * z + skin.centre * scale, skin.span * scale, V(1.), Finish, shape);
+    };
+    auto engines = [&](Model& h, int which) {
+        const auto& chamber = stock(Chamber);
+        double scale = kit.bellSize(which);
+        const bool live = flight && level == which && flight->power() > .001;
+        for (int i = 0; i < kit.stack(which).bells; ++i) {
+            V pivot = kit.stagePort(which, i), z = live ? flight->nozzleAxis(i) : Z;
+            V x = unit(Y.Cross(z)), y = z.Cross(x);
+            h.put(pivot + z * (scale * chamber.centre.z), x * (scale * chamber.span.x),
+                  y * (scale * chamber.span.y), z * (scale * chamber.span.z), V(1.), live ? StopLights : Finish,
+                  Chamber);
+            // Retain a dark throat instead of a solid orange disc when off.
+            h.rod(pivot + z * (scale * .735), pivot + z * (scale * .747), scale * .168, live ? amber : black,
+                  live ? Light : Metal);
+        }
     };
     double u = kit.upperEnd(), b = kit.firstEnd();
     double ur = 1.95 * kit.stack(1).width, br = 2.04 * kit.stack(0).width;
-    auto engines = [&](Model& h, int level) {
-        for (int i = 0; i < kit.stack(level).bells; ++i)
-            bell(h, kit.stagePort(level, i), kit.bellSize(level));
-    };
     if (focus != 3) {
-        band(m, 1.67, 1.69, 1.42, blackBand);
-        band(m, 3.3, .2, ur * .96, amber);
-        tank(m, 3.5, u, ur, 6);
-        band(m, 4.31, .89, ur + .018, ink);
-        band(m, u, .35, ur - .09, blackBand);
-        if (kit.pick[4])
-            band(m, 6.16, .42, ur + .016, kit.pick[4] == 1 ? blue : brass);
+        collar(m, 1.68, 1.82, 1.33, ink);
+        collar(m, 3.294, .183, 1.396, brass);
+        tank(m, SecondTank, 3.45, ur, u - 3.45);
+        collar(m, u - .16, .46, ur - .064, ink);
+        collar(m, u - .36, .128, ur + .014, kit.pick[4] == 1 ? blue : kit.pick[4] == 2 ? brass : pewter);
         engines(m, 1);
     }
     if (focus == 4 || (level && since > 7.5))
@@ -820,27 +810,25 @@ void launchStack(Model m, const Loadout& kit, int level, double since, int focus
     Model lower = m;
     if (level) {
         double t = since;
-        lower.p += m.axis(V(-.75 * t, -.4 * t * t, 3.1 * t + 4.8 * t * t));
+        lower.p += m.axis({-.75 * t, -.4 * t * t, 3.1 * t + 4.8 * t * t});
         lower.u = m.axis(right(.036 * t));
         lower.w = m.axis(-forward(.036 * t));
     }
-    band(lower, u + .03, 3.37, br, blackBand);
-    band(lower, u + 1.27, .14, br + .02, pewter);
-    band(lower, u + 3.04, .22, br + .02, brass);
-    tank(lower, u + 3.4, b, br, 11);
-    band(lower, u + 4.61, 1.67, br + .022, blackBand);
-    band(lower, b - 2.73, .83, br + .018, kit.pick[3] == 1 ? blue : kit.pick[3] == 2 ? red : amber);
-    band(lower, b, 1.58, br - .063, ink);
+    tank(lower, FirstTank, u + .012, br, b - u);
+    collar(lower, u + .01, .105, br + .066, pewter);
+    collar(lower, u + .21, .122, br + .038, kit.pick[3] == 1 ? blue : kit.pick[3] == 2 ? red : amber);
+    collar(lower, u + 3.36, .096, br + .035, ink);
+    collar(lower, b - .11, 1.624, br - .118, ink);
+    collar(lower, b + .866, .139, br - .067, pewter);
+    // The socket frame and feed lines remain on the spent stage.
     for (int i = 0; i < 4; ++i) {
-        double a = pi * .5 * i;
-        V dir(cos(a), sin(a), 0), along(-dir.y, dir.x, 0);
-        lower.put(dir * (br + .12) + Z * (u + 5.45), dir * .58, along * .37, Z * 1.97, pewter, Metal, Bevel);
-        lower.put(dir * (br + .27) + Z * (b - 2.85), dir * .678, along * .16, Z * 3.7, ink, Metal, Bevel);
-        lower.put(dir * (br + .27) + Z * (b - 1.55), dir * .704, along * .172, Z * .14, amber, Metal, Bevel);
+        double a = pi * .5 * i + .638;
+        V r(cos(a), sin(a), 0.);
+        lower.rod(r * (br * .34) + Z * (u + .65), r * (br * .92) + Z * (u + .398), .061, pewter);
+        lower.rod(r * (br * .17) + Z * (b + 1.527), r * (br * .836) + Z * (b + 1.527), .102, brass);
     }
     engines(lower, 0);
 }
-
 void craft(Model& m, int stage) {
     m.box({0., .458061, -.08913}, {2.669, .83512, 3.95826}, V(1.), HullCoat, LandingGear);
     if (stage == 3)
@@ -1631,7 +1619,7 @@ void Scene::vehicleView(const Game& g) {
     }
     if (!g.powered())
         return;
-    launchStack(m, g.flight.kit, g.launch.level, g.launch.since);
+    launchStack(m, g.launch.kit, g.launch.level, g.launch.since, -1, &g.launch);
 }
 // Cockpit coordinates are camera-relative, with x/y scaled by the view frustum.
 void Scene::console(const Game& g, int width, int height) {

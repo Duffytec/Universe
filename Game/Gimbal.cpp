@@ -100,13 +100,47 @@ void Ascent::rotate(const Control& in, double dt, double mass, double thrust, V 
         const double stop = sqrt(1.62 * accel * a);
         desired = (length(axis) < 1.e-9 ? V(1., 0., 0.) : unit(axis)) * std::min({.155, 2.7 * a, stop});
     }
-    V torque{}, used{};
+    V torque{}, used{}, order{};
     for (int k = 0; k < 3; k++) {
         double requested =
             s.hold ? (desired[k] - s.omega[k]) * inertia[k] * 7.4 : stick[k] * fine * (motors[k] + jets[k]);
         double actuator = clampTurn(requested, motors[k]);
         used[k] = clampTurn(requested - actuator, jets[k]);
+        order[k] = actuator / motors[k];
         torque[k] = actuator + used[k];
+    }
+    // Share the cone between pitch, yaw and differential roll. Sum the
+    // force and moment from the SAME individual pivots that are drawn.
+    // Roll is a tangential cant, whose transverse forces cancel on a
+    // balanced ring. One central upper engine has no such authority.
+    vectoring = {};
+    exhaustMean = {0., 0., 1.};
+    if (thrust > .01 && order.Dot(order) > 1.e-18) {
+        double sine = sin((level ? 5.8 : 6.3) * rad);
+        const int count = stage().bells;
+        V ports[13];
+        double square = 0.;
+        for (int i = 0; i < count; ++i) {
+            ports[i] = kit.stagePort(level, i);
+            ports[i].z = .45 * span;
+            square += ports[i].x * ports[i].x + ports[i].y * ports[i].y;
+        }
+        vectoring = {-order.y * sine, order.x * sine,
+                     square > 1.e-8 ? order.z * roll * count / (thrust * square) : 0.};
+        double peak = sine * sine;
+        for (int i = 0; i < count; ++i) {
+            double x = vectoring.x + ports[i].y * vectoring.z, y = vectoring.y - ports[i].x * vectoring.z;
+            peak = std::max(peak, x * x + y * y);
+        }
+        vectoring *= sine / sqrt(peak);
+        V sum{}, moment{};
+        for (int i = 0; i < count; ++i) {
+            V n = nozzleAxis(i);
+            sum += n;
+            moment -= ports[i].Cross(n);
+        }
+        exhaustMean = sum / double(count);
+        torque += moment * (thrust / count) - order * V(main, main, roll);
     }
     s.jet = std::hypot(used.x, used.y) / (.45 * span) + std::abs(used.z) / radius;
     s.used += dt * s.jet / 2850.;

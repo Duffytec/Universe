@@ -43,6 +43,15 @@ struct Ascent {
         void save(std::ostream&) const;
         bool load(std::istream&);
     } axes;
+    // Instantaneous outputs of the force allocator, recomputed on each
+    // integration step. All engine directions point aft in the hull frame.
+    V vectoring{}, exhaustMean{0., 0., 1.};
+    V nozzleAxis(int i) const {
+        const auto p = kit.stagePort(level, i);
+        const double x = vectoring.x + p.y * vectoring.z, y = vectoring.y - p.x * vectoring.z;
+        return {x, y, sqrt(std::max(0., 1. - x * x - y * y))};
+    }
+    V propulsiveAxis() const { return axes.active ? axes.q.turn(-exhaustMean) : direction(); }
     Quaternion attitude() const;
     bool inertial() const;
     V indicator() const;

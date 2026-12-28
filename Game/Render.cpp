@@ -1077,13 +1077,31 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 if (g.onThrusters())
                     illumination = .06 + .94 * smooth((light.y + .034) * 16.);
                 else if (g.tracking() && !g.deep()) {
-                    V r = g.entering() ? V(0., bodies[3].radiusKm + g.descent.altitude * .001, 0.)
-                                       : g.orbitState().r;
+                    V r = g.entering()  ? V(0., bodies[3].radiusKm + g.descent.altitude * .001, 0.)
+                          : g.powered() ? g.launch.p.r
+                                        : g.orbitState().r;
                     double t = r.Dot(key), b = length(r - key * t);
                     if (t < 0.)
                         illumination = smooth((b - bodies[home(g.system)].radiusKm + 33.) / 66.);
                 }
                 pr.set("eclipse", float(illumination));
+                if (&pr == &vehicle) {
+                    // The reflected daylight reaches the shaded side of the
+                    // tank from below. Fall off with solid angle and phase.
+                    V up(0., 1., 0.);
+                    double bounce = 0.;
+                    if (g.tracking() && !g.deep() && !g.onThrusters()) {
+                        double radius = bodies[home(g.system)].radiusKm;
+                        V r = g.entering()  ? V(0., radius + g.descent.altitude * .001, 0.)
+                              : g.powered() ? g.launch.p.r
+                                            : g.orbitState().r;
+                        double size = radius / std::max(radius, length(r));
+                        up = unit(r);
+                        bounce = .246 * size * size * smooth((up.Dot(key) + .242) / .955);
+                    }
+                    pr.set("planetDirection", V(-up.Dot(v.x), -up.Dot(v.y), up.Dot(v.z)));
+                    pr.set("planetFlux", float(bounce));
+                }
                 V ram{};
                 if (g.entering() && g.tracking()) {
                     double a = g.descent.attack * pi / 180.;
@@ -2062,7 +2080,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                 : g.entering() || (g.onThrusters() && g.lowFlight()) ? 0.
                                                                      : 1.;
             jet.set("expansion", float(expansion));
-            GLfloat ports[14 * 3]{};
+            GLfloat ports[14 * 3]{}, directions[14 * 3]{};
+            jet.set("individual", 0);
             int count = 0;
             auto port = [&](V p) {
                 V start = center + cam(p);
@@ -2118,11 +2137,19 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                 int level = g.launch.level;
                 double size = kit.bellSize(level);
                 if (!level) {
-                    port({0, 0, kit.firstEnd() + 3.14});
+                    const auto mean = unit(g.launch.exhaustMean);
+                    jet.set("axis", cam(mean));
+                    port(V(0., 0., kit.firstEnd() + 1.5) + mean * 1.64);
                     cluster(26., 3.4 * kit.stack(0).width, 4.3 + 13. * expansion);
                 }
-                for (int i = 0; i < kit.stack(level).bells; i++)
-                    port(kit.stagePort(level, i) + V(0., 0., 1.388 * size));
+                for (int i = 0; i < kit.stack(level).bells; i++) {
+                    V n = g.launch.nozzleAxis(i), v = cam(n);
+                    port(kit.stagePort(level, i) + n * (1.388 * size));
+                    for (int k = 0; k < 3; ++k)
+                        directions[3 * i + k] = float(v[k]);
+                }
+                jet.set("individual", 1);
+                glUniform3fv(jet.get("directions[0]"), count, directions);
                 if (level)
                     cluster(16., size, kit.stack(1).bells == 2 ? 9. : 12.);
                 else
