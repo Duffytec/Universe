@@ -11,8 +11,9 @@ struct BridgeSpan {
     // Horizontal skew of each joint per metre from the centre line.
     // Adjacent spans meet on the bisector, including on downhill curves.
     double startSkew = 0., endSkew = 0.;
-    static constexpr double lip = 1.06;
-    static constexpr double rail = .79;
+    static constexpr double lip = 2.14;
+    static constexpr double rail = 1.87;
+    static constexpr double kerb = .094;
     static constexpr double top = .045;
     V across() const {
         V d = b - a;

@@ -76,9 +76,14 @@ int main(int argc, char** argv) {
                                 continue;
                             point.y = surfaceHeight(0, point.x, point.z) + .32;
                             ++drives;
-                            if (districtObstacle(point, 1.22))
+                            if (districtObstacle(point, 1.22)) {
+                                if (blocked < 9)
+                                    std::cerr << place.name << " lane " << r.width << " offset " << r.dx << "/"
+                                              << r.dz << " at " << std::fixed << point.x << "," << point.z
+                                              << ", y " << point.y << " floor " << earthFloor(point.x, point.z)
+                                              << "\n";
                                 ++blocked;
-                            else
+                            } else
                                 accessible = true;
                         }
                     }

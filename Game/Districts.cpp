@@ -1043,6 +1043,7 @@ struct Sample {
     double d = missed, h = 0., dx = 0., dz = 0., width = 0., cross = 80., urban = 0., foundation = 0.;
     bool built = false;
     double yard = 0., platform = 0., opening = 0.;
+    bool parapet = false;
     bool offer(double x, double z, double elevation, double half) {
         double distance = std::sqrt(x * x + z * z);
         if (distance - half < d - width) {
@@ -1062,7 +1063,7 @@ struct Sample {
     Pavement pavement() const {
         // The urban falloff is a terrain blend, not a street exclusion.
         // A service lane can cross it on the way to the main street.
-        if (service.width > 0.f && d > width + 2.35)
+        if (service.width > 0.f && d > width + 2.35 && !parapet)
             return service;
         if (d > 64.)
             return {};
@@ -1187,6 +1188,10 @@ Sample inspect(double x, double z) {
         double t = saturate(((x - lane.a.x) * lane.axis.x + (z - lane.a.z) * lane.axis.z) * lane.inv);
         V near = lane.a + lane.axis * t;
         double dx = x - near.x, dz = z - near.z;
+        // A widening service street must stop short of the rail even on
+        // the short level abutment where the road meets the ground.
+        if (lane.span >= 0 && dx * dx + dz * dz < square(lane.width + BridgeSpan::lip + 1.36))
+            s.parapet = true;
         if (dx * dx + dz * dz < square(std::min(shoulder, s.d + 2.)) && s.offer(dx, dz, near.y, lane.width))
             s.opening = lane.span < 0 ? 0. : a.spans[lane.span].opening(t);
     }
@@ -1269,6 +1274,10 @@ double Town::mainWidth() const {
 Pavement roadSample(double x, double z) {
     return inspect(x, z).pavement();
 }
+Pavement roadSample(V p) {
+    auto s = inspect(p.x, p.z);
+    return s.opening > 0. && p.y < s.h - .64 ? s.service : s.pavement();
+}
 bool developed(double x, double z, double margin) {
     auto s = inspect(x, z);
     return s.built || s.d < s.width + margin || s.service.paved(margin);
@@ -1276,7 +1285,7 @@ bool developed(double x, double z, double margin) {
 double gradeLandscape(double x, double z, double natural, Pavement* paint, bool bed) {
     auto s = inspect(x, z);
     if (paint)
-        *paint = bed && s.opening > .3 ? Pavement{} : s.pavement();
+        *paint = bed && s.opening > .3 ? s.service : s.pavement();
     double base = natural + s.urban * (s.foundation - natural);
     auto yard = [&](double y) {
         if (s.yard <= 0.)
@@ -1732,7 +1741,7 @@ double probe(V p, double radius, bool landing) {
             double dy = p.y - h;
             if (landing) {
                 if (dy >= -.46)
-                    best = std::max(best, h);
+                    best = std::max(best, h + (std::abs(lateral) > s.width + .222 ? s.kerb : 0.));
                 if (dy >= .68 && std::abs(lateral) > s.width + s.rail - .17)
                     best = std::max(best, h + 1.03);
             } else {

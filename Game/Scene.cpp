@@ -49,7 +49,7 @@ void bridgeModel(Lists& draft, const BridgeSpan& s, double dist, double ground, 
     double wide = s.width + s.lip, top = s.top;
     // Pack the two joint slopes in the colour attribute. No dedicated
     // vertex buffer. Re-use the same instanced box for every deck.
-    m.put((s.a + s.b) * .5 + Y * (top - .295), u * (wide * 2.), Y * .59, axis, {s.startSkew, s.endSkew, .0},
+    m.put((s.a + s.b) * .5 + Y * (top - .295), u * (wide * 2.), Y * .59, axis, {s.startSkew, s.endSkew, s.lip},
           BridgeDeck, Box);
     auto beam = [&](double x, double y, double dx, double dy, V tint, Material finish) {
         V a = s.edge(x, 0.), b = s.edge(x, 1.);
@@ -83,6 +83,7 @@ void bridgeModel(Lists& draft, const BridgeSpan& s, double dist, double ground, 
     for (int side : {-1, 1}) {
         double x = side * (s.width + s.rail);
         beam(x, .18, .462, .41, stone, Concrete);
+        beam(side * (s.width + 1.057), .027, 1.67, .134, stone * .985, Concrete);
         if (!mid)
             continue;
         beam(side * (wide - .061), -.387, .163, .24, stone * .87, Concrete);

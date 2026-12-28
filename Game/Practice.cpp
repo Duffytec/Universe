@@ -153,7 +153,7 @@ void startExercise(Game& g, Exercise e, unsigned visit) {
                     g.distanceFactor = 1.29;
                 }
             } else {
-                g.body = {span.edge(sign * (span.width + .238), sign > 0. ? .92 : .08), yaw, -.04};
+                g.body = {span.edge(sign * (span.width + .99), sign > 0. ? .92 : .08), yaw, -.04};
                 g.body.pos.y = g.floorAt(g.body.pos);
             }
             g.car = {centre + right(yaw) * (span.width * .478), yaw};

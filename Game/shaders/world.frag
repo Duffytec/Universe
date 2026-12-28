@@ -261,7 +261,7 @@ void main(){
         base=vec3(.422,.416,.392);
         if(n.y>.72) {
             float q=abs(modelPos.x-.5*modelPos.z);
-            float w=.5*modelPos.z-1.06;
+            float w=.5*modelPos.z-mat.z;
             float aa=max(.016,fwidth(q)*.67);
             float edge=(1.-smoothstep(.072-aa,.072+aa,abs(w-.291-q)));
             float dash=abs(fract(modelPos.y/texCoord.x*3.)-.5);

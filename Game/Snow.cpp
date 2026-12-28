@@ -21,7 +21,7 @@ bool available(int id, V p) {
         return true;
     if (id == 2)
         return p.y > 30.;
-    return !id && p.y > 30. && p.y > regionAt(p.x, p.z).snow + 4. && !roadSample(p.x, p.z).paved(.18);
+    return !id && p.y > 30. && p.y > regionAt(p.x, p.z).snow + 4. && !roadSample(p).paved(.18);
 }
 } // namespace
 int SnowField::resident() const {
