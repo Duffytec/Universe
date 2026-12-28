@@ -24,7 +24,7 @@ On Windows pass the full path of `reduce.exe`. Run from a trusted working direct
 
 ## Town kit
 
-`streets.py` keeps whole connected architectural parts, labels glazing before texture filtering, and replaces narrow balcony spindles with two-sided strips at their original positions. The four building shells share one atlas. Thirteen pieces of street and roof furniture share a second one. The stop frame and glass are separate for transparency. Each of the four roof projections uses a 24 × 24 grid with nine downward samples per cell. Regenerate `overflight.bin` with the `overflight` target after updating the building footprints or roof profiles.
+`streets.py` keeps whole connected architectural parts, labels glazing before texture filtering, and replaces narrow balcony spindles with two-sided strips at their original positions. Fourteen building types share four close-view atlases. Tiling textures have independent wrapped borders. Thirteen street and roof accessories share a fifth atlas. The shelter frame and glass are separate for transparency. Each roof projection uses a 24 × 24 grid with nine downward samples per cell. `silhouette.py` samples five orthographic views of the original meshes. Two more BC1 pages hold distant walls, roofs, and a folded mask of the original window lights in their unused strip. The lower detail meshes keep closed walls even when the original walls consist of independent slats. All views use the same metre-space parcel and support grid. Regenerate `overflight.bin` with the `overflight` target after updating the building footprints or roof profiles.
 
 ## Runtime format
 

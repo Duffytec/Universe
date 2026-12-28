@@ -6,6 +6,7 @@
 using namespace tide;
 int main(int argc, char** argv) {
     loadRelief(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("Game/data"));
+    std::array<int, int(Exterior::Count)> variants{};
     int centres = 0, loops = 0, plots = 0, segments = 0, seeds = 0, checked = 0;
     int broken = 0, obstructions = 0, gaps = 0, slopes = 0, buried = 0, overlap = 0, unsupported = 0;
     double worst = 0., rise = 0., along = 0.;
@@ -68,10 +69,12 @@ int main(int argc, char** argv) {
         }
         for (const auto& plot : s->plots) {
             V p = plot.lot.base;
+            ++variants[int(plot.lot.shell)];
             if (!districtObstacle(p + V(0., .32, 0.), .27) || roadSample(p.x, p.z).paved(4.))
                 ++overlap;
             double top = districtSupport(p + V(0., plot.lot.size.y + .17, 0.));
-            if (std::abs(top - p.y - plot.lot.size.y) > .01 || std::abs(surfaceHeight(0, p.x, p.z) - p.y) > .35)
+            if (std::abs(top - p.y - roofHeight(plot.lot, 0., 0.)) > .01 ||
+                std::abs(surfaceHeight(0, p.x, p.z) - p.y) > .35)
                 ++unsupported;
         }
         if (!s->streets.empty() && (site.name == "Shanghai" || site.name == "Hong Kong" ||
@@ -91,6 +94,13 @@ int main(int argc, char** argv) {
             }
         }
     }
+    std::cout << "Shells ";
+    for (int n : variants)
+        std::cout << n << " ";
+    std::cout << "\n";
+    for (int k = int(Exterior::Cottage); k <= int(Exterior::Villa); ++k)
+        if (variants[k] < 100)
+            return 2;
     std::cout << centres << " centres " << loops << " streets " << plots << " lots " << segments << " segments "
               << along / 1000. << " km " << checked << " probes, " << seeds << " routes\n"
               << broken << " disconnected " << obstructions << " obstacles " << gaps << " gaps " << slopes

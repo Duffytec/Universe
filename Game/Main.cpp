@@ -1,5 +1,6 @@
 #include "Hud.h"
 #include "Coast.h"
+#include "Suburbs.h"
 #include "Sound.h"
 #include "Blueprint.h"
 #include <chrono>
@@ -1951,6 +1952,59 @@ Game scene(int n) {
         g.earth = g.proper = std::fmod(
             86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
             86400.);
+    }
+    if (n >= 990 && n < 1010) {
+        // An ordinary, occupied parcel of each new style. No inspection-only
+        // geometry or materials. These are just reproducible camera poses.
+        int k = (n - 990) % 10;
+        const Exterior style = Exterior(int(Exterior::Cottage) + k);
+        bool found = false;
+        auto pose = [&](const Parcel& lot, V u, V v) {
+            double h = lot.size.y, w = lot.size.x;
+            V front = lot.flipped ? v : -v;
+            V p = lot.base;
+            double retreat = std::clamp(w * .934, 6.9, 33.6);
+            V eye = p + front * (.5 * lot.size.z + retreat) + u * (w * (k < 6 ? -.133 : .331)) +
+                    V(0., 1.69 + .388 * h, 0.);
+            V aim = unit(p + V(0., h * .338, 0.) - eye);
+            g = Game{};
+            g.stage = 5;
+            g.mode = Mode::Drone;
+            g.body = {p};
+            g.drone = {eye, azimuth(aim), asin(aim.y)};
+            g.earth = g.proper = std::fmod(
+                86400. + ((n >= 1000 ? 20.4 : 14.2) - 7.5 - geography(p).lon * 12. / pi) * 3600., 86400.);
+            g.toastTime = 0.;
+            found = true;
+        };
+        for (auto& city : townSites()) {
+            if (found)
+                break;
+            if (city.rank < 11)
+                continue;
+            auto t = district(int(floor(city.pos.x / townPitch + .5)),
+                              int(floor((city.pos.z - townOffset) / townPitch + .5)));
+            if (k < 6) {
+                auto fringe = suburbs(t);
+                for (auto& h : fringe->plots)
+                    if (h.lot.shell == style) {
+                        pose(h.lot, h.u, h.v);
+                        break;
+                    }
+            } else {
+                for (int j = -t.nz; j < t.nz && !found; ++j)
+                    for (int i = -t.nx; i < t.nx && !found; ++i) {
+                        auto b = blockPlan(t, i, j);
+                        for (int m = 0; m < b.count; ++m)
+                            if (b.lots[m].shell == style) {
+                                pose(b.lots[m], t.u, t.v);
+                                break;
+                            }
+                    }
+            }
+        }
+        if (!found)
+            throw std::runtime_error("Missing residential model");
     }
     if (n >= 959 && n < 975) {
         constexpr const char* locations[]{"Havana", "Santo Domingo", "Hong Kong", "New York",
@@ -4068,9 +4122,10 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             continue;
         measured = true;
         auto g = scene(n);
-        if (n >= 905 && n <= 909) {
+        if ((n >= 905 && n <= 909) || (n >= 980 && n <= 984)) {
             g = Game{};
-            startExercise(g, Exercise(int(Exercise::Boulevard) + n - 905));
+            startExercise(g, n < 980 ? Exercise(int(Exercise::Boulevard) + n - 905)
+                                     : Exercise(int(Exercise::Bay) + n - 980));
         }
         g.message.clear();
         ui.curve.active = ui.hangar.active = ui.printer.active = ui.planning = false;
@@ -4156,7 +4211,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 }
                 g.step(in);
                 g.step(in);
-            } else if (n >= 905 && n <= 909) {
+            } else if ((n >= 905 && n <= 909) || (n >= 980 && n <= 984)) {
                 Control input;
                 if (g.mode == Mode::Car) {
                     input.move = unitTime < .79 ? .91 : .15;

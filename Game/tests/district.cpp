@@ -36,7 +36,7 @@ int main(int argc, char** argv) {
     const auto& towns = townSites();
     CHECK(towns.size() == 7342);
     int measured = 0;
-    std::array<int, 5> shells{};
+    std::array<int, int(Exterior::Count)> shells{};
     std::array<int, 9> items{};
     std::map<std::string, double> tops;
     for (auto& place : towns) {

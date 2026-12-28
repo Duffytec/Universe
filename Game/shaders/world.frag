@@ -371,6 +371,11 @@ void main(){
             fine.rg+=ice.rg-.5;
         }
         float edgeLine=(1.-smoothstep(.049,.119+ds*.56,abs(inset-.416)))*min(1.,.141/ds)*clear;
+        // A 6.14 m neighbourhood street gets a flush concrete footway
+        // following the measured lane edge, including bends and junctions.
+        // No independent strip meshes, terrain offsets or z fighting.
+        float localLane=1.-smoothstep(.104,.326,abs(d+inset-3.07));
+        edgeLine*=1.-.94*localLane;
         float mainRoute=smoothstep(3.69,4.52,d+inset);
         float dashed=(1.-smoothstep(.044,.117+ds*.63,abs(d-.116)))*min(1.,.117/ds)*clear*mainRoute;
         float wheel=.026*exp(-abs(abs(d-(inset+d)*.475)-.96)*3.);
@@ -401,6 +406,18 @@ void main(){
         asphalt+=.019*(1.-smoothstep(.0,.88,abs(inset-.36)));
         if(dist>40.)asphalt=mix(asphalt,vec3(.241,.249,.261),smoothstep(40.,360.,dist)*.48);
         base=mix(base,asphalt,road);
+        if(localLane>.015 && inset<.391 && inset>-2.55 && dist<244.){
+            float a=localLane*(1.-smoothstep(151.,244.,dist));
+            float gutter=1.-smoothstep(.109,.137+ds,abs(inset-.056));
+            float foot=smoothstep(-.14-ds,.126+ds,-inset)*(1.-smoothstep(1.69-ds,1.844+ds,-inset+.052*fine.g));
+            vec2 tile=abs(fract(P.xz*.75)-.5);
+            float joint=(1.-smoothstep(.006,.018+ds,min(tile.x,tile.y)))*min(1.,.025/ds);
+            float edge=1.-smoothstep(.019,.043+ds,abs(inset+.229));
+            float slab=.955+.166*fine.g+.174*coarse.b-.273*joint-.335*edge;
+            vec3 walk=mix(vec3(.443,.422,.387),vec3(.359,.362,.351),dust);
+            base=mix(base,walk*slab,a*foot);
+            base=mix(base,(.513+.27*grain)*walk,a*gutter*.917);
+        }
 #ifdef HEIGHTFIELD
         // Recover distant streets after terrain grid points diverge by
         // more than the width of a lane. Close to the player only the

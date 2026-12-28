@@ -1073,8 +1073,11 @@ void Render::shadeTown(const Town& t) {
                         auto& mask = pixels[y * edge + x];
                         if (mask[1] < 128)
                             mask[1] = lot.use == Use::House ? 54 : 99;
-                        if (a < 0. && b < 0.)
-                            mask[0] = uint8_t(std::clamp(c.y + lot.size.y, 1., 254.));
+                        if (a < 0. && b < 0.) {
+                            double height = roofHeight(lot, d.Dot(u), d.Dot(v), pixel * .41);
+                            if (height > 0.)
+                                mask[0] = uint8_t(std::clamp(c.y + height, 1., 254.));
+                        }
                     }
             }
             for (const auto& st : edgeMap->streets)

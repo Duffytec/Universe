@@ -299,6 +299,7 @@ struct Builder {
                     bool flatRoof = floors == 3 || r.next() < (.076 + .18 * town.aridity);
                     double roof = floors * 3.02 + (flatRoof ? .57 : 1.21);
                     Parcel lot{p, {w, roof, h}, id, flatRoof ? Use::Terrace : Use::House, floors};
+                    fitDwelling(town, lot, true);
                     space.insert(Residence{lot, u, v, verge});
                 }
             }

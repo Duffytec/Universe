@@ -58,10 +58,19 @@ vec3 environment(vec3 d,float rough,float outside,float day) {
 }
 void main(){
     int effect=int(channel.y+.5), layer=int(channel.x+.5);
-    vec3 albedo=layer==0?vec3(1.):texture(skin,vec3(texCoord,layer-1)).rgb;
+    vec3 albedo=vec3(1.);
+    bool tile=effect>=32&&effect<48;
+    bool panel=effect>=64&&effect<84;
+    if(tile) {
+        // Texture derivatives must not include the discontinuity at a
+        // repeated brick. Each 256px tile has a four-texel wrap gutter.
+        vec2 origin=vec2((effect-32)&3,(effect-32)>>2)*.25;
+        vec2 uv=origin+vec2(4./1024.)+fract(texCoord)*(248./1024.);
+        albedo=textureGrad(skin,vec3(uv,layer-1),dFdx(texCoord)*(248./1024.),dFdy(texCoord)*(248./1024.)).rgb;
+    } else if(layer>0)albedo=texture(skin,vec3(texCoord,layer-1)).rgb;
     vec3 paint=trim*albedo;
     if(effect==1)paint=paintedSurface.rgb;
-    bool building=effect==12||effect==13||effect==15;
+    bool building=effect==12||effect==13||effect==15||panel||tile||effect==84;
     if(building)paint*=paintedSurface.rgb;
     int lamps=int(paintedSurface.w+.5);
     float metallic=finish.y,rough=max(.09,finish.x);
@@ -171,15 +180,25 @@ void main(){
     vec3 excess=max(result-.74,vec3(0.));
     result-=excess*excess/(excess+.39);
     if(effect==9 && lamps==23)result+=vec3(.244,.096,.022)*smoothstep(.758,1.408,texCoord.y);
-    if(effect==13||effect==15) {
+    if(effect==13||effect==15||panel) {
         // Glazing is marked on the source geometry, before atlas filtering.
         float pane=1.-smoothstep(.18,.53,abs(n.y));
-        float glow=effect==13?1.-daylight:0.;
+        float glow=effect==13||(panel&&(effect&1)!=0)?1.-daylight:0.;
         bool wide=texCoord.x<.5&&texCoord.y>.5;
         bool homes=texCoord.x>.5&&texCoord.y>.5;
         bool low=texCoord.x>.5&&!homes;
         vec3 span=wide?vec3(46.6012,70.9,29.3032):
             homes?vec3(30.24,22.32,17.3):low?vec3(54.26,16.45,12.446):vec3(20.02,14.75,20.40);
+        // Per-source metres keep reflected rooms independent of the
+        // atlas rectangle. The id is stored per face, never per draw.
+        if(panel){
+            const vec3 actual[10]=vec3[10](vec3(9.65,7.41,8.81),vec3(10.76,11.65,11.61),
+                vec3(4.4,3.55,7.33),vec3(15.07,5.64,13.86),vec3(17.1,4.51,7.90),
+                vec3(12.59,15.67,11.9),vec3(42.24,63.2,18.50),vec3(16.95,7.98,14.6),
+                vec3(42.60,10.12,24.34),vec3(42.20,10.63,29.65));
+            span=actual[(effect-64)/2];
+            wide=false;
+        }
         vec3 q=(modelPos+vec3(0.,1.,0.))*span*.5;
         vec3 g=cross(dFdx(q),dFdy(q));
         // Work in the source building's coordinates, so the fenestration
@@ -189,6 +208,7 @@ void main(){
                   homes?vec2(u/4.10+.5,(q.y-4.22)/3.):
                   low?vec2(u/2.30+.5,(q.y-.41)/2.65):vec2(u/3.21+.5,(q.y-.24)/3.);
         if(wide&&q.y<9.59)room.y=q.y<5.15?q.y/5.15-2.:(q.y-5.15)/4.44-1.;
+        if(panel)room=vec2(u/3.35+.5,(q.y-.18)/3.078);
         vec2 fw=fwidth(room);
         if(pane>.015){
             float fine=(1.-smoothstep(75.,224.,dist))*float(insideSkyline(P.xz));
@@ -217,6 +237,14 @@ void main(){
             result=mix(result,mix(glass,vec3(.072,.086,.094)*(.3+.7*daylight),.85*trim),pane);
         }
         result+=albedo*glow*(1.-pane)*.769;
+    }
+    if(effect==84 && daylight<.999 && abs(n.y)<.62){
+        // Same selected, lit apartments as the near surface, folded into
+        // the bottom rows of the atlas. Keep mip footprints in that strip.
+        float row=texCoord.y*2.;
+        vec2 litUV=vec2((texCoord.x+floor(row))*.5,.875+fract(row)*.125);
+        float light=textureLod(skin,vec3(litUV,layer-1),clamp(log2(1.+dist*.0018),0.,2.)).r;
+        result+=(1.-daylight)*light*vec3(.175,.118,.062);
     }
     if(effect==14)result+=paint*paint*.54*(1.-daylight);
     if(lamps!=24){

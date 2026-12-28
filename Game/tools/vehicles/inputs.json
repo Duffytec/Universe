@@ -497,6 +497,76 @@
     "38d6a3dcebc1e2690ba89ffb38b842b35165e7328592f18b096f261d4cedfe5a"
   ],
   [
+    "tevy/red-cottage/v2/lod0.glb",
+    "tevy.dev",
+    "v2",
+    1099092,
+    "d497aab37944c6aa103beade4cae9371af5c6ecf327c264c3029fc9b9fb61fc5"
+  ],
+  [
+    "tevy/village-house/v2/lod0.glb",
+    "tevy.dev",
+    "v2",
+    843060,
+    "b74fe4032fc34e8a70bccae675baad5cf67d0de10675de3930d2462651d49266"
+  ],
+  [
+    "tevy/garage/v2/lod0.glb",
+    "tevy.dev",
+    "v2",
+    838932,
+    "465a328379efdd1ce01a3337b21e831f5da9893abd11bef712cc3ad5be3394e8"
+  ],
+  [
+    "tevy/village-shop/v2/lod0.glb",
+    "tevy.dev",
+    "v2",
+    548560,
+    "c368a8d665929ef0d0a00b03c3efa6e7764b1c1095b9c293ce782ce752309c72"
+  ],
+  [
+    "tevy/adobe-house/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    1523740,
+    "4fa0fff1dbd2b1fd43e73747c1d1473685dcb3272e41c113d9ed3aa507a52717"
+  ],
+  [
+    "tevy/korean-villa-block/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    874968,
+    "c0cfc97d7832251d76564af73a9419f7250aee2afb79c0063890b48452f7701b"
+  ],
+  [
+    "tevy/korean-apartment-tower/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    1316592,
+    "34d3349f42b7f38dba31de58ff65a139bb7ed1ab9180783bff1b825b74a565e2"
+  ],
+  [
+    "tevy/workshop-building/v2/lod0.glb",
+    "tevy.dev",
+    "v2",
+    2469128,
+    "2b279ee1eb96474d966e331609f6799712482cd96d18ab999836b27d7675aa67"
+  ],
+  [
+    "tevy/school-building/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    2907008,
+    "2abac3663b440825da420cd0fcc2992a79194c3cd6d1701cd747588f1232b6db"
+  ],
+  [
+    "tevy/warehouse/v2/lod0.glb",
+    "tevy.dev",
+    "v2",
+    2612728,
+    "f7da94e750c5a78e043a320b79ec84b7a31a7018fa66c4ab8c67ce759c845e24"
+  ],
+  [
     "blender-vehicles-729850699941bc641c798d1437df8554d34609e1/out/cargovan75/cargovan75.glb",
     "mcfletch/blender-vehicles",
     "generated",

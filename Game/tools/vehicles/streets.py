@@ -1,4 +1,4 @@
-"""Bake a town kit into two BC1 layers and bounded instanced meshes."""
+"""Bake a town kit into BC1 texture arrays and bounded instanced meshes."""
 
 from dataclasses import replace
 from scipy.sparse import coo_matrix
@@ -67,9 +67,15 @@ def panels(p, key):
     # A wall in the source GLB is a collection of hard-edged components.
     # Crossing a UV seam can otherwise smear a cornice across several bays.
     # Leave the glazing, signs and major structural parts completely intact.
-    if (
-        key not in ("StreetShop", "StreetEstate", "StreetOffice", "StreetApartments")
-        or len(p.tri) < 1024
+    if len(p.tri) < 1024 or key not in (
+        "StreetShop",
+        "StreetEstate",
+        "StreetOffice",
+        "StreetApartments",
+        "StreetVilla",
+        "StreetTower",
+        "StreetAdobe",
+        "StreetWorkshop",
     ):
         return p
     _, welded = np.unique(p.pos.round(5), axis=0, return_inverse=True)
@@ -87,6 +93,10 @@ def panels(p, key):
         "StreetShop": 0.65,
         "StreetEstate": 7.5,
         "StreetApartments": 1.28,
+        "StreetVilla": 0.584,
+        "StreetTower": 1.1,
+        "StreetAdobe": 0.175,
+        "StreetWorkshop": 2.46 if len(p.tri) > 8000 else 0.26,
     }
     keep = area >= limit[key]
     if key != "StreetApartments":
@@ -169,14 +179,14 @@ def glazing(p, source):
         "corner-shop-block": [(1.0, 1.85), (1.4, 1.85), (1.0, 2.1)],
     }
     selected = (col[:, 0] < 133) & (col[:, 2] >= col[:, 0] - 5)
-    for w, h in sizes[source.key]:
+    for w, h in sizes.get(source.key, []):
         selected |= (np.abs(width - w) < 0.031) & (np.abs(height - h) < 0.031)
     bounds = np.hstack([p.pos[p.tri].min(1), p.pos[p.tri].max(1)])
     _, rect = np.unique(bounds.round(3), axis=0, return_inverse=True)
     return np.bincount(rect.ravel(), (face & selected).astype(int))[rect.ravel()] > 0
 
 
-def collection(bank, root, game, table, columns):
+def collection(bank, root, table, columns, heights):
     # The source UV islands stay intact. Four texel skirts isolate adjacent
     # tiles through the first mips without a texture binding per prop.
     items = [
@@ -195,10 +205,6 @@ def collection(bank, root, game, table, columns):
             Image.fromarray(full), ((i % columns) * side, (i // columns) * side)
         )
     layer = bank.texture("streets-" + str(columns), atlas)
-    heights = [
-        "// Normalised top surfaces extracted from the CC0 meshes.",
-        "// clang-format off",
-    ]
     for i, (label, source, limits) in enumerate(items):
         models = []
         pane = []
@@ -252,17 +258,156 @@ def collection(bank, root, game, table, columns):
             assert label == "StopFrame"
             bank.add("StopGlass", pane, paint, (300, 116, 40), 0)
         if columns == 2:
-            heights.append("{ // " + label)
-            for row in roof(models):
-                heights.append("    " + ", ".join(map(str, row)) + ",")
-            heights.append("},")
-    if columns == 2:
-        heights.append("// clang-format on")
-        (game / "Roofs.inc").write_text(
-            "\n".join(heights) + "\n", encoding="utf-8", newline="\n"
+            add_roof(heights, label, models)
+
+
+# The order is shared with Districts.h. A parcel is just an index and its
+# extents. No house models, textures or collider meshes are made per city.
+NEIGHBOURS = [
+    ("StreetCottage", "red-cottage", (6020, 982, 164)),
+    ("StreetHouse", "village-house", (10100, 1160, 184)),
+    ("StreetGarage", "garage", (2520, 487, 93)),
+    ("StreetMarket", "village-shop", (2360, 473, 108)),
+    ("StreetAdobe", "adobe-house", (5820, 925, 145)),
+    ("StreetVilla", "korean-villa-block", (10580, 2160, 233)),
+    ("StreetTower", "korean-apartment-tower", (18520, 3100, 341)),
+    ("StreetWorkshop", "workshop-building", (9790, 1360, 172)),
+    ("StreetSchool", "school-building", (10420, 2126, 269)),
+    ("StreetDepot", "warehouse", (5940, 1060, 143)),
+]
+
+
+def add_roof(heights, label, models):
+    heights.append("{ // " + label)
+    for row in roof(models):
+        heights.append("    " + ", ".join(map(str, row)) + ",")
+    heights.append("},")
+
+
+def neighbourhoods(bank, root, heights):
+    models = [Tevy(root, key, bank.work) for _, key, _ in NEIGHBOURS]
+    pages = [Image.new("RGB", (1024, 1024), (120, 122, 121)) for _ in range(3)]
+    maps = {}
+
+    def stamp(slot, texture, page, x, y, w=512, h=512, start=0.0, repeat=False):
+        source = models[slot].image(texture).convert("RGB")
+        # Some generated UVs are indexed into a narrow strip of a square.
+        # Repack only this strip, retaining space for the smaller plinths.
+        top = int(start * source.height)
+        if top:
+            source = source.crop((0, top, source.width, source.height))
+        inside = source.resize((w - 8, h - 8), Image.Resampling.LANCZOS)
+        padded = np.pad(
+            np.asarray(inside),
+            ((4, 4), (4, 4), (0, 0)),
+            mode="wrap" if repeat else "edge",
         )
+        pages[page].paste(Image.fromarray(padded), (x, y))
+        maps[(slot, texture)] = (
+            page,
+            np.array([x + 4, y + 4]),
+            np.array([w - 8, h - 8]),
+            start,
+            repeat,
+        )
+
+    for j in range(4):
+        stamp(j, 0, 0, (j % 2) * 512, (j // 2) * 512)
+    stamp(4, 0, 1, 0, 0)
+    stamp(5, 0, 1, 512, 0, 512, 256, 0.75)
+    stamp(6, 0, 1, 512, 256, 512, 256, 0.65625)
+    stamp(7, 0, 1, 0, 512)
+    stamp(7, 3, 1, 512, 512)
+    # Repeated brick, steel and paving. The map id also selects the UV tile
+    # in the fragment shader. Only these surfaces need repeat sampling.
+    for k, (j, idx) in enumerate(
+        [(8, v) for v in (0, 3, 6, 13, 16, 19, 22, 28)]
+        + [(9, v) for v in (0, 3, 6, 9, 18, 21, 24)]
+        + [(8, 9)]
+    ):
+        stamp(j, idx, 2, (k % 4) * 256, (k // 4) * 256, 256, 256, repeat=k != 15)
+    layers = [bank.texture("neighbours-" + str(i), im) for i, im in enumerate(pages)]
+    for j, ((label, _, limits), f) in enumerate(zip(NEIGHBOURS, models)):
+        source = f.parts()
+        lo, hi = extent(source)
+        shift = -(lo + hi) * 0.5
+        shift[1] = -lo[1]
+        pieces = []
+        finishes = {}
+
+        def add(p, finish):
+            slot = len(pieces)
+            pieces.append(replace(p, material=slot))
+            finishes[slot] = finish
+
+        for p in source:
+            m = f.materials[p.material]
+            name = m["name"]
+            if j == 9 and (
+                p.node == "structure" or name.startswith(("floor_", "liner_"))
+            ):
+                continue  # interior girders and liners are sealed behind opaque siding
+            if name.startswith("fence_"):
+                continue  # no alpha-tested fence stretched across the school court
+            p = panels(p, label).transform(np.eye(3), shift)
+            if not len(p.tri):
+                continue
+            tex = m.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+            mat = albedo(m)
+            glass = None
+            if tex:
+                index = tex["index"]
+                page, xy, span, start, repeat = maps[j, index]
+                effect = 12
+                if repeat:
+                    effect = 32 + int(xy[0] // 256) + 4 * int(xy[1] // 256)
+                else:
+                    if j == 3:
+                        # A handful of roof faces cross zero. Keep them inside
+                        # the same store rather than sampling an adjacent home.
+                        uv = np.where(p.uv < -0.0001, p.uv + 1.0, p.uv)
+                    else:
+                        uv = p.uv
+                    assert np.min(uv[:, 1]) >= start - 0.001
+                    if name.endswith("_lit"):
+                        effect = 65 + 2 * j
+                    elif name.startswith("windows_"):
+                        effect = 64 + 2 * j
+                    elif j < 7 and j != 2:
+                        glass = glazing(p, f)
+                    cropped = (uv - [0.0, start]) / [1.0, 1.0 - start]
+                    p = replace(
+                        p, uv=(xy + span * np.clip(cropped, 0.0, 1.0)) / bank.side
+                    )
+                mat = replace(
+                    mat, layer=layers[page], rough=0.691, metal=0.039, effect=effect
+                )
+            elif name.endswith("glass"):
+                mat = replace(mat, effect=64 + 2 * j, rough=0.17)
+            elif "emissiveFactor" in m:
+                mat = replace(mat, effect=3)
+            if glass is not None and glass.any():
+                add(p.subset(glass), replace(mat, effect=64 + 2 * j))
+                if glass.all():
+                    continue
+                p = p.subset(~glass)
+            add(p, mat)
+        bank.add(label, pieces, lambda p: finishes[p.material], limits, 12)
+        add_roof(heights, label, pieces)
 
 
 def streets(bank, root, game):
-    collection(bank, root, game, LANDMARKS, 2)
-    collection(bank, root, game, PROPS, 4)
+    heights = [
+        "// Normalised top surfaces extracted from the CC0 meshes.",
+        "// clang-format off",
+    ]
+    collection(bank, root, LANDMARKS, 2, heights)
+    neighbourhoods(bank, root, heights)
+    from silhouette import streetscape
+
+    streetscape(bank, root, LANDMARKS + NEIGHBOURS)
+    collection(bank, root, PROPS, 4, heights)
+    heights.append("// clang-format on")
+    (game / "Roofs.inc").write_text(
+        "\n".join(heights) + "\n", encoding="utf-8", newline="\n"
+    )

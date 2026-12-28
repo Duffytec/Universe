@@ -21,6 +21,7 @@ struct Town {
     // Affine transformation from this street frame in metres to a local
     // 15 by 15 neighbourhood in the Mollweide overview. Inactive in villages.
     int field = -1;
+    bool highDensity = false, cold = false;
     F chartX{}, chartZ{};
     static constexpr int limit = 16;
     std::array<int16_t, 2 * limit + 1> xLines{}, zLines{};
@@ -82,7 +83,24 @@ Pavement roadSample(double x, double z);
 bool developed(double x, double z, double margin);
 double gradeLandscape(double x, double z, double natural, Pavement* paint = nullptr);
 enum class Use : uint8_t { Terrace, Flats, Business, Works, House, Park };
-enum class Exterior : uint8_t { Ordinary, Shop, Estate, Office, Apartment };
+enum class Exterior : uint8_t {
+    Ordinary,
+    Shop,
+    Estate,
+    Office,
+    Apartment,
+    Cottage,
+    House,
+    Garage,
+    Market,
+    Adobe,
+    Villa,
+    Tower,
+    Workshop,
+    School,
+    Depot,
+    Count
+};
 struct Parcel {
     V base, size;
     uint32_t id;
@@ -91,6 +109,7 @@ struct Parcel {
     Exterior shell = Exterior::Ordinary;
     bool flipped = false;
 };
+void fitDwelling(const Town&, Parcel&, bool fringe);
 // Positions relative to the lot centre, in the street basis. A zero height is a gap.
 double roofHeight(const Parcel& lot, double x, double z, double radius = 0.);
 inline double ridge(const Parcel& lot) {

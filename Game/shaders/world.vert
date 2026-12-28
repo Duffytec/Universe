@@ -111,7 +111,14 @@ void main(){
         }
         texCoord=vec2(abs(normal.y)>.5 ? length(az) : h,fract(length(ax)*.917+length(az)*.397+h*.311));
     }
-    if(paintedSurface.w<0.){paintedSurface=vec4(paintedSurface.rgb*painted,-1.-paintedSurface.w);modelPos=local;}
+    if(paintedSurface.w<0.){
+        // Architectural AO is an occlusion factor, not another paint layer.
+        // Apply it once, with modest falloff at plaster/board seams.
+        if(surface.w>=12.&&surface.w!=14.)trim=mix(vec3(1.),painted,.395);
+        else paintedSurface.rgb*=painted;
+        paintedSurface.w=-1.-paintedSurface.w;
+        modelPos=local;
+    }
 #endif
     vec3 p=P;
 #ifdef HEIGHTFIELD

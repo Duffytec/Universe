@@ -35,6 +35,40 @@ struct Model {
     }
 };
 
+// Imported buildings share the same finite set of shapes as the roof
+// sampler. Paint varies by parcel, never by the current streaming page.
+void exterior(Model& home, const Parcel& lot) {
+    static_assert(int(StreetDepot) - int(StreetShop) + 2 == int(Exterior::Count));
+    auto shape = Shape(int(StreetShop) + int(lot.shell) - 1);
+    Random r{lot.id};
+    V wash = mix(V(1.034, .977, .885), V(.824, .914, 1.), r.next()) * r.range(.868, 1.135);
+    home.box({0., lot.size.y * .5, 0.}, lot.size, wash, Finish, shape, lot.flipped ? pi : 0.);
+}
+double entranceWidth(const Parcel& p) {
+    switch (p.shell) {
+    case Exterior::Garage:
+        return 3.82;
+    case Exterior::Villa:
+        return p.size.x * .68;
+    case Exterior::Market:
+        return p.size.x * .86;
+    case Exterior::Adobe:
+        return 1.685;
+    default:
+        return 1.43 + .045 * (p.id % 8u);
+    }
+}
+double entranceX(const Parcel& p) {
+    switch (p.shell) {
+    case Exterior::Adobe:
+        return .147 * p.size.x;
+    case Exterior::Ordinary:
+        return -.156 * p.size.x;
+    default:
+        return 0.;
+    }
+}
+
 // Shared structural details per city block. Rooms are shaded per pixel.
 void podium(Model& m, double width, double height, double depth, V frame) {
     const double x = width * .5 + .26, z = depth * .5 + .26;
@@ -1695,10 +1729,17 @@ void Scene::streets(V eye, int quality) {
                             continue;
                         }
                         if (lot.shell != Exterior::Ordinary) {
-                            auto shape = Shape(int(StreetShop) + int(lot.shell) - 1);
-                            V wash =
-                                mix(V(1.01, .965, .912), V(.87, .927, 1.), r.next()) * r.range(.916, 1.106);
-                            home.box({0., h * .5, 0.}, size, wash, Finish, shape, lot.flipped ? pi : 0.);
+                            exterior(home, lot);
+                            if (medium && house) {
+                                double sign = lot.flipped ? 1. : -1.;
+                                double walk = d * .5 - std::abs((lot.base - centre).Dot(t.v) - middlePoint.z) -
+                                              size.z * .5 - 1.67;
+                                if (walk > .12) {
+                                    home.box({-sign * entranceX(lot), .021, sign * (walk + size.z) * .5},
+                                             {entranceWidth(lot), .114, walk + .18}, V(.447, .438, .409),
+                                             PavementSlab);
+                                }
+                            }
                             continue;
                         }
                         int layer = house      ? int(lot.id % 2) * 2 + 1
@@ -1815,7 +1856,7 @@ void Scene::streets(V eye, int quality) {
                         for (int k = firstVehicle; k < int(FirstDesign); ++k)
                             save(k);
                     } else {
-                        for (int k = StreetShop; k <= StreetApartments; ++k)
+                        for (int k = StreetShop; k <= StreetDepot; ++k)
                             save(k);
                     }
                 }
@@ -1847,41 +1888,63 @@ void Scene::streets(V eye, int quality) {
                             high.z = std::max(high.z, delta.z);
                             const bool near = dist < detailed, medium = dist < middle;
                             Random random{lot.id};
-                            bool gable = lot.use == Use::House;
-                            int layer = gable ? 1 + 2 * int(lot.id % 2) : int((lot.id >> 1) & 1u);
-                            V tone = mineral(layer, random);
-                            if (gable)
-                                tone = mix(tone, V(1.55, 1.57, 1.56), .43);
-                            V frame = mix(V(.264, .289, .29), sand, random.next());
-                            V cap = mix(V(.156, .164, .161), V(.379, .347, .296), random.next());
-                            if (random.next() < .467 + t.aridity * .24)
-                                cap = mix(V(.306, .168, .111), V(.584, .291, .173), random.next());
+                            const bool imported = lot.shell != Exterior::Ordinary;
+                            const bool gable = !imported && lot.use == Use::House;
                             Model home(draft, p, plot.angle());
-                            apartment(home, lot, layer, tone, cap, frame, dist, eye.y - p.y, near, medium,
-                                      quality);
+                            V frame = mix(V(.259, .272, .285), sand, random.next());
+                            if (imported)
+                                exterior(home, lot);
+                            else {
+                                int layer = gable ? int((lot.id >> 17u) % 4u) : int((lot.id >> 1) & 1u);
+                                V tone = mineral(layer, random);
+                                if (gable)
+                                    tone = mix(tone, V(1.55, 1.57, 1.56), .232);
+                                static const V finish[] = {{.721, .838, .891},   {1.114, 1.032, .896},
+                                                           {.981, .927, .799},   {.797, .869, .771},
+                                                           {1.04, 1.034, 1.021}, {1.104, .936, .835}};
+                                V tint = finish[(lot.id >> 21u) % 6u];
+                                tone = V(tone.x * tint.x, tone.y * tint.y, tone.z * tint.z);
+                                V cap = mix(V(.156, .164, .161), V(.379, .347, .296), random.next());
+                                if (random.next() < .391 + t.aridity * .24)
+                                    cap = mix(V(.306, .168, .111), V(.584, .291, .173), random.next());
+                                apartment(home, lot, layer, tone, cap, frame, dist, eye.y - p.y, near, medium,
+                                          quality);
+                            }
                             double x = lot.size.x, z = lot.size.z, h = lot.size.y;
                             if (medium) {
                                 double inset = flat(plot.verge, p) - laneWidth - z * .5;
-                                home.box({0., -.143, 0.}, {x + .14, .701, z + .14}, V(.466, .448, .419),
-                                         Concrete);
-                                home.box({-x * .156, 1.27, -z * .5}, {1.34, 2.607, .185}, ink, Weatherboard);
-                                home.box({-x * .156, 2.644, -z * .5 - .43}, {2.01, .151, 1.11}, frame,
-                                         GravelRoof);
-                                if (inset > 1.)
-                                    home.box({-x * .156, .015, -.5 * (z + inset)}, {1.44, .147, inset + .32},
-                                             sand * .78, PavementSlab);
-                                if ((lot.id & 3u) != 2u && gable)
-                                    home.box({x * .24, h - .46, z * .18}, {.67, 1.807, .64}, frame,
-                                             Weatherboard);
-                                if (near) {
-                                    home.box({-x * .156, .169, -z * .5 - .37}, {1.72, .34, .86}, frame,
+                                double door = entranceX(lot), path = entranceWidth(lot);
+                                V stone = mix(V(.371, .358, .334), sand, random.next() * .67);
+                                if (!imported) {
+                                    home.box({0., -.143, 0.}, {x + .14, .701, z + .14}, V(.466, .448, .419),
                                              Concrete);
-                                    home.box({-x * .156, 2.516, -z * .5 - .69}, {.63, .068, .16},
-                                             V(.761, .588, .324), Light);
-                                    for (int k = 0; k < 3; ++k) {
-                                        V hedge = p + home.axis({x * (.21 + .111 * k), .031, -z * .5 - .92});
-                                        plant(hedge, random.range(.82, 1.69), random.range(0., pi),
-                                              random.next(), 2);
+                                    home.box({door, 1.27, -z * .5}, {1.34, 2.607, .185}, ink, Weatherboard);
+                                    home.box({door, 2.644, -z * .5 - .43}, {2.01, .151, 1.11}, frame,
+                                             GravelRoof);
+                                    if ((lot.id & 3u) != 2u && gable)
+                                        home.box({x * .24, h - .46, z * .18}, {.67, 1.807, .64}, frame,
+                                                 Weatherboard);
+                                } else if (lot.shell != Exterior::Adobe)
+                                    home.box({0., -.329, 0.}, {x + .06, .66, z + .062}, stone * .78, Concrete);
+                                if (inset > 1.) {
+                                    double wide = path;
+                                    bool split = path > 3.8 && lot.shell == Exterior::Garage && (lot.id & 1u);
+                                    if (split)
+                                        wide = .81;
+                                    double midZ = -.5 * (z + inset);
+                                    double entry = split ? 1.63 : 0.;
+                                    home.box({door - entry * .5, -.073, midZ}, {wide, .261, inset + .31}, stone,
+                                             PavementSlab);
+                                    if (split)
+                                        home.box({door + entry * .5, -.073, midZ}, {wide, .261, inset + .31},
+                                                 stone, PavementSlab);
+                                }
+                                if (near) {
+                                    if (!imported) {
+                                        home.box({door, .169, -z * .5 - .37}, {1.72, .34, .86}, frame,
+                                                 Concrete);
+                                        home.box({door, 2.516, -z * .5 - .69}, {.63, .068, .16},
+                                                 V(.761, .588, .324), Light);
                                     }
                                     if (gable) {
                                         for (int side : {-1, 1})
@@ -1890,12 +1953,45 @@ void Scene::streets(V eye, int quality) {
                                         home.box({-x * .5 - .068, (h - ridge(lot)) * .5, -z * .415},
                                                  {.128, h - ridge(lot), .135}, frame, Metal);
                                     }
+                                    double side = (lot.id & 1u) ? 1. : -1.;
+                                    if (t.aridity < .8 && path < x * .65) {
+                                        int n = 1 + int(lot.id % 4u);
+                                        for (int k = 0; k < n; k++) {
+                                            double v = side * (x * .47 - k * .933);
+                                            if (std::abs(v - door) < path * .5 + .86)
+                                                break;
+                                            V hedge =
+                                                p + home.axis({v, .031, -z * .5 - random.range(.89, 1.51)});
+                                            plant(hedge, random.range(.96, 1.998), random.range(0., pi),
+                                                  random.next(), 2);
+                                        }
+                                    }
+                                    if (x > 8. && inset > 3. && (lot.id >> 5) % 11u < 5u) {
+                                        auto kind = lot.shell == Exterior::Villa ? StreetPost
+                                                    : lot.id % 5u == 0           ? StreetCycle
+                                                                                 : StreetBin;
+                                        double f = side * -x * .368;
+                                        if (std::abs(f - door) > path * .5 + .65) {
+                                            const auto& m = stock(kind);
+                                            V pt(f, .02, -z * .5 - 1.48);
+                                            home.box(pt + m.centre, m.span, V(.953), Finish, kind,
+                                                     kind == StreetCycle ? .48 : .0);
+                                            if (kind == StreetBin && lot.id & 1u)
+                                                home.box(pt + m.centre + V(-side * .658, 0., 0.), m.span,
+                                                         V(.843), Finish, kind);
+                                        }
+                                    }
                                 }
                             }
                             // Green verge beyond the last occupied grid block.
                             if (dist < middle + 295. && (lot.id % 8) > 1 && t.aridity < .81) {
                                 double offset = flat(plot.verge, p) - laneWidth - 1.58;
-                                V elm = p + home.axis({x * .316, .03, -offset});
+                                double side = ((lot.id >> 5) & 1u) ? -1. : 1.;
+                                double lateral = x * side * (.378 + .006 * (lot.id % 10));
+                                if (std::abs(lateral - entranceX(lot)) < entranceWidth(lot) * .5 + 1.093 ||
+                                    lot.shell == Exterior::Villa || lot.shell == Exterior::Garage)
+                                    continue;
+                                V elm = p + home.axis({lateral, .03, -offset});
                                 plant(elm, 5.76 + (lot.id >> 6) % 7 * .61, double(lot.id % 74) * .085,
                                       .027 * (lot.id % 37), 1);
                             }
@@ -1912,6 +2008,10 @@ void Scene::streets(V eye, int quality) {
                             items.clear();
                         };
                         for (int k : {int(Box), int(Tube), int(Gable), int(Bevel)})
+                            save(k);
+                        for (int k = StreetCottage; k <= StreetDepot; ++k)
+                            save(k);
+                        for (int k : {StreetCycle, StreetBin, StreetPost})
                             save(k);
                         for (int k = RoofTanks; k <= RoofVents; ++k)
                             save(k);

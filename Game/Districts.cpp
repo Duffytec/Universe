@@ -256,6 +256,11 @@ Town propose(int i, int j) {
         t.intensity =
             std::clamp(.05 + .66 * urban + .33 * local + rng.range(-.16, .13) - cost * .001, .04, .88);
     }
+    auto geo = geography(t.p);
+    double lon = geo.lon * 180. / pi, lat = geo.lat * 180. / pi;
+    t.cold = std::abs(lat) > 45. || region.mean > 1730.;
+    t.highDensity = (lon > 102. && lon < 146. && lat > 18. && lat < 48. && t.intensity > .45) ||
+                    (t.city.valid() && t.city.density >= 171 && t.city.typical >= 26);
     // Streets loosely follow the local contour rather than sharing one global grid.
     if (!main) {
         double dx = naturalElevation(t.p.x + 120., t.p.z) - naturalElevation(t.p.x - 120., t.p.z);
@@ -1046,6 +1051,54 @@ Structure structure(const Parcel& p) {
     return result;
 }
 
+// A block can share a building tradition without sharing identical houses.
+// Use a private hash of the already allocated parcel. Choosing an exterior
+// must never move the next plot or change an intersection in existing saves.
+void fitDwelling(const Town& t, Parcel& p, bool fringe) {
+    const double w = p.size.x, d = p.size.z, ratio = w / d;
+    const double chance = ((p.id >> 8u) & 65535u) / 65536.;
+    const double scale = .937 + .0023 * (p.id % 57u);
+    const bool arid = t.aridity > .418;
+    auto shape = [&](Exterior e, double x, double y, double z, int floors) {
+        p.shell = e;
+        p.size = {std::min(w, x * (scale + .091)), y * scale, std::min(d, z * (scale + .115))};
+        p.floors = floors;
+    };
+    if (p.use == Use::Works) {
+        if (w > 31. && d > 17. && p.id % 6u && ratio < 3.76)
+            shape(Exterior::Depot, 42.2, 10.63, 29.65, 2);
+        else if (w >= 14. && d >= 11. && p.id % 5u && ratio > .66 && ratio < 2.12)
+            shape(Exterior::Workshop, 16.95, 7.98, 14.6, 1);
+        return;
+    }
+    if (!fringe && p.use != Use::House && p.use != Use::Flats && p.use != Use::Terrace)
+        return;
+    if (!fringe && p.floors > 6)
+        return;
+    const bool single = fringe || p.use == Use::House;
+    // The broad, dry courtyard house and shed need a different frontage.
+    if (single && arid && w > 11.7 && d > 6.7 && ratio > 1.16 && chance < .749)
+        shape(Exterior::Adobe, 17.10, 4.51, 7.9, 1);
+    else if (single && w < 11. && d >= 6.2 && ratio < .98 && chance < .231 && !t.highDensity)
+        shape(Exterior::Garage, 4.4, 3.55, 7.33, 1);
+    else if (w >= 11.6 && d > 9.65 && p.id % 17u < (fringe ? 1u : 2u) && p.floors <= 3)
+        shape(Exterior::Market, 15.07, 5.64, 13.86, 1);
+    else if (w >= 9.87 && d >= 9.28 && ratio > .68 && ratio < 1.65 &&
+             (single ? chance < (t.highDensity                    ? .621
+                                 : fringe && t.city.density > 126 ? .124
+                                                                  : .028)
+                     : chance < (t.highDensity ? .54 : .249) && p.floors >= 3))
+        shape(Exterior::Villa, 12.59, 15.67, 11.90, 4);
+    else if (single && !arid && !t.highDensity && w > 7.59 && d > 6.85 && ratio > .79 && ratio < 1.71 &&
+             chance < (t.cold ? .402 : .201))
+        shape(Exterior::Cottage, 9.65, 7.41, 8.815, 1);
+    else if (single && !arid && w > 8.42 && d > 8.47 && ratio > .625 && ratio < 1.53 &&
+             chance < (t.highDensity ? .70
+                       : t.cold      ? .673
+                                     : .433))
+        shape(Exterior::House, 10.76, 11.65, 11.61, 2);
+}
+
 Block blockPlan(const Town& t, int i, int j) {
     Block out;
     if (!t.occupied(i, j))
@@ -1138,9 +1191,25 @@ Block blockPlan(const Town& t, int i, int j) {
                 if (a == 0) {
                     double width = std::min(62., sx - 19.);
                     double depth = std::min(dz - 1., 12.46 * width / 54. + 1.);
+                    Exterior shell = Exterior::Estate;
+                    int floors = 5;
+                    double height = 16.45;
+                    if (dz > 18.8 && (code % 9u == 2 || (t.highDensity && code % 9u <= 4u)) &&
+                        (t.city.peak >= 65 || (!measured && intensity > .84))) {
+                        width = std::min(width, 41.48 + .146 * (id % 39u));
+                        depth = std::min(dz - 1., 18.5);
+                        height = 54.24 + .343 * (id % 35u);
+                        floors = 20;
+                        shell = Exterior::Tower;
+                    } else if (dz > 19.5 && id % 7u == 2 && radius > .45) {
+                        width = std::min(width, 42.6);
+                        depth = std::min(dz - 1., 24.34);
+                        height = 10.12;
+                        floors = 2;
+                        shell = Exterior::School;
+                    }
                     auto pos = t.point(t.xStreet(i) + sx * .5, t.zStreet(j) + 9. + depth * .5);
-                    out.lots[out.count++] = {pos, {width, 16.45, depth}, id,   Use::Flats,
-                                             5,   Exterior::Estate,      false};
+                    out.lots[out.count++] = {pos, {width, height, depth}, id, Use::Flats, floors, shell, false};
                 }
                 continue;
             }
@@ -1161,16 +1230,20 @@ Block blockPlan(const Town& t, int i, int j) {
                 h = 13.6 + ((id >> 8) % 27) * .079;
                 levels = 3;
             }
-            out.lots[out.count++] = {p, {w, h, d}, id, kind, levels, style, b != 0};
+            auto& plot = out.lots[out.count++];
+            plot = {p, {w, h, d}, id, kind, levels, style, b != 0};
+            if (style == Exterior::Ordinary)
+                fitDwelling(t, plot, false);
         }
     return out;
 }
 double roofHeight(const Parcel& lot, double x, double z, double radius) {
     if (lot.shell == Exterior::Ordinary)
         return lot.size.y;
-    static constexpr uint8_t heights[4][24 * 24] = {
+    static constexpr uint8_t heights[][24 * 24] = {
 #include "Roofs.inc"
     };
+    static_assert(std::size(heights) + 1 == int(Exterior::Count));
     if (lot.flipped) {
         x = -x;
         z = -z;
@@ -1272,7 +1345,12 @@ double probe(V p, double radius, bool landing) {
         const double z = std::abs(d.Dot(plot.v));
         if (d.y < -1. || std::abs(d.Dot(plot.u)) > lot.size.x * .5 + radius || z > lot.size.z * .5 + radius)
             continue;
-        double top = lot.base.y + lot.size.y - ridge(lot) * saturate((z - radius) * 2. / lot.size.z);
+        double height = lot.shell == Exterior::Ordinary
+                            ? lot.size.y - ridge(lot) * saturate((z - radius) * 2. / lot.size.z)
+                            : roofHeight(lot, d.Dot(plot.u), d.Dot(plot.v), radius);
+        if (height <= 0.)
+            continue;
+        double top = lot.base.y + height;
         if (landing ? top <= p.y + .46 : top > p.y)
             best = std::max(best, top);
     }

@@ -190,12 +190,22 @@ Zanaga, D., Van De Kerchove, R., Daems, D., De Keersmaecker, W., Brockmann, C., 
 
 ### Street meshes
 
-The four building meshes and thirteen street or roof accessories are [tevy](https://tevy.dev/) assets released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Original model URLs, lengths and hashes are pinned in `Game/tools/vehicles/inputs.json`. The offline build reorients the models, selects structural components, bakes occlusion and roof elevations, separates glass and packs colour maps and more distant geometry.
+The fourteen building meshes and thirteen street or roof accessories are [tevy](https://tevy.dev/) assets released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Original model URLs, lengths and hashes are pinned in `Game/tools/vehicles/inputs.json`. The offline build reorients the models, selects structural components, bakes occlusion and roof elevations, separates glass and packs colour maps and more distant geometry.
 
 - [corner shop block](https://tevy.dev/models/corner-shop-block)
 - [public housing slab](https://tevy.dev/models/public-housing-slab)
 - [office tower](https://tevy.dev/models/office-tower)
 - [apartment block](https://tevy.dev/models/apartment-block)
+- [red cottage](https://tevy.dev/models/red-cottage)
+- [village house](https://tevy.dev/models/village-house)
+- [garage](https://tevy.dev/models/garage)
+- [village shop](https://tevy.dev/models/village-shop)
+- [adobe house](https://tevy.dev/models/adobe-house)
+- [korean villa block](https://tevy.dev/models/korean-villa-block)
+- [korean apartment tower](https://tevy.dev/models/korean-apartment-tower)
+- [workshop building](https://tevy.dev/models/workshop-building)
+- [school building](https://tevy.dev/models/school-building)
+- [warehouse](https://tevy.dev/models/warehouse)
 - [glass bus shelter](https://tevy.dev/models/glass-bus-shelter)
 - [park bench](https://tevy.dev/models/park-bench)
 - [city bicycle](https://tevy.dev/models/city-bicycle)
