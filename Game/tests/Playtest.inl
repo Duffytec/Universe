@@ -615,8 +615,16 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             app.advance(sample({GLFW_KEY_LEFT_SHIFT}));
         require(g.launch.running && g.launch.throttle == 1. && g.launch.age > 1.,
                 "manual throttle and ignition");
+        press(GLFW_KEY_M);
+        require(app.ui.livePlot(g) && !app.menu(), "trajectory with live controls");
+        auto start = g.launch.age;
+        press(GLFW_KEY_RIGHT_BRACKET);
+        require(app.ui.plot.horizon == 2, "projected cutoff");
         for (int i = 0; i < 52; i++)
             app.advance(sample({GLFW_KEY_LEFT_CONTROL, GLFW_KEY_D, GLFW_KEY_E}));
+        require(g.launch.age > start + .4 && app.ui.livePlot(g), "uninterrupted trajectory");
+        press(GLFW_KEY_M);
+        require(!app.ui.livePlot(g) && g.tracking(), "return from live view");
         require(g.launch.throttle < .95 && g.launch.axes.omega.y < 0. && g.launch.axes.omega.z < 0.,
                 "yaw roll and throttle");
         press(GLFW_KEY_TAB);

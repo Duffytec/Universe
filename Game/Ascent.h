@@ -31,6 +31,20 @@ struct TurnProgram {
     void adjust(int i, double height, double angle);
     bool valid() const;
 };
+// Osculating two-body coast from the current inertial state. The ground
+// intersection is geometric, not a landing prediction through the atmosphere.
+// For ellipses use eccentric anomaly as the plotting parameter. Sampling the
+// entire orbit never advances the simulation or iterates Kepler per vertex.
+struct CutoffArc {
+    explicit CutoffArc(KeplerState state);
+    KeplerState start;
+    Apsides orbit;
+    V u{}, v{}, centre{};
+    double initial = 0., span = 0., seconds = 0.;
+    bool collision = false;
+    V point(double fraction) const;
+    double elapsed(double fraction) const;
+};
 struct Ascent {
     struct Axes {
         Quaternion q;
@@ -71,6 +85,7 @@ struct Ascent {
     double pitchRate = 0., yawRate = 0.;
     bool customTurn = false;
     struct Trial {
+        KeplerState injection{};
         double h = 0., vr = 0., elapsed = 0., maximum = 0., fuel = 0., low = 0., high = 0., speed = 0.;
         bool closed = false;
     } forecast;

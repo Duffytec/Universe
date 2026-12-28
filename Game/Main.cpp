@@ -1735,6 +1735,28 @@ Game scene(int n) {
         }
         g.toastTime = 0.;
     }
+    if (n >= 799 && n <= 805) {
+        g = Game();
+        g.stage = 5;
+        g.startLaunch(true);
+        static constexpr double times[] = {0., 110., 303., 303., 406., 338., 39.};
+        if (n != 799) {
+            g.fireStage();
+            g.launch.warp = 3;
+            for (int step = 0; step < 20000 && g.powered() && g.launch.age < times[n - 799]; ++step)
+                g.step({});
+            if (!g.powered())
+                throw std::runtime_error("ascent plot sample");
+        }
+        if (n == 804) {
+            g.launch.manual();
+            g.launch.setPower(0.);
+            double r = bodies[3].radiusKm + 300.;
+            g.launch.p = {{0., r, 0.}, {sqrt(gravityKm(0) / r) * 1.008, 0., 0.}};
+            g.syncLaunch();
+        }
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -2763,6 +2785,29 @@ struct Controller {
         if (game.powered()) {
             auto& l = game.launch;
             auto& a = l.axes;
+            if (k == GLFW_KEY_M || (ui.plot.open && k == GLFW_KEY_ESCAPE)) {
+                ui.plot.open = !ui.plot.open;
+                if (ui.plot.open && !ui.plot.touched)
+                    ui.plot.zoom = l.running
+                                       ? std::clamp(98. * (1. - smooth((length(l.p.v) - 6.) / 1.47)) /
+                                                        std::max(.25, l.airSpeed * .001 * l.airSpeed * .001),
+                                                    1., 20.)
+                                       : 1.;
+                first = true;
+                return;
+            }
+            if (ui.plot.open) {
+                if (k == GLFW_KEY_HOME) {
+                    ui.plot.home();
+                    return;
+                }
+                if (k == GLFW_KEY_LEFT_BRACKET || k == GLFW_KEY_RIGHT_BRACKET) {
+                    ui.plot.horizon = std::clamp(ui.plot.horizon + (k == GLFW_KEY_LEFT_BRACKET ? -1 : 1), 0, 2);
+                    return;
+                }
+                if (k == GLFW_KEY_TAB || k == GLFW_KEY_V || k == GLFW_KEY_BACKSPACE)
+                    ui.plot.open = false;
+            }
             if (k == GLFW_KEY_H && !l.running) {
                 a.classic = !a.classic;
                 a.hold = Ascent::Axes::Damping;
@@ -3184,7 +3229,11 @@ struct Controller {
             }
         } else if (!menu() && !first && !ui.guided) {
             double factor = .1 * ui.sensitivity;
-            if (game.tracking()) {
+            if (ui.livePlot(game)) {
+                auto& p = ui.plot;
+                p.angle = wrap(p.angle + (lastX - x) * .004 * factor);
+                p.tilt = std::clamp(p.tilt + (lastY - y) * .004 * factor, -1.48, 1.48);
+            } else if (game.tracking()) {
                 game.panShip = wrap(game.panShip - (x - lastX) * .0033 * factor);
                 game.tiltShip = std::clamp(game.tiltShip + (lastY - y) * .0033 * factor, -1.33, 1.65);
             } else
@@ -3203,6 +3252,8 @@ struct Controller {
             ui.guided = demo.tickDemo(game);
         else
             game.step(in);
+        if (!game.powered() && (ui.plot.open || ui.plot.touched))
+            ui.plot = {};
         if (hadPanel && (!game.atPanel() || phase != game.phase))
             seat(false);
     }
@@ -3294,7 +3345,10 @@ struct Controller {
                 ui.table.magnify = std::clamp(ui.table.magnify * exp(y * .13), .5, 3.6);
             else if (ui.curve.active)
                 ui.curve.action(ctl.game, y > 0. ? GLFW_KEY_W : GLFW_KEY_S);
-            else if (!ctl.menu() && ctl.game.orbit() && ctl.game.freeLook)
+            else if (!ctl.menu() && ui.livePlot(ctl.game)) {
+                ui.plot.touched = true;
+                ui.plot.zoom = std::clamp(ui.plot.zoom * exp(.15 * y), .23, 32.);
+            } else if (!ctl.menu() && ctl.game.orbit() && ctl.game.freeLook)
                 ctl.game.magnify(y);
             else if (!ctl.menu() && ctl.game.following()) {
                 auto& g = ctl.game;
@@ -3458,7 +3512,8 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         else if (app.ui.title) {
             auto opening = shoreView(backdrop, app.ui.menuStill ? 0. : app.ui.uiTime, double(width) / height);
             r.draw(backdrop, width, height, &opening);
-        } else if (!app.ui.map && !app.ui.printer.active && !app.ui.hangar.active && !app.game.factory)
+        } else if (!app.ui.map && !app.ui.printer.active && !app.ui.hangar.active && !app.game.factory &&
+                   (!app.ui.livePlot(app.game) || app.ui.paused || app.ui.curve.active))
             r.draw(app.game, width, height);
         else {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -3544,6 +3599,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         auto g = scene(n);
         g.message.clear();
         ui.curve.active = ui.hangar.active = ui.printer.active = ui.planning = false;
+        ui.plot.open = n >= 799 && n <= 805;
+        ui.plot.zoom = n == 802 ? 5.4 : 1.;
         ui.map = (n >= 39 && n <= 68) || n == 99 || n == 104 || n == 141 || (n >= 431 && n <= 438) ||
                  (n >= 488 && n <= 495);
         ui.lunar = n == 68;
@@ -3724,7 +3781,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 }
                 tag[slot] = i;
             }
-            if (!ui.map && !ui.printer.active && !ui.hangar.active)
+            if (!ui.map && !ui.printer.active && !ui.hangar.active && !ui.livePlot(g))
                 r.draw(g, w, h);
             else {
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -4006,6 +4063,9 @@ int main(int argc, char** argv) {
                         }
                     }
                     ui.hidden = clean;
+                    ui.plot.open = i >= 799 && i <= 805;
+                    ui.plot.zoom = i == 802 ? 5.4 : i == 805 ? 14. : i == 800 ? 20. : 1.;
+                    ui.plot.tilt = i == 804 ? .11 : .58;
                     if (g.factory) {
                         ui.table.select(i == 460 ? 4 : g.stage);
                         if (i == 459)

@@ -441,7 +441,10 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
     else
         row(2, "T     1 - 6     R", "稳定   定向   喷口");
     row(3, "G     F     Tab", "俯仰表   制导   座舱");
-    row(4, a.classic ? "V    R" : "V    Backspace", l.running ? "视角   逃逸" : "视角   返回泊位");
+    row(4, a.classic ? "M    V    R" : "M    V    Backspace",
+        ui.plot.open ? "返回   视角   逃逸"
+        : l.running  ? "轨迹   视角   逃逸"
+                     : "轨迹   视角   返回");
 }
 
 void Hud::drawEntry(const Game& g, const Display& ui) {

@@ -16,6 +16,68 @@ V groundSpin() {
     double c = cos(harbour.lat);
     return V(sin(gridAngle) * c, sin(harbour.lat), -cos(gridAngle) * c) * turnRate;
 }
+CutoffArc::CutoffArc(KeplerState state) : start(state), orbit(elements(state, gravityKm(0))) {
+    const double R = bodies[3].radiusKm, mu = gravityKm(0);
+    double rv = start.r.Dot(start.v), r = length(start.r);
+    double e = orbit.eccentricity;
+    collision = orbit.low < R && (orbit.energy < 0. || rv < 0.);
+    if (orbit.energy >= -1.e-10) {
+        // Escape preview is limited to 90 min unless the descending branch
+        // reaches the surface first. Barker's equation covers the parabolic
+        // limit, including the degenerate radial case (periapsis = 0).
+        seconds = 5400.;
+        if (collision) {
+            auto untilPeri = [&](double radius) {
+                double d = std::max(0., radius - orbit.low);
+                if (orbit.energy < 1.e-6)
+                    return sqrt(2. * d / mu) * (orbit.low + d / 3.);
+                double a = .5 * mu / orbit.energy;
+                double es = sqrt(d / a * (2. + (radius + orbit.low) / a));
+                return a * sqrt(a / mu) * (es - asinh(es / e));
+            };
+            seconds = std::max(0., untilPeri(r) - untilPeri(R));
+        }
+        return;
+    }
+    if (!orbit.closed) {
+        // Radial fall from rest has e=1 but still has a finite period.
+        orbit.semiMajor = -.5 * mu / orbit.energy;
+        orbit.period = 2. * pi * orbit.semiMajor * sqrt(orbit.semiMajor / mu);
+        orbit.high = 2. * orbit.semiMajor;
+        orbit.toHigh = 0.;
+        e = orbit.eccentricity = 1.;
+    }
+    double a = orbit.semiMajor;
+    V peri = e > 1.e-10 ? unit(orbit.eccentric) : orbit.radial;
+    u = peri * a;
+    v = orbit.normal.Cross(peri) * (a * sqrt(std::max(0., (1. - e) * (1. + e))));
+    centre = -u * e;
+    initial = e > 1.e-10 ? atan2(rv / sqrt(mu * a), 1. - r / a) : 0.;
+    if (initial < 0.)
+        initial += 2. * pi;
+    span = 2. * pi;
+    if (collision) {
+        double hit = 2. * pi - acos(std::clamp((1. - R / a) / std::max(e, 1.e-12), -1., 1.));
+        span = std::clamp(hit - initial, 0., 2. * pi);
+        if (r <= R + 1.e-8 && rv <= 0.)
+            span = 0.;
+    }
+    seconds = elapsed(1.);
+}
+V CutoffArc::point(double f) const {
+    if (f <= 0.)
+        return start.r;
+    if (orbit.period == 0.)
+        return kepler(start, seconds * f, gravityKm(0)).r;
+    double E = initial + span * f;
+    return centre + u * cos(E) + v * sin(E);
+}
+double CutoffArc::elapsed(double f) const {
+    if (orbit.period == 0.)
+        return seconds * f;
+    return (f * span - orbit.eccentricity * (sin(initial + f * span) - sin(initial))) * orbit.period /
+           (2. * pi);
+}
 Air atmosphere(double z) {
     // 1976 standard atmosphere layer base heights, temperature lapse rates,
     // temperatures and pressures. Hydrostatic isothermal / gradient layers.
@@ -171,6 +233,7 @@ Ascent::Trial Ascent::predictTurn(double m, const TurnProgram& law) const {
     double r = bodies[3].radiusKm;
     auto e = elements(s.p, gravityKm(0));
     Trial t;
+    t.injection = s.p;
     t.maximum = s.maxQ;
     t.elapsed = s.age;
     t.h = s.altitude();

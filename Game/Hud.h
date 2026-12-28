@@ -169,6 +169,21 @@ struct Display {
     }
     bool saveOptions(const std::filesystem::path& file);
     bool readOptions(const std::filesystem::path& file);
+    // Unlike the navigation atlas the live launch plot never owns the
+    // simulation clock, physical axes, stage lock or held throttle keys.
+    struct LaunchPlot {
+        bool open = false;
+        double zoom = 1., angle = -.79, tilt = .58;
+        bool touched = false;
+        int horizon = 1;
+        void home() {
+            zoom = 1.;
+            touched = true;
+            angle = -.79;
+            tilt = .58;
+        }
+    } plot;
+    bool livePlot(const Game& g) const { return g.powered() && plot.open && !g.atPanel(); }
     bool menuStill = false;
     bool lunarPractice = false;
     bool trial = false, muted = false, hidden = false, paused = false, map = false, perf = false,
@@ -319,6 +334,14 @@ struct Hud {
     void insertionRing(const Ascent&, const Apsides&, double x, double y);
     void drawEntry(const Game&, const Display&);
     void drawLaunch(const Game&, const Display&);
+    void drawLaunchPlot(const Game&, const Display&);
+    struct LaunchPrediction {
+        KeplerState p{};
+        double age = -1., elapsed = 0., throttle = 0., at = -1.;
+        V initial{};
+        int mode = -1, level = -1, horizon = -1;
+        bool failed = false;
+    } burnPrediction;
     void drawCurve(const Game&, const Display&);
     void drawHangar(const Game&, const Display&);
     void drawScope(const Game&, const View&, const Display&, const Stats&);

@@ -27,6 +27,38 @@ V momentum(const Ascent& l) {
 }
 } // namespace
 int main() {
+    // Compare the analytic draw parameter and contact time against the
+    // existing universal-variable propagator, including open and radial cases.
+    {
+        double R = bodies[3].radiusKm;
+        auto checkArc = [&](KeplerState p, bool impact) {
+            CutoffArc path(p);
+            REQUIRE(path.collision == impact);
+            REQUIRE(length(path.point(0.) - p.r) == 0.);
+            REQUIRE(path.seconds >= 0.);
+            double last = -.001;
+            for (int i = 0; i <= 48; i++) {
+                double f = i / 48., t = path.elapsed(f);
+                REQUIRE(t >= last);
+                last = t;
+                REQUIRE(length(path.point(f) - kepler(p, t, gravityKm(0)).r) < 1.e-5);
+                REQUIRE(length(path.point(f)) >= R - 1.e-5);
+            }
+            if (impact)
+                REQUIRE(std::abs(length(path.point(1.)) - R) < 1.e-5);
+        };
+        checkArc({{0., R, 0.}, groundSpin().Cross({0., R, 0.})}, true);
+        for (double speed : {0., .001, .43, 4.25, 6.9, 7.5}) {
+            checkArc({{0., R + 136., 0.}, {speed, .61, 0.}}, true);
+            checkArc({{0., R + 136., 0.}, {speed, -.49, 0.}}, true);
+        }
+        checkArc({{0., R + 91., 0.}, {}}, true);
+        checkArc({{0., R + 450., 0.}, {sqrt(gravityKm(0) / (R + 450.)), 0., 0.}}, false);
+        checkArc({{0., R + 190., 0.}, {8.1, 0., .52}}, false);
+        checkArc({{0., R + 340., 0.}, {12., -7., 0.}}, true);
+        checkArc({{0., R + 410., 0.}, {11., 4., 0.}}, false);
+        checkArc({{0., R + 220., 0.}, {0., -sqrt(2. * gravityKm(0) / (R + 220.)), 0.}}, true);
+    }
     using Ax = Ascent::Axes;
     {
         // Same vectors for steering torque, net thrust and visible bells.

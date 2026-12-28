@@ -712,8 +712,8 @@ void Hud::drawMap(const Game& g, const Catalog& c, const Display& d) {
 void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Stats& stats, int w, int h) {
     panelState = &ui;
     ui.actions.clear();
-    if (ui.hidden && !ui.hangar.active && !ui.curve.active && !g.atPanel() && !ui.printer.active && !ui.title &&
-        !ui.paused && !ui.map && !g.factory)
+    if (ui.hidden && !ui.livePlot(g) && !ui.hangar.active && !ui.curve.active && !g.atPanel() &&
+        !ui.printer.active && !ui.title && !ui.paused && !ui.map && !g.factory)
         return;
     scale = std::min(h / 720., w / 1160.);
     width = w / scale;
@@ -737,7 +737,10 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
         drawFabricator(g, ui);
     else if (g.atPanel())
         drawConsole(g, ui);
-    else {
+    else if (ui.livePlot(g)) {
+        drawLaunchPlot(g, ui);
+        drawLaunch(g, ui);
+    } else {
         drawPlay(g, View(g, w, h), ui, stats);
         const auto& s = ui.stick;
         if (s.enabled && !s.ready && (g.mode != Mode::Foot || s.device.mapped)) {

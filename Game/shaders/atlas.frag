@@ -258,6 +258,7 @@ vec3 stellarItem(int id,vec2 p,vec3 field,bool detail,float radius){
         }
     }
     if(id==13&&detail)l=moonLight;
+    if(layer==10)l=vec3(noon.xy,-noon.z);
     vec4 object=bodyDisc(id,vec2(p.x,-p.y),l,x,y,f,radius);
     return field*(1.-object.a)+object.rgb;
 }
@@ -351,13 +352,21 @@ void main(){
                 return;
             }
         }
-        if(layer==8){
+        if(layer==8||layer==10){
             vec2 dis=delta/scale;
             float limb=length(dis)-1.;
             vec3 hue=selected==13?vec3(.33,.36,.42):site==2?vec3(.95,.42,.18):vec3(.07,.45,.94);
             base*=.72;
             base+=hue*(.34*exp(-101.*abs(limb))+.119*exp(-12.*abs(limb))+.042*exp(-2.*abs(limb)));
             if(limb<=0.)base=stellarItem(selected,dis,base,true,scale);
+            if(layer==10){
+                // Keep the limb a thin trace, even at close map scales.
+                float d=abs(limb)*scale;
+                vec2 f=abs(p-screen*.5)/screen;
+                float edge=smoothstep(.26,.49,f.x)+.64*smoothstep(.25,.54,f.y);
+                base=base*(1.-.78*clamp(edge,0.,1.));
+                base+=hue*.28*exp(-.82*d);
+            }
         }else if(layer==4){
             base=stellarItem(selected,delta/scale,base,true,scale);
         }else if(layer==2){
