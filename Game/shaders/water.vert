@@ -1,4 +1,5 @@
 #version 330 core
+#include "depth.glsl"
 uniform vec3 eye,tide;
 uniform mat3 camera;
 uniform vec2 fov;
@@ -39,7 +40,7 @@ void main(){
         waveNormal=vec3(r.x,1.,r.y);
         breaker=vec2(0.);
         vec3 c=transpose(camera)*(wavePos-eye);
-        gl_Position=vec4(c.xy/fov,c.z*1.00007273-.160006,c.z);
+        gl_Position=vec4(c.xy/fov,linearClip(c.z),c.z);
         return;
     }
     vec2 id=vec2(gl_VertexID%193,gl_VertexID/193);
@@ -59,5 +60,5 @@ void main(){
     waveNormal=normalize(vec3(r.x-gx,1.,r.y-gradient));
     breaker=vec2(brk,m);
     vec3 c=transpose(camera)*(wavePos-eye);
-    gl_Position=vec4(c.xy/fov,c.z*1.00007273-.160006,c.z);
+    gl_Position=vec4(c.xy/fov,linearClip(c.z),c.z);
 }

@@ -1,4 +1,5 @@
 #version 330 core
+#include "depth.glsl"
 // Four discs share a single draw call and the same hub coordinates as
 // the rigid body. The shutter is integrated in the fragment shader.
 uniform mat3 body;
@@ -16,6 +17,6 @@ void main(){
     vec2 uv=vertices[gl_VertexID];
     position=uv*.189; // blade profile coordinates for the shutter integral
     vec3 p=relative+body*(hubs[k]+vec3(uv.x,0.,uv.y)*radius);
-    gl_Position=vec4(p.xy/fov,p.z*1.00007273-.160006,p.z);
+    gl_Position=vec4(p.xy/fov,linearClip(p.z),p.z);
     state=vec2(phases[k],-sign.x*sign.y*omega[k]);
 }

@@ -300,15 +300,21 @@ Landscape::Landscape() : cache(capacity) {
     table.reserve(capacity * 2);
     active.reserve(capacity);
 }
-std::vector<Landscape::Key> Landscape::cover(V center) {
+std::vector<Landscape::Key> Landscape::cover(V center, bool horizon) {
     std::vector<Key> keys;
-    keys.reserve(384);
+    // At most 49 roots plus three new leaves for each split. A 1.6x
+    // split threshold includes at most 5x5 parents per inner ring.
+    // 1.5x includes at most 4x4 for the three new distant rings.
+    static_assert(49 + 3 * (5 * 25 + 3 * 16) <= capacity);
+    keys.reserve(capacity);
+    const int reach = horizon ? 21100 : 2180;
+    const int coarse = horizon ? 512 : 64;
     auto visit = [&](auto&& self, int x, int z, int step) -> void {
         int half = step * edge / 2;
         double d = box(x + half - center.x, z + half - center.z, half, half);
-        if (d > 2180.)
+        if (d > reach)
             return;
-        if (step > 2 && d < 1.6 * half * 2.) {
+        if (step > 2 && d < (step > 64 ? 1.5 : 1.6) * half * 2.) {
             self(self, x, z, step / 2);
             self(self, x + half, z, step / 2);
             self(self, x, z + half, step / 2);
@@ -316,11 +322,11 @@ std::vector<Landscape::Key> Landscape::cover(V center) {
         } else
             keys.push_back({x, z, step});
     };
-    constexpr int span = 64 * edge;
+    const int span = coarse * edge;
     int x = int(floor(center.x / span)) * span, z = int(floor(center.z / span)) * span;
     for (int j = -3; j <= 3; ++j)
         for (int i = -3; i <= 3; ++i)
-            visit(visit, x + i * span, z + j * span, 64);
+            visit(visit, x + i * span, z + j * span, coarse);
     return keys;
 }
 Landscape::Pixels Landscape::build(Tile& tile, int site) {
@@ -329,12 +335,21 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
     constexpr int stride = samples + 2;
     Pixels data;
     std::array<float, stride * stride> height;
+    // At 128 metres and above there are no road or collision queries.
+    // The last graded ring stores both profiles for a watertight morph.
+    auto terrainOnly = [](double x, double z) {
+        V d = V(x, 0., z) - valleyOrigin();
+        if (d.x * d.x + d.z * d.z < 8900. * 8900.)
+            return valleyDatum() + surfaceHeight(3, d.x, d.z);
+        return naturalElevation(x, z);
+    };
     for (int j = -1; j <= samples; ++j)
         for (int i = -1; i <= samples; ++i) {
             double u = x + i * step, v = z + j * step;
             // The harbour is an authored solid quay with its own walls.
             Pavement road;
             height[(j + 1) * stride + i + 1] = float(site             ? surfaceHeight(site, u, v)
+                                                     : step > 64      ? terrainOnly(u, v)
                                                      : portDeck(u, v) ? -.14
                                                                       : earthKnot(u, v, &road));
             if (i < 0 || i >= samples || j < 0 || j >= samples)
@@ -366,6 +381,16 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
             F n = floats(unit(normal));
             data[cell] = {h, n};
             auto& field = data.roads[cell];
+            if (!site && step >= 64) {
+                double u = x + i * step, v = z + j * step;
+                if (step == 64)
+                    data[cell].normal.y = float(terrainOnly(u, v));
+                auto tint = overflightTint(u, v, h);
+                auto region = regionAt(u, v);
+                auto pack = [](double f) { return int8_t(std::round(127. * saturate(f))); };
+                field = {pack(tint.x), pack(tint.y), pack(tint.z), pack(region.urban)};
+                continue;
+            }
             if (!site && field[2] < -66 && n.y > .957f && h > 1.6f && h < 3620.f) {
                 double u = x + i * step, v = z + j * step;
                 auto climate = regionAt(u, v);
@@ -515,7 +540,7 @@ void Landscape::update(V p, const Upload& upload, int site) {
     }
     if (generation && q == anchor)
         return;
-    Batch batch{q, cover(q), {}, zone};
+    Batch batch{q, cover(q, !zone), {}, zone};
     for (auto k : batch.keys)
         if (!table.count(k.tag())) {
             batch.pages.emplace_back();

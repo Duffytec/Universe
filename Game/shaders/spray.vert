@@ -1,4 +1,5 @@
 #version 330 core
+#include "depth.glsl"
 uniform mat3 camera;
 uniform vec2 fov;
 uniform vec4 emission[128];
@@ -35,7 +36,7 @@ void main(){
     vec2 tangent=drift*inversesqrt(max(1.e-6,dot(drift,drift)));
     p.xy+=radius*tangent*disc.x+vec2(-tangent.y,tangent.x)*disc.y*radius;
     if(!mist)p.xy+=drift*disc.x*.004;
-    gl_Position=vec4(p.xy/fov,p.z*1.00007273-.160006,p.z);
+    gl_Position=vec4(p.xy/fov,linearClip(p.z),p.z);
     alpha=(mist?.27:.84)*jet.z*smoothstep(.0,.043,life)*(1.-smoothstep(.20,.4,life))*
         smoothstep(-.03,.08,ray.y-start.y)*smoothstep(.18,.75,p.z);
 }

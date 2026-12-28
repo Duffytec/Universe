@@ -38,7 +38,7 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
             s.insert(s.find('\n') + 1, "#define TIDAL_GRID\n");
         for (const std::string include :
              {"stellar.glsl", "optics.glsl", "waves.glsl", "ocean.glsl", "air.glsl", "throat.glsl", "lola.glsl",
-              "survey.glsl", "facade.glsl", "skyline.glsl", "lamps.glsl"}) {
+              "survey.glsl", "facade.glsl", "skyline.glsl", "lamps.glsl", "depth.glsl", "horizon.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -1269,6 +1269,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 pr.set("fov", float(v.sx), float(v.sy));
             }
         }
+        if (pass == 2 && &pr == &terrainShadow)
+            pr.set("world", g.site());
         if (pass != 2) {
             if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle) {
                 if (&pr == &vehicle)
@@ -1617,7 +1619,11 @@ void Render::drawLand(const Game& g, const View& v, int pass, V lx, V ly) {
         } else {
             if (pass == 1)
                 p.y = 2. * waterline - p.y;
-            if (!v.visible(p, tile.radius) || length(v.pos - p) > (pass == 1 ? 680. : 2220.) + tile.radius)
+            if (!v.visible(p, tile.radius) ||
+                length(v.pos - p) > (pass == 1                                    ? 680.
+                                     : !g.site() && !g.powered() && !g.entering() ? 21100.
+                                                                                  : 2220.) +
+                                        tile.radius)
                 continue;
         }
         auto [x, z, step] = tile.origin;

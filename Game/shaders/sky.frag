@@ -224,6 +224,7 @@ vec3 flight(vec3 ray,vec3 ro){
     // One evaluation of the resolved sky regardless of which path was selected.
     return (source==0?gateSky(path):globe(path,planet,source,observer))+vec3(.61,.84,1.)*rim;
 }
+#include "horizon.glsl"
 float solarDay(){return smoothstep(-.151,.207,sun.y);}
 float dusk(){return smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y));}
 // A low-amplitude unresolved crater field supplements the measured slopes.
@@ -320,6 +321,7 @@ vec3 daylight(vec3 d){
     vec3 sunset=mix(vec3(.199,.241,.429),vec3(.975,.408,.151),clamp(horizonBand*1.24+.33*arc,0.,1.));
     sunset+=vec3(.6,.387,.164)*(1.35*horizonBand+.126)*arc;
     sky=mix(sky,sunset,warm*(.64+.35*arc));
+    if(site==0)sky=mix(groundAir(d,sun,day,warm),sky,smoothstep(0.,.092,up));
     float moonDot=max(dot(groundMoon.xyz,d),0.);
     sky+=vec3(.235,.32,.44)*(.17*pow(moonDot,221.)+.37*pow(moonDot,4231.))*(1.-day)*up;
     sky=moonDisc(d,sky,(1.-day*.91)*smoothstep(.008,.124,up));
@@ -647,6 +649,7 @@ vec3 water(vec3 d,vec2 coord,vec2 patchPos,vec2 localGradient){
     vec2 p=patchPos;
 #else
     float t=(seaLevel-eye.y)/min(-.0001,d.y);
+    if(world==0 && t>=19200.)return groundAir(d,sun,solarDay(),dusk());
     vec2 p=(eye+d*t).xz;
 #endif
     float extent=2.*fov.y*max(1.,t)/(resolution.y*max(.085,abs(d.y)));
@@ -716,6 +719,7 @@ vec3 water(vec3 d,vec2 coord,vec2 patchPos,vec2 localGradient){
         waterColor+=strength*foam*(world==0?vec3(.58,.66,.69):vec3(.24,.18,.11));
     }
     vec3 haze=world==0?mix(vec3(.081,.122,.218),vec3(.80,.87,.89),solarDay())+dusk()*vec3(.512,.194,.078):vec3(.246,.238,.27);
+    if(world==0)return mix(waterColor,groundAir(d,sun,solarDay(),dusk()),groundMist(t,0.));
     return mix(waterColor,haze,smoothstep(550.,2800.,t));
 }
 #ifdef TIDAL_GRID

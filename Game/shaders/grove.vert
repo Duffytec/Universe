@@ -1,4 +1,5 @@
 #version 330 core
+#include "depth.glsl"
 layout(location=0) in vec3 local;
 layout(location=1) in vec3 normal;
 layout(location=2) in float material;
@@ -55,5 +56,5 @@ void main(){
     vec3 p=P;
     if(pass==1)p.y=2.*seaLevel-p.y;
     vec3 c=transpose(camera)*(p-eye);
-    gl_Position=vec4(c.xy/fov,c.z*1.00007273-.160006,c.z);
+    gl_Position=vec4(c.xy/fov,linearClip(c.z),c.z);
 }

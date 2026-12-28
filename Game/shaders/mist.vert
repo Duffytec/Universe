@@ -1,4 +1,5 @@
 #version 330 core
+#include "depth.glsl"
 uniform vec3 eye,tide;
 uniform float seaLevel,time;
 uniform mat3 camera;
@@ -22,7 +23,7 @@ void main(){
     vec3 view=transpose(camera)*(pos-eye);
     float r=(.7+seed*2.58)*(1.+.59*life);
     view.xy+=local*vec2(r*1.32,r);
-    gl_Position=vec4(view.xy/fov,view.z*1.00007273-.160006,view.z);
+    gl_Position=vec4(view.xy/fov,linearClip(view.z),view.z);
     thickness=smoothstep(.0,.12,life)*(1.-smoothstep(.31,1.,life))*
         smoothstep(.45,.94,amount)*smoothstep(4.,41.,tide.y)*
         (1.-smoothstep(157.,546.,tide.x))*smoothstep(12.,44.,view.z);

@@ -60,6 +60,7 @@ float hash(vec2 s){
     p+=dot(p,p.yzx+33.33);
     return fract((p.x+p.y)*p.z);
 }
+#include "horizon.glsl"
 #include "skyline.glsl"
 float visibility(float cosine){
     float edge=max(abs(shadowPos.x-.5),abs(shadowPos.y-.5));
@@ -228,6 +229,29 @@ void main(){
     float day=terra?smoothstep(-.151,.207,sun.y):1.;
     float warm=terra?smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y)):0.;
     vec3 light=vec3(0);
+#ifdef HEIGHTFIELD
+    if(kind==44){
+        // Only a filtered cover colour and urban fraction remain in the
+        // remote rings. No local material arrays, lamp loops or shadows.
+        vec2 ground=P.xz;
+        vec2 broad=textureLod(noiseMap,ground*(4./4096.),1.).rg-.5;
+        vec2 grain=textureLod(noiseMap,ground*(29./4096.),clamp(log2(dist*.00145),1.,7.)).rg-.5;
+        float slope=smoothstep(.48,.85,n.y+.24*broad.y);
+        vec3 field=mix(vec3(.339,.349,.324),paving.rgb,slope);
+        field*=.979+.259*broad.x+.17*grain.r;
+        float rolloff=smoothstep(1840.,4750.,dist);
+        float town=smoothstep(.268,.79,paving.a+.46*broad.y+.61*grain.y)*rolloff;
+        field=mix(field,vec3(.364,.351,.338)*(.891+.36*grain.r),town*.72);
+        float shore=1.-smoothstep(.61,4.14,P.y+.71*grain.x);
+        field=mix(field,vec3(.59,.518,.383),slope*shore);
+        vec3 key=vec3(1.,.874,.68);
+        vec3 result=field*(vec3(.47,.578,.69)*(.71+.20*n.y)+key*(ndl*.76+.066));
+        result=mix(field*vec3(.121,.206,.302)+vec3(.122,.057,.012)*warm,result,day);
+        result+=town*vec3(.635,.378,.172)*smoothstep(.02,.33,grain.x)*(1.-day);
+        pixel=vec4(mix(result,groundAir(ray,sun,day,warm),groundMist(dist,P.y)),1.);
+        return;
+    }
+#endif
 #ifndef HEIGHTFIELD
     if(kind==41) {
         vec2 k=abs(modelPos.xy-vec2(1.03,2.185))/vec2(1.03,2.185);
@@ -661,6 +685,10 @@ void main(){
         haze=mix(vec3(.027,.062,.124),haze,day);
         haze+=vec3(.572,.175,.041)*(.32+.68*s)*warm;
         fog*=.83+.17*day;
+    }
+    if(world==0 && ascending==0) {
+        haze=groundAir(ray,sun,day,warm);
+        fog=groundMist(dist,P.y);
     }
     if(world==2)fog*=.69;
     if(world==4)fog=0.;

@@ -1,4 +1,5 @@
 #version 330 core
+#include "depth.glsl"
 // The depth-only and material links must agree on every opaque sample.
 invariant gl_Position;
 #ifdef HEIGHTFIELD
@@ -48,13 +49,20 @@ void main(){
         // the quadtree merges. Both sides converge to the same boundary.
         vec2 delta=abs(xz-terrainCentre);
         float radius=max(delta.x,delta.y)/(16.*patchOrigin.z);
-        if(radius>2.64 && patchOrigin.z<64.){
+        float start=patchOrigin.z>=64. ? 2.41:2.64;
+        float morph=smoothstep(start,patchOrigin.z>=64. ? 3.:3.2,radius);
+        if(morph>0. && patchOrigin.z<(world==0?512.:64.)){
             ivec2 offset=(ivec2(gridPoint)&ivec2(1))*ivec2(1,-1);
             vec4 coarse=(texelFetch(elevation,coord+offset,0)+texelFetch(elevation,coord-offset,0))*.5;
-            float morph=smoothstep(2.64,3.2,radius);
             terrain=mix(terrain,coarse,morph);
             if(pass!=2&&world==0)
                 paving=mix(paving,(texelFetch(roads,coord+offset,0)+texelFetch(roads,coord-offset,0))*.5,morph);
+        }
+        if(world==0&&patchOrigin.z==64.) {
+            // The ungraded distant height reuses the up-normal component
+            // at this transition only. Rebuild a positive surface normal.
+            terrain.x=mix(terrain.x,terrain.z,morph);
+            terrain.z=sqrt(max(.0001,1.-dot(terrain.yw,terrain.yw)));
         }
     }else{
         ivec2 coord=ivec2(gridPoint+patchOrigin.xy);
@@ -79,6 +87,10 @@ void main(){
 #endif
     paintedSurface=material;
     modelPos=vec3(0.);
+#ifdef HEIGHTFIELD
+    if(streamed!=0 && world==0 && patchOrigin.z>=64.)
+        paintedSurface.a=44.;
+#endif
 #ifndef HEIGHTFIELD
     texCoord=rawUV;
     channel=surface.xw;
@@ -102,9 +114,15 @@ void main(){
     if(paintedSurface.w<0.){paintedSurface=vec4(paintedSurface.rgb*painted,-1.-paintedSurface.w);modelPos=local;}
 #endif
     vec3 p=P;
+#ifdef HEIGHTFIELD
+    if(world==0&&pass==0) {
+        vec2 ground=P.xz-eye.xz;
+        p.y-=dot(ground,ground)*(1./12742017.)*smoothstep(550.,3200.,length(ground));
+    }
+#endif
     if(pass==1)p.y=2.*seaLevel-p.y;
     vec3 c=transpose(camera)*(p-eye);
-    gl_Position=vec4(c.xy/fov,c.z*1.00007273-.160006,c.z);
+    gl_Position=vec4(c.xy/fov,linearClip(c.z),c.z);
     if(world==4 && pass==0)gl_Position.z=c.z*.999985-.16;
     if(pass==3)gl_Position.xy+=cabinShift*c.z;
 }

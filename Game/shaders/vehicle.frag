@@ -14,6 +14,7 @@ uniform vec3 eye,sun,cabinLight,ram,dial,planetDirection;
 uniform float planetFlux;
 uniform float eclipse,seaLevel,clearance,draft,cruise;
 #include "lamps.glsl"
+#include "horizon.glsl"
 #include "skyline.glsl"
 out vec4 pixel;
 
@@ -244,6 +245,11 @@ void main(){
         if(building) {
             haze=mix(vec3(.027,.062,.124),vec3(.738,.829,.865),daylight);
             fog=townVector.y!=0.?urbanHaze(dist,P.y-skylineOrigin.y):max(fog,smoothstep(1510.,2170.,dist));
+        }
+        if(building && world==0 && ascending==0){
+            float warm=smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y));
+            haze=groundAir(-v,sun,daylight,warm);
+            fog=groundMist(dist,P.y);
         }
         if(ascending!=0 && pass==0){
             float high=smoothstep(97.,622.,clearance);

@@ -43,7 +43,10 @@ int main(int argc, char** argv) {
             auto& tile = land.cache.at(slot);
             auto key = tile.origin;
             int i = 13, j = 7;
-            auto h = surfaceHeight(zone, key.x + key.step * i, key.z + key.step * j);
+            double x = key.x + key.step * i, z = key.z + key.step * j;
+            // Far-only pages on Earth exclude small roads and buildings.
+            // All nearby and non-Earth pages retain exact contact heights.
+            auto h = zone == 0 && key.step > 64 ? naturalElevation(x, z) : surfaceHeight(zone, x, z);
             TEST(atlas[slot][i + Landscape::samples * j].y == float(h));
         }
         int first = uploads;
@@ -54,6 +57,42 @@ int main(int argc, char** argv) {
                   << " ms, unchanged uploads 0\n";
         land.update(v + V(32., 0., -32.), send, zone);
     }
+    // The last ring carrying road grading blends to the unmodified DEM at
+    // the coarse edge. Exercise both sides of each shared edge, including
+    // negative coordinates, irregular coastlines and the authored valley.
+    int seams = 0;
+    for (auto p : {V{2212., 0., -1372.}, V{-5813., 0., 2193.}, origin + V{0., 0., 6400.},
+                   groundPoint({121.47 * pi / 180., 31.23 * pi / 180.})}) {
+        land.update(p, send, 0);
+        int before = seams;
+        for (int a : land.active) {
+            auto from = land.cache[a].origin;
+            if (from.step != 64)
+                continue;
+            for (int b : land.active) {
+                auto to = land.cache[b].origin;
+                if (to.step != 128)
+                    continue;
+                for (int dir = 0; dir < 4; ++dir) {
+                    for (int k = 0; k <= 16; k += 2) {
+                        int i = dir < 2 ? k : dir == 2 ? 0 : 16, j = dir < 2 ? (dir == 1 ? 16 : 0) : k;
+                        int x = from.x + i * 64, z = from.z + j * 64;
+                        int u = (x - to.x) / 128, v = (z - to.z) / 128;
+                        if (u < 0 || u > 16 || v < 0 || v > 16)
+                            continue;
+                        const auto& sample = atlas[a][i + 17 * j];
+                        const auto& coarse = atlas[b][u + 17 * v];
+                        TEST(sample.normal.y == coarse.y);
+                        TEST(std::max(std::abs(x - land.anchor.x), std::abs(z - land.anchor.z)) >= 3072.);
+                        TEST(std::isfinite(coarse.normal.x) && std::isfinite(coarse.normal.z));
+                        ++seams;
+                    }
+                }
+            }
+        }
+        TEST(seams - before > 80);
+    }
+    std::cout << seams << " equal positions on the graded-to-remote boundary\n";
     Game g;
     g.stage = 5;
     g.command(Command::Peaks);

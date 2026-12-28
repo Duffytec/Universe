@@ -58,8 +58,8 @@ class Landscape {
     struct Key {
         int x, z, step;
         uint64_t tag() const {
-            return (uint64_t(uint32_t(x / 32) & 0x0fffffff) << 36) |
-                   (uint64_t(uint32_t(z / 32) & 0x0fffffff) << 8) | step;
+            return (uint64_t(uint32_t(x / 32) & 0x07ffffff) << 37) |
+                   (uint64_t(uint32_t(z / 32) & 0x07ffffff) << 10) | step;
         }
     };
     struct Grass {
@@ -83,7 +83,7 @@ class Landscape {
     std::vector<int> active;
     int generated = 0, peak = 0;
     static Pixels build(Tile& tile, int site = 0);
-    static std::vector<Key> cover(V centre);
+    static std::vector<Key> cover(V centre, bool horizon = true);
 
   private:
     struct Page {

@@ -1,9 +1,10 @@
 #version 330 core
+#include "depth.glsl"
 in vec2 uv;
 out vec4 pixel;
 uniform sampler2D image,depthMap;
 uniform int surface;
-float zAt(vec2 st){return .080003/(1.00003637-texture(depthMap,st).r);}
+float zAt(vec2 st){return metricZ(texture(depthMap,st).r);}
 float ambientPair(vec2 d,float z){
     vec2 delta=(z-vec2(zAt(uv+d),zAt(uv-d)));
     // Opposing taps cancel the depth ramp on a flat pavement.

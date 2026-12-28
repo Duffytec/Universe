@@ -1,4 +1,5 @@
 #version 330 core
+#include "depth.glsl"
 uniform vec3 start,axis,wing,power;
 uniform vec2 fov;
 uniform vec3 settings;
@@ -58,5 +59,5 @@ void main(){
         p=nozzle+thrustAxis*(settings.x*z)+radial*(settings.y+settings.z*z);
     }
     viewV=p;
-    gl_Position=vec4(p.xy/fov,p.z*1.00007273-.160006,p.z);
+    gl_Position=vec4(p.xy/fov,linearClip(p.z),p.z);
 }

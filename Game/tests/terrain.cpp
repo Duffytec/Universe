@@ -60,13 +60,17 @@ int main(int argc, char** argv) {
     for (int test = 0; test < 340; ++test) {
         V player(round(rng.range(-420000., 420000.) / 8) * 8, 0., round(rng.range(-420000., 420000.) / 8) * 8.);
         auto tiles = Landscape::cover(player);
+        TEST(Landscape::cover(player, false).size() < tiles.size());
+        for (int step = 2; step <= 512; step *= 2)
+            TEST(std::any_of(tiles.begin(), tiles.end(), [&](auto k) { return k.step == step; }));
         TEST(tiles.size() < Landscape::capacity);
         peak = std::max(peak, tiles.size());
         std::unordered_set<uint64_t> set;
         for (auto k : tiles)
             TEST(set.insert(k.tag()).second);
         for (int j = 0; j < 70; ++j) {
-            V p = player + V(rng.range(-2140., 2140.), 0., rng.range(-2140., 2140.));
+            double range = j < 35 ? 2140. : 21000.;
+            V p = player + V(rng.range(-range, range), 0., rng.range(-range, range));
             int overlap = 0;
             for (auto k : tiles) {
                 int width = k.step * Landscape::edge;
