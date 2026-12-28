@@ -116,6 +116,7 @@ struct Control {
     double roll = 0;
     bool rcs = false;
     double brake = 0., collective = -1.;
+    bool bodyAxes = false; // pilot/joystick axes rotate with the rocket
 };
 enum class Mode { Foot, Car, Drone, Ship, Skiff };
 enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise, Ascent, Entry, Lander, Vertical };
@@ -309,7 +310,7 @@ struct Game {
     }
     struct Tracking {
         V x, y, z;
-        double distance, offset;
+        double distance, offset, rise;
     };
     Tracking trackingView() const;
     double panShip = 0., tiltShip = 0., zoomShip = 1., released = 0.;

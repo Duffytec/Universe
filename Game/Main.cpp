@@ -1750,8 +1750,10 @@ struct Controller {
     }
     void cursor() {
         ui.stick.block();
-        if (menu())
+        if (menu()) {
             game.observe(false);
+            holdSince = -1.;
+        }
         glfwSetInputMode(win, GLFW_CURSOR, pointer() ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
         first = true;
     }
@@ -1920,6 +1922,18 @@ struct Controller {
         ui.actions.clear();
         cursor();
     }
+    double holdSince = -1.;
+    void releaseKey(int k, double now) {
+        if (k != GLFW_KEY_T || holdSince < 0.)
+            return;
+        bool toggle = now - holdSince < .23;
+        holdSince = -1.;
+        if (toggle && game.powered() && !menu() && !game.launch.axes.classic) {
+            auto& l = game.launch;
+            l.selectHold(l.axes.hold ? Ascent::Axes::Off : Ascent::Axes::Damping);
+            game.say(l.axes.hold ? "SAS    稳定" : "SAS    关闭    松杆保留角速度");
+        }
+    }
     void key(int k) {
         if (ui.hangar.active) {
             ui.hangar.action(game, k);
@@ -1942,14 +1956,16 @@ struct Controller {
                 ui.deck.action(game, k, ui.pointerY * ui.canvasY, ui.canvasY);
                 return;
             }
-            if (k == GLFW_KEY_TAB || k == GLFW_KEY_ESCAPE || (k == GLFW_KEY_X && !game.onThrusters())) {
+            if (k == GLFW_KEY_TAB || k == GLFW_KEY_ESCAPE ||
+                (k == GLFW_KEY_X && !game.onThrusters() && !game.powered())) {
                 seat(false);
                 return;
             }
             if (k == GLFW_KEY_M || k == GLFW_KEY_O || k == GLFW_KEY_V || k == GLFW_KEY_F1 || k == GLFW_KEY_F6 ||
-                k == GLFW_KEY_F9 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 || k == GLFW_KEY_R ||
-                k == GLFW_KEY_U || k == GLFW_KEY_J || (k == GLFW_KEY_H && game.system == 1 && game.deep()) ||
-                (k == GLFW_KEY_L && game.onThrusters()))
+                k == GLFW_KEY_F9 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 ||
+                (k == GLFW_KEY_R && (!game.powered() || game.launch.axes.classic)) ||
+                (k == GLFW_KEY_BACKSPACE && game.powered()) || k == GLFW_KEY_U || k == GLFW_KEY_J ||
+                (k == GLFW_KEY_H && game.system == 1 && game.deep()) || (k == GLFW_KEY_L && game.onThrusters()))
                 seat(false);
         }
         if (ui.map && ui.search) {
@@ -2576,6 +2592,59 @@ struct Controller {
         }
         if (game.powered()) {
             auto& l = game.launch;
+            auto& a = l.axes;
+            if (k == GLFW_KEY_H && !l.running) {
+                a.classic = !a.classic;
+                a.hold = Ascent::Axes::Damping;
+                a.fine = a.gas = false;
+                holdSince = -1.;
+                game.say(a.classic ? "旧键位    W / S 油门    方向键 姿态"
+                                   : "飞行键位    Shift / Ctrl 油门    WASD 姿态");
+                return;
+            }
+            if (k == GLFW_KEY_BACKSPACE) {
+                game.command(Command::Recall);
+                return;
+            }
+            if (k == GLFW_KEY_T && !a.classic) {
+                holdSince = glfwGetTime();
+                return;
+            }
+            if (k == GLFW_KEY_R && !a.classic) {
+                a.gas = !a.gas;
+                game.say(a.gas ? "RCS    接入姿控喷口" : "RCS    关闭");
+                return;
+            }
+            if (k == GLFW_KEY_CAPS_LOCK) {
+                a.fine = !a.fine;
+                game.say(a.fine ? "微调    已开启" : "微调    已关闭");
+                return;
+            }
+            if (k == GLFW_KEY_L) {
+                a.locked = !a.locked;
+                if (a.locked)
+                    l.armed = false;
+                game.say(a.locked ? "分级锁定" : "分级解锁");
+                return;
+            }
+            if (k == GLFW_KEY_B) {
+                a.reference = (a.reference + 1) % 3;
+                game.say(!a.reference       ? "速度基准    自动"
+                         : a.reference == 1 ? "速度基准    地表"
+                                            : "速度基准    轨道");
+                return;
+            }
+            if (k == GLFW_KEY_SLASH) {
+                l.warp = 0;
+                return;
+            }
+            if (k >= GLFW_KEY_1 && k <= GLFW_KEY_6) {
+                l.selectHold(k - GLFW_KEY_1 + 1);
+                if (k == GLFW_KEY_1)
+                    l.manual();
+                game.say((std::string("SAS    ") + a.name()).c_str());
+                return;
+            }
             if (k == GLFW_KEY_O && !l.running) {
                 ui.curve.begin(game);
                 ui.actions.clear();
@@ -2958,7 +3027,7 @@ struct Controller {
             seat(false);
     }
     double down(int k) const { return glfwGetKey(win, k) == GLFW_PRESS ? 1 : 0; }
-    Control input() const {
+    template <class Read> Control sampleInput(Read down, double now) const {
         Control input;
         input.move = down(GLFW_KEY_W) - down(GLFW_KEY_S);
         input.strafe = down(GLFW_KEY_D) - down(GLFW_KEY_A);
@@ -2970,16 +3039,35 @@ struct Controller {
         input.wait = down(GLFW_KEY_T);
         input.jump = down(GLFW_KEY_SPACE);
         input.lift = down(GLFW_KEY_SPACE) - down(GLFW_KEY_LEFT_CONTROL);
+        if (game.powered()) {
+            auto& l = game.launch;
+            input.bodyAxes = !l.axes.classic;
+            if (input.bodyAxes) {
+                input.move = down(GLFW_KEY_LEFT_SHIFT) - down(GLFW_KEY_LEFT_CONTROL);
+                input.tilt = std::clamp(input.tilt + down(GLFW_KEY_S) - down(GLFW_KEY_W), -1., 1.);
+                input.sprint = l.axes.fine;
+                input.wait = input.wait && holdSince >= 0. && now - holdSince >= .23;
+                input.rcs = false;
+                input.jump = false;
+                input.lift = 0.;
+            } else
+                input.sprint |= l.axes.fine;
+        }
         if (!menu() && !game.atPanel())
             ui.stick.mix(input, game);
         if (game.atPanel() && !menu())
             ui.deck.input(input);
         return input;
     }
+    Control input() const {
+        return sampleInput([&](int k) { return down(k); }, glfwGetTime());
+    }
     void bind() {
         glfwSetWindowUserPointer(win, this);
         glfwSetKeyCallback(win, [](GLFWwindow* w, int k, int, int action, int) {
             auto& app = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
+            if (action == GLFW_RELEASE)
+                app.releaseKey(k, glfwGetTime());
             if (action == GLFW_PRESS || (action == GLFW_REPEAT && app.ui.printer.active &&
                                          (k == GLFW_KEY_W || k == GLFW_KEY_S || k == GLFW_KEY_A ||
                                           k == GLFW_KEY_D || k == GLFW_KEY_EQUAL || k == GLFW_KEY_MINUS)))

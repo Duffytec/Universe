@@ -1562,7 +1562,7 @@ void Scene::vehicleView(const Game& g) {
         V p = q.turn(local);
         return V(p.Dot(view.x), p.Dot(view.y), -p.Dot(view.z));
     };
-    Model m(moving, V(0., 0., -view.distance) - cam(Z) * view.offset);
+    Model m(moving, V(0., view.rise, -view.distance) - cam(Z) * view.offset);
     m.u = cam(X);
     m.v = cam(Y);
     m.w = cam(Z);

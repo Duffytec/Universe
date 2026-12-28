@@ -255,6 +255,8 @@ void Stick::mix(Control& c, const Game& g) const {
     } else if (g.powered()) {
         set(c.tilt, -pitch);
         set(c.turn, roll);
+        set(c.roll, yaw);
+        c.bodyAxes = true;
     } else {
         set(c.tilt, -pitch);
         set(c.turn, roll);

@@ -83,6 +83,8 @@ void Ascent::setPower(double v) {
 void Ascent::enableGuide(bool yes) {
     guided = yes;
     program = false;
+    if (yes)
+        axes.hold = Axes::Damping;
     warp = 0;
     if (!running) {
         armed = false;
@@ -102,6 +104,8 @@ void Ascent::configure(double m, double km, double az) {
     } else
         tune(m);
     guided = old.guided;
+    axes = old.axes;
+    armed = old.armed;
     program = old.program;
     throttle = old.throttle;
     warp = old.warp;
@@ -253,6 +257,8 @@ V Ascent::along() const {
     return length(dir) > .01 ? unit(dir) : rtn(p).along;
 }
 V Ascent::direction() const {
+    if (axes.active)
+        return axes.q.turn({0., 0., -1.});
     return unit(p.r) * sin(pitch * rad) + along() * cos(pitch * rad);
 }
 void Ascent::setup(double orbiter, double km, double az) {
@@ -307,21 +313,27 @@ Ascent::Result Ascent::integrate(const Control& in, double dt, double orbiter) {
     double cmd = pitch;
     if (!guided) {
         throttle = saturate(throttle + in.move * dt * (in.sprint ? .086 : .38));
-        if (in.tilt)
-            program = false;
-        double input = in.sprint ? 1.52 : 6.4;
-        double targetRate =
-            program ? std::clamp((turn.at(h * .001) - pitch) * 4.7, -3.46, 3.46) : in.tilt * input;
-        double maxRate = level ? 18.6 : 11.4;
-        auto slew = [&](double& rate, double want) {
-            rate += std::clamp((want - rate) * (1. - exp(-dt * 9.1)), -dt * maxRate, dt * maxRate);
-        };
-        slew(pitchRate, targetRate);
-        slew(yawRate, std::clamp(in.turn + in.strafe, -1., 1.) * input);
-        heading = bearing(heading + yawRate * dt);
-        pitch = std::clamp(pitch + pitchRate * dt, -89., 90.);
-        if (pitch >= 90. || pitch <= -89.)
-            pitchRate = 0.;
+        const bool rotateStack = axes.active || axes.hold != Axes::Damping ||
+                                 (in.bodyAxes && (in.tilt || in.turn || in.strafe || in.roll));
+        if (rotateStack) {
+            rotate(in, dt, m, fuel > 0. ? thrust * throttle : 0., rel);
+        } else {
+            if (in.tilt)
+                program = false;
+            double input = in.sprint ? 1.52 : 6.4;
+            double targetRate =
+                program ? std::clamp((turn.at(h * .001) - pitch) * 4.7, -3.46, 3.46) : in.tilt * input;
+            double maxRate = level ? 18.6 : 11.4;
+            auto slew = [&](double& rate, double want) {
+                rate += std::clamp((want - rate) * (1. - exp(-dt * 9.1)), -dt * maxRate, dt * maxRate);
+            };
+            slew(pitchRate, targetRate);
+            slew(yawRate, std::clamp(in.turn + in.strafe, -1., 1.) * input);
+            heading = bearing(heading + yawRate * dt);
+            pitch = std::clamp(pitch + pitchRate * dt, -89., 90.);
+            if (pitch >= 90. || pitch <= -89.)
+                pitchRate = 0.;
+        }
     } else {
         a = std::min(cap, a);
         if (!level) {
@@ -356,10 +368,16 @@ Ascent::Result Ascent::integrate(const Control& in, double dt, double orbiter) {
                 a = std::min(a, std::max(.01, hypot(1.6 * dv, lift)));
             cmd = asin(std::clamp(lift / a, -.98, .98)) / rad;
         }
-        pitch += std::clamp(cmd - pitch, -dt * 2.5, dt * 2.5);
         throttle = saturate(a * m / thrust);
+        // A takeover after a manual turn must trim the actual three-axis body.
+        // Never snap the ship, its roll or its angular velocity to the launch plane.
+        if (axes.active) {
+            pitch = cmd;
+            rotate({}, dt, m, fuel > 0. ? thrust * throttle : 0., rel);
+        } else
+            pitch += std::clamp(cmd - pitch, -dt * 2.5, dt * 2.5);
     }
-    if (fuel <= 0.)
+    if (fuel <= 0. && (guided || axes.classic))
         throttle = 0.;
     double burn = std::min(fuel, dt * throttle * thrust / exhaust);
     double accel = exhaust * log1p(burn / (m - burn)) / dt;
@@ -381,9 +399,9 @@ Ascent::Result Ascent::integrate(const Control& in, double dt, double orbiter) {
     if (age > 1800. || altitude() < -.0001 || maxQ > 125000. || acceleration > 10.)
         return Abort;
     if (fuel <= 1.e-7) {
-        if (level)
+        if (level && !axes.locked && (guided || axes.classic))
             return altitude() > safeHeight(0) + 1. ? Release : Abort;
-        if (guided)
+        if (guided && !axes.locked)
             separate();
     }
     return Flying;
@@ -432,11 +450,7 @@ void Game::startLaunch(bool guided) {
     toastTime = 0.;
 }
 void Game::syncLaunch() {
-    V dir = launch.direction(), right = unit(launch.along().Cross(unit(launch.p.r)));
-    Quaternion q = Quaternion::view(azimuth(dir), asin(std::clamp(dir.y, -1., 1.)));
-    V local = q.local(right);
-    flight.attitude = q * Quaternion::axis(V(0, 0, atan2(local.y, local.x)));
-    flight.attitude.normalize();
+    flight.attitude = launch.attitude();
     syncAttitude();
     ship.pos =
         launchDeck +
@@ -453,10 +467,11 @@ void Game::releaseStage() {
     }
     syncLaunch();
     released = 2.4;
+    flight.omega = launch.axes.active ? launch.axes.omega : V{};
     phase = Phase::Space;
     ship.pos = core + launch.p.r / orbitalScale(0);
     autoNav = false;
-    flight.hold = 1;
+    flight.hold = launch.axes.hold ? 1 : 0;
     flight.warp = 0;
     flight.throttle = 0.;
     auto e = elements(launch.p, gravityKm(0));
@@ -466,11 +481,15 @@ void Game::releaseStage() {
 void Game::fireStage() {
     if (!powered())
         return;
+    if (launch.axes.locked) {
+        say("分级已锁定    L 解锁");
+        return;
+    }
     if (!launch.running) {
         if (!launch.guided && launch.twr(flight.mass()) < 1.04) {
             launch.armed = !launch.armed;
             launch.warp = 0;
-            say(launch.armed ? "已接通点火    W 推油门    推重比 1.04 离架" : "已撤销点火");
+            say(launch.armed ? "已接通点火    提高油门至推重比 1.04 离架" : "已撤销点火");
             return;
         }
         launch.running = true;
@@ -483,20 +502,22 @@ void Game::fireStage() {
         launch.guided = false;
         launch.warp = 0;
         launch.throttle = 0.;
-        say("发动机关机   /   W 加速    F 恢复制导");
+        say("发动机关机   /   Z 满推    F 恢复制导");
     } else if (!launch.level) {
         launch.separate();
-        say(launch.throttle > .0001 ? "一级分离   /   二级点火" : "分级完成   W 推油门点燃二级");
+        say(launch.throttle > .0001 ? "一级分离   /   二级点火" : "分级完成   Z 点燃二级");
     } else
         releaseStage();
 }
 void Game::stepLaunch(const Control& in, double dt) {
     toastTime = std::max(0., toastTime - dt);
     flash = std::max(0., flash - dt * .86);
+    if (launch.guided && in.bodyAxes && (in.tilt || in.turn || in.roll || in.strafe || in.move))
+        launch.enableGuide(false);
     if (!launch.running && !launch.guided) {
         if (in.move)
             launch.setPower(launch.throttle + in.move * dt * (in.sprint ? .10 : .48));
-        if (launch.armed && launch.twr(flight.mass()) >= 1.04)
+        if (launch.armed && !launch.axes.locked && launch.twr(flight.mass()) >= 1.04)
             fireStage();
     }
     if (!launch.running) {
@@ -506,7 +527,7 @@ void Game::stepLaunch(const Control& in, double dt) {
         stepSatellites(dt);
         return;
     }
-    bool operating = !launch.guided && (in.strafe || in.tilt || in.turn || in.move);
+    bool operating = !launch.guided && (in.strafe || in.tilt || in.turn || in.move || in.roll);
     if (operating)
         launch.warp = 0;
     double factor = Ascent::rate[launch.warp];
@@ -527,10 +548,18 @@ void Game::stepLaunch(const Control& in, double dt) {
         int prior = launch.level;
         double start = launch.age;
         double beforeFuel = launch.fuel;
+        if (flight.propellant < step * 18000. / 2850.)
+            launch.axes.gas = false;
+        double usedBefore = launch.axes.used;
         auto outcome = launch.integrate(in, step, flight.mass());
-        if (beforeFuel > 1e-7 && launch.fuel <= 1e-7 && !launch.guided && !launch.level) {
+        flight.propellant = std::max(0., flight.propellant - (launch.axes.used - usedBefore));
+        if (beforeFuel > 1e-7 && launch.fuel <= 1e-7 && launch.axes.locked && launch.guided) {
+            launch.enableGuide(false);
+            launch.setPower(0.);
+        }
+        if (beforeFuel > 1e-7 && launch.fuel <= 1e-7 && !launch.guided) {
             launch.warp = 0;
-            say("一级燃尽   空格 分级");
+            say(launch.level ? "二级燃尽    空格 释放轨道器" : "一级燃尽   空格 分级");
         }
         double used = launch.age - start;
         proper += used;
@@ -539,6 +568,12 @@ void Game::stepLaunch(const Control& in, double dt) {
         if (launch.level != prior)
             say("一级分离   /   二级点火");
         if (outcome == Ascent::Release) {
+            if (launch.axes.locked) {
+                launch.enableGuide(false);
+                launch.setPower(0.);
+                say("到达关机点    L 解锁后释放");
+                break;
+            }
             releaseStage();
             return;
         }
@@ -559,7 +594,7 @@ Game::Tracking Game::trackingView() const {
     double angle = .49 + .49 * fade, tilt = -.31;
     if (powered()) {
         double sep = launch.level ? smooth(launch.since / 5.5) : 0.;
-        distance = 75. - 44. * sep;
+        distance = 88. - 52. * sep + 11. * (1. - sep) * smooth((launch.pitch - 35.) / 45.);
         offset = 26. - 17. * sep;
         up = unit(launch.p.r);
         front = launch.along();
@@ -587,6 +622,8 @@ Game::Tracking Game::trackingView() const {
     tilt = std::clamp(tilt + tiltShip, -1.50, 1.50);
     V z = (front * cos(angle) + side * sin(angle)) * cos(tilt) + up * sin(tilt);
     V x = unit(z.Cross(up));
-    return {x, x.Cross(z), z, distance * zoomShip, offset};
+    double rise =
+        distance * zoomShip * (powered() ? .118 + .026 * smooth((launch.pitch - 35.) / 45.) : .118 * fade);
+    return {x, x.Cross(z), z, distance * zoomShip, offset, rise};
 }
 } // namespace tide

@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 28\n"
+    f << std::setprecision(17) << "FARTIDE 29\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -94,6 +94,8 @@ bool Game::save(const fs::path& path) const {
           << a.warp << " " << a.seated << " " << a.crash << " " << a.lastImpact << " " << a.lastDrift << " "
           << a.fuel << " " << a.time << "\n";
     }
+    if (powered())
+        launch.axes.save(f);
     f << "END\n";
     f.close();
     if (!f)
@@ -114,7 +116,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 28))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 29))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -221,7 +223,6 @@ bool Game::load(const fs::path& path) {
             fabs(g.flight.epoch + g.launch.age - g.earth) > .5)
             return false;
         g.external = true;
-        g.syncLaunch();
     }
     if (v >= 8 && (!g.flight.loadSequence(f, g.boost) || (g.flight.plan.continuous && p != 2)))
         return false;
@@ -361,6 +362,19 @@ bool Game::load(const fs::path& path) {
             a.program = Lander::Program(program);
             a.epoch = g.earth - a.time * g.ratio();
         }
+    }
+    if (p == 6) {
+        if (v >= 29) {
+            if (!g.launch.axes.load(f) || (g.launch.axes.active && !g.launch.running))
+                return false;
+            if (g.launch.axes.active) {
+                V d = g.launch.direction();
+                if (length(d - g.flight.attitude.turn({0., 0., -1.})) > 1.e-6)
+                    return false;
+            }
+        } else
+            g.launch.axes.classic = true;
+        g.syncLaunch();
     }
     if (!(f >> tag) || tag != "END")
         return false;

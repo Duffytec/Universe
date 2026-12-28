@@ -152,127 +152,296 @@ void Hud::insertionRing(const Ascent& l, const Apsides& e, double x, double y) {
 }
 
 void Hud::drawLaunch(const Game& g, const Display& ui) {
-    atmosphericDeck(g, ui);
     const auto& l = g.launch;
-    const double x = width * .5, h = l.altitude(), b = height - 87., right = width - 35.;
-    const auto c = l.level ? amber : ice;
-    const double mass = g.flight.mass(), shift = width - 312.;
-    if (!l.running) {
-        // Selection ladder. Each short interval is exactly 20 km.
-        double left = 37., top = std::max(121., height * .5 - 143.);
-        text("目标轨道", left, top, 15., ice);
-        text(fmt("%.0f km", l.target), left + 252., top, 25., white, 1.);
+    const auto& a = l.axes;
+    const auto& f = g.flight;
+    const double x = width * .5, y = height - 122., h = l.altitude(), metres = std::max(0., h * 1000.);
+    const auto [up, pole, flow] = g.airAxes();
+    const V axis = l.direction(), east = unit(pole.Cross(up)), north = unit(up.Cross(east));
+    const double heading = std::abs(axis.Dot(up)) > .9999999
+                               ? l.heading
+                               : std::fmod(360. + atan2(axis.Dot(east), axis.Dot(north)) * 180. / pi, 360.);
+    const double vr = l.p.v.Dot(up) * 1000., speed = length(l.indicator()) * 1000., payload = f.mass();
+    const double twr = l.fuel > 1.e-6 ? l.twr(payload) : 0., rate = l.rateOfFlow();
+    const double warp = l.running ? l.activeWarp : Ascent::rate[l.warp];
+    const auto air = atmosphere(metres);
+    const Color green{.54f, .916f, .685f, 1.f}, dark{.014f, .033f, .052f, .94f};
+    const auto accent = l.guided ? ice : amber;
+    const double right = width - 30., left = 30.;
+    edgeLights(148., 245.);
+    // The top strip uses stationary digit wells. A changing least significant digit must
+    // never push the other readings sideways at a power-of-ten boundary.
+    auto wing = [&](double s, double top, double bottom, Color c) {
+        for (int i : {0, 1, 3, 0, 3, 2})
+            points.emplace_back(float(x + s * (181. + (i % 2 ? 26. : 0.) - (i / 2 ? 26. : 0.))),
+                                float(i / 2 ? bottom : top), -1, 0, c);
+    };
+    for (double s : {-1., 1.}) {
+        wing(s, 0., 63., dark);
+        line(x + s * 207., 0., x + s * 181., 63., 1.3, fade(ice, .57));
+    }
+    // Centre trapezoid joins the two angled edges without blending twice.
+    for (int i : {0, 1, 3, 0, 3, 2})
+        points.emplace_back(float(x + (i % 2 ? 1. : -1.) * (i / 2 ? 155. : 181.)), float(i / 2 ? 63. : 0.), -1,
+                            0, dark);
+    tile(x - 181., 62., 362., 1., grid);
+    std::string digits = fmt("%08.0f", metres);
+    size_t leading = std::min<size_t>(digits.find_first_not_of('0'), digits.size() - 1);
+    for (size_t i = 0; i < 8; i++) {
+        const double k = x - 161. + i * 20. + (i > 1 ? 3. : 0.) + (i > 4 ? 3. : 0.);
+        tile(k - 9.4, 10., 18.8, 33., i < leading ? fade(palette::key, .43) : palette::key);
+        text(digits.substr(i, 1), k, 25., 25., i < leading ? fade(muted, .41) : white, .5);
+    }
+    text("m", x + 6., 31., 16., ice);
+    tile(x + 32., 12., 1., 29., grid);
+    text(fmt("%+.1f", vr), x + 133., 25., 21., vr < -10. ? amber : white, 1);
+    text("m/s", x + 140., 28., 13., ice);
+    // A logarithmic pressure strip keeps the stratosphere readable.
+    double pressure = std::log1p(air.pressure) / std::log1p(101325.);
+    tile(x - 165., 50., 188., 3., rule);
+    tile(x - 165., 50., 188. * pressure, 3., ice);
+    for (int i = 1; i < 8; i++)
+        tile(x - 165. + i * 23.5, 50., 1.7, 3., night);
+    text(metres < 120000. ? fmt("M %.2f    %.2f kPa", l.airSpeed / air.sound, air.pressure * .001) : "真空",
+         x + 102., 50., 12.5, muted, .5);
+
+    text("T +", left, 30., 16., ice);
+    text(duration(l.age), left + 40., 29., 21., white);
+    for (int i = 0; i < 4; i++) {
+        double k = left + 159. + i * 12.;
+        auto c = Ascent::rate[i] <= warp ? ice : grid;
+        line(k, 24., k + 5., 30., 2.4, c);
+        line(k + 5., 30., k, 36., 2.4, c);
+    }
+    text(fmt("%.0f ×", warp), left + 214., 30., 16., warp == 1. ? white : amber);
+    text(ui.trial ? "F6    返回原进度" : "地球    /    发射", left, 59., 14., ui.trial ? amber : muted);
+    text("按住 T 快进    ,  . 倍速", left + 128., 59., 13.5, muted);
+    text(l.mode(), right, 30., 20., accent, 1.);
+    text(l.running ? (l.level ? "二级" : "一级") : (l.armed ? "点火待命" : "发射台"), right - 114., 30., 18.,
+         white, 1.);
+    tile(right - 96., 21., 1., 18., rule);
+    text(fmt("Δv   %.0f m/s", l.reserve(payload)), right - 225., 30., 16., ice, 1.);
+    if (g.toastTime > 0. && !g.message.empty()) {
+        double w = std::min(470., measure(g.message, 15.) + 36.);
+        tile(x - w * .5, 72., w, 30., glass);
+        text(g.message, x, 86., std::min(15., (w - 24.) / std::max(.01, measure(g.message, 1.))), white, .5);
+    }
+
+    // The three hardware rows read from ignition at the bottom to the payload
+    // at the top. Fuel and RCS come from the same stores as the integrator.
+    const double base = height - 117.;
+    const bool spent = l.fuel <= 1.e-6;
+    const auto orbital = elements(l.p, gravityKm(0));
+    const bool safe = orbital.closed && orbital.low >= bodies[3].radiusKm + safeHeight(0);
+    double rack = left + 2.;
+    for (int i = 0; i <= 2; i++) {
+        double b = base - 59. * i;
+        bool detached = i < l.level, active = i == l.level, ship = i == 2;
+        auto& stage = l.kit.stack(std::min(i, 1));
+        double capacity = ship ? f.kit.capacity() : stage.loadedFuel;
+        double remaining = detached ? 0. : active ? l.fuel : ship ? f.propellant : capacity;
+        Color c = detached ? fade(muted, .51) : active ? amber : ice;
+        shadeEdge(rack - 11., b - 26., 266., 54., active ? dark : fade(night, .80),
+                  fade(night, detached ? .21 : .62));
+        tile(rack - 11., b - 25., active ? 3. : 1.4, 52., active ? c : rule);
+        text(fmt("%d", 2 - i), rack + 10., b - 1., 19., c, .5);
+        const double k = rack + 45.;
+        if (ship) {
+            line(k - 12., b + 10., k, b - 13., 1.8, c);
+            line(k, b - 13., k + 12., b + 10., 1.8, c);
+            line(k + 12., b + 10., k, b + 6., 1.8, c);
+            line(k, b + 6., k - 12., b + 10., 1.8, c);
+            tile(k - 1., b - 5., 2., 11., c);
+        } else {
+            for (int n = 0; n < stage.bells; n++) {
+                double u = 2. * pi * n / std::max(1, stage.bells - 1);
+                double r = n == stage.bells - 1 ? 0. : stage.bells == 2 ? 0. : 11.;
+                double dx = stage.bells == 2 ? (n ? 6. : -6.) : r * cos(u);
+                double R = stage.bells < 3 ? (stage.bells == 2 ? 4.9 : 9.) : stage.bells > 9 ? 2. : 3.;
+                circle(k + dx, b + r * sin(u), R, c, 1.3, stage.bells < 3 ? 24 : 10);
+                if (active && l.power() > .0001)
+                    dot(k + dx, b + r * sin(u), R * .64, fade(white, l.power()), 10);
+            }
+            if (detached)
+                line(k - 16., b + 15., k + 16., b - 15., 1.6, muted);
+        }
+        text(ship ? f.kit.body().part.name : stage.name, rack + 75., b - 8., 15., detached ? muted : white);
+        text(detached            ? std::string("已分离")
+             : remaining < 1000. ? fmt("%.0f kg", remaining)
+                                 : fmt("%.2f t", remaining * .001),
+             rack + 238., b - 8., 16.,
+             detached                      ? muted
+             : remaining < capacity * .085 ? amber
+                                           : white,
+             1.);
+        tile(rack + 75., b + 10., 163., 4., rule);
+        tile(rack + 75., b + 10., 163. * saturate(remaining / capacity), 4., active && spent ? alarm : c);
+        for (int j = 1; j < 8; j++)
+            tile(rack + 75. + 163. * j / 8., b + 10., 1.5, 4., night);
+    }
+    shadeEdge(rack - 11., base - 184., 266., 35., fade(night, .79), fade(night, .59));
+    text(fmt("TWR  %.2f", twr), left, base - 168., 16., !l.running && twr < 1.04 ? amber : white);
+    text(fmt("%.1f t", l.mass(payload) * .001), left + 246., base - 168., 16., white, 1.);
+    std::string action = a.locked     ? "分级锁定"
+                         : !l.running ? (l.armed                   ? "撤销点火"
+                                         : l.guided || twr >= 1.04 ? "点火离架"
+                                                                   : "接通点火")
+                         : l.guided   ? "关机"
+                         : l.level    ? "释放轨道器"
+                                      : "一级分离";
+    tile(rack - 11., base + 38., 266., 50., fade(night, .89));
+    tile(rack - 11., base + 38., 3., 50., a.locked ? alarm : green);
+    text(a.locked ? "L" : "空格", rack + 9., base + 62., 15., a.locked ? alarm : green);
+    text(action, rack + 72., base + 62., 17., white);
+    text(a.locked ? "解锁" : "L   锁定", rack + 239., base + 63., 13., muted, 1.);
+
+    if (l.running) {
+        shadeEdge(width - 373., 75., 373., 102., fade(night, 0.), fade(night, .67));
+        insertionRing(l, orbital, width - 93., 123.);
+        shadeEdge(0., 83., 332., 85., fade(night, .70), fade(night, 0.));
+        text(fmt("Q   %.1f kPa", l.q * .001), left, 107., 17., l.q > 45000. ? amber : white);
+        text(fmt("MAX    %.1f", l.maxQ * .001), left + 246., 108., 14., muted, 1.);
+        tile(left, 125., 246., 3., rule);
+        tile(left, 125., 246. * saturate(l.q / 50000.), 3., l.q > 45000. ? amber : ice);
+        tile(left + 246. * saturate(l.maxQ / 50000.), 121., 1.4, 11., amber);
+        text(fmt(l.inertial() ? "对地    %.1f m/s" : "惯性    %.1f m/s",
+                 l.inertial() ? l.airSpeed : length(l.p.v) * 1000.),
+             left, 152., 15., white);
+        text(rate > 0. ? fmt("%.0f kg/s", rate) : "关机", left + 246., 152., 15., muted, 1.);
+    } else {
+        shadeEdge(0., 102., 344., 157., fade(night, .84), fade(night, 0.));
+        text("目标轨道", left, 129., 15., ice);
+        text(fmt("%.0f km", l.target), left + 246., 128., 22., white, 1.);
         for (int i = 0; i <= 16; i++) {
-            double d = 180. + 20. * i, px = left + i * 15.5;
-            bool select = std::abs(d - l.target) < 1;
-            tile(px, top + 29., select ? 4. : 1.55, select ? 14. : (i % 4 ? 5. : 10.),
-                 select         ? amber
+            double d = 180. + 20. * i, px = left + i * 15.2;
+            bool selected = std::abs(d - l.target) < 1.;
+            tile(px, 149., selected ? 4. : 1.65,
+                 selected ? 14.
+                 : i % 4  ? 5.
+                          : 10.,
+                 selected       ? amber
                  : d < l.target ? ice
                                 : muted);
         }
-        text("发射方位", left, top + 69., 15., white);
-        text(fmt("%03.0f°", l.heading), left + 252., top + 69., 20., white, 1.);
-        text("上下调高度     左右调方位", left, top + 100., 14., muted);
-        tile(left, top + 122., 252., 1., rule);
-        text("载荷", left, top + 149., 15., muted);
-        text(fmt("%.1f kg", g.flight.cargo), left + 251., top + 149., 17., white, 1.);
-        double twr = l.twr(mass);
-        text("离架推重比", left, top + 182., 15., muted);
-        text(fmt("%.2f  /  1.04", twr), left + 251., top + 182., 18., twr >= 1.04 ? ice : amber, 1.);
-        bool can = l.guided ? l.reachable : l.forecast.closed;
-        auto label = l.guided
-                         ? (can ? "预计入轨    " + duration(l.estimate) : std::string("可降低高度或向东发射"))
-                         : (can ? fmt("全推预演    %.0f × %.0f km", l.forecast.low, l.forecast.high)
-                                : std::string("全推预演未入轨"));
-        text(label, left, top + 224., 15., can ? ice : amber);
-    } else {
-        auto e = elements(l.p, gravityKm(0));
-        insertionRing(l, e, width - 100., 164.);
-        text("动压", 36., 124., 14., muted);
-        text(fmt("%.1f kPa", l.q * .001), 235., 124., 18., l.q > 45000. ? amber : white, 1.);
-        tile(36., 145., 199., 3., rule);
-        tile(36., 145., 199. * saturate(l.q / 50000.), 3., l.q > 45000. ? amber : ice);
-        tile(36. + 199. * saturate(l.maxQ / 50000.), 141., 1.3, 10., amber);
-        text("MAX Q", 36., 169., 13., muted);
-        text(fmt("%.1f kPa", l.maxQ * .001), 235., 169., 15., amber, 1.);
-        if (!l.guided) {
-            double k = height - 235.;
-            if (l.program) {
-                int i = l.turn.next(h);
-                auto knot = l.turn.points[std::min(i, TurnProgram::count - 1)];
-                text(i < TurnProgram::count ? "下个俯仰点" : "末段保持", shift, k, 14., muted);
-                text(fmt("%.1f km    %+.1f°", knot.km, knot.pitch), right, k, 16., ice, 1.);
+        text("发射方位", left, 190., 15., white);
+        text(fmt("%03.0f°", l.heading), left + 246., 190., 19., white, 1.);
+        text("上下调高度    左右调方位", left, 223., 14., muted);
+        const bool can = l.guided ? l.reachable : l.forecast.closed;
+        shadeEdge(width - 381., 75., 381., 110., fade(night, 0.), fade(night, .69));
+        text(fmt("载荷   %.1f kg", f.cargo), right, 98., 15., white, 1.);
+        text(l.guided ? (can ? "预计入轨    " + duration(l.estimate) : std::string("可降低高度或向东发射"))
+                      : (can ? fmt("全推预演   %.0f × %.0f km", l.forecast.low, l.forecast.high)
+                             : std::string("全推预演未入轨")),
+             right, 128., 15., can ? ice : amber, 1.);
+        text("U   装配     O   俯仰曲线", right, 160., 14., white, 1.);
+    }
+
+    // Flight director, speed reference and the two independent circular scales.
+    const double r = 79.;
+    V target = l.referenceDirection();
+    if (length(target) < .1 || l.guided) {
+        double angle = l.turn.at(h) * pi / 180.;
+        target = up * sin(angle) + l.along() * cos(angle);
+    }
+    dot(x, y, r + 21., dark, 112);
+    drawAttitude(x, y, g.vessel(), up, l.indicator(), pole, target, !l.guided, r);
+    for (double side : {-1., 1.}) {
+        bool eng = side < 0.;
+        double level = eng ? l.throttle : l.acceleration * .125;
+        Color c = eng ? ice : l.acceleration > 5. ? amber : green;
+        int count = eng ? 40 : 32;
+        auto coord = [&](double k, double R) {
+            double theta = (k / count - .5) * 2.04;
+            return V(x + side * R * cos(theta), y - R * sin(theta), 0.);
+        };
+        auto segment = [&](V p, V q, double w, Color color) { line(p.x, p.y, q.x, q.y, w, color); };
+        for (int i = 0; i < count; i++) {
+            segment(coord(i, 105.), coord(i + 1., 105.), 12., dark);
+            segment(coord(i, 105.), coord(i + .96, 105.), 5., i + .5 <= level * count ? c : grid);
+            if (i % 4 == 0 || i == count - 1) {
+                double k = i == count - 1 ? count : i;
+                segment(coord(k, 112.), coord(k, k == 0 || k == count || k == count * .5 ? 122. : 118.), 1.5,
+                        muted);
             }
-            double pressure = atmosphere(1000. * h).pressure / 101325.;
-            double flow = l.stage().thrust(pressure) * l.throttle / (9.80665 * l.stage().isp(pressure));
-            double gap = l.cutoff();
-            bool ready = l.level && e.closed && e.low >= bodies[3].radiusKm + safeHeight(0);
-            std::string msg = l.level ? (ready ? "已入轨   /   切向差" : "圆轨切向差") : "燃料余时";
-            auto value = l.level          ? fmt("%+.0f m/s", gap)
-                         : l.fuel < .0001 ? std::string("等待分级")
-                         : flow > 0.      ? fmt("%.1f s", l.fuel / flow)
-                                          : std::string("待机");
-            text(msg, shift, k + 32., 14., white);
-            text(value, right, k + 32., 19., l.level ? (ready ? ice : amber) : (l.fuel < 6100. ? amber : white),
-                 1.);
         }
+        segment(coord(saturate(level) * count, 98.), coord(saturate(level) * count, 117.), 2.6, white);
+        double sx = x + side * 158.;
+        text(eng ? "油门" : "过载", sx, y - 18., 14., muted, .5);
+        text(eng ? fmt("%.0f %%", l.throttle * 100.) : fmt("%.2f g", l.acceleration), sx, y + 8., 18., c, .5);
     }
-    // The throttle scale reads the actual thrust command, including the
-    // manual pre-ignition setting. It is never a proxy for velocity.
-    tile(shift, height - 175., right - shift, 1., rule);
-    for (int i = 0; i <= 10; ++i)
-        tile(right - (i % 5 == 0 ? 17. : 11.), b + 55 - i * 11.55, i % 5 == 0 ? 10. : 4., 1.2,
-             i / 10. <= l.throttle ? c : muted);
-    tile(right - 3., b - 60., 3., 116., rule);
-    tile(right - 3., b + 56., 3., -116. * l.throttle, c);
-    double thumb = b + 55. - 115.5 * l.throttle;
-    tile(right - 12., thumb - 1.5, 17., 3., white);
-    double end = right - 38.;
-    text("油门", shift, b - 54., 15., ice);
-    text(fmt("%.1f %%", l.throttle * 100.), end, b - 55., 23., white, 1.);
-    text("推进剂", shift, b - 21., 14., muted);
-    text(fmt("%.1f t", l.fuel * .001), end, b - 21., 16., white, 1.);
-    double f = saturate(l.fuel / l.stage().loadedFuel);
-    tile(shift, b - 4., end - shift, 2., rule);
-    tile(shift, b - 4., (end - shift) * f, 2., f < .1 ? amber : c);
-    text(fmt("Δv   %.0f m/s", l.reserve(mass)), shift, b + 22., 14., white);
-    text(fmt("总重   %.1f t", l.mass(mass) * .001), end, b + 22., 14., white, 1.);
-    text(fmt("方位   %03.0f°", l.heading), shift, b + 51., 14., muted);
-    text(fmt("俯仰   %+.1f°", l.pitch), end, b + 51., 15., ice, 1.);
-    std::string action, controls, extra;
+    tile(x - 105., y - 135., 210., 33., dark);
+    tile(x - 105., y - 103., 210., 1.3, grid);
+    text(l.inertial() ? "轨道" : "地表", x - 90., y - 119., 14., ice);
+    text(fmt("%.1f", speed), x + 50., y - 120., 22., white, 1.);
+    text("m/s", x + 59., y - 117., 14., muted);
+    tile(x - 108., y + 92., 216., 28., dark);
+    text(fmt("HDG   %03.0f°", std::fmod(round(heading), 360.)), x - 9., y + 106., 15., white, 1.);
+    text(fmt("P   %+.1f°", l.pitch), x + 13., y + 106., 15., ice);
+    auto lamp = [&](double cx, double k, const std::string& name, bool on, Color c) {
+        tile(cx - 46., k - 14., 92., 28., on ? palette::key : glass);
+        tile(cx - 46., k + 13., 92., 1.6, on ? c : rule);
+        text(name, cx, k, 14., on ? c : muted, .5);
+    };
+    lamp(x - 165., y - 86.,
+         l.guided    ? "制导"
+         : l.program ? "高度俯仰"
+         : a.classic ? "旧键位"
+                     : std::string("SAS   ") + a.name(),
+         l.guided || l.program || a.hold, ice);
+    lamp(x + 165., y - 86., a.jet > .01 ? "RCS   喷射" : "RCS", a.gas, green);
+    lamp(x - 165., y + 77., "微调", a.fine, amber);
+    lamp(x + 165., y + 77.,
+         a.reference == 0   ? "B   自动"
+         : a.reference == 1 ? "B   地表"
+                            : "B   轨道",
+         a.reference, ice);
+
+    // A contextual checklist yields to the circularisation countdown on stage two.
+    double by = height - 218., k = width - 310.;
+    shadeEdge(k - 37., by - 29., width - k + 37., 218., fade(night, .05), fade(night, .75));
+    double seconds = l.cutoffSeconds(payload);
+    bool idle = l.throttle < 1.e-5;
+    std::string lead, readout;
     if (!l.running) {
-        action = l.guided ? "空格   点火" : l.armed ? "W   加推力离架" : "空格   接通点火";
-        controls = l.guided  ? "F   手动"
-                   : l.armed ? "Shift   微调      空格   撤销"
-                             : "W / S   推力     Z   满推     G   高度俯仰";
-        extra = l.armed    ? "O   俯仰曲线     F   制导     Tab   座舱"
-                : l.guided ? "U   装配     O   俯仰曲线     Tab   座舱"
-                           : "U   装配     O   俯仰曲线     F   制导     Tab   座舱";
-    } else if (l.guided) {
-        action = "F   手动接管";
-        controls = "空格   关机       R   逃逸";
-        extra = "Tab   座舱       V   视角";
+        lead = l.armed ? "加油门离架" : "离架推重比";
+        readout = fmt("%.2f  /  1.04", twr);
+    } else if (l.level) {
+        lead = safe ? "已入轨" : "圆轨切向差";
+        readout = fmt("%+.0f m/s", l.cutoff());
     } else {
-        bool spent = !l.level && l.fuel <= 1.e-6;
-        bool idle = l.throttle < .00001;
-        bool cut = l.level && !idle && l.cutoff() < 250.;
-        double seconds = l.cutoffSeconds(mass);
-        auto e = elements(l.p, gravityKm(0));
-        bool free = l.level && idle && e.closed && e.low >= bodies[3].radiusKm + safeHeight(0);
-        action = spent       ? "空格   一级分离"
-                 : free      ? "空格   释放轨道器"
-                 : idle      ? "Z   恢复推力"
-                 : cut       ? (seconds >= 0. ? fmt("X   关机     %.1f s", seconds) : std::string("X   关机"))
-                 : l.program ? fmt("俯仰指令    %+.1f°", l.turn.at(h))
-                             : fmt("参考俯仰    %+.1f°", l.turn.at(h));
-        controls = "W / S   油门     方向键   姿态     Shift   微调";
-        extra = l.program ? "G   手动俯仰" : "G   高度俯仰";
-        extra += l.level ? "     空格   释放" : "     空格   分级";
-        extra += "     X   关机     F   制导     R   逃逸";
+        lead = "一级燃料余时";
+        readout = spent ? "等待分级" : rate > 0. ? fmt("%.1f s", l.fuel / rate) : "待机";
     }
-    text(action, x, b - 22., 20., amber, .5);
-    text(controls, x, b + 15., 15., white, .5);
-    text(extra, x, b + 48., 14., muted, .5);
+    text(lead, k, by, 15., white);
+    text(readout, right, by, 19., safe ? green : amber, 1.);
+    if (l.running && !l.guided && l.level && !idle && l.cutoff() < 250.)
+        text(seconds >= 0. ? fmt("X   关机    %.1f s", seconds) : "X   关机", right, by + 33., 19., amber, 1.);
+    else if (l.running && l.program) {
+        int n = l.turn.next(h);
+        auto knot = l.turn.points[std::min(n, TurnProgram::count - 1)];
+        text(n < TurnProgram::count ? "俯仰点" : "末段保持", k, by + 32., 14., ice);
+        text(fmt("%.1f km   %+.1f°", knot.km, knot.pitch), right, by + 32., 16., white, 1.);
+    } else if (!l.running)
+        text(a.classic ? "H    切换飞行键位" : "H    切换旧键位", right, by + 33., 14., muted, 1.);
+    else
+        text(l.guided    ? "F    手动接管"
+             : a.classic ? "Shift    微调"
+                         : fmt("角速率  %+.1f    %+.1f    %+.1f °/s", a.omega.x * 180. / pi,
+                               -a.omega.y * 180. / pi, -a.omega.z * 180. / pi),
+             right, by + 33., 14., ice, 1.);
+    tile(k, by + 55., right - k, 1., rule);
+    auto row = [&](int i, const char* cmd, const char* hint) {
+        text(cmd, k, by + 81. + i * 27., 14., white);
+        text(hint, right, by + 81. + i * 27., 14., muted, 1.);
+    };
+    row(0, a.classic ? "W / S     Z / X" : "Shift / Ctrl     Z / X", "油门   满推 / 关机");
+    row(1, a.classic ? "方向键" : "W S    A D    Q E", a.classic ? "俯仰   航向" : "俯仰   偏航   滚转");
+    if (a.classic)
+        row(2, "Shift     B", "微调   速度基准");
+    else
+        row(2, "T     1 - 6     R", "稳定   定向   喷口");
+    row(3, "G     F     Tab", "俯仰表   制导   座舱");
+    row(4, a.classic ? "V    R" : "V    Backspace", l.running ? "视角   逃逸" : "视角   返回泊位");
 }
 
 void Hud::drawEntry(const Game& g, const Display& ui) {

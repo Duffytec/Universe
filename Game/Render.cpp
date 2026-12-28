@@ -1061,7 +1061,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 pr.set("eye", V{});
                 pr.set("fov", g.tracking() ? float(v.sx) : 1.f, g.tracking() ? float(v.sy) : 1.f);
                 const double strain = g.powered() && !g.external && g.launch.running
-                                          ? .21 * g.launch.throttle + .20 * saturate(g.launch.q / 34000.)
+                                          ? .21 * g.launch.power() + .20 * saturate(g.launch.q / 34000.)
                                           : g.vibration(),
                              t = g.proper;
                 pr.set("cabinShift", float(strain * .00141 * sin(t * 55.7)),
@@ -1999,7 +1999,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         geometry(g, v, 3);
         double power = g.onThrusters() ? g.luna.nozzle
                        : g.entering()  ? g.descent.throttle
-                       : g.powered()   ? (g.launch.running ? g.launch.throttle : 0.)
+                       : g.powered()   ? g.launch.power()
                        : g.deep()      ? g.beta()
                                        : g.flight.burn;
         double plasma = g.entering() ? smooth((g.descent.heat - 40000.) / 1.37e6) : 0.;
@@ -2018,7 +2018,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                 V d = g.vessel().turn(local);
                 return V(v.x.Dot(d), v.y.Dot(d), v.z.Dot(d));
             };
-            V axis = cam({0., 0., 1.}), center = V(0., 0., t.distance) - axis * t.offset;
+            V axis = cam({0., 0., 1.}), center = V(0., t.rise, t.distance) - axis * t.offset;
             jet.set("axis", axis);
             jet.set("power", V(fmod(g.proper * .89, 24.), sqrt(saturate(power)),
                                g.powered() ? g.launch.level * .69 : 1.));

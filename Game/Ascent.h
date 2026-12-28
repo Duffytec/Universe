@@ -32,6 +32,25 @@ struct TurnProgram {
     bool valid() const;
 };
 struct Ascent {
+    struct Axes {
+        Quaternion q;
+        V omega{}; // right, up, aft in radians / second
+        bool active = false, gas = false, locked = false, fine = false, classic = false;
+        int hold = 1, reference = 0;
+        enum { Off, Damping, Prograde, Retrograde, Out, Horizontal, Normal };
+        double used = 0., jet = 0.;
+        const char* name() const;
+        void save(std::ostream&) const;
+        bool load(std::istream&);
+    } axes;
+    Quaternion attitude() const;
+    bool inertial() const;
+    V indicator() const;
+    V referenceDirection() const;
+    double rateOfFlow() const;
+    double power() const { return running && fuel > 1.e-7 ? throttle : 0.; }
+    void rotate(const Control&, double dt, double mass, double thrust, V air);
+    void selectHold(int lock);
     KeplerState p{};
     Loadout kit;
     const Loadout::Stage& stage() const { return kit.stack(level); }
@@ -57,6 +76,8 @@ struct Ascent {
     void manual(bool curve = false) {
         guided = false;
         program = curve;
+        if (curve)
+            axes.hold = Axes::Damping;
     }
     void enableGuide(bool yes);
     void configure(double orbiter, double km, double az);

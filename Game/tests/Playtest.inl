@@ -1,3 +1,4 @@
+#include "ManualTurn.h"
 // Exercise the same command handlers as interactive play, with an isolated save.
 // Rendering is intentionally sampled; this is not a throughput benchmark.
 void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, int height, std::ostream& log,
@@ -575,6 +576,71 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     }
     press(GLFW_KEY_F7);
     require(g.powered() && g.tracking() && !g.launch.running && app.ui.trial, "open staged launch");
+    {
+        auto sample = [&](std::initializer_list<int> held, double now = 0.) {
+            return app.sampleInput(
+                [&](int key) { return std::find(held.begin(), held.end(), key) != held.end() ? 1. : 0.; }, now);
+        };
+        require(sample({GLFW_KEY_W}).tilt == -1. && sample({GLFW_KEY_W}).move == 0., "body nose down");
+        press(GLFW_KEY_H);
+        require(sample({GLFW_KEY_W}).move == 1. && !sample({GLFW_KEY_W}).bodyAxes, "classic keymap");
+        press(GLFW_KEY_H);
+        press(GLFW_KEY_T);
+        app.releaseKey(GLFW_KEY_T, app.holdSince + .08);
+        require(!g.launch.axes.hold, "SAS off");
+        press(GLFW_KEY_T);
+        require(sample({GLFW_KEY_T}, app.holdSince + .4).wait, "warp hold");
+        app.releaseKey(GLFW_KEY_T, app.holdSince + .45);
+        require(!g.launch.axes.hold, "warp did not toggle SAS");
+        press(GLFW_KEY_1);
+        press(GLFW_KEY_L);
+        press(GLFW_KEY_SPACE);
+        require(g.launch.axes.locked && !g.launch.armed, "launch interlock");
+        press(GLFW_KEY_L);
+        press(GLFW_KEY_SPACE);
+        for (int i = 0; i < 396; i++)
+            app.advance(sample({GLFW_KEY_LEFT_SHIFT}));
+        require(g.launch.running && g.launch.throttle == 1. && g.launch.age > 1.,
+                "manual throttle and ignition");
+        for (int i = 0; i < 52; i++)
+            app.advance(sample({GLFW_KEY_LEFT_CONTROL, GLFW_KEY_D, GLFW_KEY_E}));
+        require(g.launch.throttle < .95 && g.launch.axes.omega.y < 0. && g.launch.axes.omega.z < 0.,
+                "yaw roll and throttle");
+        press(GLFW_KEY_TAB);
+        clickAction(GLFW_KEY_R);
+        clickAction(holdKey + 2);
+        require(g.atPanel() && g.launch.axes.gas && g.launch.axes.hold == 2, "cockpit SAS and jets");
+        clickAction(GLFW_KEY_L);
+        clickAction(GLFW_KEY_L);
+        press(GLFW_KEY_BACKSPACE);
+        require(!g.powered() && !g.atPanel(), "emergency escape");
+        press(GLFW_KEY_F6);
+        press(GLFW_KEY_F7);
+        press(GLFW_KEY_CAPS_LOCK);
+        press(GLFW_KEY_Z);
+        press(GLFW_KEY_SPACE);
+        auto& l = g.launch;
+        for (int i = 0; i < 520 * 120 && g.powered(); i++) {
+            if (l.level == 0 && l.fuel < 1.e-6)
+                press(GLFW_KEY_SPACE);
+            app.advance(pitchDownAtTick(i) ? sample({GLFW_KEY_W}) : sample({}));
+            if (i % 2400 == 0)
+                paint();
+            if (l.level && l.cutoff() < 0.)
+                break;
+        }
+        press(GLFW_KEY_X);
+        require(g.powered() && !l.guided && !l.program && l.axes.active && l.level && l.throttle == 0.,
+                "manual shutdown");
+        press(GLFW_KEY_SPACE);
+        auto insertion = elements(g.orbitState(), gravityKm(0));
+        log << "Keyboard-only flight " << l.age << " s, " << insertion.low - 6371. << " x "
+            << insertion.high - 6371. << " km, Q " << l.maxQ << " Pa\n";
+        require(g.phase == Phase::Space && insertion.closed && insertion.low > 6661. && insertion.high < 6681.,
+                "keyboard insertion");
+        press(GLFW_KEY_F6);
+        press(GLFW_KEY_F7);
+    }
     press(GLFW_KEY_U);
     require(app.ui.hangar.active && app.menu(), "shipyard");
     clickAction(shipVariant + 1);

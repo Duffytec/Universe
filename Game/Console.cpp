@@ -38,7 +38,15 @@ void Console::action(Game& g, int key, double y, double h) {
             pressed = key;
         return;
     }
+    if (g.powered() && key >= holdKey && key <= holdKey + 6) {
+        g.launch.selectHold(key - holdKey);
+        g.launch.manual();
+        pressed = 0;
+        return;
+    }
     if (key >= stickKey && key < stickKey + 6) {
+        if (g.powered())
+            bank = 0;
         pressed = key;
         return;
     }
@@ -284,9 +292,16 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         auto axes = g.airAxes();
         up = axes.up;
         pole = axes.pole;
-        velocity = axes.wind;
+        velocity = pad ? l.indicator() : axes.wind;
     }
     V aim = deep ? g.lead().aim : moon ? -radar.speed : g.aimingPoint() - g.ship.pos;
+    if (pad) {
+        aim = l.referenceDirection();
+        if (length(aim) < .1) {
+            auto angle = l.turn.at(l.altitude()) * pi / 180.;
+            aim = up * sin(angle) + l.along() * cos(angle);
+        }
+    }
     if (moon) {
         up = {0., 1., 0.};
         pole = {0., 0., -1.};
@@ -342,8 +357,8 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
     };
     double fuel = pad ? l.fuel : f.propellant, mass = pad ? l.mass(f.mass()) : f.mass();
     double pressure = pad ? atmosphere(std::max(0., l.altitude() * 1000.)).pressure : 0.;
-    double thrust =
-        power * (pad ? l.stage().thrust(pressure / 101325.) * .001 : g.flight.thrust(g.boost) * .001);
+    double thrust = (pad && l.running ? l.power() : power) *
+                    (pad ? l.stage().thrust(pressure / 101325.) * .001 : g.flight.thrust(g.boost) * .001);
     if (deep) {
         pair(77, "航速", val("%.0f km/s", g.velocity));
         pair(113, "洛伦兹因子", val("%.4f", gammaOf(g.beta())), cyan);
@@ -413,17 +428,18 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
           : fall && a.clearance < 1500. ? val("%.0f m", a.clearance)
                                         : val("%.2f km", fall ? a.clearance * .001 : length(state.r) - radius),
           18., bright, 1.);
-    drawAttitude(ox + 511., oy + 185., facing, up, velocity, pole, aim, orbit || deep || moon);
+    drawAttitude(ox + 511., oy + 185., facing, up, velocity, pole, aim,
+                 orbit || deep || moon || (pad && !l.guided));
     label(348., 76., "HDG", 12., muted);
     label(348., 98., val("%03.0f°", fmod(round(heading), 360.)), 16., bright);
     label(674., 76., "PIT", 12., muted, 1.);
     label(674., 98., val("%+.1f°", pitch), 16., bright, 1.);
     rect(350., 315., 322., 1., grid);
     label(349, 339,
-          moon                          ? "垂直"
-          : pad && l.altitude() >= 120. ? "对地"
-          : fall || pad                 ? "空速"
-                                        : "速度",
+          moon          ? "垂直"
+          : pad         ? (l.inertial() ? "轨道" : "地表")
+          : fall || pad ? "空速"
+                        : "速度",
           14., muted);
     label(674, 339,
           deep          ? val("%.3f c", g.beta())
@@ -534,7 +550,27 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
                               : "手动  /  自由俯仰",
                   15., !guide || l.reachable ? cyan : red, .5);
             keycap(721., 288., 150., 54., "高度曲线", GLFW_KEY_O, l.program);
-            keycap(881., 288., 153., 54., "返回泊位", GLFW_KEY_R);
+            keycap(881., 288., 153., 54., "返回泊位", GLFW_KEY_BACKSPACE);
+        } else if (pad && !guide && !l.axes.classic) {
+            auto& axes = l.axes;
+            const char* modes[] = {"稳定", "顺行", "逆行", "径向", "水平", "法向"};
+            for (int i = 0; i < 6; i++) {
+                bool held = axes.hold == i + 1 && !l.program;
+                keycap(720. + (i % 3) * 106., 59. + (i / 3) * 37., 102., 32., modes[i],
+                       held ? holdKey : holdKey + i + 1, held);
+            }
+            for (int i = 0; i < 3; i++) {
+                const char* axisButtons[] = {"抬头", "低头", "右偏", "左偏", "右滚", "左滚"};
+                for (int j = 0; j < 2; j++)
+                    keycap(720. + i * 106., 137. + j * 41., 102., 36., axisButtons[2 * i + j],
+                           stickKey + 2 * i + j);
+            }
+            keycap(720., 227., 102., 39., "RCS", GLFW_KEY_R, axes.gas);
+            keycap(826., 227., 102., 39., "微调", GLFW_KEY_CAPS_LOCK, axes.fine);
+            keycap(932., 227., 102., 39., "俯仰表", GLFW_KEY_G, l.program);
+            keycap(720., 284., 103., 59., axes.locked ? "已锁定" : "锁定", GLFW_KEY_L, axes.locked, amber);
+            keycap(830., 284., 204., 59., l.level ? "释放飞船" : "一级分离", axes.locked ? 0 : GLFW_KEY_SPACE,
+                   false, amber);
         } else {
             if (!guide) {
                 pairKeys(0, fall ? "增大攻角" : "抬头", fall ? "减小攻角" : "低头", stickKey, stickKey + 1);
