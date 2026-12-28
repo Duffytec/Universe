@@ -1565,6 +1565,62 @@ Game scene(int n) {
             g.cruisePos = unit(V(.737, 0., -.676)) * ((n == 687 || n == 689 ? 3.25 : 13.5) * massKm);
         }
     }
+    if (n >= 721 && n <= 735) {
+        // Identical optical train, changing only viewpoint and solar zenith.
+        // Keep the horizon horizontal for quantitative limb and sky checks.
+        g = scene(4);
+        g.setParking();
+        g.external = false;
+        const auto frame = earthFrame(g.parkingEpoch());
+        const V sun = frame.local(unit(-positionOf(3, g.earth)));
+        const V across = unit(sun.Cross({.153, 1., -.034}));
+        double angle = n == 722   ? pi
+                       : n == 723 ? 1.68
+                       : n == 724 ? 1.47
+                       : n == 725 ? 0.
+                       : n == 726 ? pi
+                       : n == 727 ? pi / 2.
+                       : n == 728 ? 1.31
+                       : n == 729 ? 0.
+                                  : .56;
+        V up = unit(sun * cos(angle) + across * sin(angle));
+        V flat = unit(sun.Cross(across));
+        double h = n == 730   ? 20.
+                   : n == 731 ? 40.
+                   : n == 732 ? 65.
+                   : n == 733 ? 105.
+                   : n == 734 ? 1400.
+                   : n == 735 ? 35786.
+                              : 408.;
+        double pit = -acos(bodies[3].radiusKm / (h + bodies[3].radiusKm));
+        if (n == 723 || n == 724)
+            flat = unit(sun - up * sun.Dot(up));
+        if (n == 725 || n == 726)
+            pit = 1.45;
+        if (n == 727)
+            pit = 1.1;
+        if (n == 729 || n == 735)
+            pit = -pi * .5;
+        double r = bodies[3].radiusKm + h;
+        g.ship.pos = core + up * (r / orbitalScale(0));
+        g.flight.velocity = flat * sqrt(gravityKm(0) / r);
+        V aim = flat * cos(pit) + up * sin(pit);
+        auto q = Quaternion::view(azimuth(aim), asin(std::clamp(aim.y, -1., 1.)));
+        auto side = q.local(flat.Cross(up));
+        g.flight.attitude = q * Quaternion::axis({0., 0., atan2(side.y, side.x)});
+        g.syncAttitude();
+        g.observe(true);
+        g.toastTime = 0.;
+    }
+    if (n == 736 || n == 737) {
+        g = scene(322);
+        g.external = false;
+        g.lookDown = true;
+        g.launch.manual();
+        g.launch.axes.gas = true;
+        g.launch.selectHold(n == 736 ? Ascent::Axes::Prograde : Ascent::Axes::Off);
+        g.step({});
+    }
     return g;
 }
 } // namespace

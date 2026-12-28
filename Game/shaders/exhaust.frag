@@ -2,6 +2,9 @@
 uniform sampler2D noiseMap;
 uniform vec3 power;
 in vec2 uv;
+flat in vec3 nozzle;
+uniform vec3 axis,settings;
+uniform float expansion;
 in vec3 normalV,viewV;
 flat in float shell;
 out vec4 pixel;
@@ -31,14 +34,44 @@ void main(){
         pixel=vec4(col*power.y,0.);
         return;
     }
-    vec2 q=vec2(uv.x*.038,uv.y*.24-power.x);
-    float noise=texture(noiseMap,q).g*.6+texture(noiseMap,q*2.7).r*.4;
-    float t=uv.y,w=abs(uv.x)+(.5-noise)*(.19+.39*t);
-    float shock=cos(26.*log(1.+t*3.));
-    float d=max(0.,w)*(1.+(.15+.14*power.z)*shock);
-    float hot=exp(-9.*d*d-3.*t)*(1.+.56*shock);
-    float light=exp(-4.35*d*d-1.8*t)*(.53+.84*noise);
-    vec3 outer=mix(vec3(1.,.28,.068),vec3(.112,.525,1.),power.z);
-    vec3 col=outer*light*1.26+mix(vec3(1.,.83,.45),vec3(.55,.84,1.),power.z)*hot*1.84;
-    pixel=vec4(col*(1.-smoothstep(.55,.99,t))*(1.-smoothstep(.78,1.,w))*power.y,0.);
+    // The viewer is on the near surface. Clip the line of sight against
+    // the expanding cone and both end planes. A finite path avoids the
+    // zero-width plume that a flat ribbon produces when viewed aft.
+    vec3 ray=normalize(viewV), rel=viewV-nozzle;
+    float h=dot(rel,axis), inc=dot(ray,axis);
+    float slope=settings.z/settings.x;
+    vec3 b=rel-h*axis, v=ray-inc*axis;
+    float outer=settings.y+h*slope, dr=slope*inc;
+    float a=dot(v,v)-dr*dr, q=dot(v,b)-outer*dr;
+    float c=min(0.,dot(b,b)-outer*outer);
+    float cap=inc>.00001?(settings.x-h)/inc:inc<-.00001?-h/inc:1.e6;
+    float exitDist=cap;
+    if(a>.00001 || q>.00001){
+        float disc=sqrt(max(0.,q*q-a*c));
+        exitDist=q>0.?-c/max(.0000001,q+disc):(-q+disc)/max(a,.0000001);
+    }
+    float path=max(0.,min(cap,exitDist));
+    float smoke=0., core=0.;
+    float dt=path/6.;
+    // Optical-depth proxy. The area term dilutes the core as the exhaust
+    // expands. Near vacuum the shock-cell pattern goes away.
+    float jitter=texture(noiseMap,gl_FragCoord.xy*.0027+vec2(power.x*.67,power.x)).g-.5;
+    for(int i=0;i<6;i++) {
+        float t=(float(i)+.5+.13*jitter)*dt;
+        float z=clamp((h+t*inc)/settings.x,0.,1.);
+        float R=settings.y+settings.z*z;
+        vec3 offset=b+v*t;
+        float d2=dot(offset,offset)/(R*R);
+        float cell=(1.-expansion)*cos(24.*log(1.+z*3.));
+        float width=1.+.28*cell+.09*jitter;
+        float dilution=settings.y/R;
+        float density=dilution*dilution*(1.-smoothstep(.53,.99,z))*(1.-smoothstep(.58,.98,d2));
+        core+=density*exp2(-12.*width*d2-5.4*z)*(1.+.34*cell);
+        smoke+=density*exp2(-4.8*d2-2.2*z);
+    }
+    float weight=dt/settings.y*power.y*(1.+.11*jitter);
+    vec3 warm=mix(vec3(1.,.231,.038),vec3(.19,.46,.91),power.z);
+    vec3 hot=mix(vec3(1.,.81,.39),vec3(.63,.88,1.),power.z);
+    vec3 col=warm*smoke*mix(1.26,.48,expansion)+hot*core*mix(3.12,2.03,expansion);
+    pixel=vec4(col*weight,0.);
 }

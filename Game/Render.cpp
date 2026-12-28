@@ -1829,6 +1829,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         glUniform4f(sky.get("flareSource"), float(m.axis.x), float(m.axis.y), float(m.axis.z),
                     float(m.angular));
         sky.set("metering", float(m.visible), float(m.glare));
+        sky.set("darkGain", float(pupil.update(g.proper, m.reflected + .06 * m.glare)));
     }
     stats.celestialBodies = 0;
     if (g.deep()) {
@@ -2022,11 +2023,29 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             jet.set("axis", axis);
             jet.set("power", V(fmod(g.proper * .89, 24.), sqrt(saturate(power)),
                                g.powered() ? g.launch.level * .69 : 1.));
-            auto flame = [&](V p, double length, double size, double spread) {
-                jet.set("start", center + cam(p));
-                jet.set("settings", V(length * (.21 + .79 * power), size, spread));
-                glDrawArrays(GL_TRIANGLES, 0, 6);
+            // All nozzles of each cluster share a shader and one draw.
+            // The ambient pressure is already in the air-column solver.
+            double expansion =
+                g.powered() ? smooth(saturate(
+                                  log(101326. / (1. + atmosphere(g.launch.altitude() * 1000.).pressure)) / 8.5))
+                : g.entering() || (g.onThrusters() && g.lowFlight()) ? 0.
+                                                                     : 1.;
+            jet.set("expansion", float(expansion));
+            GLfloat ports[14 * 3]{};
+            int count = 0;
+            auto port = [&](V p) {
+                V start = center + cam(p);
+                for (int k = 0; k < 3; k++)
+                    ports[3 * count + k] = float(start[k]);
+                count++;
+            };
+            auto cluster = [&](double distance, double size, double spread) {
+                glEnable(GL_CULL_FACE);
+                glUniform3fv(jet.get("ports[0]"), count, ports);
+                jet.set("settings", V(distance * (.21 + .79 * power), size, spread));
+                glDrawArraysInstanced(GL_TRIANGLES, 0, 16 * 12, count);
                 ++stats.calls;
+                count = 0;
             };
             if (g.onThrusters()) {
                 // Four belly nozzles use the same ports as the landing rig.
@@ -2034,7 +2053,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                 double length = std::clamp(g.luna.radar.clearance + .28, .3, g.lowFlight() ? 3.75 : 2.51);
                 for (int i : {-1, 1})
                     for (int k : {-1, 1})
-                        flame({i * 1.45, -g.flight.kit.body().span.y * .5 + .29, k * 1.36}, length, .227, .325);
+                        port({i * 1.45, -g.flight.kit.body().span.y * .5 + .29, k * 1.36});
+                cluster(length, .227, .325 + .83 * expansion);
             } else if (g.entering()) {
                 V up = g.vessel().local(V(0., 1., 0.));
                 center -= cam(up) * (10. * g.descent.canopy);
@@ -2054,27 +2074,28 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                     jet.set("axis", cam(-up));
                     for (int s : {1, -1})
                         for (int k : {-1, 1})
-                            flame({s * 1.24, -.93, k * 1.64}, 5.1, .35, .65);
+                            port({s * 1.24, -.93, k * 1.64});
+                    cluster(5.1, .35, .65);
                 }
             } else if (!g.powered()) {
                 const auto& kit = g.flight.kit;
                 for (int s : {-1, 1})
-                    flame(kit.plume(s), 5.8 * sqrt(kit.thrust(g.boost) / 408000.),
-                          kit.pick[1] == 1 ? .593 : .456, 1.25);
+                    port(kit.plume(s));
+                cluster(5.8 * sqrt(kit.thrust(g.boost) / 408000.), kit.pick[1] == 1 ? .593 : .456, 2.11);
             } else {
                 auto& kit = g.launch.kit;
                 int level = g.launch.level;
-                double expansion = smooth(g.launch.altitude() / 30.);
                 double size = kit.bellSize(level);
-                if (!level)
-                    flame({0, 0, kit.firstEnd() + 3.14}, 26., 3.8 * kit.stack(0).width, 4.3 + 9. * expansion);
-                for (int i = 0; i < kit.stack(level).bells; i++) {
-                    auto point = kit.stagePort(level, i) + V(0., 0., 1.388 * size);
-                    if (level)
-                        flame(point, 14., size, kit.stack(1).bells == 2 ? 3.1 : 5.2);
-                    else
-                        flame(point, 7., size * .82, 1.5);
+                if (!level) {
+                    port({0, 0, kit.firstEnd() + 3.14});
+                    cluster(26., 3.4 * kit.stack(0).width, 4.3 + 13. * expansion);
                 }
+                for (int i = 0; i < kit.stack(level).bells; i++)
+                    port(kit.stagePort(level, i) + V(0., 0., 1.388 * size));
+                if (level)
+                    cluster(16., size, kit.stack(1).bells == 2 ? 9. : 12.);
+                else
+                    cluster(7., size * .82, 1.5 + 4. * expansion);
             }
             glDepthMask(GL_TRUE);
             glDisable(GL_BLEND);

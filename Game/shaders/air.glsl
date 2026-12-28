@@ -225,7 +225,7 @@ vec3 earthRadiance(vec3 d,vec3 rel,float b,float t) {
         float air=1.-smoothstep(10.,41.,length(rel)*factor-ER);
         sky*=mix(.39,.92,air);
         result=surface*surfaceT+sqrt(max(vec3(0.),sky))*vec3(.42,.57,.78)+.37*mist;
-        result+=vec3(.042,.139,.349)*illum*pow(1.-incidence,7.);
+        result+=vec3(.032,.086,.195)*illum*pow(1.-incidence,7.);
         // Roll off sunlit cloud tops before the common display contrast
         // and bloom passes, leaving the lower exposure range untouched.
         vec3 bright=max(result-.62,vec3(0.));
@@ -236,7 +236,14 @@ vec3 earthRadiance(vec3 d,vec3 rel,float b,float t) {
         vec3 background=solar(d);
         float glare=smoothstep(.97,.9999,angle);
         vec3 space=background*mix(stars,1.,glare);
-        vec3 scattered=sqrt(max(vec3(0.),sky))*vec3(.77,.863,1.04)+mist;
+        // At a grazing angle the slant column is long. Retain its spectral
+        // contrast instead of saturating a white and blue strip on every limb.
+        float vacuum=smoothstep(7.,55.,height);
+        vec3 layer=sqrt(max(vec3(0.),sky));
+        vec3 litAir=layer*vec3(.77,.863,1.04)+mist;
+        vec3 limb=layer*vec3(.36,.565,.862)+mist*.37;
+        limb*=smoothstep(0.,.42,layer.b)*.42+.58;
+        vec3 scattered=mix(litAir,limb,vacuum);
         result=space*T+scattered+spaceTint*(1.-T);
     }
     return result;

@@ -1,4 +1,5 @@
 #pragma once
+#include "Optics.h"
 #define GLFW_INCLUDE_NONE
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
@@ -258,6 +259,7 @@ struct Render {
     GLuint tex[7]{}, queries[8]{}, nullOrbits = 0;
     bool pending[8]{};
     int current = 0, lastSystem = -1;
+    SkyAdaptation pupil;
     V lightCenter, groundLight, shadowExtent{73., 73., 180.};
     double lastShadow = -100, waterline = -2., eyeDepth = -100.;
     bool drawQuery = false;

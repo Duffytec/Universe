@@ -17,7 +17,11 @@ std::vector<uint8_t> celestial(const Catalog& catalog, int side, int w, int h, c
 double unobscured(double gap, double light, double screen);
 struct Sunlight {
     V axis;
-    double angular, visible, glare;
+    double angular, visible, glare, reflected;
+};
+struct SkyAdaptation {
+    double last = -1.e20, gain = 1.;
+    double update(double time, double light);
 };
 Sunlight meterSun(const Game& g, const EarthFrame& earth, V localEyeKm, V x, V y, V z, double sx, double sy,
                   V beta);

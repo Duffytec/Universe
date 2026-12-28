@@ -71,6 +71,25 @@ int main(int argc, char** argv) {
     CHECK(meter(-z).glare == 0.);
     CHECK(meter(z).angular < .0047 && meter(z).angular > .0046);
     V earth = positionOf(3, 0.);
+    // Same optics above the bright and dark faces, and then looking away.
+    V s = unit(-earth);
+    g.cruisePos = earth + s * 6800.;
+    auto lit = meter(-s);
+    CHECK(lit.reflected > .6 && lit.glare < .001);
+    auto transverse = unit(s.Cross({0., 1., 0.}));
+    CHECK(meter(transverse).reflected > .1);
+    g.cruisePos = earth - s * 6800.;
+    CHECK(meter(s).reflected < .001 && meter(s).visible < .001);
+    CHECK(meter(-s).reflected < .001 && meter(-s).glare < .001);
+    SkyAdaptation aid;
+    CHECK(aid.update(1., lit.reflected) < .01);
+    double low = aid.update(1.25, 0.);
+    CHECK(low > .04 && low < .3);
+    for (int i = 1; i <= 90; i++)
+        aid.update(1.25 + i * .08, 0.);
+    CHECK(aid.gain > .99);
+    CHECK(aid.update(8.75, lit.reflected) < .01);
+    CHECK(aid.update(0., 0.) == 1.);
     g.cruisePos = earth + unit(earth) * 26000.;
     auto occulted = meter(-unit(earth));
     CHECK(occulted.visible < .0001 && occulted.glare < .0001);

@@ -9,7 +9,7 @@ in vec2 uv;
 out vec4 pixel;
 uniform mat3 camera,starBasis,earthBasis,toGeo;
 uniform vec4 groundMoon,weather;
-uniform float fogDrift;
+uniform float fogDrift,darkGain;
 uniform vec3 solarAxis;
 uniform vec4 flareSource;  // direction and sine of the geometric half-angle
 uniform vec2 metering;     // unocculted area, on-axis exposure weight
@@ -65,7 +65,7 @@ vec3 visor(vec3 d, vec3 catalog){
     float spill=metering.x;
     float local=1.-smoothstep(radius,radius+.54,gap);
     float dim=max(.954*metering.y,local*spill);
-    vec3 color=catalog*(1.-dim);
+    vec3 color=catalog*((1.-dim)*darkGain);
     if(spill<.0001||gap>1.4)return color;
     float energy=sqrt(spill)*sqrt(min(1.,radius/.00465));
     float edge=max(0.,gap-radius);
@@ -91,6 +91,9 @@ vec3 visor(vec3 d, vec3 catalog){
 // Reuse the reflection texture slot as a cell map only in space. The
 // low-frequency wings carry the unresolved pairs and extreme aberration.
 vec3 opticalField(vec3 eq,vec3 d){
+    // A short daylight exposure records no faint catalogue stars. Skip
+    // the atlas and all four point-source taps when below display black.
+    if(darkGain<.012 && inThroat<0.)return vec3(0.);
     if(IN_SPACE==0 || inThroat>=0.)return stars(eq,0);
     vec2 coord=sphereUV(eq);
     vec4 chart=textureLod(skyA,coord,0.);

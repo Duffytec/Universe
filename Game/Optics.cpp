@@ -189,6 +189,75 @@ double unobscured(double gap, double light, double screen) {
     };
     return saturate(1. - (sector(light, screen, gap) + sector(screen, light, gap)) / (pi * light * light));
 }
+namespace {
+// Meter reflected daylight on the detector, not on the observer's side of the
+// terminator. An observer in shadow can still see a bright crescent.
+// All radii and directions are in the stationary local frame. Only objects
+// which can be resolved need this pass. It never reads pixels from the GPU.
+double discLight(V centre, double radius, V sun, V x, V y, V z, double sx, double sy, V beta) {
+    double r = length(centre);
+    if (r < 1.e-5)
+        return 0.;
+    V dir = centre / r;
+    double sine = std::min(1., radius / r);
+    double cosine = sqrt(std::max(0., 1. - sine * sine));
+    const auto cone = observedCone(dir, cosine, beta);
+    double b = sqrt(std::max(0., 1. - cone.cosine * cone.cosine));
+    if (b < .0005 * std::min(sx, sy))
+        return 0.;
+    double forward = z.Dot(cone.axis);
+    double tilt = std::max((std::abs(x.Dot(cone.axis)) - sx * forward) / sqrt(1. + sx * sx),
+                           (std::abs(y.Dot(cone.axis)) - sy * forward) / sqrt(1. + sy * sy));
+    if (cone.cosine > 0. && (forward < -b || tilt > b))
+        return 0.;
+    // Tiny distant planets use the integral of a Lambert phase function.
+    // Blending across the crossover avoids a flickering sparse grid at range.
+    double extent = b / std::max(.001, std::min(sx, sy)), analytic = 0.;
+    if (cone.cosine > 0. && extent < .24) {
+        double phase = acos(std::clamp(-dir.Dot(sun), -1., 1.));
+        double lit = std::max(0., (sin(phase) + (pi - phase) * cos(phase)) / pi);
+        double edge = smooth(saturate(.5 - .5 * tilt / b));
+        double area = pi * b * b / (4. * sx * sy * std::max(.13, forward * forward * forward));
+        analytic = saturate(area) * edge * lit * .67;
+        if (extent <= .11)
+            return analytic;
+    }
+    constexpr int columns = 17, rows = 11;
+    double total = 0., b2 = beta.Dot(beta);
+    double gamma = 1. / sqrt(std::max(.00001, 1. - b2));
+    // The contact point normal comes from the near ray-sphere root. A soft
+    // angular edge spans a single metering cell, independent of screen size.
+    double feather = std::min(sx / columns, sy / rows) * b;
+    for (int j = 0; j < rows; j++) {
+        V row = z + y * (sy * ((2. * j + 1.) / rows - 1.));
+        for (int i = 0; i < columns; i++) {
+            V ray = unit(row + x * (sx * ((2. * i + 1.) / columns - 1.)));
+            if (b2 > 1.e-10)
+                ray = unit(ray + beta * ((gamma - 1.) * ray.Dot(beta) / b2 - gamma));
+            double mu = dir.Dot(ray);
+            if (mu <= cosine - feather)
+                continue;
+            double limb = sqrt(std::max(0., mu * mu - cosine * cosine));
+            V normal = unit(ray * (mu - limb) - dir);
+            double weight = smooth(saturate(.5 + .5 * (mu - cosine) / std::max(feather, 1.e-8)));
+            total += weight * std::max(0., normal.Dot(sun));
+        }
+    }
+    return analytic + (total / (rows * columns) - analytic) * smooth(saturate((extent - .11) / .13));
+}
+} // namespace
+double SkyAdaptation::update(double time, double light) {
+    double target = 1. / (1. + 850. * light);
+    double dt = time - last;
+    last = time;
+    // Snapshot / camera cuts start metered. During flight a shutter closes
+    // quickly, while the simulated observer takes longer to regain sensitivity.
+    if (dt <= 0. || dt >= 3.)
+        gain = target;
+    else
+        gain += (target - gain) * (-expm1(-dt / (target < gain ? .058 : 1.26)));
+    return gain;
+}
 Sunlight meterSun(const Game& g, const EarthFrame& earth, V localEyeKm, V x, V y, V z, double sx, double sy,
                   V beta) {
     // All occultation tests are in the rest frame, before frustum culling.
@@ -198,6 +267,7 @@ Sunlight meterSun(const Game& g, const EarthFrame& earth, V localEyeKm, V x, V y
     double range = length(eye);
     double solar = std::clamp(bodies[0].radiusKm / std::max(1., range), 1.e-9, 1.);
     V dir = -unit(eye);
+    double reflected = 0.;
     double amount = 1.;
     const double alpha = asin(solar);
     for (int i = 0; i < systemSize(0); ++i) {
@@ -206,15 +276,22 @@ Sunlight meterSun(const Game& g, const EarthFrame& earth, V localEyeKm, V x, V y
             continue;
         V other = (id == 3 ? home : positionOf(id, g.earth)) - eye;
         double r = length(other);
-        if (r > range || r < 1.e-6)
+        const double radius = bodies[id].radiusKm;
+        if (radius > .00015 * r || beta.Dot(beta) > .04) {
+            V centre = g.deep() ? other : earth.local(other);
+            V source = unit(-(other + eye));
+            V sun = g.deep() ? source : earth.local(source);
+            double light = discLight(centre, radius, sun, x, y, z, sx, sy, beta);
+            reflected += light * (id == moonId ? .4 : 1.) *
+                         std::min(4., au * au / std::max(1., (other + eye).Dot(other + eye)));
+        }
+        if (r > range || r < 1.e-6 || amount <= 0.)
             continue;
         double b = std::min(1., bodies[id].radiusKm / r);
         double co = dir.Dot(other) / r;
         if (co < sqrt(std::max(0., (1. - b * b) * (1. - solar * solar))) - b * solar)
             continue;
         amount *= unobscured(acos(std::clamp(co, -1., 1.)), alpha, asin(b));
-        if (amount == 0.)
-            break;
     }
     V axis = g.deep() ? dir : earth.local(dir);
     const auto frame = observedCone(axis, cos(alpha), beta);
@@ -227,7 +304,7 @@ Sunlight meterSun(const Game& g, const EarthFrame& earth, V localEyeKm, V x, V y
     double disk = sqrt(std::max(0., 1. - frame.cosine * frame.cosine));
     double fill = smooth(saturate((.335 + disk - edge) / .445));
     double strength = std::clamp(pow(std::max(1.e-8, disk) / .00465, .47), .014, 1.);
-    return {axis, solar, amount, fill * strength * sqrt(amount)};
+    return {axis, solar, amount, fill * strength * sqrt(amount), reflected};
 }
 std::vector<uint8_t> waves(int w) {
     Random rng{96543u};
