@@ -260,8 +260,9 @@ void Game::snowStep(V start, V startCar, double dt) {
             return;
         V mid = (old + car.pos) * .5;
         for (int i = 0; i < (work.pilot ? 6 : 4); ++i) {
-            int sign = (i & 1) ? 1 : -1, end = i < 2 ? 1 : i < 4 ? -1 : 0;
-            V c = mid + side * (sign * (work.pilot ? .924 : .839)) + dir * (end * (work.pilot ? 1.23 : 1.395));
+            int end = i < 2 ? 1 : i < 4 ? -1 : 0;
+            const V hub = runningGear().hub(i);
+            V c = mid + side * hub.x - dir * hub.z;
             const auto& w = motion.tyres[i];
             bool active = drive && motion.initialized;
             if (active && w.normal < 1.)

@@ -599,7 +599,9 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             tip = space ? "F 领航    G 换目标    J 巡航    M 星图" : "姿态控制已接管";
         } else if (car) {
             next = fmt("转向 %+.0f°    侧偏 %.1f°", g.wheelAngle * 180. / pi, g.motion.tireSlip * 180. / pi);
-            tip = "W/S 驱动   A/D 转向    空格 刹车   Z 防滑   C 返回";
+            tip = g.roadSeat() && std::abs(g.velocity) < .25
+                      ? "W/S 驱动   A/D 转向   [  ] 换车身    C 返回"
+                      : "W/S 驱动   A/D 转向    空格 刹车   Z 防滑   C 返回";
         } else if (drone) {
             next =
                 fmt("离地   %.1f m", g.drone.pos.y - std::max(g.floorAt(g.drone.pos), g.waterAt(g.drone.pos)));

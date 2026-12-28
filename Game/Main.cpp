@@ -1621,6 +1621,46 @@ Game scene(int n) {
         g.launch.selectHold(n == 736 ? Ascent::Axes::Prograde : Ascent::Axes::Off);
         g.step({});
     }
+    if (n >= 738 && n <= 755) {
+        g = Game();
+        startExercise(g, Exercise::Drive);
+        g.coach = (n - 738) % Game::coachCount;
+        g.thirdPerson = n < 747;
+        g.panSurface = g.thirdPerson ? 2.42 : 0.;
+        g.tiltSurface = g.thirdPerson ? .106 : -.124;
+        g.distanceFactor = .70;
+        g.toastTime = 0.;
+    }
+    if (n >= 756 && n <= 759) {
+        g = Game();
+        startExercise(g, Exercise::Quad);
+        g.panSurface = n == 756 ? 2.58 : n == 757 ? -.76 : n == 758 ? 3.13 : -.29;
+        g.tiltSurface = n == 756 ? -.172 : n == 757 ? -.37 : n == 758 ? .105 : -.17;
+        g.distanceFactor = n == 758 ? .62 : .81;
+        if (n == 759) {
+            g.switchMotors();
+            Control c;
+            c.lift = 1.;
+            for (int i = 0; i < 115; ++i)
+                g.step(c);
+        }
+        g.toastTime = 0.;
+    }
+    if (n >= 760 && n <= 767) {
+        if (n < 764) {
+            g = Game();
+            startExercise(g, Exercise::Rover);
+        } else {
+            g = scene(n == 767 ? 115 : 110);
+            if (g.mode != Mode::Car)
+                g.command(Command::Car);
+        }
+        g.thirdPerson = true;
+        g.panSurface = n % 4 == 0 ? 2.42 : n % 4 == 1 ? -.64 : n % 4 == 2 ? 1.59 : -2.69;
+        g.tiltSurface = n % 4 == 0 ? -.005 : n % 4 == 1 ? -.11 : n % 4 == 2 ? .124 : -.21;
+        g.distanceFactor = n < 764 ? .835 : .536;
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -2760,7 +2800,10 @@ struct Controller {
             break;
         case GLFW_KEY_RIGHT_BRACKET:
         case GLFW_KEY_LEFT_BRACKET:
-            game.nextField(k == GLFW_KEY_RIGHT_BRACKET ? 1 : -1);
+            if (game.roadSeat())
+                game.changeCoach(k == GLFW_KEY_RIGHT_BRACKET ? 1 : -1);
+            else
+                game.nextField(k == GLFW_KEY_RIGHT_BRACKET ? 1 : -1);
             break;
         case GLFW_KEY_H:
             if (game.system == 1 && game.deep())

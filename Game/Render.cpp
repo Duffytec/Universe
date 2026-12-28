@@ -468,13 +468,13 @@ void Render::loadFleet(const fs::path& assets) {
     char header[4];
     uint32_t count = 0;
     auto read = [&](uint32_t& n) { return bool(f.read(reinterpret_cast<char*>(&n), 4)); };
-    if (!f.read(header, 4) || !read(count) || count != FirstDesign - Sedan)
+    if (!f.read(header, 4) || !read(count) || count != firstVehicle - Sedan)
         throw std::runtime_error("Invalid fleet");
     bool levels = std::string(header, 4) == "FTM2";
     if (!levels && std::string(header, 4) != "FTM1")
         throw std::runtime_error("Missing or invalid fleet.bin");
     Geometry d;
-    for (int k = Sedan; k < FirstDesign; ++k) {
+    for (int k = Sedan; k < firstVehicle; ++k) {
         uint32_t nv = 0, ni = 0;
         if (!read(nv) || !read(ni) || nv > 65535 || ni > 200000 || ni % 3 || nv < 3 || ni < 3)
             throw std::runtime_error("Invalid model counts");
@@ -525,6 +525,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     spray.submit(path, "spray.vert", "spray.frag");
     rotor.submit(path, "rotor.vert", "rotor.frag");
     world.submit(path, "world.vert", "world.frag");
+    vehicle.submit(path, "world.vert", "vehicle.frag");
     leaves.submit(path, "grove.vert", "grove.frag");
     shadow.submit(path, "world.vert", "depth.frag");
     shore.submit(path, "shore.vert", "depth.frag");
@@ -563,6 +564,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         }
     }
     loadFleet(assets);
+    loadVehicles(assets);
     grove.init(assets / "data");
     // All three local landscapes reuse the same indexed patch for depth and colour.
     struct Sample {
@@ -763,7 +765,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     };
     double queueStart = glfwGetTime();
     for (Program* p : {&moonMesh.map, &moonMesh.shader, &rotor, &jet, &spray, &terrainShadow, &terrainProgram,
-                       &leaves, &world, &shadow, &shore, &post, &mist})
+                       &leaves, &world, &vehicle, &shadow, &shore, &post, &mist})
         link(*p);
     for (auto& shader : background.programs)
         link(shader);
@@ -787,6 +789,9 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     world.use();
     world.set("snowMap", 3);
     world.set("skyline", 6);
+    vehicle.use();
+    vehicle.set("shadow", 1);
+    vehicle.set("skin", 7);
     terrainProgram.use();
     terrainProgram.set("snowMap", 3);
     terrainProgram.set("trackField", 15);
@@ -1194,7 +1199,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     if (pass < 2 && g.site() < 2 && (pass == 1 || eyeDepth < -.03 || (!g.site() && eyeDepth > .035)))
         glEnable(GL_CLIP_DISTANCE0);
     glFrontFace(pass == 1 ? GL_CW : GL_CCW);
-    for (int k = 0; k < Count; k++) {
+    bool models = false, glass = false;
+    for (int k : drawOrder) {
+        if (pass == 2 && detailed(k) && vehicleInfo[k - firstVehicle].glass)
+            continue;
         auto& b = batch[k];
         for (auto& obj : s.moving[k]) {
             V c = V(obj.center.x, obj.center.y, obj.center.z) + shift;
@@ -1211,6 +1219,21 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             continue;
         if (k >= FirstDesign)
             design(k, g);
+        if (pass != 2 && detailed(k)) {
+            if (!models) {
+                bindPass(vehicle);
+                vehicle.set("pilotCar", int(g.mode == Mode::Car && !g.work.pilot));
+                vehicle.set("cruise", float(g.orbit() || g.deep() ? 1.
+                                            : g.powered()         ? smooth(g.launch.altitude() / 70.)
+                                                                  : 0.));
+                models = true;
+            }
+            if (!glass && vehicleInfo[k - firstVehicle].glass) {
+                glEnable(GL_BLEND);
+                glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                glass = true;
+            }
+        }
         glBindVertexArray(vao[k]);
         glBindBuffer(GL_ARRAY_BUFFER, instances[k]);
         auto draw = [&](const std::vector<Instance>& group, int n, size_t offset) {
@@ -1246,6 +1269,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             level.objects.clear();
         }
     }
+    if (glass)
+        glDisable(GL_BLEND);
+    if (models)
+        world.use();
     if (!pass)
         mark(GpuMarkers::Solids);
     if (g.streaming() && pass != 3) {
@@ -1973,7 +2000,11 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         rotor.use();
         rotor.frame("body", cameraSpace(q.q.turn({1., 0., 0.})), cameraSpace(q.top()), cameraSpace(-q.nose()));
         rotor.set("relative", cameraSpace(g.drone.pos - v.pos));
-        rotor.set("span", V(Quad::gx, Quad::gz, Quad::radius));
+        const F hubs[] = {floats(Quad::hub(0)), floats(Quad::hub(1)), floats(Quad::hub(2)),
+                          floats(Quad::hub(3))};
+        static_assert(sizeof(F) == 3 * sizeof(float));
+        glUniform3fv(rotor.get("hubs[0]"), 4, &hubs[0].x);
+        rotor.set("radius", float(Quad::radius));
         rotor.set("fov", float(v.sx), float(v.sy));
         rotor.set("illumination", float(.31 + .47 * smooth((groundLight.y + .03) * 6.) +
                                         .25 * saturate(q.top().Dot(groundLight))));
@@ -1989,7 +2020,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         glDisable(GL_BLEND);
         ++stats.calls;
     }
-    if ((g.mode == Mode::Ship && !g.freeLook) || (g.mode == Mode::Car && !v.exterior)) {
+    if ((g.mode == Mode::Ship && !g.freeLook) || (g.mode == Mode::Car && !v.exterior && !g.roadSeat())) {
         glDepthMask(GL_TRUE);
         glDepthRange(0., .04);
         glEnable(GL_CULL_FACE);
@@ -2144,10 +2175,29 @@ Render::BenchMarks Render::displayPart(const Game& g, int id, Order order, const
     world.set("world", 0);
     world.set("pass", 4);
     world.set("draft", launch && launch->floats() ? float((launch->waterline - centre.y) / span) : -2.f);
-    for (int k = 0; k < Count; ++k) {
+    bool models = false, glass = false;
+    for (int k : drawOrder) {
         auto& list = stage.moving[k];
         if (list.empty())
             continue;
+        if (detailed(k)) {
+            if (!models) {
+                vehicle.use();
+                vehicle.frame("camera", side, side.Cross(z), z);
+                vehicle.set("eye", z * (-2.42));
+                vehicle.set("fov", f * w / h, f);
+                vehicle.set("world", 0);
+                vehicle.set("pass", 4);
+                vehicle.set("draft",
+                            launch && launch->floats() ? float((launch->waterline - centre.y) / span) : -2.f);
+                models = true;
+            }
+            if (!glass && vehicleInfo[k - firstVehicle].glass) {
+                glEnable(GL_BLEND);
+                glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                glass = true;
+            }
+        }
         if (k >= FirstDesign)
             design(k, g);
         glBindVertexArray(vao[k]);
@@ -2162,6 +2212,8 @@ Render::BenchMarks Render::displayPart(const Game& g, int id, Order order, const
     }
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
+    if (glass)
+        glDisable(GL_BLEND);
     if (!launch)
         return {};
     auto project = [&](V p) {
@@ -2174,6 +2226,7 @@ Render::BenchMarks Render::displayPart(const Game& g, int id, Order order, const
 Render::~Render() {
     glDeleteTextures(1, &landAtlas);
     glDeleteTextures(1, elevation);
+    glDeleteTextures(1, &skins);
     glDeleteTextures(1, &skyline);
     glDeleteTextures(1, &snow);
     glDeleteTextures(2, soil);

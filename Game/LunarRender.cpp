@@ -79,7 +79,7 @@ void lunarLamps(const Program& pr, const Game& g, V shift) {
         if (g.luna.nozzle > .01 && g.ship.pos.y < 35.)
             fire = g.ship.pos + V(0., .68, 0.);
     } else if (g.mode == Mode::Car) {
-        origin = g.car.pos + forward(g.car.yaw) * 1.47 + V(0., .99, 0.);
+        origin = g.car.pos + forward(g.car.yaw) * 2.36 + V(0., 1.08, 0.);
         axis = forward(g.car.yaw, g.roadPitch - .124);
         filter = {.782, .977, 3.72};
     } else {

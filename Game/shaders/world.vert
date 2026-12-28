@@ -16,6 +16,13 @@ layout(location=3) in vec3 ax;
 layout(location=4) in vec3 ay;
 layout(location=5) in vec3 az;
 layout(location=7) in vec3 painted;
+// Linked out for the ordinary world and shadow shaders.
+layout(location=8) in vec2 rawUV;
+layout(location=9) in vec4 surface;
+out vec2 texCoord;
+flat out vec2 channel;
+out vec2 finish;
+out vec3 trim;
 #endif
 layout(location=6) in vec4 material;
 uniform mat3 camera,lightFrame;
@@ -67,6 +74,10 @@ void main(){
     paintedSurface=material;
     modelPos=vec3(0.);
 #ifndef HEIGHTFIELD
+    texCoord=rawUV;
+    channel=surface.xw;
+    finish=surface.yz/255.;
+    trim=painted;
     if(material.w==14.)modelPos=local*2.;
     if(material.w==20.)modelPos=vec3(P.x-center.x,P.z-center.z,center.y);
     if(material.w==3.||material.w==18.)modelPos=vec3(center.x,center.z,ay.y);

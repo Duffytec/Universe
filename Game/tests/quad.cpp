@@ -37,15 +37,22 @@ int main(int argc, char** argv) {
     cushion.start(origin);
     cushion.ground({.25, .25, .25, .25});
     cushion.plant(trim, 1. / 240., 0.);
-    CHECK(cushion.acceleration.y > .32 && cushion.acceleration.y < .49 && length(cushion.omega) < 1.e-8);
+    CHECK(std::abs(cushion.acceleration.y - 9.80665 * 1.14 * Quad::radius * Quad::radius) < 1.e-6 &&
+          length(cushion.omega) < 1.e-8);
     std::cout << "Level ground effect, rotor height 25 cm: " << cushion.acceleration.y << " m/s^2\n";
     cushion.ground({.25, .25, 1.6, 1.6});
     cushion.plant(trim, 1. / 240., 0.);
     CHECK(cushion.omega.z < 0. && cushion.boost[0] > 0. && cushion.boost[3] == 0.);
     cushion.start(origin);
     cushion.velocity = {2., -3., 0.};
-    cushion.touch({.132, -.152, -.169}, {0, 1, 0}, 0.);
-    CHECK(cushion.impact > .1 && cushion.velocity.y > -3. && cushion.velocity.x < 2. && cushion.omega.z > 0.);
+    cushion.touch(Quad::leg(2), {0, 1, 0}, 0.);
+    CHECK(cushion.impact > .1 && cushion.velocity.y > -3. && cushion.velocity.x < 2. && cushion.omega.z < 0.);
+    // On this narrow skid the friction impulse above rolls the craft in
+    // the opposite direction to a purely vertical touchdown.
+    cushion.start(origin);
+    cushion.velocity = {0., -3., 0.};
+    cushion.touch(Quad::leg(2), {0., 1., 0.}, 0.);
+    CHECK(cushion.omega.z > 0. && cushion.omega.x > 0. && cushion.velocity.y > -3.);
     Quad dropped;
     dropped.plant(off, 1. / 240., 0.);
     CHECK(std::abs(dropped.acceleration.y + 9.80665) < 1.e-6);
@@ -66,6 +73,7 @@ int main(int argc, char** argv) {
     V hover = g.drone.pos;
     run(g, {}, 6.);
     double drift = length(g.drone.pos - hover);
+    CHECK(g.droneCharge > 99.63 && g.droneCharge < 99.70);
     CHECK(drift < .85 && std::abs(g.drone.pos.y - 65.) < .055);
     Control c;
     c.move = 1.;
@@ -190,7 +198,7 @@ int main(int argc, char** argv) {
         impact = std::max(impact, d.impact);
         V normal = d.q.local({0., 1., 0.});
         for (int j = 0; j < 4; ++j) {
-            V p = g.drone.pos + d.q.turn({j >= 2 ? Quad::gx : -Quad::gx, .087, (j & 1) ? Quad::gz : -Quad::gz});
+            V p = g.drone.pos + d.q.turn(Quad::hub(j));
             minGap = std::min(minGap, p.y - g.floorAt(p) - Quad::radius * hypot(normal.x, normal.z));
         }
     }
@@ -215,7 +223,7 @@ int main(int argc, char** argv) {
     c.collective = .11;
     run(g, c, 2.2);
     double rested = g.drone.pos.y - h;
-    CHECK(rested > .15 && rested < .16 && length(g.quad.velocity) < .2);
+    CHECK(std::abs(rested - Quad::skids) < .003 && length(g.quad.velocity) < .2);
     g.droneCharge = 28.;
     g.switchMotors();
     CHECK(g.quad.stopped);
@@ -241,7 +249,7 @@ int main(int argc, char** argv) {
     g.quad.select(Quad::Rates, g.drone);
     c.collective = .87;
     run(g, c, 1.);
-    std::cout << "Touchdown on " << h << " m roof, skid clearance " << rested - .152 << " m, liftoff "
+    std::cout << "Touchdown on " << h << " m roof, skid clearance " << rested - Quad::skids << " m, liftoff "
               << g.drone.pos.y - h << " m\n";
     CHECK(g.drone.pos.y > h + 2.);
     g.switchMotors();

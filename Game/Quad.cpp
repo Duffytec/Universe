@@ -5,7 +5,7 @@
 
 namespace tide {
 namespace {
-const V J(.038, .092, .067);
+const V J(.02447, .06136, .03665);
 constexpr double g0 = 9.80665;
 V inertia(V w) {
     return {w.x * J.x, w.y * J.y, w.z * J.z};
@@ -55,7 +55,8 @@ bool Game::quadTouchdown() const {
         length(quad.omega) > .65)
         return false;
     const double h = floorAt(drone.pos);
-    return h > waterAt(drone.pos) && drone.pos.y - h < .235 && drone.pos.y - h > .089;
+    return h > waterAt(drone.pos) && drone.pos.y - h < Quad::skids + .032 &&
+           drone.pos.y - h > Quad::skids - .012;
 }
 bool Game::chargingQuad() const {
     if (site() || !quad.stopped || quad.rpm() > 320.)
@@ -92,10 +93,17 @@ void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, d
     } else {
         double lean = in.sprint ? .689 : .383;
         V slope = stick * (-lean);
-        if (mode == Height && length(stick) < .015) {
-            // Braking is a pitch/roll request, never a velocity reset.
-            slope =
-                clip({velocity.Dot(forward(heading)) * .096, 0., velocity.Dot(right(heading)) * .096}, .462);
+        if (mode == Height) {
+            // Assisted X2 flight targets the published 40 km/h no-wind
+            // maximum. Feed-forward counters drag. The motors must still
+            // tilt the craft and brake it. Angle and Rates bypass this loop.
+            V targetVelocity = stick * (in.sprint ? 40. / 3.6 : 9.2);
+            V current = {velocity.Dot(forward(heading)), 0., velocity.Dot(right(heading))};
+            auto feed = [](double v, double k, double c) {
+                return v * (k + c * std::abs(v)) * .918 / Quad::weight;
+            };
+            V trim = {feed(targetVelocity.x, .122, .021), 0., feed(targetVelocity.z, .117, .028)};
+            slope = clip((current - targetVelocity) * .105 - trim, (length(stick) < .015) ? .462 : lean);
         }
         Quaternion wanted = Quaternion::view(heading, 0.) * Quaternion::axis(slope);
         Quaternion error = Quaternion{q.w, -q.v} * wanted;
@@ -144,11 +152,13 @@ void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, d
     const double cap = maximum * .25;
     double scale = cap / std::max(cap, high - low);
     double base = std::clamp(collective * cap, -low * scale, std::max(-low * scale, cap - high * scale));
-    double yaw =
-        limit(tau.y / (4. * yawArm), std::max(0., std::min(base + low * scale, cap - base - high * scale)));
+    double yaw = limit(tau.y / (4. * yawArm),
+                       std::max(0., std::min(base + low * scale, cap - base - high * scale)) * gx / front);
     for (int i = 0; i < 4; ++i) {
         int sign = (i == 0 || i == 3) ? 1 : -1;
-        double thrust = base + effort[i] * scale + sign * yaw;
+        // Cross-weight yaw authority so the wider fore pair does not
+        // induce an unintended roll moment during a pirouette.
+        double thrust = base + effort[i] * scale + sign * yaw * ((i & 1) ? front : rear) / gx;
         effort[i] = sqrt(std::clamp(thrust, 0., cap) / thrustConstant);
     }
     plant(effort, dt, now);
@@ -167,7 +177,7 @@ void Quad::plant(const std::array<double, 4>& desired, double dt, double now) {
         rotorMomentum -= sx * sz * rotorInertia * (before + speed[i]) * .5;
         reaction += sx * sz * rotorInertia * (speed[i] - before) / dt;
         thrust += f;
-        torque += V(-sz * gz, sx * sz * yawArm, sx * gx) * f;
+        torque += V(-sz * gz, sx * sz * yawArm, hub(i).x) * f;
         drawn += speed[i] * speed[i] * speed[i];
     }
     double hover = sqrt(weight / (4. * thrustConstant));
@@ -191,9 +201,6 @@ void Quad::plant(const std::array<double, 4>& desired, double dt, double now) {
 namespace {
 V inverseInertia(V v) {
     return V(v.x / J.x, v.y / J.y, v.z / J.z);
-}
-V hub(int i) {
-    return {(i >= 2 ? 1. : -1.) * Quad::gx, .087, (i & 1 ? 1. : -1.) * Quad::gz};
 }
 } // namespace
 // Four local rotor discs, no raycasts far above the ground. Near a
@@ -249,7 +256,7 @@ void Game::flyQuad(const Control& in, double dt) {
         if (near) {
             std::array<double, 4> clearance{};
             for (int j = 0; j < 4; ++j) {
-                V center = initial + d.q.turn(hub(j));
+                V center = initial + d.q.turn(Quad::hub(j));
                 bed[j] = std::max(floorAt(center), wave > surface - 1. ? waterAt(center) : wave);
                 // A vertical cliff next to the vehicle cannot be used
                 // as a spring launching it onto a roof.
@@ -297,13 +304,14 @@ void Game::flyQuad(const Control& in, double dt) {
             };
             for (int j = 0; j < 4; ++j) {
                 // Radiused skids, with the real fore and aft dimensions.
-                V leg{(j >= 2 ? .132 : -.132), -.152, (j & 1 ? .154 : -.169)};
+                V leg = Quad::leg(j);
                 double a = near ? bed[j] : plane;
                 project(leg, plane + limit((a - plane) * .47, .12));
-                project(hub(j) + rim, a + .009);
+                project(Quad::hub(j) + rim, a + .009);
             }
-            project({0., -.083, -.235}, plane + .013);
-            project(-up * .094, plane);
+            project(Quad::camera(), plane + .026);
+            project({0., .157, .063}, plane + .003);
+            project(-up * .048, plane);
             if (penetration > 0.) {
                 drone.pos.y += penetration;
                 double friction = exp(-h * (wet ? 9. : 1.43));
@@ -311,7 +319,7 @@ void Game::flyQuad(const Control& in, double dt) {
                 d.velocity.z *= friction;
                 if (wet)
                     d.velocity.y *= friction;
-                d.altitude = std::max(plane + .153, d.altitude);
+                d.altitude = std::max(plane + Quad::skids + .001, d.altitude);
             }
         }
         V line = d.nose();
@@ -319,7 +327,10 @@ void Game::flyQuad(const Control& in, double dt) {
             drone.yaw = azimuth(line);
         if (d.mode == Quad::Rates)
             d.heading = drone.yaw;
-        droneCharge = std::max(0., droneCharge - h * .694 * d.drawn);
+        // 30 min nominal hover pack, allowing reserve against the quoted
+        // 35 min maximum. Draw varies with the sum of individual RPM cubed.
+        constexpr double percentPerSecond = 100. / (30. * 60.);
+        droneCharge = std::max(0., droneCharge - h * percentPerSecond * d.drawn);
     }
     if (site() <= 1 && d.top().y > .41) {
         V pos = drone.pos;
@@ -340,7 +351,7 @@ void Game::flyQuad(const Control& in, double dt) {
             double near = 1. - smooth((gap - .47) / .82);
             if (near > .01)
                 for (int j = 0; j < 4; ++j)
-                    wake(pos + d.q.turn(hub(j)),
+                    wake(pos + d.q.turn(Quad::hub(j)),
                          near * .69 * d.speed[j] * d.speed[j] * Quad::thrustConstant * 4. / Quad::weight,
                          .24 + gap * .105);
             if (near < .99)

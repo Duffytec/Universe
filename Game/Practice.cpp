@@ -5,8 +5,8 @@
 namespace tide {
 const Activity& activity(Exercise e) {
     static constexpr Activity list[]{
-        {"滨海公路", "昼岸港", "W 起步     A / D 转向     空格 制动     Z 轮胎辅助", ""},
-        {"楼顶起飞", "昼岸港", "G 启动     空格 升高     W 压头     Z 飞行模式", ""},
+        {"滨海公路", "昼岸港", "W 起步     A / D 转向     空格 制动     [  ] 换车身", ""},
+        {"X2 楼顶起飞", "昼岸港", "G 启动     空格 升高     W 压头     Z 飞行模式", ""},
         {"主峰速降", "雪岭", "A / D 切弯     S 刹车     空格 起跳     Shift 收身", ""},
         {"双喷艇", "昼岸港", "W 推进     A / D 转向     空格 刹车     E 下水", ""},
         {"打印与装配", "昼岸港", "B 载入示例     T 安装面     Enter 打印     Tab 拆解", "F12"},
@@ -55,7 +55,7 @@ void startExercise(Game& g, Exercise e) {
         g.earth = g.proper = 940.;
         g.command(Command::Drone);
         const auto lot = harbourLot(0);
-        g.drone = {lot.centre + V(0., lot.size.y + 1.952, 0.), -1.12, 0.};
+        g.drone = {lot.centre + V(0., lot.size.y + 1.8 + Quad::skids, 0.), -1.12, 0.};
         g.thirdPerson = true;
         g.tiltSurface = -.35;
         g.quad.start(g.drone);

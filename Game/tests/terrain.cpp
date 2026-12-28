@@ -103,9 +103,13 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 120 * 17; ++i)
         g.step(rise);
     c.strafe = 0.;
-    for (int i = 0; i < 120 * 42; ++i)
+    auto launchZ = g.drone.pos.z;
+    for (int i = 0; i < 120 * 84; ++i)
         g.step(c);
-    TEST(g.drone.pos.z < -830. && g.drone.pos.y > g.floorAt(g.drone.pos));
+    double range = launchZ - g.drone.pos.z;
+    std::cout << "X2 ground range in 84 s " << range << " m, terminal " << -g.quad.velocity.z << " m/s\n";
+    TEST(range > 830. && range < 984. && g.drone.pos.y > g.floorAt(g.drone.pos));
+    TEST(-g.quad.velocity.z > 10.3 && -g.quad.velocity.z < 11.9);
     Game foot;
     foot.body = {{14., 0., -82.}, 0.};
     c.strafe = 0.;

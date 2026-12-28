@@ -83,7 +83,7 @@ struct Grove {
     ~Grove();
 };
 struct Render {
-    Program world, shadow, shore, post, terrainProgram, terrainShadow, mist, leaves, jet, rotor, spray;
+    Program world, vehicle, shadow, shore, post, terrainProgram, terrainShadow, mist, leaves, jet, rotor, spray;
     // Mutually exclusive skies share textures and uniform binding, but each
     // executable needs only the radiance paths visible in this view.
     struct Background {
@@ -170,6 +170,7 @@ struct Render {
         std::vector<uint8_t> bytes;
         bool update(bool visible, bool wait = false);
     } lunarTiles;
+    GLuint skins = 0;
     GLuint skyline = 0, snow = 0, landscape = 0, atlas = 0, spectrum = 0;
     // One 16-bit pattern, reused at the base vertex of each visible patch.
     static constexpr int side = 16, grid = (terrainN - 1) / side, patches = grid * grid;
@@ -195,6 +196,7 @@ struct Render {
     std::weak_ptr<const Geometry> cached[maxBlueprints];
     void installMesh(int index, const Geometry&);
     void loadFleet(const fs::path&);
+    void loadVehicles(const fs::path&);
     void design(int index, const Game&);
     struct BenchMarks {
         V mass{}, buoyancy{};

@@ -2,6 +2,8 @@
 #include "Practice.h"
 #include <iostream>
 #include <chrono>
+#include <fstream>
+#include <sstream>
 using namespace tide;
 static void check(bool ok, const char* what) {
     if (!ok)
@@ -26,13 +28,50 @@ int main(int argc, char** argv) {
                 g.step(c);
         };
         switch (e) {
-        case Exercise::Drive:
+        case Exercise::Drive: {
+            check(g.roadSeat() && g.coach == 0, "road body");
+            auto pos = g.car.pos;
+            for (int j = 1; j <= Game::coachCount; ++j) {
+                g.changeCoach(1);
+                check(g.coach == j % Game::coachCount && g.coachName()[0] && length(pos - g.car.pos) < 1.e-12,
+                      "body selection");
+                V seat = g.driverEye() - pos;
+                check(seat.y > .78 && seat.y < 1.86 && length(seat) < 2., "eye in cabin");
+            }
+            g.changeCoach(-1);
+            int id = g.coach;
+            auto file = std::filesystem::temp_directory_path() /
+                        ("coach-" + std::to_string(start.time_since_epoch().count()) + ".sav");
+            Game restored;
+            check(g.save(file) && restored.load(file) && restored.coach == id && id == Game::coachCount - 1,
+                  "body saved");
+            std::ostringstream content;
+            content << std::ifstream(file, std::ios::binary).rdbuf();
+            std::string bytes = content.str();
+            auto field = bytes.find("COACH ");
+            check(field != std::string::npos, "body field");
+            {
+                std::ofstream bad(file, std::ios::binary);
+                bad << bytes.substr(0, field) << "COACH " << Game::coachCount << "\nEND\n";
+            }
+            check(!restored.load(file) && restored.coach == id, "bad body id");
+            // The previous format did not have a COACH extension.
+            {
+                std::ofstream previous(file, std::ios::binary);
+                previous << "FARTIDE 29" << bytes.substr(10, field - 10) << "END\n";
+            }
+            check(restored.load(file) && restored.coach == 0, "legacy save");
+            std::filesystem::remove(file);
             c.move = 1.;
             move(240);
             check(g.mode == Mode::Car && g.velocity > 3., "road");
+            g.changeCoach(1);
+            check(g.coach == id, "body locked at speed");
             break;
+        }
         case Exercise::Quad: {
             check(g.chargingQuad() && g.quad.stopped, "roof ready");
+            check(g.following() && length(g.observer().pos - g.eye()) > .5, "boom sees the grounded aircraft");
             double h = g.drone.pos.y;
             g.switchMotors();
             c.lift = 1.;

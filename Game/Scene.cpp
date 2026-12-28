@@ -20,6 +20,10 @@ struct Model {
     void box(V pos, V size, V col, Material mat = Metal, Shape shape = Box, double angle = 0) {
         put(pos, right(angle) * size.x, Y * size.y, -forward(angle) * size.z, col, mat, shape);
     }
+    void stockPart(Shape shape, V shade = V(1.), Material finish = Finish) {
+        const auto& info = stock(shape);
+        box(info.centre, info.span, shade, finish, shape);
+    }
     void rod(V a, V b, double r, V col, Material mat = Metal, Shape shape = Tube) {
         V j = unit(b - a), i = unit(j.Cross(std::abs(j.y) > .98 ? Z : Y)), k = i.Cross(j);
         put((a + b) * .5, i * (r * 2), b - a, k * (r * 2), col, mat, shape);
@@ -305,10 +309,35 @@ void bays(Model& port) {
             }
     }
 }
-void courierEV(Model frame, const Game* g, double advance, double angle, V shade, bool stopping, bool lamps);
+struct CoachParts {
+    Shape body, glass, hand, tyre;
+};
+constexpr CoachParts coaches[] = {
+    {Apex, ApexGlass, ApexHand, ApexTyre},
+    {Hybrid, HybridGlass, HybridHand, HybridTyre},
+    {Saloon, SaloonGlass, SaloonHand, SaloonTyre},
+    {Estate, EstateGlass, EstateHand, EstateTyre},
+    {Scout, ScoutGlass, ScoutHand, ScoutTyre},
+    {CargoVan, CargoVanGlass, CargoVanHand, CargoVanTyre},
+    {Minibus, MinibusGlass, MinibusHand, MinibusTyre},
+    {Fastback, FastbackGlass, FastbackHand, FastbackTyre},
+    {CityCar, CityCarGlass, CityCarHand, CityCarTyre},
+};
+static_assert(std::size(coaches) == Game::coachCount);
+V coachPaint(int index) {
+    static const V finishes[] = {{.98, .382, .106},  {.906, .976, .991}, {.16, .54, .78},
+                                 {.321, .687, .58},  {.96, .774, .422},  {.704, .773, .828},
+                                 {.288, .592, .674}, {.814, .167, .14},  {.964, .782, .493}};
+    static_assert(std::size(finishes) == Game::coachCount);
+    return finishes[index];
+}
+void courierEV(Model frame, const Game* g, double advance, double angle, V shade, bool stopping, bool lamps,
+               int index, double distance);
 void wreck(Model& m, int i, double distance = 0.) {
-    if (i == 2 && distance < 128.) {
-        courierEV(m, nullptr, .4, -.18, V(.574, .746, .618), false, false);
+    if (i == 2 || (i >= 8 && i <= 11)) {
+        const int index = i == 2 ? 4 : i == 8 ? 2 : i == 9 ? 3 : i == 10 ? 6 : 5;
+        courierEV(m, nullptr, .4, i == 2 ? -.18 : 0., i == 2 ? V(.574, .746, .618) : V(.72, .776, .85), false,
+                  false, index, distance);
         return;
     }
     constexpr Shape meshes[] = {Axle,  SolarPanel, Suv, Freighter, Generator,  Dish, Miner,    Digger,
@@ -330,8 +359,9 @@ void wreck(Model& m, int i, double distance = 0.) {
         }
 }
 // The reusable front/rear wheel instances remain separate from the body.
-void courierEV(Model frame, const Game* g = nullptr, double advance = 0., double angle = 0., V shade = V(1.),
-               bool stopping = false, bool lamps = true) {
+void courierEV(Model frame, const Game* g, double advance, double angle, V shade, bool stopping, bool lamps,
+               int index, double distance) {
+    const auto& info = coaches[index];
     Model body = frame;
     double pitch = g ? g->roadPitch : 0., bank = g ? g->roadBank : 0.;
     auto align = [&](Model& a, double tilt, double roll) {
@@ -345,19 +375,18 @@ void courierEV(Model frame, const Game* g = nullptr, double advance = 0., double
     align(body, pitch + (g ? g->motion.pitch : 0.), bank + (g ? g->motion.roll : 0.));
     if (g)
         body.p += frame.axis(Y * g->motion.heave);
-    body.box({0., .9655, -.00225}, {2.165, 1.753, 4.6365}, shade, RoadCoat, CourierEV);
-    if (lamps) {
-        body.box({0., .706, -2.304}, {.85, .016, .014}, cyan, Light);
-        body.box({0., .897, 2.319}, {1.198, .034, .021}, red * (brake < -.1 ? 1.37 : .51), Light);
-        body.rod({0., 1.749, .305}, {0., 1.761, .305}, .157, cyan, Light);
+    Material state = !lamps ? Parked : brake < -.1 ? StopLights : g && g->velocity < -.15 ? Backing : Finish;
+    body.stockPart(info.body, shade, state);
+    body.stockPart(info.glass);
+    if (distance < 23.) {
+        const auto& h = stock(info.hand);
+        auto q = Quaternion::axis(unit({0., index == 5 ? .94 : .45, 1.}) * (-angle * 12.7));
+        body.put(h.centre, q.turn(X) * h.span.x, q.turn(Y) * h.span.y, q.turn(Z) * h.span.z, V(1.), state,
+                 info.hand);
     }
     Model running = frame;
     align(running, pitch, bank);
     for (int s : {-1, 1}) {
-        if (lamps) {
-            body.box({s * .67, .881, 2.308}, {.304, .056, .023}, red * (brake < -.1 ? 1.34 : .53), Light);
-            body.box({s * .645, .704, -2.291}, {.282, .023, .018}, V(.61, .923, 1.), Light);
-        }
         for (int k : {-1, 1}) {
             double turn = k < 0 ? atan2(tan(angle), 1. - s * .839 * tan(angle) / 2.79) : 0.;
             V center(s * .839, .344, k * 1.395);
@@ -369,31 +398,21 @@ void courierEV(Model frame, const Game* g = nullptr, double advance = 0., double
                 center.y += tyre.compression;
             }
             V z = -forward(turn);
-            running.put(center, right(turn) * .276, (Y * cos(spin) - z * sin(spin)) * .688,
-                        (z * cos(spin) + Y * sin(spin)) * .688, V(1.), RoadCoat, RoadWheel);
+            // A half turn for the left wheel keeps the rim outboard and
+            // triangle winding positive. Spin is still in road coordinates.
+            V lateral = right(turn);
+            running.put(center, lateral * (.270 * s), (Y * cos(spin) - z * sin(spin)) * .688,
+                        (z * cos(spin) + Y * sin(spin)) * (.688 * s), V(1.), Finish, info.tyre);
+            if (index == 0 && distance < 18.) {
+                const V offset = stock(ApexPad).centre - stock(ApexTyre).centre;
+                running.box(center + lateral * (offset.x * s) + Y * offset.y + z * offset.z,
+                            stock(ApexPad).span, V(1.), Finish, ApexPad, turn);
+            }
         }
     }
-}
-void delivery(Model& m, bool cargo, double advance, double angle, V shade, bool stopping) {
-    const double h = cargo ? 1.7075 : 2.1455;
-    m.box({0., .1815 + h * .5, .009}, {2., h, 4.758}, shade, RoadCoat, cargo ? Carrier : ParcelVan);
-    V tail = red * (stopping ? 1.32 : .42);
-    m.box({0., .683, 2.381}, {1.472, .032, .022}, tail, Light);
-    for (int s : {-1, 1}) {
-        m.box({s * .579, .727, 2.378}, {.316, .076, .038}, tail, Light);
-        m.box({s * .542, .698, -2.376}, {.441, .054, .021}, V(.71, .92, 1.), Light);
-        for (int axle : {-1, 1}) {
-            double steer = axle < 0 ? atan2(tan(angle), 1. - s * .853 * tan(angle) / 2.79) : 0.;
-            V z = -forward(steer);
-            m.put({s * .852, .344, axle * 1.395}, right(steer) * .276,
-                  (Y * cos(advance) - z * sin(advance)) * .688, (z * cos(advance) + Y * sin(advance)) * .688,
-                  V(1.), RoadCoat, RoadWheel);
-        }
-    }
-    m.rod({0., 1.852, -.974}, {0., 1.881, -.974}, .152, cyan, Light);
 }
 void part(Model& m, const Piece& p, double distance, double spin, double steering = 0.,
-          const Game::RoadMotion* d = nullptr) {
+          const Game::RoadMotion* d = nullptr, bool lunar = false) {
     int id = p.order.product;
     auto size = mountSize(p.size, p.order.face);
     V f = forward(p.yaw, p.pitch), u = right(p.yaw);
@@ -428,26 +447,26 @@ void part(Model& m, const Piece& p, double distance, double spin, double steerin
     }
     V color = feeds[int(p.order.feed)].color;
     if (id == Rover) {
-        if (distance > 63.) {
-            m.gem({0, .05, 0}, size * .82, pewter);
-            return;
-        }
-        m.box({0, .146, 0}, {2.02, 1.337, 2.91}, V(1.), Metal, Pathfinder);
-        for (int s : {-1, 1})
-            for (double z : {-1.23, 0., 1.23}) {
-                V c(s * .924, -.451, z);
-                double a = -steering * z / 1.23;
-                if (d && d->initialized) {
-                    const auto& tyre = d->tyres[(z < 0 ? 0 : z > 0 ? 2 : 4) + (s > 0)];
-                    a = tyre.steer;
-                    spin = tyre.spin;
-                    c.y += tyre.compression - d->heave - z * d->pitch - s * .924 * d->roll;
-                }
-                V w = -forward(a);
-                m.put(c, right(a) * .34, (Y * cos(spin) - w * sin(spin)) * .716,
-                      (w * cos(spin) + Y * sin(spin)) * .716, V(1.), Metal, Rim);
+        const auto gear = Game::gearFor(lunar, true);
+        const double root = lunar ? .812 : .5 * p.size.y;
+        m.p -= m.v * root;
+        m.stockPart(lunar ? Sev : Prospector);
+        const Shape tyres = lunar ? SevPair : ProspectorWheel;
+        const auto& rim = stock(tyres);
+        for (int i = 0; i < 6; ++i) {
+            V c = gear.hub(i);
+            double angle = i < 2 ? steering : i < 4 ? -steering : 0.;
+            if (d && d->initialized) {
+                const auto& tyre = d->tyres[i];
+                spin = tyre.spin;
+                angle = tyre.steer;
+                c.y += tyre.compression - d->heave - c.z * d->pitch - c.x * d->roll;
             }
-        m.box({0, -.118, -1.472}, {.55, .072, .02}, cyan, Light);
+            double side = c.x * rim.centre.x < 0. ? -1. : 1.;
+            V w = -forward(angle);
+            m.put(c, right(angle) * (side * rim.span.x), (Y * cos(spin) - w * sin(spin)) * rim.span.y,
+                  (w * cos(spin) + Y * sin(spin)) * (side * rim.span.z), V(1.), Finish, tyres);
+        }
     } else if (id == JetPod)
         m.box({}, size, V(1.), RoadCoat, Manta);
     else if (id == Collector)
@@ -650,12 +669,12 @@ void explorer(Model& root, const Game& g) {
     }
 }
 void droneView(Model& d, double t, const Quad& q) {
-    d.box({0., .00166055, 0.}, {.726, .307321, .566}, V(1.), RoadCoat, SurveyQuad);
+    d.stockPart(X2Frame);
     // Motor hubs and the four force application points share the same axes.
     for (int i = 0; i < 4; ++i) {
         double sx = i >= 2 ? 1. : -1., sz = (i & 1) ? 1. : -1.;
         double rotation = q.live ? q.theta[i] : t * sx * sz * 86.;
-        d.box({sx * Quad::gx, .087, sz * Quad::gz}, {.378, .02, .042}, V(1.), RoadCoat, SurveyRotor, rotation);
+        d.box(Quad::hub(i), {Quad::radius * 2., .009, .029}, V(1.), RoadCoat, SurveyRotor, rotation);
     }
 }
 void walker(Model& m, double t) {
@@ -1196,15 +1215,15 @@ void Scene::update(const Game& g, bool exterior) {
             if ((g.mode != Mode::Car || exterior) && flat(eye, g.car.pos) < 270.) {
                 Piece buggy;
                 buggy.order.product = Rover;
-                buggy.size = {2.2, 1.62, 3.2};
+                buggy.size = {2.92, 2.87, 4.27};
                 buggy.yaw = g.car.yaw;
                 V f = forward(buggy.yaw), x = right(buggy.yaw);
                 buggy.pitch = atan2(g.floorAt(g.car.pos + f * 1.23) - g.floorAt(g.car.pos - f * 1.23), 2.46) +
                               g.motion.pitch;
-                buggy.bank = atan2(g.floorAt(g.car.pos + x * .91) - g.floorAt(g.car.pos - x * .91), 1.82) +
+                buggy.bank = atan2(g.floorAt(g.car.pos + x * 1.23) - g.floorAt(g.car.pos - x * 1.23), 2.46) +
                              g.motion.roll;
                 Model rover(moving, g.car.pos + Y * (.812 + g.motion.heave));
-                part(rover, buggy, flat(g.car.pos, eye), g.wheelSpin, g.wheelAngle, &g.motion);
+                part(rover, buggy, flat(g.car.pos, eye), g.wheelSpin, g.wheelAngle, &g.motion, true);
             }
             if (exterior && g.mode == Mode::Foot) {
                 Model person(moving, g.body.pos, g.body.yaw);
@@ -1307,7 +1326,7 @@ void Scene::update(const Game& g, bool exterior) {
     }
     Model m(moving);
     double t = fmod(g.earth, 3600.);
-    if ((!system || g.alpine) && !g.work.stripped && (g.mode != Mode::Car || g.work.pilot || exterior)) {
+    if ((!system || g.alpine) && !g.work.stripped) {
         auto& ev = g.work.pilot ? g.roadCar : g.car;
         if (flat(ev.pos, eye) < 360.) {
             Model car(moving, ev.pos, ev.yaw);
@@ -1320,7 +1339,8 @@ void Scene::update(const Game& g, bool exterior) {
                 car.v = unit(car.w.Cross(car.u + Y * camber));
                 car.u = car.v.Cross(car.w);
             }
-            courierEV(car, live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0.);
+            courierEV(car, live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0., coachPaint(g.coach),
+                      false, true, g.coach, flat(ev.pos, eye));
         }
     }
     if (!system && flat(eye, initial) < 600.) {
@@ -1353,10 +1373,9 @@ void Scene::update(const Game& g, bool exterior) {
                                    V(1., .765, .357), V(.642, .829, .978)};
                 const auto shade = paint[(i / 3 + i * 2) % 5];
                 double wheel = g.traffic.travel(i) / .344, steer = g.traffic.steer(i);
-                if (i % 4 < 2)
-                    courierEV(runner, nullptr, wheel, steer, shade, g.traffic.braking(i));
-                else
-                    delivery(runner, i % 4 == 3, wheel, steer, shade, g.traffic.braking(i));
+                constexpr int road[] = {1, 2, 6, 5, 7, 3, 6, 5, 4, 8, 6, 5, 2, 1, 6, 5, 3, 8, 6, 5, 1, 4, 6, 5};
+                courierEV(runner, nullptr, wheel, steer, shade, g.traffic.braking(i), true,
+                          road[i % std::size(road)], d);
             }
         }
         for (int i = 0; i < 9; i++) {
@@ -1485,7 +1504,7 @@ void Scene::update(const Game& g, bool exterior) {
             flyer.w = -q.nose();
         }
         if (q.live)
-            flyer.box({0., .00166055, 0.}, {.726, .307321, .566}, V(1.), RoadCoat, SurveyQuad);
+            flyer.stockPart(X2Frame);
         else
             droneView(flyer, g.proper, q);
     }
@@ -1498,7 +1517,7 @@ double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& 
     Model m(moving);
     if (g.factory && id == scanHull && !choice && focus >= 0) {
         if (focus == 0)
-            courierEV(m);
+            courierEV(m, nullptr, 0., 0., coachPaint(g.coach), false, true, g.coach, 0.);
         else if (focus == 1)
             droneView(m, .0115, g.quad);
         else if (focus < 4)
@@ -1510,7 +1529,7 @@ double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& 
     else if (id == scanHull)
         shipShell(m, choice ? *choice : g.flight.kit, false, 0., focus);
     else if (id == scanEV)
-        courierEV(m);
+        courierEV(m, nullptr, 0., 0., coachPaint(g.coach), false, true, g.coach, 0.);
     else if (id <= scanDonor && id > scanDonor - int(nodes.size()))
         wreck(m, scanDonor - id);
     else if (!assembly.empty()) {

@@ -162,6 +162,34 @@ const Pilot& Game::active() const {
 Pilot& Game::active() {
     return const_cast<Pilot&>(std::as_const(*this).active());
 }
+const char* Game::coachName() const {
+    static const char* const names[]{"Concept GT", "Prius",  "E24",   "Estate 79", "Scout 90",
+                                     "Cargo 75",   "Bus 75", "GT 72", "City 84"};
+    static_assert(std::size(names) == coachCount);
+    return names[coach];
+}
+V Game::driverEye() const {
+    // Eye anchors transformed with the same chassis rig as the imported meshes.
+    static const V seats[] = {{0., .90, -.45},          {-.378, 1.32, -.11},     {-.4142, 1.1755, .4241},
+                              {-.3985, 1.3473, .2058},  {-.4101, 1.4447, .4059}, {-.5116, 1.6767, -.4152},
+                              {-.5268, 1.6738, -.5703}, {-.4142, 1.1864, .6648}, {-.4142, 1.2096, .5383}};
+    static_assert(std::size(seats) == coachCount);
+    auto p = seats[coach];
+    double bank = roadBank + motion.roll;
+    V f = forward(car.yaw, roadPitch + motion.pitch), u = right(car.yaw);
+    V side = u * cos(bank) + u.Cross(f) * sin(bank);
+    return car.pos + side * p.x + side.Cross(f) * p.y - f * p.z + V(0., motion.heave, 0.);
+}
+void Game::changeCoach(int delta) {
+    if (!roadSeat() || phase != Phase::Ground)
+        return;
+    if (std::abs(velocity) > .25 || std::abs(motion.lateral) > .25 || std::abs(vertical) > .25) {
+        say("请先停车");
+        return;
+    }
+    coach = (coach + delta + coachCount) % coachCount;
+    say(coachName());
+}
 V Game::eye() const {
     if (onThrusters()) {
         auto rig = trackingView();
@@ -192,12 +220,14 @@ V Game::eye() const {
         }
         return camera;
     }
+    if (roadSeat() && !following())
+        return driverEye();
     if (mode == Mode::Car)
         return car.pos + V(0, 1.32 + motion.heave, 0);
     if (sailing())
         return body.pos + V(0., 1.05, 0.);
     if (mode == Mode::Drone)
-        return quad.fpv && quad.live ? drone.pos + quad.q.turn({0., -.083, -.235}) : drone.pos;
+        return quad.fpv && quad.live ? drone.pos + quad.q.turn(Quad::camera()) : drone.pos;
     if (ski.on)
         return body.pos + V(0., 1.48 - .18 * ski.brake, 0.);
     return body.pos + V(0, 1.7 + .035 * sin(bob), 0);
@@ -228,8 +258,13 @@ Pilot Game::observer() const {
             pitch += (std::min(pitch, -.715) - pitch) * aft;
         }
     }
-    V center = a.pos + V(0., seat ? 1.38 : mode == Mode::Foot ? 1.42 : .1, 0.);
-    double lengthM = (seat ? 7.85 : mode == Mode::Foot ? 3.96 : 2.27) * distanceFactor;
+    V center = a.pos + V(0., seat ? 1.38 : mode == Mode::Foot ? 1.42 : .028, 0.);
+    double lengthM = (seat ? 7.85 : mode == Mode::Foot ? 3.96 : 1.14) * distanceFactor;
+    const V target = center;
+    if (mode == Mode::Drone) {
+        center.y = std::max(center.y, floorAt(a.pos) + .207);
+        pitch = std::min(pitch, asin(std::clamp((center.y - floorAt(a.pos) - .201) / lengthM, -1., 1.)));
+    }
     V end = center - forward(yaw, pitch) * lengthM;
     if (mode == Mode::Foot)
         end += right(yaw) * .36;
@@ -265,6 +300,8 @@ Pilot Game::observer() const {
     }
     if (length(pose - center) < (seat ? 2.42 : mode == Mode::Drone ? .51 : .56))
         return {eye(), a.yaw, a.pitch};
+    if (mode == Mode::Drone)
+        pitch = atan2(target.y - pose.y, flat(target, pose));
     double surface = waterAt(pose);
     double over = waterAt(a.pos) - eye().y;
     if (mode == Mode::Foot && over > .11) {

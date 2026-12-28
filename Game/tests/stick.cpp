@@ -130,16 +130,19 @@ int main(int argc, char** argv) {
     rc.axes[7] = -.88;
     u = inject(g, s, rc);
     test(s.ready && u.collective < 1.e-9 && u.collective >= 0., "Absolute throttle accepted");
-    rc.axes[7] = -.88 + .27 * 1.84;
+    // This rig hovers around one quarter collective, so 27% now climbs.
+    constexpr double below = .19;
+    static_assert(below < Quad::weight / (4. * Quad::peak));
+    rc.axes[7] = -.88 + below * 1.84;
     run(g, inject(g, s, rc), 35);
     double slow = g.quad.rpm();
-    test(std::abs(g.quad.collective - .27) < 1.e-7 && g.quad.velocity.y < 0., "Below hover");
+    test(std::abs(g.quad.collective - below) < 1.e-7 && g.quad.velocity.y < 0., "Below hover");
     g.quad.select(Quad::Rates, g.drone);
     rc.axes[7] = -.88 + .71 * 1.84;
     run(g, inject(g, s, rc), 42);
     test(std::abs(g.quad.collective - .71) < 1.e-7 && g.quad.rpm() > slow + 1200. && g.quad.velocity.y > 0.,
          "Above hover");
-    std::cout << "Actual motor model rpm, 27% " << slow << " 71% " << g.quad.rpm() << "\n";
+    std::cout << "Simulated motor rpm, 19% " << slow << " 71% " << g.quad.rpm() << "\n";
     g.quadMode(true);
     test(!inject(g, s, rc).lift && !s.ready, "No vertical impulse after height recovery");
     rc.axes.fill(.04);

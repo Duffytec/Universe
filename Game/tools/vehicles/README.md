@@ -1,0 +1,26 @@
+# Vehicle asset build
+
+Gameplay only reads the shipped `Game/data/vehicles.bin` and generated `Game/Vehicles.inc`. Run these steps only to rebuild them. See [vehicle credits](../../data/NOTICE.md#imported-vehicles) and each upstream licence before redistributing anything. The raw artwork and build tools are separate from the game.
+
+## Rebuild
+
+From the repository root with Python 3.12, a C++17 compiler, Blender 4.5.18 and the listed Python dependencies available, choose scratch directories for the third-party sources (`assets`) and object cache (`obj`).
+
+1. `python -m pip install -r Game/tools/vehicles/requirements.txt`
+2. `python Game/tools/vehicles/fetch.py assets` fetches the pinned raw files and verifies the SHA-256 digests. It never runs upstream code. Existing mismatched files cause an error and remain untouched.
+3. Use the separate [Blender generator](https://github.com/mcfletch/blender-vehicles/tree/729850699941bc641c798d1437df8554d34609e1) at revision `729850699941bc641c798d1437df8554d34609e1` in `assets/blender-vehicles-729850699941bc641c798d1437df8554d34609e1`. With Blender 4.5, guard the assignment to `b.inputs['Thin Wall']` in `vehicles/scene.py` with `if 'Thin Wall' in b.inputs`. In that checkout run `blender -b --factory-startup -Y --python-exit-code 1 -P tools/run.py -- evsedan24 --export --blend` and repeat for `wagon79 suv90 cargovan75 fullvan75 coupe72 compact84`. Only generated CC0 models are packed. Different Blender builds can vary the GLB metadata. The converter checks the copyright declaration.
+4. Use [meshoptimizer](https://github.com/zeux/meshoptimizer/tree/9e1f07b159d3cb777f1c67ed31fc11fd117986f4) v1.3 under `meshoptimizer/`. The reducer is a separate tool. Neither meshoptimizer nor any importer is linked into the game.
+
+```sh
+m=meshoptimizer/src
+c++ -std=c++17 -O3 -ffp-contract=off -DNDEBUG -I "$m" Game/tools/vehicles/reduce.cpp \
+  "$m"/allocator.cpp "$m"/quantization.cpp "$m"/simplifier.cpp "$m"/vcacheoptimizer.cpp "$m"/vfetchoptimizer.cpp -o reduce
+python Game/tools/vehicles/fetch.py assets --check
+python Game/tools/vehicles/assemble.py assets obj ./reduce Game
+```
+
+On Windows pass the full path of `reduce.exe`. Run from a trusted working directory. `readers.py` supports only the layouts in this manifest. User uploads use the game's separate printer pipeline. Cached meshes in `obj` are keyed by their source attributes, material parameters, build settings and reducer bytes. `obj/report.json` includes each resulting triangle count, local pivot, size, byte count and pack digest.
+
+## Runtime format
+
+FVR1 has a 16-byte little-endian header, named meshes in enum order, and a mip-major BC1 texture array. Each vertex uses 20 bytes. Positions are signed 16-bit local coordinates in the mesh bounds. Normals use three signed bytes. Surface colour includes offline ambient occlusion. Two half-float UVs and four bytes for material layer, roughness, metalness and lighting effect complete the layout. Each mesh shares one vertex buffer across 16-bit close, medium and far index ranges. Zero counts reuse a more detailed range. Instance transforms restore metre dimensions from the generated header. The game never parses a GLB, OBJ or DAE to spawn a road user.

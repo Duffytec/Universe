@@ -1,5 +1,6 @@
 #pragma once
 #include "World.h"
+#include <string_view>
 #include "Landscape.h"
 namespace tide {
 enum Material {
@@ -23,7 +24,11 @@ enum Material {
     Lobby,
     Boulevard,
     Dock,
-    Photovoltaic
+    Photovoltaic,
+    Finish,
+    StopLights,
+    Parked,
+    Backing
 };
 enum Shape {
     Box,
@@ -77,10 +82,46 @@ enum Shape {
     Carrier,
     Shuttle,
     Manta,
+#define VEHICLE(id, ...) id,
+#include "Vehicles.inc"
+#undef VEHICLE
     FirstDesign,
     Count = FirstDesign + maxBlueprints
 };
-static_assert(FirstDesign - Sedan == 44);
+inline constexpr int firstVehicle = Manta + 1;
+static_assert(firstVehicle - Sedan == 44);
+struct VehicleInfo {
+    const char* name;
+    V centre, span;
+    bool glass;
+};
+inline const VehicleInfo vehicleInfo[] = {
+#define VEHICLE(id, a, b, c, x, y, z)                                                                          \
+    {#id, {a, b, c}, {x, y, z}, std::string_view(#id).find("Glass") != std::string_view::npos},
+#include "Vehicles.inc"
+#undef VEHICLE
+};
+static_assert(std::size(vehicleInfo) == FirstDesign - firstVehicle);
+inline const VehicleInfo& stock(Shape shape) {
+    return vehicleInfo[shape - firstVehicle];
+}
+inline bool detailed(int k) {
+    return k >= firstVehicle && k < FirstDesign;
+}
+// Preserve the ordinary geometry pass. Switch shaders once, then finish
+// transparent windscreens after their dashboard, doors and wheel wells.
+inline const auto drawOrder = [] {
+    std::array<int, Count> order{};
+    int n = 0;
+    for (int k = 0; k < Count; ++k)
+        if (!detailed(k))
+            order[n++] = k;
+    for (bool glass : {false, true})
+        for (int k = firstVehicle; k < FirstDesign; ++k)
+            if (vehicleInfo[k - firstVehicle].glass == glass)
+                order[n++] = k;
+    return order;
+}();
 inline Shape designShape(int k) {
     return Shape(FirstDesign + k);
 }

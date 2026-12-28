@@ -519,10 +519,33 @@ struct Game {
     V eye() const;
     bool thirdPerson = false;
     double distanceFactor = 1., panSurface = 0., tiltSurface = 0., gait = 0., helm = 0., steering = 0.;
+    // These road bodies share one wheelbase, drivetrain and collision frame.
+    static constexpr int coachCount = 9;
+    int coach = 0;
+    const char* coachName() const;
+    V driverEye() const;
+    bool roadSeat() const { return mode == Mode::Car && !work.pilot && !system && !onMoon(); }
+    void changeCoach(int delta);
     double wheelAngle = 0., wheelSpin = 0., turnRate = 0., lateralG = 0., longG = 0., roadPitch = 0.,
            roadBank = 0.;
     // For each axle, left followed by right. Front pair, rear pair,
     // then the fixed centre pair on the six-wheel exploration vehicle.
+    struct RunningGear {
+        // Axle geometry also drives the shadows, suspension and tracks.
+        double halfBase, halfTrack, radius, middleTrack, middleZ;
+        V hub(int i) const {
+            return {(i & 1 ? 1. : -1.) * (i < 4 ? halfTrack : middleTrack), radius,
+                    i < 2   ? -halfBase
+                    : i < 4 ? halfBase
+                            : middleZ};
+        }
+    };
+    static constexpr RunningGear gearFor(bool lunar, bool printed) {
+        return lunar     ? RunningGear{1.23, 1.23036, .276797, 1.23036, 0.}
+               : printed ? RunningGear{.904, .849934, .210136, .947592, .044}
+                         : RunningGear{1.395, .839, .344, .839, 0.};
+    }
+    RunningGear runningGear() const { return gearFor(luna.landed, work.pilot != 0); }
     struct Tyre {
         double surface = 0., spin = 0., steer = 0., compression = 0., normal = 0., slip = 0.;
     };

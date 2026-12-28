@@ -1,0 +1,6 @@
+dracopy==2.2.0
+embreex==4.4.0.post1
+ispc-texcomp==1.0.1
+numpy==2.5.5
+pillow==13.0.0
+scipy==1.18.1

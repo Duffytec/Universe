@@ -53,6 +53,20 @@ Original repository graphics modules © Christian Alfons and contributors. The n
 
 ## Vehicles and structures
 
+### Imported vehicles
+
+The `vehicles.bin` meshes are offline conversions of the individual works below. Each work retains the indicated terms. The changes include coordinate conversion, attachment points, wheel or motor separation, material conversion, surface occlusion, mesh simplification, quantization and texture compression. Names identify reference models. The driving characteristics and dimensions in the game are adaptations. No affiliation with or endorsement by any manufacturer, agency or upstream author is implied.
+
+- **X2**. Aircraft geometry and texture provided by Skydio via [Google DeepMind MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/tree/0b8773ab17a2472e819ac366cd9f73d4df352435/skydio_x2), [Apache 2.0](licenses/X2-Apache-2.0.txt). Replaced the baked rotor discs with four independently phased, shutter-integrated rotors. The rigid body uses the model's mass breakdown and thrust limits. Dimensions and speed were compared with the [X2E product sheet](https://pages.skydio.com/rs/784-TUF-591/images/skydio-x2e-color-datasheet.pdf#page=2). Controllers, battery, inertia, propeller RPM and contact response are approximations.
+- **Concept GT**. [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/CarConcept) © 2024 Darmstadt Graphics Group GmbH, model and textures by Eric Chadwick, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Plate, rear logo and steering emblem omitted. Different body colour and a common game chassis.
+- **Prius**. [Open Source Robotics Foundation car_demo, prius_description](https://github.com/osrf/car_demo/tree/38a4686dd573739dcd237187030efba3ce4913b0/prius_description), [Apache 2.0](licenses/Apache-2.0.txt) per its package.xml. Imported the body, steering wheel, wheel and three texture sheets. Replaced the window material.
+- **E24, Estate 79, Scout 90, Cargo 75, Bus 75, GT 72 and City 84**. Blender exports from [mcfletch/blender-vehicles](https://github.com/mcfletch/blender-vehicles/tree/729850699941bc641c798d1437df8554d34609e1), [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) for the generated models. The upstream Blender generators are GPL-3.0-or-later and are not distributed in this game.
+- **Lunar truck and printable rover**. [NASA 3D Resources](https://github.com/nasa/NASA-3D-Resources/tree/11ebb4ee043715aefbba6aeec8a61746fad67fa7), Space Exploration Vehicle and Mars 2020 Perseverance Rover, courtesy NASA, NASA/JPL-Caltech. See the [agency's usage guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/). Adapted to the game mounting space, including an unmarked survey variant at 80% scale. Six suspension trucks with paired wheels on the lunar vehicle, six single wheels on the survey vehicle.
+
+### Legacy mesh library
+
+The original road vehicles and drone remain in the library for older previews. The present road and flight scenes use the vehicle pack above.
+
 `fleet.bin` combines original Blender geometry with modified, indexed and quantized meshes from these Kenney kits. Each upstream archive includes a Creative Commons Zero declaration. The Kenney parts remain [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
 
 - [Car Kit 3.1](https://kenney.nl/assets/car-kit) supplies the sedan, SUV, delivery van, flatbed, scrap axle and front loader.

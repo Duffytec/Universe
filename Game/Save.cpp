@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 29\n"
+    f << std::setprecision(17) << "FARTIDE 30\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -96,6 +96,7 @@ bool Game::save(const fs::path& path) const {
     }
     if (powered())
         launch.axes.save(f);
+    f << "COACH " << coach << "\n";
     f << "END\n";
     f.close();
     if (!f)
@@ -116,7 +117,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 29))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 30))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -376,6 +377,8 @@ bool Game::load(const fs::path& path) {
             g.launch.axes.classic = true;
         g.syncLaunch();
     }
+    if (v >= 30 && (!(f >> tag >> g.coach) || tag != "COACH" || !bounded(g.coach, Game::coachCount - 1)))
+        return false;
     if (!(f >> tag) || tag != "END")
         return false;
     g.mode = Mode(m);

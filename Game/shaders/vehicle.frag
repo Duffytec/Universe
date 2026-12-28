@@ -1,0 +1,142 @@
+#version 330 core
+// The two-sided trim uses separate windscreen meshes. All individual solids
+// remain opaque. Glass is submitted after the corresponding cabin.
+in vec3 P,N,shadowPos,trim;
+in vec4 paintedSurface;
+in vec2 texCoord,finish;
+flat in vec2 channel;
+uniform sampler2DArray skin;
+uniform sampler2DShadow shadow;
+uniform int pass, world,ascending,pilotCar;
+uniform vec3 eye,sun,cabinLight,ram,dial;
+uniform float eclipse,seaLevel,clearance,draft,cruise;
+#include "lamps.glsl"
+out vec4 pixel;
+
+float visibility(float cosine){
+    float edge=max(abs(shadowPos.x-.5),abs(shadowPos.y-.5));
+    if(edge>.498 || cosine<=0.)return 1.;
+    vec3 q=shadowPos-vec3(0,0,.00017+.00038*(1.-cosine));
+    float s=texture(shadow,q);
+    if(pass==0){
+        s=.25*(s+textureOffset(shadow,q,ivec2(1,0))+textureOffset(shadow,q,ivec2(0,1))+textureOffset(shadow,q,ivec2(1,1)));
+    }
+    return mix(s,1.,smoothstep(.415,.49,edge));
+}
+vec3 environment(vec3 d,float rough,float outside,float day) {
+    // Low-frequency irradiance plus long cabin and sky reflections. No
+    // per-vehicle cubemap capture. The finish controls lobe width.
+    float rim=abs(d.y);
+    float horizon=exp(-rim*(17.-12.*rough));
+    vec3 sky=mix(vec3(.76,.864,.946),vec3(.163,.362,.6),sqrt(max(0.,d.y)));
+    vec3 ground=vec3(.092,.106,.133)+.085*horizon;
+    vec3 result=mix(ground,sky,smoothstep(-.07,.04+.31*rough,d.y));
+    if(pass==4){
+        float panel=abs(abs(d.y*.94+d.z*.342)-.51);
+        float softbox=exp(-panel*(75.-56.*rough));
+        result=.48*result+softbox*vec3(1.8,1.84,1.91)+.13*horizon;
+    }else if(world==4 || outside>.001){
+        float blue=world==4?0.:1.;
+        vec3 globe=mix(vec3(.28,.255,.219),vec3(.20,.415,.69),blue);
+        vec3 orbit=globe*(.26+.52*horizon)*(1.-smoothstep(-.43,.06,d.y));
+        result=mix(result,orbit,world==4?1.:outside);
+    }else if(world==1){
+        result=mix(vec3(.113,.205,.295),vec3(.966,.402,.095),exp(-7.6*abs(d.y+.2*d.x)));
+    }else if(world==2){
+        result=mix(vec3(.528,.231,.102),vec3(.989,.614,.397),smoothstep(-.45,.36,d.y));
+    }
+    return result*(.16+.84*day);
+}
+void main(){
+    int effect=int(channel.y+.5), layer=int(channel.x+.5);
+    vec3 paint=trim;
+    if(layer!=0)paint*=texture(skin,vec3(texCoord,layer-1)).rgb;
+    if(effect==1)paint=paintedSurface.rgb;
+    int lamps=int(paintedSurface.w+.5);
+    float metallic=finish.y,rough=max(.09,finish.x);
+    bool cabin=pass==3, showcase=pass==4,glass=effect==2;
+    bool terrestrial=world==0||world==3;
+    float space=cabin?cruise:0.;
+    vec3 E=eye;
+    if(pass==1)E.y=2.*seaLevel-E.y;
+    float dist=length(E-P);
+    vec3 v=(E-P)/max(.0001,dist),n=normalize(N);
+    float nv=abs(dot(n,v));
+    vec3 l=showcase?normalize(vec3(.64,.85,-.49)):cabin?cabinLight:sun;
+    float nl=max(dot(l,n),0.);
+    float vis=showcase?1.:cabin?eclipse:visibility(nl);
+    float daylight=showcase?1.:cabin?eclipse:terrestrial?smoothstep(-.15,.19,sun.y):world==4?smoothstep(-.021,.017,sun.y):1.;
+    vec3 ray=reflect(-v,n);
+    vec3 env=environment(ray,rough,space,daylight);
+    // Approximate GGX normal distribution, correlated visibility and Schlick
+    // Fresnel on linear albedos. Bound the highlight for the 8-bit display.
+    vec3 h=normalize(l+v);
+    float nh=max(0.,dot(n,h)), vh=max(0.,dot(v,h));
+    float a=rough*rough, aa=max(.0005,a*a);
+    float k=nh*nh*(aa-1.)+1.;
+    float D=aa/max(.000001,3.14159265*k*k);
+    float V=.5/max(.021,nl*(nv*(1.-a)+a)+nv*(nl*(1.-a)+a));
+    vec3 base=paint*paint;
+    vec3 f0=mix(vec3(.04),base,metallic);
+    vec3 F=f0+(1.-f0)*pow(max(0.,1.-vh),5.);
+    float edge=pow(max(.0,1.-nv),5.);
+    vec3 indirect=mix(f0,vec3(1.-.66*rough),edge);
+    vec3 key=world==1?vec3(1.,.548,.25):world==2?vec3(1.,.59,.382):vec3(1.,.934,.82);
+    if(showcase)key=vec3(1.,.971,.93);
+    float fill=max(.02,.19+.09*n.y)*(.12+.88*daylight);
+    if(cabin)fill=mix(fill,.062,space)*(.45+.55*daylight);
+    if(world==4&&!showcase)fill=.028;
+    vec3 ambient=vec3(.67,.829,1.)*fill;
+    if(world==1)ambient+=vec3(.03,.055,.092);
+    if(world==2)ambient=vec3(.321,.143,.09)*(.63+.27*n.y);
+    if(showcase)ambient=vec3(.176,.222,.274)*(.91+.22*n.y);
+    if(world==4&&!cabin&&!showcase)ambient+=deckLight(P,n);
+    vec3 illumination=key*(nl*vis*daylight);
+    vec3 result=base*(1.-.75*metallic)*(ambient+illumination*.81);
+    result+=F*(D*V)*illumination;
+    result+=env*env*indirect*(1.-.58*rough);
+    if(effect==1||glass){
+        float stripe=exp(-86.*abs(ray.y+.334*ray.x-.225))*(.37+.63*abs(ray.z));
+        result+=vec3(.721,.858,1.)*(.039+.249*edge)*stripe*daylight;
+        result+=.034*env*env;
+    }
+    if(showcase){
+        float rimLight=max(0.,dot(n,normalize(vec3(-.72,.57,.53))));
+        result+=vec3(.318,.532,.666)*pow(rimLight,3.)*(.18+.45*metallic);
+    }
+    result=sqrt(max(result,vec3(0.)));
+    // Shoulder preserves a readable edge on the clearcoat.
+    vec3 excess=max(result-.74,vec3(0.));
+    result-=excess*excess/(excess+.39);
+    if(lamps!=24){
+        if(effect==3)result+=paint*(.62+.685*(1.-daylight));
+        if(effect==4)result+=paint*(lamps==23?1.36:.37+.16*(1.-daylight));
+        if(effect==5)result+=paint*.092;
+        if(effect==6)result=paint*(.82+.2*daylight);
+        if(effect==7&&lamps==25)result+=vec3(.84);
+    }
+    if(cabin){
+        float speed=length(ram);
+        if(speed>.001)result+=vec3(1.,.33,.08)*speed*(.18+.44*max(0.,-dot(n,ram/speed)));
+        if(pilotCar!=0 && effect==6)result+=vec3(.012,.146,.165)*dial.x;
+    }
+    if(showcase&&draft>-.99){
+        float dy=P.y-draft;
+        float w=max(fwidth(P.y),.00043);
+        result=mix(result*vec3(.21,.58,.72)+vec3(.01,.093,.185),result,smoothstep(-w,w,dy));
+        result=mix(result,vec3(.191,.932,1.),1.-smoothstep(.42*w,1.49*w,abs(dy)));
+    }
+    float alpha=glass?min(.97,.46+.62*edge):1.;
+    if(!showcase&&!cabin&&world!=4){
+        float fog=1.-exp(-dist*(world==0?.00355:world==3?.0011:.0022)*exp(-.0031*max(P.y,0.)));
+        vec3 haze=terrestrial?mix(vec3(.023,.054,.111),vec3(.598,.741,.838),daylight):
+            world==1?vec3(.263,.287,.326):vec3(.894,.573,.385);
+        if(ascending!=0 && pass==0){
+            float high=smoothstep(97.,622.,clearance);
+            alpha*=1.-max(high,smoothstep(597.,1693.,dist)*smoothstep(94.,345.,clearance));
+            fog*=mix(1.,.13,smoothstep(60.,289.,clearance));
+        }
+        result=mix(result,haze,fog);
+    }
+    pixel=vec4(result,alpha);
+}

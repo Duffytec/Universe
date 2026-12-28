@@ -317,7 +317,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     {
         auto site = harbourLot(0);
         press(GLFW_KEY_V);
-        g.drone.pos = site.centre + V(0., site.size.y + 1.952, 0.);
+        g.drone.pos = site.centre + V(0., site.size.y + 1.8 + Quad::skids, 0.);
         g.quad.start(g.drone);
         g.droneCharge = 50.;
         press(GLFW_KEY_G);

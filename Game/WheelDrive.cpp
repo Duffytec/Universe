@@ -82,25 +82,26 @@ Patch tyre(Game::RoadMotion& d, Game::Tyre& w, double command, double mu, double
 void Game::driveGround(Pilot& seat, const Control& in, double wet, double power, double dt) {
     auto& d = motion;
     bool rover = work.pilot != 0 || luna.landed;
-    double base = rover ? 2.46 : 2.79, radius = rover ? .358 : .344;
+    const auto gear = runningGear();
+    double base = 2. * gear.halfBase, radius = gear.radius;
     double a = base * .478, b = base - a;
     double mass = luna.landed ? 582. : rover ? work.find(work.pilot)->mass() : roadMass;
-    double inertia = mass * (rover ? 1.31 : 1.72);
-    double cg = rover ? .78 : .524;
+    double inertia = mass * (luna.landed ? 2.31 : rover ? .935 : 1.72);
+    double cg = luna.landed ? 1.07 : rover ? .60 : .524;
     double command = std::clamp(in.strafe + in.turn, -1., 1.);
     steering += (command - steering) * (1. - exp(-dt * (std::abs(command) > .01 ? 9.4 : 11.9)));
     double steer = steering * (rover ? .635 : .56) / (1. + velocity * velocity * .0041);
     wheelAngle += std::clamp(steer - wheelAngle, -1.43 * dt, 1.43 * dt);
     V dir = forward(seat.yaw), side = right(seat.yaw), p = seat.pos;
     const int n = rover ? 6 : 4;
-    const double track = rover ? .924 : .839;
+    const double track = gear.halfTrack;
     // Sample under the actual wheel centres. The mean contact plane
     // determines the grade. Residuals change compression and wheel load.
     double y = floorAt(p), heights[6] = {};
     double left = 0., rightY = 0., mean = 0.;
     for (int i = 0; i < n; ++i) {
-        double z = i < 2 ? base * .5 : i < 4 ? -base * .5 : 0.;
-        double x = (i & 1) ? track : -track;
+        auto pos = gear.hub(i);
+        double z = -pos.z, x = pos.x;
         heights[i] = floorAt(p + dir * z + side * x);
         ((i & 1) ? rightY : left) += heights[i] * 2. / n;
         mean += heights[i] / n;
@@ -126,7 +127,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     bool coast = std::abs(in.move) < .001 && !braking;
     // Fixed reduction drive: torque-limited below base speed, then
     // power-limited; pedal input is a torque request, never a velocity.
-    double torque = rover ? 179. : 458.;
+    double torque = luna.landed ? 142. : rover ? 101. : 458.;
     double ratio = rover ? 10.5 : 9.1;
     double kw = rover ? 57. : 193.;
     double top = (rover ? 18. : 34.) * (in.move < 0. ? .32 : 1.);
@@ -162,7 +163,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     for (int i = 0; i < n; ++i) {
         auto& w = d.tyres[i];
         double sign = (i & 1) ? 1. : -1.;
-        const double z = i < 2 ? .5 : i < 4 ? -.5 : 0.;
+        const double z = -gear.hub(i).z / base;
         double tilt = heights[i] - mean - (front - rear) * z - (rightY - left) * sign * .5;
         w.compression += std::clamp(std::clamp(tilt, -.16, .13) - w.compression, -1.6 * dt, 1.6 * dt);
         double axle = i < 2 ? frontShare * axleScale : i < 4 ? (1. - frontShare) * axleScale : 1. / 3.;
@@ -178,8 +179,9 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     for (int i = 0; i < n; ++i) {
         auto& w = d.tyres[i];
         w.normal *= normal / std::max(1.e-6, total);
-        const double arm = i < 2 ? a : i < 4 ? -b : (a - b) * .5;
-        const double sideArm = (i & 1) ? track : -track;
+        const V mount = gear.hub(i);
+        const double arm = (a - b) * .5 - mount.z;
+        const double sideArm = mount.x;
         double split = rover ? 1. / 6. : .5 * (i < 2 ? driveShare : 1. - driveShare);
         double stiffness = mass * (i < 2 ? 53. : 57.) / double(n / 2);
         auto f = tyre(d, w, traction * split, mu, arm, sideArm, u, v, r, stiffness, rover ? 6.4 : 11.3, radius,

@@ -164,7 +164,7 @@ void Hud::groundGauge(const Game& g, const View& v) {
     text(water ? "氧气 s" : foot || drone ? "%" : car ? "g" : "km/s", 73, b + 19, 12.5, c, .5);
     double a = 136.;
     if (car) {
-        text(g.luna.landed ? "月球车" : g.work.pilot ? "勘探车" : "无人车  07", a, b - 29, 17, white);
+        text(g.luna.landed ? "月球车" : g.work.pilot ? "勘探车" : g.coachName(), a, b - 29, 17, white);
         bool six = g.luna.landed || g.work.pilot;
         auto& d = g.motion;
         double fx = a + 145.;
