@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Viaduct.h"
 
 namespace tide {
 namespace {
@@ -150,6 +151,52 @@ struct RigBasis {
     }
     V rotate(V d) const { return x * d.x + y * d.y - f * d.z; }
 };
+// Resolve each actual hull or pontoon footprint separately. A pole inside
+// the gap between two outriggers is not a hit on the convex envelope.
+bool contactPiles(Piece& hull, const std::vector<Piece>& all) {
+    std::array<V, 8> piles;
+    auto n = crossingPiles(hull.p, hull.radius() + .29, piles);
+    if (!n)
+        return false;
+    RigBasis basis(hull);
+    bool hit = false;
+    auto collide = [&](const Piece& part) {
+        V offset = basis.rotate(part.offset);
+        V rightAxis = right(part.yaw), front = forward(part.yaw);
+        for (int j = 0; j < n; ++j) {
+            V centre = hull.p + offset, d = piles[j] - centre;
+            if (centre.y - part.size.y * .5 >= piles[j].y - 1.24)
+                continue;
+            double x = d.Dot(rightAxis), z = d.Dot(front);
+            double dx = std::clamp(x, -.5 * part.size.x, .5 * part.size.x) - x;
+            double dz = std::clamp(z, -.5 * part.size.z, .5 * part.size.z) - z;
+            double gap = dx * dx + dz * dz;
+            if (gap >= .73 * .73)
+                continue;
+            double length = std::sqrt(gap);
+            V normal;
+            double depth = .731 - length;
+            if (length < 1.e-7) {
+                double a = part.size.x * .5 - std::abs(x), b = part.size.z * .5 - std::abs(z);
+                normal = a < b ? rightAxis * (x > 0. ? -1. : 1.) : front * (z > 0. ? -1. : 1.);
+                depth += std::min(a, b);
+            } else
+                normal = (rightAxis * dx + front * dz) * (1. / length);
+            hull.p += normal * depth;
+            double speed = normal.Dot(hull.v);
+            if (speed < 0.) {
+                V tangent{-normal.z, 0., normal.x};
+                double drag = std::clamp(hull.v.Dot(tangent), .21 * speed, -.21 * speed);
+                hull.v -= normal * (speed * 1.14) + tangent * drag;
+            }
+            hit = true;
+        }
+    };
+    collide(hull);
+    for (int i = hull.first; i >= 0; i = all[i].next)
+        collide(all[i]);
+    return hit;
+}
 void footprint(const Sea& sea, Piece& item, Draft& sum, V centre, V x, V f) {
     auto size = item.size;
     bool pod = item.order.product == JetPod;
@@ -611,6 +658,8 @@ void Game::groundForces(const Control& in, double dt) {
                 ++water.contacts;
             }
         }
+        if (!sea.site && contactPiles(p, all))
+            ++water.contacts;
         double ground = floorAt(p.p) + half;
         restOn(p.p, p.v, ground, dt, 4.6);
         double pitch = q.pitch, bank = q.bank;

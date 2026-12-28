@@ -137,14 +137,14 @@ V overflightTint(double x, double z, double h) {
 bool portDeck(double x, double z) {
     return x >= -7. && x <= 126. && z >= -110.5 && z <= 90.5;
 }
-double earthKnot(double x, double z, Pavement* road) {
+double earthKnot(double x, double z, Pavement* road, bool bed) {
     auto centre = valleyOrigin();
     if (std::abs(x - centre.x) < 8900. && std::abs(z - centre.z) < 8900. &&
         std::hypot(x - centre.x, z - centre.z) < 8900.)
         return valleyDatum() + surfaceHeight(3, x - centre.x, z - centre.z);
     if (portDeck(x, z))
         return 0.;
-    return gradeLandscape(x, z, naturalElevation(x, z), road);
+    return gradeLandscape(x, z, naturalElevation(x, z), road, bed);
 }
 double earthBase(double x, double z) {
     double y = naturalElevation(x, z);
@@ -220,7 +220,7 @@ Prop vegetation(int i, int j) {
     double density = std::clamp(.185 + climate.forest * .737 + woodland * .472 - .825 * field, .026, .998);
     if (rng.next() > density)
         return item;
-    double y = surfaceHeight(0, x, z);
+    double y = earthFloor(x, z);
     if (y < -.38)
         return item;
     item.p.y = y;
@@ -248,7 +248,7 @@ bool fieldObstacle(V p, double r) {
     for (int j = int(floor((p.z - pad) / 8.)); j <= int(floor((p.z + pad) / 8.)); ++j)
         for (int i = int(floor((p.x - pad) / 8.)); i <= int(floor((p.x + pad) / 8.)); ++i) {
             Prop q = vegetation(i, j);
-            if (q.type == Prop::None || q.type == Prop::Shrub || p.y >= q.p.y + q.height)
+            if (q.type == Prop::None || q.type == Prop::Shrub || p.y + 1.91 < q.p.y || p.y >= q.p.y + q.height)
                 continue;
             if (flat(p, q.p) < r + q.height * (q.type == Prop::Boulder ? .68 : .025))
                 return true;
@@ -351,7 +351,7 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
             height[(j + 1) * stride + i + 1] = float(site             ? surfaceHeight(site, u, v)
                                                      : step > 64      ? terrainOnly(u, v)
                                                      : portDeck(u, v) ? -.14
-                                                                      : earthKnot(u, v, &road));
+                                                                      : earthKnot(u, v, &road, true));
             if (i < 0 || i >= samples || j < 0 || j >= samples)
                 continue;
             // Signed distances around the centreline preserve a subpixel stripe.

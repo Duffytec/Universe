@@ -1,4 +1,5 @@
 #include "Roads.h"
+#include "Viaduct.h"
 #include "Quarters.h"
 #include "Suburbs.h"
 #include "Coast.h"
@@ -519,10 +520,10 @@ constexpr int cells = 32;
 constexpr double step = townPitch / cells;
 constexpr double shoulder = 128.;
 struct Cut {
-    V a, b;
-    double width;
-    V axis;
-    double inv;
+    V a, axis;
+    double width, inv;
+    uint16_t index, route;
+    int span = -1;
 };
 struct Ref {
     uint16_t line, next;
@@ -534,6 +535,8 @@ struct Page {
     std::vector<Town> towns;
     std::shared_ptr<const CityPage> city;
     std::vector<Cut> paths;
+    uint16_t serial = 0, route = 0;
+    std::vector<BridgeSpan> spans;
     std::vector<Ref> refs;
     std::array<uint16_t, cells * cells> heads{};
     int cell(double dx) const { return std::clamp(int(dx / step), 0, cells - 1); }
@@ -543,10 +546,11 @@ struct Page {
                std::min(a.z, b.z) < corner.z + townPitch + gap && std::max(a.z, b.z) > corner.z - gap;
     }
     void segment(V a, V b, double width, double margin = shoulder) {
+        ++serial;
         if (!near(a, b, margin) || d2(a, b) < 1.e-6)
             return;
         auto id = uint16_t(paths.size());
-        paths.push_back({a, b, width, b - a, 1. / d2(a, b)});
+        paths.push_back({a, b - a, width, 1. / d2(a, b), serial, route});
         int i0 = cell(std::min(a.x, b.x) - corner.x - margin),
             i1 = cell(std::max(a.x, b.x) - corner.x + margin);
         int j0 = cell(std::min(a.z, b.z) - corner.z - margin),
@@ -559,6 +563,61 @@ struct Page {
                 refs.push_back({id, head});
                 head = uint16_t(refs.size());
             }
+    }
+    // Only actual inter-town links may cross a channel. Generate collars
+    // with the whole neighbouring chord visible on either side of a page
+    // boundary. The 128 m road halo is wider than two adjacent spans.
+    void markSpans(size_t first) {
+        for (size_t i = first; i < paths.size(); ++i) {
+            auto& c = paths[i];
+            V b = c.a + c.axis;
+            V mid = c.a + c.axis * .5;
+            if (c.inv > 1. / 81. || !near(c.a, b, 64.))
+                continue;
+            double h = naturalElevation(mid.x, mid.z);
+            // Retain ordinary fills at the shore and for shallow cuts.
+            // Deep, dry ravines can use the same trestle construction.
+            double gap = mid.y - h;
+            if (gap < 4.18 || (h > -1.2 && gap < 24.))
+                continue;
+            // A road inside an already terraced town remains at grade.
+            bool city = false;
+            for (auto& t : towns) {
+                V q = t.local(mid);
+                if (std::abs(q.x) < t.halfX() + 46. && std::abs(q.z) < t.halfZ() + 46.) {
+                    city = true;
+                    break;
+                }
+            }
+            // Several arcs may share one gate, then fork. Put abutments
+            // beyond the entire conflict area, never through a traffic lane.
+            for (auto head = heads[bucket(mid.x, mid.z)]; head && !city;) {
+                auto ref = refs[head - 1];
+                head = ref.next;
+                const auto& other = paths[ref.line];
+                if (other.route == c.route)
+                    continue;
+                V q = mid - other.a;
+                double u = saturate((q.x * other.axis.x + q.z * other.axis.z) * other.inv);
+                double reach = .5 / std::sqrt(c.inv) + c.width + other.width + 2.;
+                city = d2(mid, other.a + other.axis * u) < square(reach);
+            }
+            if (city)
+                continue;
+            bool start = i == first || paths[i - 1].route != c.route || paths[i - 1].span < 0 ||
+                         d2(paths[i - 1].a + paths[i - 1].axis, c.a) > .01;
+            BridgeSpan span{c.a, b, c.width, start, true, c.index};
+            if (!start) {
+                auto& prev = spans.back();
+                prev.last = false;
+                auto u = prev.across(), v = span.across();
+                double skew = (u.x * v.z - u.z * v.x) / std::max(.5, 1. + u.Dot(v));
+                prev.endSkew = skew;
+                span.startSkew = -skew;
+            }
+            c.span = int(spans.size());
+            spans.push_back(span);
+        }
     }
     struct PlotRef {
         const Residence* plot;
@@ -930,6 +989,7 @@ void prepare(Page& out, int ix, int iz) {
             if (residential(a) && out.near(a.p, a.p, std::hypot(a.halfX(), a.halfZ()) + fringeWidth + 47.))
                 out.estate(a);
         }
+    size_t first = out.paths.size();
     for (int j = iz - 3; j <= iz + 3; ++j)
         for (int i = ix - 3; i <= ix + 3; ++i) {
             auto a = district(i, j);
@@ -938,10 +998,14 @@ void prepare(Page& out, int ix, int iz) {
             for (int dz = 0; dz <= 2; ++dz)
                 for (int dx = dz ? -2 : 1; dx <= 2; ++dx) {
                     auto b = district(i + dx, j + dz);
-                    if (b.exists() && out.near(a.p, b.p, maxTownRadius + shoulder + 220.) && neighbours(a, b))
+                    if (b.exists() && out.near(a.p, b.p, maxTownRadius + shoulder + 220.) && neighbours(a, b)) {
+                        ++out.route;
+                        out.serial = 0;
                         connect(out, a, b);
+                    }
                 }
         }
+    out.markSpans(first);
     fillQuarters(out);
 }
 // Fixed-size shared working set. The terrain workers are short lived; they
@@ -978,8 +1042,8 @@ constexpr double missed = 1.e7;
 struct Sample {
     double d = missed, h = 0., dx = 0., dz = 0., width = 0., cross = 80., urban = 0., foundation = 0.;
     bool built = false;
-    double yard = 0., platform = 0.;
-    void offer(double x, double z, double elevation, double half) {
+    double yard = 0., platform = 0., opening = 0.;
+    bool offer(double x, double z, double elevation, double half) {
         double distance = std::sqrt(x * x + z * z);
         if (distance - half < d - width) {
             if (d < 64. && std::abs(x * dz - z * dx) > .49 * d * distance)
@@ -989,8 +1053,10 @@ struct Sample {
             dx = x;
             dz = z;
             width = half;
+            return true;
         } else if (distance < 64. && std::abs(x * dz - z * dx) > .49 * d * distance)
             cross = std::min(cross, distance - half);
+        return false;
     }
     Pavement service{};
     Pavement pavement() const {
@@ -1121,12 +1187,54 @@ Sample inspect(double x, double z) {
         double t = saturate(((x - lane.a.x) * lane.axis.x + (z - lane.a.z) * lane.axis.z) * lane.inv);
         V near = lane.a + lane.axis * t;
         double dx = x - near.x, dz = z - near.z;
-        if (dx * dx + dz * dz < square(std::min(shoulder, s.d + 2.)))
-            s.offer(dx, dz, near.y, lane.width);
+        if (dx * dx + dz * dz < square(std::min(shoulder, s.d + 2.)) && s.offer(dx, dz, near.y, lane.width))
+            s.opening = lane.span < 0 ? 0. : a.spans[lane.span].opening(t);
     }
     return s;
 }
 } // namespace
+// Broad phase uses the existing 96 m road index. Only a moving root that
+// overlaps a pile asks for per-part tests, never the full visual mesh.
+int crossingPiles(V p, double radius, std::array<V, 8>& result) {
+    auto& a = page(p.x, p.z);
+    if (a.spans.empty())
+        return 0;
+    int count = 0;
+    double distance = square(radius + .78);
+    for (auto head = a.heads[a.bucket(p.x, p.z)]; head;) {
+        auto ref = a.refs[head - 1];
+        head = ref.next;
+        auto& c = a.paths[ref.line];
+        if (c.span < 0)
+            continue;
+        auto& s = a.spans[c.span];
+        if (s.last || p.y >= s.b.y + radius - 1.2 || d2(p, s.b) > square(radius + s.width + .78))
+            continue;
+        for (int side : {-1, 1}) {
+            V pile = s.pile(side);
+            if (d2(pile, p) <= distance) {
+                result[count++] = pile;
+                if (count == int(result.size()))
+                    return count;
+            }
+        }
+    }
+    return count;
+}
+std::vector<BridgeSpan> nearbyBridges(V eye, double range) {
+    std::vector<BridgeSpan> result;
+    for (int j = cz(eye.z - range); j <= cz(eye.z + range); ++j) {
+        for (int i = cx(eye.x - range); i <= cx(eye.x + range); ++i) {
+            const auto& a = page(i * townPitch, j * townPitch + townOffset);
+            for (auto& s : a.spans) {
+                V m = (s.a + s.b) * .5;
+                if (cx(m.x) == i && cz(m.z) == j && d2(m, eye) < square(range))
+                    result.push_back(s);
+            }
+        }
+    }
+    return result;
+}
 std::vector<std::shared_ptr<const CityPage>> cityPages(V p, double range) {
     std::vector<std::shared_ptr<const CityPage>> out;
     if (index.density.empty() || d2(p, {}) < square(18400.))
@@ -1165,10 +1273,10 @@ bool developed(double x, double z, double margin) {
     auto s = inspect(x, z);
     return s.built || s.d < s.width + margin || s.service.paved(margin);
 }
-double gradeLandscape(double x, double z, double natural, Pavement* paint) {
+double gradeLandscape(double x, double z, double natural, Pavement* paint, bool bed) {
     auto s = inspect(x, z);
     if (paint)
-        *paint = s.pavement();
+        *paint = bed && s.opening > .3 ? Pavement{} : s.pavement();
     double base = natural + s.urban * (s.foundation - natural);
     auto yard = [&](double y) {
         if (s.yard <= 0.)
@@ -1179,14 +1287,17 @@ double gradeLandscape(double x, double z, double natural, Pavement* paint) {
     if (s.d > shoulder)
         return yard(base);
     double dist = std::max(0., s.d - s.width - 1.44);
+    double open = bed ? s.opening : 0.;
     if (dist < .01)
-        return s.h;
+        return s.h + (base - s.h) * open;
+    if (open >= 1.)
+        return yard(base);
     double k = std::clamp(15. + std::abs(base - s.h) * 1.18, 19.,
                           s.width == laneWidth ? 31. : shoulder - s.width - 1.5);
     if (dist >= k)
         return yard(base);
     double cut = s.h + std::clamp(base - s.h, -dist * .61, dist * .78) * smooth(dist / 12.);
-    return yard(cut + (base - cut) * smooth(dist / k));
+    return yard(cut + (base - cut) * (open + (1. - open) * smooth(dist / k)));
 }
 
 RoadNetwork roadNetwork(V eye, double range) {
@@ -1591,6 +1702,47 @@ double probe(V p, double radius, bool landing) {
     const auto& a = page(p.x, p.z);
     double best = -1.e6;
     int bin = a.bucket(p.x, p.z);
+    if (!a.spans.empty()) {
+        for (auto k = a.heads[bin]; k;) {
+            auto ref = a.refs[k - 1];
+            k = ref.next;
+            const auto& lane = a.paths[ref.line];
+            if (lane.span < 0)
+                continue;
+            const auto& s = a.spans[lane.span];
+            V q = p - s.a;
+            V normal = s.across();
+            double lateral = q.Dot(normal);
+            if (std::abs(lateral) > s.width + s.lip + radius)
+                continue;
+            V advance{-normal.z, 0., normal.x};
+            double along = q.Dot(advance);
+            double len = lane.axis.Dot(advance);
+            if (!landing && !s.last && p.y < s.b.y - .62 && std::abs(along - len) < 1.15 + radius) {
+                if (p.y > s.b.y - 1.93 - radius && std::abs(lateral) < s.width + radius)
+                    return s.b.y;
+                if (flat(p, s.pile(-1)) < radius + .731 || flat(p, s.pile(1)) < radius + .731)
+                    return s.b.y;
+            }
+            double origin = lateral * s.startSkew;
+            double extent = len + lateral * s.endSkew - origin;
+            if (along < origin - .072 || along > origin + extent + .072)
+                continue;
+            double h = s.a.y + lane.axis.y * saturate((along - origin) / extent) + s.top;
+            double dy = p.y - h;
+            if (landing) {
+                if (dy >= -.46)
+                    best = std::max(best, h);
+                if (dy >= .68 && std::abs(lateral) > s.width + s.rail - .17)
+                    best = std::max(best, h + 1.03);
+            } else {
+                if (dy < -.46 && dy > -1.03 - radius)
+                    return h;
+                if (dy >= -.46 && dy < 1.03 && std::abs(lateral) + radius > s.width + s.rail - .17)
+                    return h + 1.03;
+            }
+        }
+    }
     if (a.city)
         if (auto quarter = a.city->at(bin)) {
             V origin = a.city->origin(bin);

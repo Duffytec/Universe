@@ -255,7 +255,32 @@ void main(){
     }
 #endif
 #ifndef HEIGHTFIELD
-    if(kind==41) {
+    if(kind==45){
+        // Distance to edge markings in deck coordinates. Antialias thin
+        // paint and remove the transverse joints before they can shimmer.
+        base=vec3(.422,.416,.392);
+        if(n.y>.72) {
+            float q=abs(modelPos.x-.5*modelPos.z);
+            float w=.5*modelPos.z-1.06;
+            float aa=max(.016,fwidth(q)*.67);
+            float edge=(1.-smoothstep(.072-aa,.072+aa,abs(w-.291-q)));
+            float dash=abs(fract(modelPos.y/texCoord.x*3.)-.5);
+            float center=(1.-smoothstep(.062-aa,.062+aa,q))*(1.-smoothstep(.266,.315,dash));
+            vec3 fine=texture(noiseMap,(P.xz+geoShift)*.169).rgb;
+            vec3 coarse=texture(noiseMap,(P.xz+geoShift)*.027).rgb;
+            float patch=texture(soilColor,vec3(P.xz*.235,2.)).r;
+            float tracks=abs(abs(q-.49*w)-.883);
+            base=vec3(.213,.218,.226)*(.592+.342*fine.r+.392*coarse.g+.276*patch);
+            base-=.021*(1.-smoothstep(.076,.39,tracks));
+            float chalk=(.69+.279*fine.y)*(1.-smoothstep(.14,1.1,aa));
+            base=mix(base,vec3(.822,.837,.829),edge*chalk);
+            base=mix(base,vec3(.92,.74,.34),center*chalk);
+            float joint=min(modelPos.y,texCoord.x-modelPos.y);
+            base*=1.-.423*(1.-smoothstep(.014,.071,joint))*(1.-smoothstep(31.,89.,dist));
+            base*=1.-.22*smoothstep(w-.124,w+.82,q);
+            spec=.038;shine=25.;
+        }
+    }else if(kind==41) {
         vec2 k=abs(modelPos.xy-vec2(1.03,2.185))/vec2(1.03,2.185);
         float a=1.-smoothstep(.61,1.,max(k.x,k.y));
         base=mix(vec3(.247,.256,.267),base,a);
@@ -631,7 +656,7 @@ void main(){
     }
     if(world==0&&kind==15)result*=.935-.103*smoothstep(.73,1.,max(result.r,result.g));
     result+=light+vis*key*spec*pow(max(0.,dot(sun,ref)),shine)*(terra?smoothstep(.0,.18,sun.y):1.);
-    if(footprints>0 && dist<44. && n.y>.48 && (kind==15 || kind==4 || kind==5 || kind==19 || kind==12 || kind==7)){
+    if(footprints>0 && dist<44. && n.y>.48 && (kind==45 || kind==15 || kind==4 || kind==5 || kind==19 || kind==12 || kind==7)){
         float ao=0.;
         for (int k=0;k<footprints;k++) {
             vec4 c=contacts[2*k],axes=contacts[2*k+1];
@@ -652,7 +677,7 @@ void main(){
         }
         result+=(base+.048)*pool*(1.-day)*2.69*(1.-smoothstep(56.,87.,dist));
     }
-    if(streetLamps>0 && dist<69. && (kind==19||kind==4||kind==5||kind==6||kind==12||kind==15||kind==35||kind==37)){
+    if(streetLamps>0 && dist<69. && (kind==45||kind==19||kind==4||kind==5||kind==6||kind==12||kind==15||kind==35||kind==37)){
         vec3 pool=vec3(0.);
         float blocked=0.;
         float dim=1.-smoothstep(-.09,.17,sun.y);

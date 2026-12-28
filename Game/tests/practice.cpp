@@ -29,6 +29,8 @@ int main(int argc, char** argv) {
                 g.step(c);
         };
         switch (e) {
+        case Exercise::Causeway:
+        case Exercise::EastBank:
         case Exercise::Bends:
         case Exercise::FirstLight:
         case Exercise::Boulevard:
@@ -67,6 +69,8 @@ int main(int argc, char** argv) {
                   "return beneath survey");
             break;
         }
+        case Exercise::Gorge:
+        case Exercise::Escarpment:
         case Exercise::Bay:
         case Exercise::Parks:
         case Exercise::Metropolis:
@@ -127,6 +131,7 @@ int main(int argc, char** argv) {
             move(480);
             check(g.ski.on && g.alpine && length(g.ski.v) > 3., "ski");
             break;
+        case Exercise::Channel:
         case Exercise::Skiff:
             check(g.sailing() && g.helmPod()->drive.energy > 0., "skiff ready");
             c.move = 1.;

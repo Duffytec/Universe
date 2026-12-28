@@ -79,9 +79,9 @@ double uplands(double x, double z) {
     }
     return h;
 }
-double knot(int site, double x, double z) {
+double knot(int site, double x, double z, bool bed) {
     if (site == 0)
-        return earthKnot(x, z);
+        return earthKnot(x, z, nullptr, bed);
     double d = hypot(x, z);
     if (site == 1) {
         // A sheltered basalt ridge tapering into the ocean. No port infrastructure.
@@ -134,17 +134,23 @@ constexpr double meanDepth = 88., pulse = 92., closestAt = 48.;
 double cycle() {
     return 2 * pi * massTime * std::pow(orbitM, 1.5) * sqrt(1. - 3. / orbitM);
 }
-} // namespace
-double surfaceHeight(int site, double x, double z) {
+double sampledHeight(int site, double x, double z, bool bed) {
     if (!site && portDeck(x, z))
         return 0.;
     double a = spacing * floor(x / spacing), b = spacing * floor(z / spacing);
     double u = (x - a) / spacing, v = (z - b) / spacing;
     if (u == 0. && v == 0.)
-        return knot(site, x, z);
-    double h0 = knot(site, a + spacing, b), h1 = knot(site, a, b + spacing);
-    return u + v <= 1 ? (1. - u - v) * knot(site, a, b) + u * h0 + v * h1
-                      : (u + v - 1) * knot(site, a + spacing, b + spacing) + (1. - v) * h0 + (1. - u) * h1;
+        return knot(site, x, z, bed);
+    double h0 = knot(site, a + spacing, b, bed), h1 = knot(site, a, b + spacing, bed);
+    return u + v <= 1 ? (1. - u - v) * knot(site, a, b, bed) + u * h0 + v * h1
+                      : (u + v - 1) * knot(site, a + spacing, b + spacing, bed) + (1. - v) * h0 + (1. - u) * h1;
+}
+} // namespace
+double earthFloor(double x, double z) {
+    return sampledHeight(0, x, z, true);
+}
+double surfaceHeight(int site, double x, double z) {
+    return sampledHeight(site, x, z, false);
 }
 double groundHeight(double x, double z) {
     return surfaceHeight(2, x, z);
@@ -267,7 +273,8 @@ double Game::floorAt(V p) const {
         if (p.x < -7. && p.x >= -22. && fabs(p.z - 16.) <= 2. &&
             (p.y >= .315 * (p.x + 7.) - 1.86 || p.x < -18.))
             return std::max(surfaceHeight(0, p.x, p.z), .315 * (p.x + 7.));
-        double h = surfaceHeight(0, p.x, p.z);
+        // Bridge decks, unlike earthworks, have navigable space below them.
+        double h = earthFloor(p.x, p.z);
         if (p.x >= -28.32 && p.x < -7. && std::abs(p.z - ShuttleBoat::dockZ) < 1.925 &&
             p.y >= ShuttleBoat::pierHeight(p.x) - .34)
             h = std::max(h, ShuttleBoat::pierHeight(p.x));

@@ -1,5 +1,6 @@
 #include "Hud.h"
 #include "Coast.h"
+#include "Viaduct.h"
 #include "Suburbs.h"
 #include "Sound.h"
 #include "Blueprint.h"
@@ -1952,6 +1953,75 @@ Game scene(int n) {
         g.earth = g.proper = std::fmod(
             86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
             86400.);
+    }
+    if (n >= 1033 && n < 1038) {
+        g = Game{};
+        startExercise(g, Exercise(int(Exercise::Causeway) + n - 1033));
+        g.toastTime = 0.;
+    }
+    if (n >= 1026 && n <= 1032) {
+        g = Game{};
+        startExercise(g, Exercise::Bends);
+        for (auto& place : townSites()) {
+            if (place.name != "Hong Kong")
+                continue;
+            V target = place.pos + V(-1050., 0., 446.);
+            BridgeSpan s{};
+            double closest = 1.e8;
+            for (auto& q : nearbyBridges(target, 500.)) {
+                if (q.first || q.last || flat(q.a, target) > closest)
+                    continue;
+                s = q;
+                closest = flat(q.a, target);
+            }
+            if (closest >= 1.e8)
+                throw std::runtime_error("Bridge missing at the bay");
+            auto side = s.across();
+            V along{-side.z, 0., side.x};
+            auto centre = (s.a + s.b) * .5;
+            g.earth = g.proper = std::fmod(86400. + ((n == 1031   ? 20.21
+                                                      : n == 1032 ? 7.38
+                                                                  : 14.63) -
+                                                     7.5 - place.location.lon * (12. / pi)) *
+                                                        3600.,
+                                           86400.);
+            g.car = {centre + side * 2.21, 0.};
+            g.car.yaw = azimuth(-along);
+            g.car.pos.y = g.floorAt(g.car.pos);
+            g.body = {s.edge(-4., .36), g.car.yaw};
+            g.body.pos.y = g.floorAt(g.body.pos);
+            g.toastTime = 0.;
+            if (n == 1028 || n == 1031) {
+                g.thirdPerson = true;
+                g.panSurface = 0.;
+                g.tiltSurface = .21;
+                g.distanceFactor = .66;
+            } else {
+                V eye, look = centre;
+                if (n == 1026) {
+                    eye = centre + side * 127. + along * 180. + V(0., 86., 0.);
+                    look = look - along * 83.;
+                }
+                if (n == 1027 || n == 1032) {
+                    eye = centre + side * 27.3 + along * 19.4 + V(0., 1.61, 0.);
+                    look = look - along * 4.;
+                }
+                if (n == 1029) {
+                    eye = centre + V(0., -3.88, 0.) + side * 3.5;
+                    look = s.a - V(0., 3.26, 0.) - side * .55;
+                }
+                if (n == 1030) {
+                    eye = centre + side * 4. + along * 7.4 + V(0., 1.574, 0.);
+                    look = look - along * 13.;
+                }
+                auto aim = unit(look - eye);
+                g.mode = Mode::Drone;
+                g.thirdPerson = false;
+                g.quad.live = false;
+                g.drone = {eye, azimuth(aim), asin(aim.y)};
+            }
+            break;
+        }
     }
     if (n >= 1020 && n <= 1025) {
         g = Game{};
@@ -5025,6 +5095,16 @@ int main(int argc, char** argv) {
                             g.car.pos.y = g.floorAt(g.car.pos);
                             g.velocity = 14.;
                         }
+                    }
+                    if (i >= 1033 && i < 1043) {
+                        g = Game{};
+                        ui.title = ui.practiceOpen = i >= 1038;
+                        ui.keyFocus = true;
+                        ui.exercise = int(Exercise::Causeway) + (i - 1033) % 5;
+                        startExercise(g, Exercise(ui.exercise));
+                        ui.trial = !ui.title;
+                        ui.resetView(g);
+                        g.toastTime = 0.;
                     }
                     if (i >= 975 && i < 990) {
                         g = Game{};

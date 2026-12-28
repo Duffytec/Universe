@@ -8,8 +8,10 @@
 
 namespace tide {
 double highway(double z);
-double earthKnot(double x, double z, Pavement* road = nullptr);
+double earthKnot(double x, double z, Pavement* road = nullptr, bool bed = false);
 double earthBase(double x, double z);
+// Triangulated terrain, including open space under viaducts.
+double earthFloor(double x, double z);
 V overflightTint(double x, double z, double h);
 bool portDeck(double x, double z);
 bool fieldObstacle(V p, double radius);

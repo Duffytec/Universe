@@ -3,6 +3,7 @@
 #include "Landscape.h"
 #include "Suburbs.h"
 #include "Coast.h"
+#include "Viaduct.h"
 
 namespace tide {
 const Activity& activity(Exercise e) {
@@ -22,6 +23,11 @@ const Activity& activity(Exercise e) {
         {"黑洞近轨", "卡冈图雅", "句号 加快时间     X 驾驶     M 星图     H 追踪", ""},
         {"海岛垂降", "夜海", "W / S 推力     G 水平制动     空格 悬停推力", ""},
         {"迎浪游泳", "夜海", "WASD 游动     空格 上浮     Ctrl 下潜     R 回岸", ""},
+        {"跨湾进城", "香港 · 跨海桥", "W 起步    A / D 转向    Tab 驾驶位    N 导航", ""},
+        {"桥下航行", "香港 · 内湾", "W 推进    A / D 转向    空格 制动    E 下水", ""},
+        {"山城高架", "重庆 · 山谷", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
+        {"东岸夜行", "纽约 · 河岸", "W 起步    A / D 转向    Tab 驾驶位    M 地图", ""},
+        {"越岭航拍", "里约热内卢 · 山谷", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
         {"海湾航拍", "香港 · 生成海岸", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
         {"弯道进城", "上海 · 近郊", "W 起步    A / D 转向    N 导航    M 地图", ""},
         {"沿街散步", "悉尼 · 住宅区", "WASD 行走    C 接管汽车    V 无人机    M 地图", ""},
@@ -88,6 +94,92 @@ void startExercise(Game& g, Exercise e, unsigned visit) {
         g.syncAttitude();
     };
     switch (e) {
+    case Exercise::Causeway:
+    case Exercise::Channel:
+    case Exercise::Gorge:
+    case Exercise::EastBank:
+    case Exercise::Escarpment: {
+        // A local reference identifies the desired part of a route. The
+        // exact pose follows the generated road, water and mitered joints.
+        struct Landmark {
+            const char* name;
+            V offset;
+            double hour;
+        };
+        static const Landmark samples[]{
+            {"Hong Kong", {-1426., 0., 975.}, 14.76},      {"Hong Kong", {-1050., 0., 446.}, 10.19},
+            {"Chongqing", {-921., 0., 1737.}, 15.43},      {"New York", {1536., 0., -2545.}, 20.29},
+            {"Rio de Janeiro", {2229., 0., -1902.}, 8.63},
+        };
+        auto& mark = samples[int(e) - int(Exercise::Causeway)];
+        for (auto& place : townSites()) {
+            if (place.rank < 11 || place.name != mark.name)
+                continue;
+            V target = place.pos + mark.offset;
+            auto spans = nearbyBridges(target, 436.);
+            double nearest = 1.e8;
+            const BridgeSpan* selected = nullptr;
+            for (auto& q : spans) {
+                double d = flat(q.a, target);
+                if (q.first || q.last || d >= nearest)
+                    continue;
+                selected = &q;
+                nearest = d;
+            }
+            if (!selected)
+                continue;
+            auto& span = *selected;
+            auto side = span.across();
+            V along{-side.z, 0., side.x};
+            V centre = (span.a + span.b) * .5;
+            auto direction = (place.pos - centre).Dot(along) > 0. ? along : -along;
+            double yaw = azimuth(direction), sign = right(yaw).Dot(side);
+            g.earth = g.proper =
+                std::fmod(86400. + (mark.hour - 7.5 - place.location.lon * (12. / pi)) * 3600., 86400.);
+            if (e == Exercise::Channel) {
+                // Same printed hull and pontoons as the harbour launch.
+                startExercise(g, Exercise::Skiff);
+                if (auto pod = g.helmPod()) {
+                    auto& hull = g.work.pieces[pod->base];
+                    hull.p = centre + side * 43.2;
+                    hull.p.y = g.waterAt(hull.p) + .08;
+                    hull.yaw = azimuth(-side);
+                    hull.pitch = hull.bank = 0.;
+                    hull.v = {};
+                    g.attach();
+                    g.rideSkiff();
+                    g.panSurface = .121;
+                    g.tiltSurface = -.157;
+                    g.distanceFactor = 1.29;
+                }
+            } else {
+                g.body = {span.edge(sign * (span.width + .238), sign > 0. ? .92 : .08), yaw, -.04};
+                g.body.pos.y = g.floorAt(g.body.pos);
+            }
+            g.car = {centre + right(yaw) * (span.width * .478), yaw};
+            g.car.pos.y = g.floorAt(g.car.pos);
+            if (e == Exercise::Causeway || e == Exercise::EastBank) {
+                g.command(Command::Car);
+                g.thirdPerson = true;
+                g.tiltSurface = -.158;
+                g.panSurface = .041;
+                g.distanceFactor = .826;
+            } else if (e != Exercise::Channel) {
+                bool high = e == Exercise::Escarpment;
+                V p = centre - direction * (high ? 121. : 78.) + side * (high ? -116. : 81.);
+                p.y = std::max(centre.y + (high ? 50. : 26.), g.floorAt(p) + 21.);
+                auto aim = unit(centre + direction * (high ? 46. : 31.) - p);
+                g.command(Command::Drone);
+                g.drone = {p, azimuth(aim), asin(aim.y)};
+                g.quad.start(g.drone);
+            }
+            g.traffic.neighbourhood(0., g.earth, g.active().pos, g.body.pos, g.car.pos, {}, g.car.yaw, {});
+            g.say(activity(e).controls);
+            return;
+        }
+        startExercise(g, Exercise::Drive);
+        return;
+    }
     case Exercise::Bay:
     case Exercise::Bends:
     case Exercise::Verge:

@@ -186,9 +186,10 @@ void Game::collect() {
     if (mode != Mode::Foot || phase != Phase::Ground)
         return;
     V p = body.pos + forward(body.yaw) * 1.12;
-    double floor = surfaceHeight(site(), p.x, p.z);
+    double floor = floorAt(p);
     bool water = waterAt(p) > floor + .32 && body.pos.y < waterAt(p) + 1.;
-    if (!site() && !water && p.x > -7. && p.x < 126. && p.z > -111. && p.z < 91.) {
+    if (!site() && !water &&
+        ((p.x > -7. && p.x < 126. && p.z > -111. && p.z < 91.) || roadSample(p.x, p.z).paved(.15))) {
         say("铺装地面   /   拆解退役设备或到野外采矿");
         return;
     }

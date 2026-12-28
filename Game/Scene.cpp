@@ -1,5 +1,6 @@
 #include "Scene.h"
 #include "Suburbs.h"
+#include "Viaduct.h"
 #include "Scenery.h"
 #include <map>
 #include <tuple>
@@ -34,6 +35,88 @@ struct Model {
         rod(pos - X * (width * .5), pos + X * (width * .5), r, col, Tread);
     }
 };
+
+// Dimensions are in metres from the civil alignment, independent of LOD.
+// Only the top needs skewed corners. Longitudinal beams and the two rows
+// of rails share the same mitred ends as the lane surface.
+void bridgeModel(Lists& draft, const BridgeSpan& s, double dist, double ground, double close, double medium) {
+    Model m(draft);
+    auto u = s.across();
+    V axis = s.b - s.a, along{-u.z, 0., u.x};
+    V stone{.583, .561, .529}, steel{.263, .315, .321}, zinc{.66, .665, .653};
+    bool detail = dist < close + 76.;
+    bool mid = dist < medium + 89.;
+    double wide = s.width + s.lip, top = s.top;
+    // Pack the two joint slopes in the colour attribute. No dedicated
+    // vertex buffer. Re-use the same instanced box for every deck.
+    m.put((s.a + s.b) * .5 + Y * (top - .295), u * (wide * 2.), Y * .59, axis, {s.startSkew, s.endSkew, .0},
+          BridgeDeck, Box);
+    auto beam = [&](double x, double y, double dx, double dy, V tint, Material finish) {
+        V a = s.edge(x, 0.), b = s.edge(x, 1.);
+        m.put((a + b) * .5 + Y * (top + y), u * dx, Y * dy, b - a, tint, finish, Box);
+    };
+    if (!s.last) {
+        double h = s.b.y - ground;
+        auto col = mid ? Tube : Box;
+        for (int i : {-1, 1}) {
+            V p = s.pile(i);
+            m.put(p - Y * ((h + 1.28) * .5), u * 1.46, Y * (h - 1.28), along * 1.46, stone * .927, Concrete,
+                  col);
+            if (mid) {
+                m.put(p - Y * (h - 2.46), u * 1.868, Y * .61, along * 1.868, stone * .7, Concrete, col);
+                m.put(p - Y * 1.952, u * 1.6, Y * .355, along * 1.6, stone * .82, Concrete, col);
+                if (ground < -2.7 && s.b.y > 1.)
+                    m.put({p.x, -1.84, p.z}, u * 1.485, Y * 1.31, along * 1.485, steel * .91, Concrete, col);
+            }
+        }
+        m.put(s.b - Y * 1.431, u * (s.width * 1.92), Y * 1.006, along * 1.918, stone, Concrete, Box);
+        if (detail)
+            m.put(s.b - Y * 1.855, u * (s.width * 1.977), Y * .185, along * 2.014, stone * .768, Concrete, Box);
+    }
+    if (s.first || s.last) {
+        for (int k : {0, 1})
+            if (k ? s.last : s.first) {
+                V p = k ? s.b : s.a;
+                m.put(p - Y * 3.018, u * (wide * 2. + .38), Y * 5.92, along * 1.96, stone, Concrete, Box);
+            }
+    }
+    for (int side : {-1, 1}) {
+        double x = side * (s.width + s.rail);
+        beam(x, .18, .462, .41, stone, Concrete);
+        if (!mid)
+            continue;
+        beam(side * (wide - .061), -.387, .163, .24, stone * .87, Concrete);
+        beam(side * (s.width - .392), -.75, .597, .58, steel, Metal);
+        beam(x, .884, .113, .24, zinc, Metal);
+        beam(x, .579, .077, .08, zinc * .737, Metal);
+        if (detail) {
+            beam(x, .999, .12, .054, zinc * .856, Metal);
+            beam(x, -.651, .149, .149, ink * .681, Metal);
+            beam(side * (s.width - .392), -1.013, .764, .1, steel * 1.275, Metal);
+            beam(side * s.width * .32, -.803, .438, .486, steel, Metal);
+            int posts = std::max(2, int(std::round(flat(s.a, s.b) / 2.17)));
+            for (int j = 0; j < posts; ++j) {
+                V q = s.edge(x, (j + .5) / posts) + Y * top;
+                m.put(q + Y * .673, u * .097, Y * .733, along * .093, steel, Metal, Box);
+                if (j % 3 == 0)
+                    m.put(q + Y * .885 - u * (.065 * side), u * .024, Y * .144, along * .196,
+                          side > 0 ? V(.95, .592, .107) : white, Paint, Box);
+            }
+        }
+        // Stagger the lamp columns. These are anchored to joints so that
+        // they agree in overlapping render pages and in both directions.
+        if ((s.index & 1) != (side > 0))
+            continue;
+        V p = s.edge(x, .032);
+        m.put(p + Y * 3.86, u * .156, Y * 7.51, along * .159, steel, Metal, Box);
+        m.rod(p + Y * 7.55, p + Y * 8.29 - u * (side * 1.382), .057, steel, Metal, Box);
+        m.put(p + Y * 8.29 - u * (side * 1.52), u * .822, Y * .166, along * .359, steel, Metal, Box);
+        m.put(p + Y * 8.198 - u * (side * 1.571), u * .642, Y * .058, along * .286, V(1., .86, .641), StreetLED,
+              Box);
+        if (detail)
+            m.put(p + Y * .854, u * .283, Y * 1.17, along * .282, zinc, Metal, Box);
+    }
+}
 
 // Imported buildings share the same finite set of shapes as the roof
 // sampler. Paint varies by parcel, never by the current streaming page.
@@ -1644,6 +1727,31 @@ void Scene::streets(V eye, int quality) {
             cache.canopy.push_back({floats(p - moving.origin), float(h), float(cos(angle)), float(sin(angle)),
                                     float(tone), float(kind)});
         };
+        const double bridgeRange = quality == 2 ? 3150. : quality == 1 ? 2395. : 1630.;
+        for (const auto& span : nearbyBridges(eye, bridgeRange)) {
+            V mid = (span.a + span.b) * .5;
+            double dist = length(mid - eye);
+            if (dist > bridgeRange + 68.)
+                continue;
+            double ground = std::min(span.b.y - 4.9, naturalElevation(span.b.x, span.b.z) - 5.5);
+            bridgeModel(draft, span, dist, ground, detailed, middle);
+            if (dist < 160.) {
+                int side = (span.index & 1) ? 1 : -1;
+                V lamp = span.edge(side * (span.width + span.rail), .032) + Y * 8.198 -
+                         span.across() * (side * 1.571);
+                cache.lights.push_back(floats(lamp - moving.origin));
+            }
+            double height = mid.y - ground;
+            for (int k : {int(Box), int(Tube)}) {
+                auto& items = draft[k];
+                if (items.empty())
+                    continue;
+                cache.blocks.push_back({mid - Y * (height * .5), .5 * (height + length(span.b - span.a)) + 17.,
+                                        bridgeRange, int(cache.parts.size()), int(items.size()), Shape(k)});
+                cache.parts.insert(cache.parts.end(), items.begin(), items.end());
+                items.clear();
+            }
+        }
         cache.district = {};
         double lightRange = flat(eye, initial) < 536. ? -1.e9 : 1240.;
         for (auto t : nearbyTowns(eye, radius + fringeWidth)) {

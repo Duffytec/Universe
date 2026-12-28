@@ -73,6 +73,9 @@ void main(){
 #else
     mat3 basis=mat3(ax,ay,az);
     P=center+basis*(material.w<0.?local*.5:local);
+    if(material.w==45.) {
+        P.xz+=normalize(az.xz)*local.x*length(ax)*mix(material.x,material.y,local.z+.5);
+    }
 #endif
     vec3 sh=transpose(lightFrame)*(P-lightCenter)/shadowExtent;
     // Keep unused distances inside the clip volume on software drivers too.
@@ -84,6 +87,7 @@ void main(){
     N=normalize(terrain.yzw);
 #else
     N=normalize(basis*(normal/vec3(dot(ax,ax),dot(ay,ay),dot(az,az))));
+    if(material.w==45. && abs(normal.y)>.5) N=normalize(cross(az,ax))*sign(normal.y);
 #endif
     paintedSurface=material;
     modelPos=vec3(0.);

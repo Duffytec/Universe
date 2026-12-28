@@ -234,23 +234,27 @@ int main(int argc, char** argv) {
     CHECK(def.active() && def.cue(car, forward(0.)).direction.z < -.5);
     CHECK(def.cue(car, forward(pi)).reverse);
     CHECK(!planRoad(car, forward(0.), V{7.e6, 0., 0.}, false).active());
-    for (auto exercise : {Exercise::Boulevard, Exercise::Bends, Exercise::FirstLight}) {
+    for (auto exercise :
+         {Exercise::Boulevard, Exercise::Bends, Exercise::FirstLight, Exercise::Causeway, Exercise::EastBank}) {
         // Closed-loop fixture, not a gameplay assist. Motion goes exclusively
         // through the same steering, pedals, tyres, terrain and contacts as play.
         Game vehicle;
         startExercise(vehicle, exercise);
-        bool local = exercise != Exercise::Boulevard;
+        bool bridge = exercise == Exercise::Causeway || exercise == Exercise::EastBank;
+        bool local = !bridge && exercise != Exercise::Boulevard;
         V goal = district(1, -1).p;
-        if (local) {
-            std::string name = exercise == Exercise::Bends ? "Shanghai" : "New York";
+        if (local || bridge) {
+            std::string name = exercise == Exercise::Bends      ? "Shanghai"
+                               : exercise == Exercise::Causeway ? "Hong Kong"
+                                                                : "New York";
             for (auto& s : townSites())
                 if (s.name == name && s.rank >= 11)
                     goal = s.pos;
-            CHECK(flat(goal, vehicle.car.pos) < 2400.);
+            CHECK(flat(goal, vehicle.car.pos) < (bridge ? 3300. : 2400.));
             std::cout << name << "\n";
         }
         auto guide = planRoad(vehicle.car.pos, forward(vehicle.car.yaw), goal, false);
-        CHECK(guide.active() && guide.turns.size() > 0);
+        CHECK(guide.active() && (bridge || guide.turns.size() > 0));
         Control hand;
         double peak = 0., speed = 0., length = 0.;
         int impacts = 0, unpaved = 0;
@@ -320,7 +324,7 @@ int main(int argc, char** argv) {
             }
         }
         std::cout << "Dynamic contacts " << impacts << " off pavement " << unpaved << "\n";
-        CHECK(arrived && length > (local ? 350. : 4900.) && peak < 5. && !impacts && !unpaved);
+        CHECK(arrived && length > (local ? 350. : bridge ? 1400. : 4900.) && peak < 5. && !impacts && !unpaved);
     }
     auto links = regionalRoads({}, 8050.);
     int lateral = 0, miss = 0, blocked = 0;
