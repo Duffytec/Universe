@@ -70,25 +70,8 @@ float visibility(float cosine){
     }
     return mix(s,1.,smoothstep(.415,.49,edge));
 }
-float edge(vec2 coord,float thickness){
-    vec2 f=abs(fract(coord+.5)-.5)/max(fwidth(coord),vec2(.0001));
-    return 1.-smoothstep(.0,thickness,min(f.x,f.y));
-}
 // The port and the active town share one reflection and contact field.
-uniform sampler2D skyline;
-uniform vec3 skylineOrigin;
-uniform vec2 skylineAxis;
-vec2 skylineUV(vec2 pos){
-    vec2 d=pos-skylineOrigin.xz;
-    return vec2(dot(d,skylineAxis),dot(d,vec2(-skylineAxis.y,skylineAxis.x)))+.5;
-}
-bool insideSkyline(vec2 pos){
-    vec2 uv=abs(skylineUV(pos)-.5);
-    return max(uv.x,uv.y)<.5;
-}
-float roofAt(vec2 pos,float level){
-    return 255.*textureLod(skyline,skylineUV(pos),level).r;
-}
+#include "skyline.glsl"
 #ifndef HEIGHTFIELD
 in vec2 texCoord;
 #include "facade.glsl"
@@ -245,7 +228,12 @@ void main(){
     float warm=terra?smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y)):0.;
     vec3 light=vec3(0);
 #ifndef HEIGHTFIELD
-    if(kind==38||kind==39){
+    if(kind==41) {
+        vec2 k=abs(modelPos.xy-vec2(1.03,2.185))/vec2(1.03,2.185);
+        float a=1.-smoothstep(.61,1.,max(k.x,k.y));
+        base=mix(vec3(.247,.256,.267),base,a);
+        spec=.013;
+    }else if(kind==38||kind==39){
         vec2 q=modelPos.xy-vec2(.23,.635);
         float t=mod(crossingTime+(kind==39?24.:0.),48.);
         vec3 bulb=t<20.?vec3(.12,1.,.49):t<23.?vec3(1.,.63,.07):vec3(1.,.063,.024);
@@ -255,7 +243,7 @@ void main(){
         base*=.56;
         light+=bulb*(1.-smoothstep(.112-fw,.14+fw,radius))*1.68;
         light+=bulb*exp(-radius*6.23)*(.382-.32*day);
-    }else if(kind>=26){
+    }else if(kind>=26&&kind<=40){
         architecture(base,light,spec,shine,n,ray,ref,dist,fres,day,warm,kind);
     }else if((kind==3||kind==18)&&abs(n.y)<.8){
         curtainWall(base,light,spec,shine,n,ray,ref,dist,fres,day,warm,kind==18);
@@ -624,6 +612,7 @@ void main(){
         }
     }
     if(kind==1)result=mat.rgb*1.21+.12;
+    if(kind==42)result=mix(result,mat.rgb*1.21+.12,1.-smoothstep(-.127,.041,sun.y));
 #ifndef HEIGHTFIELD
     if(kind==20 && n.y>.83){
         vec2 p=modelPos.xy;

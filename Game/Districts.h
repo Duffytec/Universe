@@ -5,9 +5,17 @@ namespace tide {
 // One cell owns a settlement; its roads and influence may cross into adjacent cells.
 // All local street, parcel and collision coordinates are metres in the same frame.
 constexpr double townPitch = 3072., townOffset = -1280.;
+// The JRC building-height overviews are reduced to eight bytes at each
+// Natural Earth urban centre. These are priors for massing, not addresses.
+struct Morphology {
+    uint8_t core = 0, typical = 0, high = 0, peak = 0, density = 0, east = 0, south = 0, samples = 0;
+    bool valid() const { return samples >= 3; }
+};
+static_assert(sizeof(Morphology) == 8);
 struct Town {
     int i = 0, j = 0, nx = 0, nz = 0, place = -1;
     uint32_t seed = 0;
+    Morphology city{};
     V p{}, u{1., 0., 0.}, v{0., 0., 1.};
     double yaw = 0., sx = 0., sz = 0., intensity = 0., aridity = 0.;
     std::array<int16_t, 13> xLines{}, zLines{};
@@ -39,6 +47,7 @@ struct TownSite {
     V pos{};
     std::string name;
     int rank = 0;
+    Morphology city{};
 };
 std::string townLabel(const Town&);
 std::string regionLabel(V p);
@@ -66,12 +75,17 @@ Pavement roadSample(double x, double z);
 bool developed(double x, double z, double margin);
 double gradeLandscape(double x, double z, double natural, Pavement* paint = nullptr);
 enum class Use : uint8_t { Terrace, Flats, Business, Works, House, Park };
+enum class Exterior : uint8_t { Ordinary, Shop, Estate, Office, Apartment };
 struct Parcel {
     V base, size;
     uint32_t id;
     Use use;
     int floors;
+    Exterior shell = Exterior::Ordinary;
+    bool flipped = false;
 };
+// Positions relative to the lot centre, in the street basis. A zero height is a gap.
+double roofHeight(const Parcel& lot, double x, double z, double radius = 0.);
 inline double ridge(const Parcel& lot) {
     return lot.use == Use::House ? std::min(2.18, lot.size.z * .154) : 0.;
 }
@@ -93,6 +107,20 @@ struct Block {
     int count = 0;
 };
 Block blockPlan(const Town&, int i, int j);
+enum class FixtureKind : uint8_t { Stop, Seat, Cycle, Vendor, Hydrant, Mail, Bin, Pole, Car };
+struct Fixture {
+    FixtureKind kind;
+    V pos;
+    uint8_t quarter = 0, variant = 0;
+    // Width and depth are measured in the town axes after rotation.
+    V dimensions() const;
+};
+struct Streetside {
+    std::array<Fixture, 32> item;
+    int count = 0;
+};
+bool parking(const Parcel& lot);
+Streetside furnish(const Town&, int i, int j, const Block&);
 bool districtObstacle(V p, double r);
 double districtSupport(V p);
 } // namespace tide

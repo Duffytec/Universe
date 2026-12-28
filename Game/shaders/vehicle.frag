@@ -1,7 +1,7 @@
 #version 330 core
 // The two-sided trim uses separate windscreen meshes. All individual solids
 // remain opaque. Glass is submitted after the corresponding cabin.
-in vec3 P,N,shadowPos,trim;
+in vec3 P,N,shadowPos,trim,modelPos;
 in vec4 paintedSurface;
 in vec2 texCoord,finish;
 flat in vec2 channel;
@@ -14,6 +14,7 @@ uniform vec3 eye,sun,cabinLight,ram,dial,planetDirection;
 uniform float planetFlux;
 uniform float eclipse,seaLevel,clearance,draft,cruise;
 #include "lamps.glsl"
+#include "skyline.glsl"
 out vec4 pixel;
 
 float visibility(float cosine){
@@ -54,9 +55,11 @@ vec3 environment(vec3 d,float rough,float outside,float day) {
 }
 void main(){
     int effect=int(channel.y+.5), layer=int(channel.x+.5);
-    vec3 paint=trim;
-    if(layer!=0)paint*=texture(skin,vec3(texCoord,layer-1)).rgb;
+    vec3 albedo=layer==0?vec3(1.):texture(skin,vec3(texCoord,layer-1)).rgb;
+    vec3 paint=trim*albedo;
     if(effect==1)paint=paintedSurface.rgb;
+    bool building=effect==12||effect==13||effect==15;
+    if(building)paint*=paintedSurface.rgb;
     int lamps=int(paintedSurface.w+.5);
     float metallic=finish.y,rough=max(.09,finish.x);
     bool cabin=pass==3, showcase=pass==4,glass=effect==2;
@@ -66,6 +69,13 @@ void main(){
     if(pass==1)E.y=2.*seaLevel-E.y;
     float dist=length(E-P);
     vec3 v=(E-P)/max(.0001,dist),n=normalize(N);
+    if(building) {
+        // Do not interpolate a chamfer's normals across an entire decimated
+        // concrete sill. Retain the normals of pieces viewed almost edge-on.
+        vec3 face=cross(dFdx(P),dFdy(P));
+        vec3 flatNormal=face*inversesqrt(max(1e-23,dot(face,face)));
+        if(dot(flatNormal,flatNormal)>.96)n=pass==1?-flatNormal:flatNormal;
+    }
     float nv=abs(dot(n,v));
     vec3 l=showcase?normalize(vec3(.64,.85,-.49)):cabin?cabinLight:sun;
     float nl=max(dot(l,n),0.);
@@ -158,6 +168,54 @@ void main(){
     vec3 excess=max(result-.74,vec3(0.));
     result-=excess*excess/(excess+.39);
     if(effect==9 && lamps==23)result+=vec3(.244,.096,.022)*smoothstep(.758,1.408,texCoord.y);
+    if(effect==13||effect==15) {
+        // Glazing is marked on the source geometry, before atlas filtering.
+        float pane=1.-smoothstep(.18,.53,abs(n.y));
+        float glow=effect==13?1.-daylight:0.;
+        bool wide=texCoord.x<.5&&texCoord.y>.5;
+        bool homes=texCoord.x>.5&&texCoord.y>.5;
+        bool low=texCoord.x>.5&&!homes;
+        vec3 span=wide?vec3(46.6012,70.9,29.3032):
+            homes?vec3(30.24,22.32,17.3):low?vec3(54.26,16.45,12.446):vec3(20.02,14.75,20.40);
+        vec3 q=(modelPos+vec3(0.,1.,0.))*span*.5;
+        vec3 g=cross(dFdx(q),dFdy(q));
+        // Work in the source building's coordinates, so the fenestration
+        // doesn't slide when a street is rotated or the origin is rebased.
+        float u=abs(g.x)>abs(g.z)?q.z*sign(g.x):-q.x*sign(g.z);
+        vec2 room=wide?vec2(u/4.5+.5,(q.y-9.59)/3.7):
+                  homes?vec2(u/4.10+.5,(q.y-4.22)/3.):
+                  low?vec2(u/2.30+.5,(q.y-.41)/2.65):vec2(u/3.21+.5,(q.y-.24)/3.);
+        if(wide&&q.y<9.59)room.y=q.y<5.15?q.y/5.15-2.:(q.y-5.15)/4.44-1.;
+        vec2 fw=fwidth(room);
+        if(pane>.015){
+            float fine=(1.-smoothstep(75.,224.,dist))*float(insideSkyline(P.xz));
+            vec2 id=floor(room);
+            vec3 h=fract(vec3(id.xyx+vec3(.37,.51,.69))*vec3(.1031,.103,.0973));
+            h+=dot(h,h.yzx+33.33);
+            float seed=fract((h.x+h.y)*h.z);
+            float warm=1.-smoothstep(.019,.42,abs(sun.y));
+            vec3 street=surroundings(P,ray,daylight,warm,fine,seed);
+            vec3 tint=mix(vec3(1.,.706,.412),vec3(.72,.866,1.),smoothstep(.56,.99,seed));
+            float lit=glow*(.52+.47*seed);
+            vec3 behind=tint*lit*.372+.113*result;
+            if(fine>.015&&streetDetail>0&&pass==0){
+                vec3 view=vec3(dot(-v.xz,vec2(-n.z,n.x)),-v.y,nv);
+                vec3 interior=recessed(fract(room),view,lit,seed,tint,daylight,false);
+                behind=mix(behind,interior,fine*min(1.,1.48*nv));
+            }
+            float panes=wide?3.:2.;
+            float mullion=lineAA(fract(room.x*panes+.5)-.5,.021,fw.x*panes);
+            float sill=lineAA(fract(room.y+.5)-.5,.032,fw.y);
+            float trim=max(mullion,sill);
+            if(!wide)trim*=.59;
+            float blind=wide&&effect==15?1.-smoothstep(.11,.26,albedo.g):0.;
+            vec3 shutters=mix(vec3(.10,.12,.15),vec3(.44,.50,.54),daylight)*(.86+.14*seed);
+            vec3 glass=mix(mix(behind,shutters,blind),street,.269+.433*edge)+.275*street+.14*result;
+            result=mix(result,mix(glass,vec3(.072,.086,.094)*(.3+.7*daylight),.85*trim),pane);
+        }
+        result+=albedo*glow*(1.-pane)*.769;
+    }
+    if(effect==14)result+=paint*paint*.54*(1.-daylight);
     if(lamps!=24){
         if(effect==3)result+=paint*(.62+.685*(1.-daylight));
         if(effect==4)result+=paint*(lamps==23?1.36:.37+.16*(1.-daylight));
@@ -178,9 +236,13 @@ void main(){
     }
     float alpha=glass?min(.97,.46+.62*edge):1.;
     if(!showcase&&!cabin&&world!=4){
-        float fog=1.-exp(-dist*(world==0?.00355:world==3?.0011:.0022)*exp(-.0031*max(P.y,0.)));
+        float fog=1.-exp(-dist*(world==0?(building?.00115:.00214):world==3?.0011:.0022)*exp(-.0031*max(P.y,0.)));
         vec3 haze=terrestrial?mix(vec3(.023,.054,.111),vec3(.598,.741,.838),daylight):
             world==1?vec3(.263,.287,.326):vec3(.894,.573,.385);
+        if(building) {
+            haze=mix(vec3(.027,.062,.124),vec3(.738,.829,.865),daylight);
+            fog=max(fog,smoothstep(1510.,2170.,dist));
+        }
         if(ascending!=0 && pass==0){
             float high=smoothstep(97.,622.,clearance);
             alpha*=1.-max(high,smoothstep(597.,1693.,dist)*smoothstep(94.,345.,clearance));

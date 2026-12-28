@@ -163,3 +163,29 @@ The eight wall finishes in `walls.bin` use these CC0 sources.
 - ambientCG [Facade018A](https://ambientcg.com/view?id=Facade018A), [Facade020A](https://ambientcg.com/view?id=Facade020A), [Facade022A](https://ambientcg.com/view?id=Facade022A) and [Facade025A](https://ambientcg.com/view?id=Facade025A) under the [ambientCG asset license](https://docs.ambientcg.com/license/). The offline tool processes base colour, normal, ambient occlusion and metalness maps.
 
 With the vehicle tools environment, run `python Game/tools/facades.py build/wall-sources`. Input URLs and SHA-256 hashes are in `Game/tools/facades.json`. The original model files and source textures stay outside the runtime package. The two arrays contain 512² BC1 colour and 256² BC4 window masks with mipmaps for each layer. The runtime shader computes reflections, room lighting, dirt and scale filtering. The offline launch atlas uses the same road and lot functions as the surface.
+
+## City profiles and street geometry
+
+The height and density priors in `heights.bin` use [GHS-BUILT-H R2023A](https://doi.org/10.2905/85005901-3A49-48DD-9D19-6261354F56FE), Pesaresi, Martino and Politis, Panagiotis (2023), European Commission, Joint Research Centre. The [2018 height layers on the AWS Open Data Registry](https://registry.opendata.aws/ghs-built-h/) were accessed on 2026-12-28 under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). Modified for this game. The original authors and the Commission do not endorse the game.
+
+`python Game/tools/heights.py build/height-sources` reads only the 8× overviews of the World Mollweide products. The range digests are pinned in `heights.json`. Around each Natural Earth point, the tool samples a 15×15 neighbourhood of roughly 800 m cells. It reduces net and gross built height to quantiles, a density proxy, a direction of concentration and a coverage count. There are eight bytes per place. Cells including water and voids may bias these statistics. The building designs and street graph are synthetic, with an independent fallback where the samples are sparse.
+
+The four building meshes and thirteen street or roof accessories are [tevy](https://tevy.dev/) assets released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Original model URLs, lengths and hashes are pinned in `Game/tools/vehicles/inputs.json`. The offline build reorients the models, selects structural components, bakes occlusion and roof elevations, separates glass and packs colour maps and more distant geometry.
+
+- [corner shop block](https://tevy.dev/models/corner-shop-block)
+- [public housing slab](https://tevy.dev/models/public-housing-slab)
+- [office tower](https://tevy.dev/models/office-tower)
+- [apartment block](https://tevy.dev/models/apartment-block)
+- [glass bus shelter](https://tevy.dev/models/glass-bus-shelter)
+- [park bench](https://tevy.dev/models/park-bench)
+- [city bicycle](https://tevy.dev/models/city-bicycle)
+- [drink vending machine white](https://tevy.dev/models/drink-vending-machine-white)
+- [fire hydrant](https://tevy.dev/models/fire-hydrant)
+- [mailbox row](https://tevy.dev/models/mailbox-row)
+- [street recycling bin](https://tevy.dev/models/street-recycling-bin)
+- [utility pole](https://tevy.dev/models/utility-pole)
+- [rooftop water tank](https://tevy.dev/models/rooftop-water-tank)
+- [rooftop satellite dish small](https://tevy.dev/models/rooftop-satellite-dish-small)
+- [rooftop condenser pair](https://tevy.dev/models/rooftop-condenser-pair)
+- [rooftop air handler](https://tevy.dev/models/rooftop-air-handler)
+- [rooftop vent stacks](https://tevy.dev/models/rooftop-vent-stacks)

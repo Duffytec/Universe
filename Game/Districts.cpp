@@ -68,7 +68,7 @@ struct Gazetteer {
     std::unordered_map<uint64_t, std::vector<int>> bins;
 };
 Gazetteer index;
-double nearest(int x, int z, V p, int& focus) {
+double nearest(int x, int z, V p, int& focus, int& influence) {
     int a = bin(p.x), b = bin(p.z);
     double attraction = 0.;
     for (int j = b - 1; j <= b + 1; ++j)
@@ -83,8 +83,13 @@ double nearest(int x, int z, V p, int& focus) {
                 double strength = q.rank / 16.;
                 double r = 6300. + strength * strength * 30000.;
                 double k = d2(p, q.pos) / square(r);
-                if (k < 1.)
-                    attraction = std::max(attraction, (.38 + .62 * strength) * square(1. - k));
+                if (k < 1.) {
+                    double score = (.38 + .62 * strength) * square(1. - k);
+                    if (score > attraction) {
+                        attraction = score;
+                        influence = n;
+                    }
+                }
             }
         }
     return attraction;
@@ -102,7 +107,19 @@ Town propose(int i, int j) {
         t.p = {trunkX(j), trunkY(j), m.z};
     if (d2(t.p, valleyOrigin()) < square(11000.) || d2(t.p, {}) > square(pi * sphereM - 3100.))
         return t;
-    double urban = nearest(i, j, m, t.place);
+    int influence = -1;
+    double urban = nearest(i, j, m, t.place, influence);
+    // Leave the authored harbour corridor intact. Adjacent generated
+    // suburbs inherit the lower part of the city's height distribution.
+    if (!main && (t.place >= 0 || (urban > .25 && influence >= 0))) {
+        t.city = index.places[t.place >= 0 ? t.place : influence].city;
+        if (t.place < 0) {
+            t.city.core = t.city.typical;
+            t.city.peak = uint8_t(t.city.high * 2 / 3);
+            t.city.high = uint8_t((t.city.high * 4 + t.city.core * 3) / 8);
+            t.city.density = uint8_t(t.city.density * .817);
+        }
+    }
     if (!main && t.place >= 0)
         t.p = index.places[t.place].pos;
     Region region = regionAt(t.p.x, t.p.z);
@@ -210,6 +227,16 @@ void loadPlaces(const std::filesystem::path& directory) {
     }
     if (f.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Trailing data in settlement table");
+    std::ifstream data(directory / "heights.bin", std::ios::binary);
+    uint32_t records = 0;
+    if (!data.read(tag, 8) || std::string(tag, 8) != "FTCITY01" ||
+        !data.read(reinterpret_cast<char*>(&records), 4) || records != count)
+        throw std::runtime_error("Incompatible Earth city heights");
+    for (auto& entry : result.places)
+        if (!data.read(reinterpret_cast<char*>(&entry.city), sizeof(entry.city)) || entry.city.samples > 225)
+            throw std::runtime_error("Bad city height record");
+    if (data.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("Trailing city height data");
     index = std::move(result);
 }
 const std::vector<TownSite>& townSites() {
@@ -652,7 +679,7 @@ Structure structure(const Parcel& p) {
         return result;
     auto& m = result.masses;
     m[result.walls++] = {V{}, p.size};
-    if (p.use == Use::House || p.use == Use::Works || p.floors < 4)
+    if (p.shell != Exterior::Ordinary || p.use == Use::House || p.use == Use::Works || p.floors < 4)
         return result;
     Random rng{p.id ^ 0x41d5d861u};
     const bool office = p.use == Use::Business;
@@ -710,13 +737,27 @@ Block blockPlan(const Town& t, int i, int j) {
     const double zoning = rng.next();
     const bool works = radius > .48 && zoning > .744;
     const bool houses = intensity < .24 || (intensity < .51 && zoning < .27);
-    const bool cbd = intensity > .54 && zoning > .41;
+    const auto& city = t.city;
+    bool measured = city.valid();
+    double cluster = 0., canopy = 0., contrast = 0., spacing = 1.;
+    if (measured) {
+        const double x = (i + .5) / t.nx - (city.east - 128.) * .004;
+        const double z = (j + .5) / t.nz - (city.south - 128.) * .004;
+        cluster = 1. - smooth((std::sqrt(x * x + z * z) - .065) / 1.07);
+        double centre = city.core * .25, fringe = city.typical * .25;
+        canopy = std::max(4.3, fringe * .869 + (centre - fringe * .869) * cluster);
+        contrast = saturate((city.peak * .5 - 28.) / 28. + (city.high / 3. - 24.) * .018);
+        spacing = std::clamp(.76 + city.density * .00286, .758, 1.071);
+    }
+    const bool cbd = measured ? intensity > .48 && zoning > .653 - .26 * contrast && canopy > 9.
+                              : intensity > .54 && zoning > .41;
     const bool park = zoning < .068 && t.nx + t.nz > 2;
     double sx = t.xStreet(i + 1) - t.xStreet(i), sz = t.zStreet(j + 1) - t.zStreet(j);
     const int mx = works ? 1 : houses ? (sx > 77. ? 3 : 2) : cbd ? 2 : (sx > 89. ? 3 : 2);
     const int mz = works && sz < 82. ? 1 : 2;
     double dx = (sx - 16.) / mx, dz = (sz - 16.) / mz;
     int base = 1 + int(rng.next() * 2. + intensity * intensity * 12.);
+    const bool estate = !works && !park && !houses && sx >= 65. && sz >= 57. && (code >> 16) % 9 == 0;
     for (int b = 0; b < mz; ++b)
         for (int a = 0; a < mx; ++a) {
             double u = 8. + (a + .5) * dx, v = 8. + (b + .5) * dz;
@@ -732,6 +773,18 @@ Block blockPlan(const Town& t, int i, int j) {
                          : kind == Use::Works    ? 1 + (r > .85)
                          : kind == Use::Business ? std::min(41, base + int(rng.range(2., 19.) * intensity))
                                                  : std::clamp(base + int(rng.range(-1.4, 2.6)), 2, 14);
+            if (measured && (kind == Use::Business || kind == Use::Terrace || kind == Use::Flats)) {
+                double noise = (double((mixBits(code + uint32_t(a + b * 4)) >> 8) & 65535) / 65535.);
+                double h = canopy * (.711 + .524 * noise + .148 * zoning);
+                if (kind == Use::Business) {
+                    const double bright = std::max(city.high / 3., canopy);
+                    double crest = std::max(canopy, city.peak * .5 * (.971 + 1.68 * contrast));
+                    h += std::max(.0, bright - canopy) * (.47 + .51 * noise);
+                    h += (crest - h) * cluster * (.135 + .832 * noise * noise) * (.386 + .614 * contrast);
+                }
+                const bool tower = kind == Use::Business;
+                levels = std::clamp(int(round(h / (tower ? 3.83 : 3.16))), 2, tower ? 41 : 14);
+            }
             double w = dx * (kind == Use::Park    ? .8
                              : kind == Use::House ? rng.range(.57, .8)
                                                   : rng.range(.71, .93));
@@ -739,12 +792,140 @@ Block blockPlan(const Town& t, int i, int j) {
                              : kind == Use::House   ? rng.range(.48, .69)
                              : kind == Use::Terrace ? rng.range(.55, .75)
                                                     : rng.range(.71, .91));
+            if (measured && kind != Use::Park && kind != Use::Works) {
+                w = std::min(.957 * dx, w * spacing);
+                d = std::min(.949 * dz, d * spacing);
+            }
             double h = levels * (kind == Use::Business ? 3.83 : kind == Use::Works ? 6.4 : 3.16) + .64;
             u += rng.range(-.31, .31) * (dx - w);
             v += (b ? .37 : -.37) * (dz - d);
             V p = t.point(t.xStreet(i) + u, t.zStreet(j) + v);
-            out.lots[out.count++] = {p, {w, h, d}, mixBits(code + uint32_t(a + b * 4 + 1)), kind, levels};
+            uint32_t id = mixBits(code + uint32_t(a + b * 4 + 1));
+            // A longer housing slab consumes a whole row. Avoid stretching
+            // shop shutters and windows across blocks with a different aspect.
+            if (estate && !b) {
+                if (a == 0) {
+                    double width = std::min(62., sx - 19.);
+                    double depth = std::min(dz - 1., 12.46 * width / 54. + 1.);
+                    auto pos = t.point(t.xStreet(i) + sx * .5, t.zStreet(j) + 9. + depth * .5);
+                    out.lots[out.count++] = {pos, {width, 16.45, depth}, id,   Use::Flats,
+                                             5,   Exterior::Estate,      false};
+                }
+                continue;
+            }
+            Exterior style = Exterior::Ordinary;
+            const double ratio = w / d;
+            if (kind == Use::Business && levels >= 11 && levels <= 26 && w > 21. && d > 14. && ratio > 1.08 &&
+                ratio < 2.05 && id % 4 < 2) {
+                style = Exterior::Office;
+                h = std::clamp(h, 52., 89.);
+            } else if ((kind == Use::Terrace || kind == Use::Flats) && levels >= 4 && levels <= 10 && w > 19. &&
+                       d > 13. && ratio > 1.17 && ratio < 2.26 && (id >> 4) % 3 == 1) {
+                style = Exterior::Apartment;
+                h = std::clamp(h, 18.9, 25.4);
+                levels = 6;
+            } else if ((kind == Use::Terrace || kind == Use::Flats) && levels <= 6 && w > 14. && w < 29. &&
+                       d > 14. && d < 29. && ratio > .75 && ratio < 1.37 && id % 5 == 0) {
+                style = Exterior::Shop;
+                h = 13.6 + ((id >> 8) % 27) * .079;
+                levels = 3;
+            }
+            out.lots[out.count++] = {p, {w, h, d}, id, kind, levels, style, b != 0};
         }
+    return out;
+}
+double roofHeight(const Parcel& lot, double x, double z, double radius) {
+    if (lot.shell == Exterior::Ordinary)
+        return lot.size.y;
+    static constexpr uint8_t heights[4][24 * 24] = {
+#include "Roofs.inc"
+    };
+    if (lot.flipped) {
+        x = -x;
+        z = -z;
+    }
+    auto cell = [](double u, double w) { return std::clamp(int((u / w + .5) * 24.), 0, 23); };
+    int x0 = cell(x - radius, lot.size.x), x1 = cell(x + radius, lot.size.x);
+    int z0 = cell(z - radius, lot.size.z), z1 = cell(z + radius, lot.size.z);
+    auto& roof = heights[int(lot.shell) - 1];
+    uint8_t value = 0;
+    for (int j = z0; j <= z1; ++j)
+        for (int i = x0; i <= x1; ++i)
+            value = std::max(value, roof[i + 24 * j]);
+    return value * (lot.size.y / 255.);
+}
+bool parking(const Parcel& p) {
+    return p.use == Use::Park && p.size.x > 13.6 && p.size.z > 10.4 && p.id % 5 < 2;
+}
+V Fixture::dimensions() const {
+    // Inexpensive conservative envelopes. Keep the space below the
+    // shelter free by testing its rear wall rather than the whole canopy.
+    static const V size[] = {{4.64, 2.50, 1.66}, {1.80, .92, .684}, {.626, 1.15, 1.87},
+                             {1., 1.83, .77},    {.389, .83, .363}, {1.10, 1.75, .452},
+                             {.53, .97, .45},    {.38, 9.14, .38},  {2.02, 1.65, 4.71}};
+    V d = size[int(kind)];
+    if (kind == FixtureKind::Car && (variant == 5 || variant == 6))
+        d.y = 2.36;
+    if (quarter & 1)
+        std::swap(d.x, d.z);
+    return d;
+}
+Streetside furnish(const Town& t, int i, int j, const Block& plan) {
+    Streetside out;
+    if (!plan.count)
+        return out;
+    auto add = [&](FixtureKind kind, V pos, int orient = 0, int model = 0) {
+        if (out.count < int(out.item.size()))
+            out.item[out.count++] = {kind, pos, uint8_t(orient & 3), uint8_t(model)};
+    };
+    // Tuck bays into open plots, clear of the through lane and its shoulder.
+    for (int k = 0; k < plan.count; ++k) {
+        const auto& lot = plan.lots[k];
+        if (!parking(lot))
+            continue;
+        Random r{lot.id ^ 0xa3124bcdu};
+        for (int n = 0; n < 4; ++n) {
+            if (r.next() < .316)
+                continue;
+            auto pos = lot.base + t.u * ((n - 1.5) * 2.834 + r.range(-.075, .075)) + V(0., .083, 0.);
+            add(FixtureKind::Car, pos, r.next() > .52 ? 0 : 2, int(r.next() * 8.) + 1);
+        }
+    }
+    const auto code = plan.lots[0].id;
+    double west = t.xStreet(i), east = t.xStreet(i + 1), x = (west + east) * .5;
+    double north = t.zStreet(j), south = t.zStreet(j + 1), z = (north + south) * .5;
+    auto base = [&](double u, double v) { return t.point(u, v) + V(0., .047, 0.); };
+    int sign = j == 0 ? 1 : j == -1 ? -1 : (code & 1 ? 1 : -1);
+    double verge = (sign > 0 ? north : south) + sign * ((!j || j == -1) ? 6.25 : 4.79);
+    int face = sign > 0 ? 0 : 2;
+    using K = FixtureKind;
+    bool stop = (!j || j == -1) && (i == 0 || (code % 4 == 0 && std::abs(i) > 1));
+    if (stop) {
+        add(K::Stop, base(x, verge), face);
+        add(K::Vendor, base(x + 3.35, verge + .18 * sign), face);
+        add(K::Bin, base(x - 3.212, verge), face);
+    } else if (code % 4 == 1) {
+        add(K::Seat, base(x, verge), face);
+        add(K::Bin, base(x - 1.92, verge), face);
+    } else if (code % 4 == 2) {
+        add(K::Mail, base(x - 1.63, verge), face);
+        add(K::Cycle, base(x + 1.46, verge), face + 1);
+    } else if (code % 4 == 3)
+        add(K::Hydrant, base(x + 2.19, verge), face);
+    if ((!i || i == -1) && ((code >> 8) % 3 == 0 || j == 0)) {
+        int toward = i == 0 ? 1 : -1;
+        double u = (toward > 0 ? west : east) + toward * (t.i == 0 ? 6.75 : 6.39);
+        add(K::Cycle, base(u, z - 3.48), 0);
+        add(K::Cycle, base(u + .24 * toward, z - 5.8), 2);
+        add(K::Hydrant, base(u - .616 * toward, z + 4.10));
+    }
+    // Utility poles line the outer streets. Their transformers overhang
+    // the verge, so only the post consumes the ground clearance.
+    if (t.intensity < .57 && (i == -t.nx || i == t.nx - 1)) {
+        int side = i < 0 ? 1 : -1;
+        add(K::Pole, base((side > 0 ? west : east) + side * 4.25, z + (south - north) * .111) - V(0., .4, 0.),
+            side > 0 ? 3 : 1);
+    }
     return out;
 }
 namespace {
@@ -758,6 +939,23 @@ double probe(V p, double radius, bool landing) {
         for (int j = t.zBlock(q.z - radius); j <= t.zBlock(q.z + radius); ++j)
             for (int i = t.xBlock(q.x - radius); i <= t.xBlock(q.x + radius); ++i) {
                 auto plan = blockPlan(t, i, j);
+                if (q.y <= 10. + radius) {
+                    auto furniture = furnish(t, i, j, plan);
+                    for (int n = 0; n < furniture.count; ++n) {
+                        auto& f = furniture.item[n];
+                        V d = p - f.pos;
+                        V box = f.dimensions();
+                        double u = d.Dot(t.u), v = d.Dot(t.v);
+                        if (std::abs(u) > box.x * .5 + radius || std::abs(v) > box.z * .5 + radius)
+                            continue;
+                        if (f.kind == FixtureKind::Stop && d.y < 2.25 && std::abs(u) < 1.79 - radius &&
+                            v * (f.quarter ? -1. : 1.) < .43 - radius)
+                            continue;
+                        double top = f.pos.y + box.y;
+                        if (landing ? top <= p.y + .46 : top > p.y)
+                            best = std::max(best, top);
+                    }
+                }
                 for (int k = 0; k < plan.count; ++k) {
                     auto& lot = plan.lots[k];
                     if (!lot.floors)
@@ -768,6 +966,12 @@ double probe(V p, double radius, bool landing) {
                         continue;
                     double top = -1.e6;
                     const double u = delta.Dot(t.u), v = delta.Dot(t.v);
+                    if (lot.shell != Exterior::Ordinary) {
+                        double h = roofHeight(lot, u, v, radius);
+                        if (h > .0 && (landing ? lot.base.y + h <= p.y + .46 : lot.base.y + h > p.y))
+                            best = std::max(best, lot.base.y + h);
+                        continue;
+                    }
                     auto building = structure(lot);
                     for (int section = 0; section < building.count(); ++section) {
                         const auto& segment = building.masses[section];

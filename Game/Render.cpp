@@ -38,7 +38,7 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
             s.insert(s.find('\n') + 1, "#define TIDAL_GRID\n");
         for (const std::string include :
              {"stellar.glsl", "optics.glsl", "waves.glsl", "ocean.glsl", "air.glsl", "throat.glsl", "lola.glsl",
-              "survey.glsl", "facade.glsl", "lamps.glsl"}) {
+              "survey.glsl", "facade.glsl", "skyline.glsl", "lamps.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -800,6 +800,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     vehicle.use();
     vehicle.set("shadow", 1);
     vehicle.set("skin", 7);
+    vehicle.set("skyline", 6);
     terrainProgram.use();
     terrainProgram.set("snowMap", 3);
     terrainProgram.set("trackField", 15);
@@ -997,8 +998,15 @@ void Render::shadeTown(const Town& t) {
                     int x = bin(mid.x - half.x), x1 = bin(mid.x + half.x);
                     int z0 = bin(mid.z - half.z), z1 = bin(mid.z + half.z);
                     uint8_t value = uint8_t(std::clamp(int(std::round(seg.roof())), 0, 255));
-                    for (int z = z0; z < z1; ++z)
-                        std::fill(pixels.begin() + z * edge + x, pixels.begin() + z * edge + x1, value);
+                    for (int z = z0; z < z1; ++z) {
+                        if (lot.shell == Exterior::Ordinary)
+                            std::fill(pixels.begin() + z * edge + x, pixels.begin() + z * edge + x1, value);
+                        else
+                            for (int u = x; u < x1; ++u)
+                                pixels[z * edge + u] =
+                                    uint8_t(round(roofHeight(lot, ((u + .5) / edge - .5) * width - p.x,
+                                                             ((z + .5) / edge - .5) * width - p.z)));
+                    }
                 }
             }
         }
@@ -1196,7 +1204,9 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             }
         }
         if (pass != 2) {
-            if (&pr == &world || &pr == &terrainProgram) {
+            if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle) {
+                if (&pr == &vehicle)
+                    pr.set("streetDetail", stats.quality);
                 pr.set("skylineOrigin", (localMap ? mappedTown : V{}) - shift);
                 pr.set("skylineAxis", localMap ? float(townAxis.x) : 1.f / 1024.f,
                        localMap ? float(townAxis.z) : 0.f);
@@ -1216,7 +1226,9 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 if (numPoles)
                     glUniform3fv(pr.get("streetPoles[0]"), numPoles, &lights[0].x);
             }
-            if (&pr == &world || &pr == &terrainProgram) {
+            if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle) {
+                if (&pr == &vehicle)
+                    pr.set("streetDetail", stats.quality);
                 pr.set("streetLamps", lamps);
                 if (lamps)
                     glUniform4fv(pr.get("streetCars[0]"), lamps * 2, motors.data());
@@ -1313,9 +1325,28 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 if (!v.visible(c, block.radius) || (pass == 1 && length(c - v.pos) > 535. + block.radius))
                     continue;
             }
-            auto& list = batch[block.shape];
             const auto first = s.urban.parts.begin() + block.first;
-            list.insert(list.end(), first, first + block.count);
+            if (detailed(block.shape)) {
+                if (pass == 2 && stock(block.shape).glass)
+                    continue;
+                for (int n = 0; n < block.count; ++n) {
+                    const auto& obj = first[n];
+                    V p = V(obj.center.x, obj.center.y, obj.center.z) + shift;
+                    if (pass == 1)
+                        p.y = 2. * waterline - p.y;
+                    float radius = .5f * sqrtf(obj.x.Dot(obj.x) + obj.y.Dot(obj.y) + obj.z.Dot(obj.z));
+                    if (pass < 2 && !v.visible(p, radius))
+                        continue;
+                    if (pass == 2 && length(p - lightCenter) > shadowExtent.x * 1.74 + radius)
+                        continue;
+                    // Static windows do not need the pixel budget of a flying cockpit.
+                    double scale = pass ? .34 : stats.quality == 2 ? .632 : stats.quality == 1 ? .478 : .287;
+                    submit(block.shape, obj, p, radius * scale);
+                }
+            } else {
+                auto& list = batch[block.shape];
+                list.insert(list.end(), first, first + block.count);
+            }
         }
     }
     if (pass < 2 && g.site() < 2 && (pass == 1 || eyeDepth < -.03 || (!g.site() && eyeDepth > .035)))

@@ -162,6 +162,14 @@ void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame
     double sign = top.base.x < 0. ? 1. : -1.;
     V bank = top.base + V(sign * area.x * .283, area.y, 0.);
     V power(.103, .178, .221);
+    if (quality && (lot.id >> 9) % 3 == 0 && area.x > 13.6 && area.z > 8.7) {
+        static const Shape kits[] = {RoofCooling, RoofTanks, RoofHandler, RoofDish, RoofVents};
+        Shape k = kits[(lot.id >> 13) % 5];
+        Model rooftop = home;
+        rooftop.p += home.axis(bank);
+        rooftop.stockPart(k);
+        return;
+    }
     if ((lot.id >> 3) % 5 <= 1 && quality > 0) {
         // Three rows of tilted collectors on the opposite side from the lift.
         double depth = std::min(2.07, area.z * .192);
@@ -301,7 +309,7 @@ void lamp(Model& m) {
     m.rod(Y * .15, Y * 5.9, .082, ink);
     m.rod(Y * 5.1, Y * 6.45 + X * 1.9, .084, pewter, Metal, Box);
     m.gem({2, 6.46, 0}, {1.34, .115, .22}, white);
-    m.box({2, 6.37, 0}, {1.3, .05, .17}, V(.81, .764, .616), Light);
+    m.box({2, 6.37, 0}, {1.3, .05, .17}, V(.81, .764, .616), StreetLED);
     m.box({0, 3, 0}, {.275, .85, .23}, ink);
     m.box({0, 3, .12}, {.13, .62, .04}, amber, Paint);
 }
@@ -549,6 +557,59 @@ void courierEV(Model frame, const Game* g, double advance, double angle, V shade
             }
         }
     }
+}
+// Imported static pieces share the same batches and reduced index streams as
+// the working vehicles. This function is only called when the anchor changes.
+void streetItems(Lists& draft, const Town& t, const Block& plan, int i, int j, V eye, int quality) {
+    auto street = furnish(t, i, j, plan);
+    using K = FixtureKind;
+    constexpr Shape stockShapes[] = {StopFrame,     StreetBench, StreetCycle, StreetVendor,
+                                     StreetHydrant, StreetPost,  StreetBin,   StreetPole};
+    for (int n = 0; n < street.count; ++n) {
+        const auto& f = street.item[n];
+        double d = length(f.pos - eye);
+        const double limit = (f.kind == K::Car                         ? 196.
+                              : f.kind == K::Stop || f.kind == K::Pole ? 309.
+                                                                       : 137.) *
+                             (.63 + .185 * quality);
+        if (d > limit + 27.)
+            continue;
+        Model item(draft, f.pos, t.yaw + f.quarter * pi * .5);
+        if (f.kind == K::Car) {
+            // Darker, low-chroma finishes distinguish parked civilian stock.
+            static const V bodies[] = {{.254, .305, .351}, {.813, .835, .853}, {.623, .634, .646},
+                                       {.204, .256, .285}, {.427, .163, .117}, {.731, .709, .629},
+                                       {.258, .297, .326}, {.176, .261, .359}, {.377, .229, .198}};
+            courierEV(item, nullptr, 0., 0., bodies[f.variant], false, false, f.variant, d);
+            // Baked patch in the parking bay. No shadow-caster or physics body
+            // persists on the other side of the streaming boundary.
+            item.box({0., -.006, 0.}, {2.06, .008, 4.37}, V(.11, .12, .133), BayShade);
+        } else {
+            item.stockPart(stockShapes[int(f.kind)]);
+            if (f.kind == K::Stop)
+                item.stockPart(StopGlass);
+            if (f.kind == K::Cycle && quality > 0) {
+                for (int s : {-1, 1}) {
+                    V p{.16, 0., s * .432};
+                    item.rod(p, p + Y * .708, .037, ink);
+                }
+                item.rod({.16, .708, -.432}, {.16, .708, .432}, .039, ink);
+            }
+        }
+    }
+}
+void parkingBays(Model m, V size, double distance) {
+    m.box({0., .032, 0.}, {size.x, .091, size.z}, V(.246, .256, .267), PavementSlab);
+    if (distance > 267.)
+        return;
+    constexpr double pitch = 2.834;
+    V mark{.712, .712, .655};
+    for (int k = -2; k <= 2; ++k)
+        m.box({pitch * k, .081, 0.}, {.093, .006, 5.48}, mark, Paint);
+    m.box({0., .081, 2.71}, {4. * pitch, .006, .088}, mark, Paint);
+    if (distance < 119.)
+        for (int k = 0; k < 4; ++k)
+            m.box({pitch * (k - 1.5), .14, 2.047}, {1.23, .12, .19}, V(.36, .357, .349), Concrete);
 }
 V yokePivot() {
     return {0., .37183, -.35141};
@@ -1546,6 +1607,8 @@ void Scene::streets(V eye, int quality) {
                     bool near = dist < detailed, medium = dist < middle;
                     Model block(draft, centre, t.yaw);
                     double tallest = 0.;
+                    if (dist < 409.)
+                        streetItems(draft, t, plan, i, j, eye, quality);
                     double major = t.i == 0 ? 5.31 : 4.94;
                     double left = i == 0 ? major : 3.4, rightEdge = i == -1 ? major : 3.4;
                     double north = j == 0 ? 4.69 : 3.33, south = j == -1 ? 4.69 : 3.33;
@@ -1612,6 +1675,11 @@ void Scene::streets(V eye, int quality) {
                         bool house = use == Use::House, works = use == Use::Works;
                         bool office = use == Use::Business, terraced = use == Use::Terrace;
                         Model home(draft, lot.base, t.yaw);
+                        if (parking(lot)) {
+                            if (dist < 584.)
+                                parkingBays(home, size, dist);
+                            continue;
+                        }
                         if (use == Use::Park) {
                             if (dist < 584.) {
                                 home.box(Y * .027, {size.x, .21, size.z},
@@ -1623,6 +1691,13 @@ void Scene::streets(V eye, int quality) {
                                           r.next(), l < 4 ? 1 : 2);
                                 }
                             }
+                            continue;
+                        }
+                        if (lot.shell != Exterior::Ordinary) {
+                            auto shape = Shape(int(StreetShop) + int(lot.shell) - 1);
+                            V wash =
+                                mix(V(1.01, .965, .912), V(.87, .927, 1.), r.next()) * r.range(.916, 1.106);
+                            home.box({0., h * .5, 0.}, size, wash, Finish, shape, lot.flipped ? pi : 0.);
                             continue;
                         }
                         int layer = house      ? int(lot.id % 2) * 2 + 1
@@ -1723,15 +1798,24 @@ void Scene::streets(V eye, int quality) {
                             }
                         }
                     }
-                    for (int shape : {int(Box), int(Tube), int(Bevel), int(Gable)}) {
+                    auto save = [&](int shape) {
                         auto& items = draft[shape];
                         if (items.empty())
-                            continue;
+                            return;
                         cache.blocks.push_back({centre + Y * (tallest * .5),
                                                 .5 * length({spanX, tallest, spanZ}) + 9., radius,
                                                 int(cache.parts.size()), int(items.size()), Shape(shape)});
                         cache.parts.insert(cache.parts.end(), items.begin(), items.end());
                         items.clear();
+                    };
+                    for (int k : {int(Box), int(Tube), int(Bevel), int(Gable)})
+                        save(k);
+                    if (dist < 409.) {
+                        for (int k = firstVehicle; k < int(FirstDesign); ++k)
+                            save(k);
+                    } else {
+                        for (int k = StreetShop; k <= StreetApartments; ++k)
+                            save(k);
                     }
                 }
         }

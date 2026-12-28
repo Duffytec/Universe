@@ -35,6 +35,61 @@ int main(int argc, char** argv) {
     }
     const auto& towns = townSites();
     CHECK(towns.size() == 7342);
+    int measured = 0;
+    std::array<int, 5> shells{};
+    std::array<int, 9> items{};
+    std::map<std::string, double> tops;
+    for (auto& place : towns) {
+        measured += place.city.valid();
+        if (place.rank < 12)
+            continue;
+        auto town = district(int(floor(place.pos.x / townPitch + .5)),
+                             int(floor((place.pos.z - townOffset) / townPitch + .5)));
+        if (!town.exists() || flat(town.p, place.pos) > 1.)
+            continue;
+        double highest = 0., total = 0.;
+        int sites = 0;
+        for (int i = -town.nx; i < town.nx; ++i)
+            for (int j = -town.nz; j < town.nz; ++j) {
+                auto b = blockPlan(town, i, j);
+                auto fs = furnish(town, i, j, b);
+                CHECK(fs.count < int(fs.item.size()));
+                for (int k = 0; k < fs.count; ++k) {
+                    auto& f = fs.item[k];
+                    ++items[int(f.kind)];
+                    if (f.kind != FixtureKind::Pole)
+                        CHECK(f.pos.y >= town.p.y);
+                }
+                for (int k = 0; k < b.count; ++k) {
+                    const auto& lot = b.lots[k];
+                    if (!lot.floors)
+                        continue;
+                    ++shells[int(lot.shell)];
+                    auto h = lot.size.y;
+                    total += h;
+                    ++sites;
+                    highest = std::max(highest, h);
+                    if (lot.shell != Exterior::Ordinary) {
+                        auto top = roofHeight(lot, 0., 0.);
+                        CHECK(top > 0. && top <= h + .0001);
+                        CHECK(roofHeight(lot, 0., 0., 2.) >= top);
+                    }
+                }
+            }
+        tops[place.name] = highest;
+        if (place.name == "Shanghai" || place.name == "Paris" || place.name == "New York" ||
+            place.name == "Rome")
+            std::cout << place.name << "  " << sites << " buildings mean " << total / sites << " m, skyline "
+                      << highest << " m\n";
+    }
+    std::cout << measured << " regional profiles, buildings ";
+    for (int n : shells) {
+        std::cout << n << " ";
+        CHECK(n > 0);
+    }
+    std::cout << "\n";
+    CHECK(measured == 6892 && tops.at("Shanghai") > tops.at("Paris") && tops.at("New York") > tops.at("Rome"));
+
     auto start = std::chrono::steady_clock::now();
     int setbacks = 0, stairs = 0;
     int verified = 0;
@@ -100,6 +155,16 @@ int main(int argc, char** argv) {
                     continue;
                 auto plan = blockPlan(t, i, j);
                 CHECK(plan.count <= 8 && plan.count > 0);
+                auto fs = furnish(t, i, j, plan);
+                for (int k = 0; k < fs.count; ++k) {
+                    auto& f = fs.item[k];
+                    ++items[int(f.kind)];
+                    CHECK(!roadSample(f.pos.x, f.pos.z).paved(-.05));
+                    V wall = f.pos + V(0., .64, 0.);
+                    if (f.kind == FixtureKind::Stop)
+                        wall += t.v * (f.quarter ? -.59 : .59);
+                    CHECK(districtObstacle(wall, .07));
+                }
                 for (int k = 0; k < plan.count; ++k) {
                     auto& lot = plan.lots[k];
                     ++uses[int(lot.use)];
@@ -108,8 +173,8 @@ int main(int argc, char** argv) {
                     ++solids;
                     CHECK(districtObstacle(lot.base, .1));
                     CHECK(!roadSample(lot.base.x, lot.base.z).paved(1.));
-                    V roof = lot.base + V(0., lot.size.y, 0.);
-                    CHECK(!districtObstacle(roof + V(0., .2, 0.), .2));
+                    V roof = lot.base + V(0., roofHeight(lot, 0., 0.), 0.);
+                    CHECK(!districtObstacle(roof + V(0., .2, 0.), lot.shell == Exterior::Ordinary ? .2 : .0));
                     CHECK(std::abs(districtSupport(roof) - roof.y) < .01);
                     for (int side : {-1, 1}) {
                         V corner = lot.base + t.u * (lot.size.x * .5 * side) + t.v * (lot.size.z * .5);
@@ -122,6 +187,8 @@ int main(int argc, char** argv) {
                 CHECK(!districtObstacle(p, 1.6));
             }
     }
+    for (int n : items)
+        CHECK(n > 0);
     std::cout << solids << " physical lots, land uses ";
     for (auto n : uses)
         std::cout << n << " ";

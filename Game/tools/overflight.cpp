@@ -62,15 +62,20 @@ int main(int argc, char** argv) {
                                         continue;
                                     auto& v = map[i + n * j];
                                     v.roof = true;
-                                    for (int section = 0; section < form.count(); ++section) {
-                                        auto& part = form.masses[section];
-                                        if (std::abs(p.Dot(district.u) - part.base.x) >
-                                                part.size.x * .5 + .22 * step ||
-                                            std::abs(p.Dot(district.v) - part.base.z) >
-                                                part.size.z * .5 + .22 * step)
-                                            break;
-                                        v.top = std::max(v.top, lot.base.y + part.roof());
-                                    }
+                                    if (lot.shell != Exterior::Ordinary)
+                                        v.top = std::max(v.top, lot.base.y + roofHeight(lot, p.Dot(district.u),
+                                                                                        p.Dot(district.v),
+                                                                                        step * .22));
+                                    else
+                                        for (int section = 0; section < form.count(); ++section) {
+                                            auto& part = form.masses[section];
+                                            if (std::abs(p.Dot(district.u) - part.base.x) >
+                                                    part.size.x * .5 + .22 * step ||
+                                                std::abs(p.Dot(district.v) - part.base.z) >
+                                                    part.size.z * .5 + .22 * step)
+                                                break;
+                                            v.top = std::max(v.top, lot.base.y + part.roof());
+                                        }
                                     v.albedo = (lot.use == Use::House && lot.id % 2 ? V(.482, .267, .192)
                                                                                     : V(.381, .39, .38)) *
                                                (.78 + .029 * (lot.id % 19));

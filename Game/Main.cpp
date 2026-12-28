@@ -1887,6 +1887,70 @@ Game scene(int n) {
     }
     if (n >= 916 && n <= 927)
         startSurvey(g, (n - 916) % 6, n >= 922);
+    if (n >= 943 && n <= 958) {
+        g.stage = 5;
+        const int frame = (n - 943) % 8;
+        auto pose = [&](V eye, V target) {
+            V d = target - eye;
+            g.mode = Mode::Drone;
+            g.drone = {eye, azimuth(d), asin(unit(d).y)};
+        };
+        startExercise(g, frame < 4 ? Exercise::Metropolis : Exercise::Boulevard);
+        g.thirdPerson = false;
+        g.quad.live = false;
+        auto towns = nearbyTowns(g.active().pos, 9700.);
+        std::sort(towns.begin(), towns.end(), [&](const Town& a, const Town& b) {
+            return flat(a.p, g.active().pos) < flat(b.p, g.active().pos);
+        });
+        bool found = false;
+        for (auto& t : towns) {
+            if (found)
+                break;
+            for (int j = -t.nz; j < t.nz && !found; ++j)
+                for (int i = -t.nx; i < t.nx && !found; ++i) {
+                    auto plan = blockPlan(t, i, j);
+                    if (frame == 4 || frame == 5 || frame == 7) {
+                        auto decor = furnish(t, i, j, plan);
+                        for (int k = 0; k < decor.count; ++k) {
+                            auto& f = decor.item[k];
+                            if ((frame == 4 && f.kind != FixtureKind::Stop) ||
+                                (frame == 5 && f.kind != FixtureKind::Cycle) ||
+                                (frame == 7 && f.kind != FixtureKind::Seat))
+                                continue;
+                            V out = forward(t.yaw + pi * .5 * f.quarter);
+                            if (frame == 5)
+                                out = -t.u;
+                            V p = f.pos;
+                            pose(p + out * (frame == 5 ? 3.42 : 6.5) +
+                                     out.Cross(V(0., 1., 0.)) * (frame == 5 ? 1.2 : 3.6) + V(0., 1.65, 0.),
+                                 p + V(0., frame == 4 ? 1.21 : .86, 0.));
+                            found = true;
+                            break;
+                        }
+                    } else
+                        for (int k = 0; k < plan.count; ++k) {
+                            auto& lot = plan.lots[k];
+                            if (frame == 6 ? !parking(lot) : int(lot.shell) != frame + 1)
+                                continue;
+                            double side = lot.flipped ? 1. : -1.;
+                            if (frame == 6)
+                                pose(lot.base + t.v * 5. + t.u * 6.6 + V(0., 6.8, 0.), lot.base);
+                            else {
+                                V street = lot.base + t.v * (side * (lot.size.z * .5 + 9.2));
+                                double h = lot.size.y;
+                                pose(street + t.u * (lot.size.x * .34) + V(0., .26 * h + 1.7, 0.),
+                                     lot.base + V(0., h * .32, 0.));
+                            }
+                            found = true;
+                            break;
+                        }
+                }
+        }
+        g.toastTime = 0.;
+        g.earth = g.proper = std::fmod(
+            86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
+            86400.);
+    }
     if (n >= 870 && n <= 891) {
         g.stage = 5;
         auto town = district(0, n < 876 ? 0 : n < 881 ? 1 : -1);
@@ -4361,6 +4425,15 @@ int main(int argc, char** argv) {
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
         glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        // Windows can clamp decorated hidden windows to a remote desktop's
+        // work area. Do not silently benchmark a smaller framebuffer.
+        if (test) {
+            glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
+            glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+#ifdef GLFW_COCOA_RETINA_FRAMEBUFFER
+            glfwWindowHint(GLFW_COCOA_RETINA_FRAMEBUFFER, GLFW_FALSE);
+#endif
+        }
         if (!test) {
             int x, y, w, h;
             glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(), &x, &y, &w, &h);
@@ -4370,14 +4443,24 @@ int main(int argc, char** argv) {
         window = glfwCreateWindow(width, height, "Universe   /   远潮   FAR TIDE", nullptr, nullptr);
         if (!window)
             throw std::runtime_error("OpenGL 3.3 required");
-        glfwSetWindowSizeLimits(window, 800, 450, GLFW_DONT_CARE, GLFW_DONT_CARE);
+        if (!test)
+            glfwSetWindowSizeLimits(window, 800, 450, GLFW_DONT_CARE, GLFW_DONT_CARE);
+        else
+            glfwSetWindowSize(window, width, height);
         glfwMakeContextCurrent(window);
         glfwSwapInterval(0);
         glewExperimental = GL_TRUE;
         if (glewInit() != GLEW_OK)
             throw std::runtime_error("GLEW init failed");
         glGetError();
+        int requestedWidth = width, requestedHeight = height;
         glfwGetFramebufferSize(window, &width, &height);
+        if (test) {
+            log << "Screen requested " << requestedWidth << "x" << requestedHeight << ", framebuffer " << width
+                << "x" << height << "\n";
+            if (width != requestedWidth || height != requestedHeight)
+                throw std::runtime_error("Requested render resolution unavailable");
+        }
         log << glGetString(GL_RENDERER) << " / " << glGetString(GL_VERSION) << "\n";
         {
             fs::path base = executable(argv[0]);

@@ -1,6 +1,6 @@
 # Vehicle asset build
 
-Gameplay only reads the shipped `Game/data/vehicles.bin` and generated `Game/Vehicles.inc`. Run these steps only to rebuild them. See [vehicle credits](../../data/NOTICE.md#imported-vehicles) and each upstream licence before redistributing anything. The raw artwork and build tools are separate from the game.
+Gameplay only reads the shipped `Game/data/vehicles.bin` and generated `Game/Vehicles.inc` and `Game/Roofs.inc`. Run these steps only to rebuild them. See [vehicle credits](../../data/NOTICE.md#imported-vehicles) and each upstream licence before redistributing anything. The raw artwork and build tools are separate from the game.
 
 ## Rebuild
 
@@ -21,6 +21,10 @@ python Game/tools/vehicles/assemble.py assets obj ./reduce Game
 ```
 
 On Windows pass the full path of `reduce.exe`. Run from a trusted working directory. `readers.py` supports only the layouts in this manifest. User uploads use the game's separate printer pipeline. Cached meshes in `obj` are keyed by their source attributes, material parameters, build settings and reducer bytes. `obj/report.json` includes each resulting triangle count, local pivot, size, byte count and pack digest.
+
+## Town kit
+
+`streets.py` keeps whole connected architectural parts, labels glazing before texture filtering, and replaces narrow balcony spindles with two-sided strips at their original positions. The four building shells share one atlas. Thirteen pieces of street and roof furniture share a second one. The stop frame and glass are separate for transparency. Each of the four roof projections uses a 24 × 24 grid with nine downward samples per cell. Regenerate `overflight.bin` with the `overflight` target after updating the building footprints or roof profiles.
 
 ## Runtime format
 

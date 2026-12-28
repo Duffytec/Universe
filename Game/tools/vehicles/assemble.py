@@ -218,6 +218,8 @@ def main():
     from quad import micro,cargo
     micro(bank,root)
     cargo(bank,root)
+    from streets import streets
+    streets(bank,root,Path(opts.game))
     bank.finish(opts.game)
 
 if __name__=="__main__":

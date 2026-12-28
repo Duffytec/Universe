@@ -36,7 +36,9 @@ enum Material {
     Crosswalk,
     SignalNorth,
     SignalEast,
-    RoofPanel
+    RoofPanel,
+    BayShade,
+    StreetLED
 };
 enum Shape {
     Box,
