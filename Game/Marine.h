@@ -24,6 +24,13 @@ struct ShuttleBoat {
         V d = p - centre;
         return -Z * speed + V(-d.z, 0., d.x) * rate;
     }
+    double shaft = 0.;
+    static V bracket(int side) { return {side * 1.392, .046, 4.488}; }
+    double rudder() const {
+        return rate == 0. ? 0. : atan2(-rate * 6.35, speed) * smooth(std::abs(sin(course)) * 13.);
+    }
+    static constexpr double screwDepth = .46716, screwArm = .725236;
+    V screw(int side) const { return bracket(side) - forward(rudder()) * screwArm - V(0., screwDepth, 0.); }
     void steer(int id, double t);
     void trim(const WindSea&, const Ripples&);
     void wake(WaterFrame&, V eye) const;

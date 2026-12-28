@@ -52,6 +52,8 @@ void ShuttleBoat::steer(int id, double t) {
             s = cruise * (age - .5 * accelTime);
         }
     }
+    // Integer shaft turns per lap avoid a phase jump at the berth.
+    shaft = 2. * pi * (s / lengthM) * 1403.;
     s += 55. - (dockZ - 4.5);
     if (s >= lengthM)
         s -= lengthM;
@@ -97,7 +99,7 @@ void ShuttleBoat::wake(WaterFrame& water, V eye) const {
     for (int s : {-1, 1}) {
         V p = toWorld({s * 1.55, 0., -3.68});
         water.add(eye, p, .68, .798 * speed / cruise, speedAt(p) + V(0., .71, 0.));
-        V q = toWorld({s * 1.55, 0., 4.8});
+        V q = toWorld(screw(s) + V(0., screwDepth, 0.));
         water.add(eye, q, .58, .75 * speed / cruise, speedAt(q) * 1.55 + V(0., -.54, 0.));
     }
 }
@@ -127,6 +129,8 @@ bool ShuttleBoat::blocked(V p, double r) const {
     if (q.y < .519)
         return q.y > -1.13 || (r > .3 && q.y > -2.36);
     if (q.y < 2.86 && cabin(q, r))
+        return true;
+    if (q.y < 1.16 && q.z > 4.48 - r && std::abs(std::abs(q.x) - 1.392) < .29 + r)
         return true;
     if (q.y < 1.053 && seats(q, r))
         return true;

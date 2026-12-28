@@ -204,26 +204,20 @@ postal(True)
 
 
 # A ten-metre electric passenger shuttle. Nominal waterline y=0.
-# Two separate wave-piercing hulls, open boarding deck, rescue ladder and
-# handrails. Coordinates are shared with the deck contacts in Marine.cpp.
+# Open boarding deck, rescue ladder and handrails. The two WAM-V
+# pontoons and articulated outboards are attached in Scene.cpp.
+# Coordinates are shared with the deck contacts in Marine.cpp.
 start('Shuttle',(16.,0.,-24.))
-chines=((-1.,.48),(-1.,.03),(-.76,-.61),(-.316,-.959),(0.,-1.),
-        (.316,-.959),(.76,-.61),(1.,.03),(1.,.48),(.88,1.),(-.88,1.))
 for s in (-1,1):
-    x=s*1.55
-    def lines(sec,mat):
-        shell([[(x+u*w,y+r*v,z) for u,v in chines] for z,w,y,r in sec],mat,False)
-    lines([(-5.26,.018,.285,.396),(-4.61,.254,.077,.578),
-           (-3.25,.462,-.06,.676),(-1.47,.528,-.085,.684),
-           (1.16,.535,-.084,.664),(3.56,.508,-.019,.63),(4.94,.455,.066,.517)],'Porcelain')
-    lines([(-5.17,.055,.31,.061),(-4.58,.288,.228,.077),
-           (-3.18,.472,.187,.077),(-1.44,.564,.184,.077),
-           (1.21,.565,.184,.077),(3.56,.538,.184,.077),(4.947,.467,.189,.077)],'Sea')
-    pipe([(x+s*.105,.479,-4.96),(x+s*.497,.421,-3.6),(x+s*.569,.428,3.38),
-          (x+s*.461,.428,4.916)],.081,'Rubber')
-    cylinder((x,-.333,3.843),(x,-.332,4.87),.274,'Alloy',.184,12)
-    annulus((x,-.335,0),2,[(4.81,.224),(5.025,.247),(5.027,.184),(4.795,.121)],'Titanium',14)
-    cylinder((x,-.337,4.887),(x,-.337,4.96),.097,'Graphite',n=8)
+    for z in (-3.09,-.741,1.631,3.89):
+        x=s*1.566
+        plate((x,.431,z),(.61,.218,.424),'Graphite',.06)
+        plate((x,.423,z),(.634,.059,.277),'Sea',.025)
+    # End cap, bracket above the waterline and rub strip.
+    plate((s*1.382,.313,4.351),(.528,.688,.219),'Alloy',.065)
+    plate((s*1.395,.347,4.448),(.388,.358,.057),'Titanium',.029)
+    pipe([(s*1.368,.562,-4.724),(s*1.958,.541,-3.848),
+          (s*1.988,.541,3.816),(s*1.949,.53,4.43)],.065,'Rubber')
     plate((s*1.724,.66,-.326),(.476,.12,8.421),'Ceramic',.055)
     plate((s*1.962,.564,.125),(.141,.115,7.813),'Graphite',.03)
     # Rail, bollards, fenders.
@@ -246,7 +240,14 @@ for s in (-1,1):
     strut((s*.504,.791,4.279),(s*.504,.791,4.908),.038,'Titanium')
     strut((s*.504,.791,4.905),(s*.504,-.462,5.103),.041,'Titanium')
     plate((s*.572,.735,4.258),(.086,.031,.571),'Amber')
-plate((0.,.549,0.),(3.937,.342,9.561),'Porcelain',.123)
+# Narrow the exposed walk around the bow to follow the two floats.
+shell([[(-1.945,y,4.68),(-1.967,y,-3.87),(-1.649,y,-4.445),
+        (-1.135,y,-4.751),(1.135,y,-4.751),(1.649,y,-4.445),
+        (1.967,y,-3.87),(1.945,y,4.68),(1.822,y,4.78),(-1.822,y,4.78)]
+       for y in (.379,.72)],'Porcelain',False)
+for s in (-1,1):
+    for x in (.392,.824):
+        strut((s*x,.542,-4.751),(s*(x-.254),.542,-4.751),.027,'Amber')
 plate((0.,.717,2.966),(3.76,.025,3.195),'Alloy')
 for j in range(12):
     plate((0.,.736,1.501+j*.259),(3.42,.012,.215),'Titanium')

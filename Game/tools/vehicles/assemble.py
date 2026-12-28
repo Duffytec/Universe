@@ -213,6 +213,8 @@ def main():
     from tevy import harbour,launch_mount
     harbour(bank,root)
     launch_mount(bank,root)
+    from tender import launch
+    launch(bank,root)
     bank.finish(opts.game)
 
 if __name__=="__main__":

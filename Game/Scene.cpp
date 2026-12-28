@@ -1564,7 +1564,29 @@ void Scene::update(const Game& g, bool exterior) {
             ferry.u = v.x;
             ferry.v = v.y;
             ferry.w = v.z;
-            ferry.box({0., 1.619, -.05825}, {4.39593, 4.776, 10.4035}, V(1.), RoadCoat, Shuttle);
+            ferry.box({0., 1.769617, .183087}, {4.382596, 4.474766, 9.92082}, V(1.), RoadCoat, Shuttle);
+            ferry.stockPart(WamFloats);
+            const double metres = length(eye - v.centre);
+            if (metres < 165.) {
+                const double turn = v.rudder();
+                for (int s : {-1, 1}) {
+                    Model foot = ferry;
+                    foot.p = v.toWorld(v.bracket(s));
+                    if (metres < 52.)
+                        foot.stockPart(MotorClamp);
+                    foot.u = ferry.axis(right(turn));
+                    foot.w = ferry.axis(-forward(turn));
+                    foot.stockPart(Outboard);
+                    if (metres < 32.) {
+                        Model prop = foot;
+                        prop.p = v.toWorld(v.screw(s));
+                        double angle = v.shaft * s;
+                        prop.u = foot.u * cos(angle) + foot.v * sin(angle);
+                        prop.v = foot.v * cos(angle) - foot.u * sin(angle);
+                        prop.stockPart(Screw);
+                    }
+                }
+            }
             if (flat(v.centre, eye) < 190.) {
                 for (int s : {-1, 1}) {
                     ferry.box({s * 1.794, 2.815, -.65}, {.046, .036, 3.762}, cyan, Light);

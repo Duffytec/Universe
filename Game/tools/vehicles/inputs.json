@@ -203,6 +203,48 @@
     "c868a65e36ed293476be3d05e7e60968778c5cf4b2a7aba8859fcc20242a0612"
   ],
   [
+    "vrx/LICENSE",
+    "osrf/vrx",
+    "41f2df50fbf75b30264eb4c7a2222d4235f6a70b",
+    10175,
+    "e1925845017bf307c7d465af432e8bb20cbb6ce17b10cd323af59da717753075"
+  ],
+  [
+    "vrx/README.md",
+    "osrf/vrx",
+    "41f2df50fbf75b30264eb4c7a2222d4235f6a70b",
+    4032,
+    "53fa5e549094c505b2fc69e5b8cfd5a035236b6a5fc7f28d4cf7f9d22a752ff7"
+  ],
+  [
+    "vrx/vrx_urdf/wamv_description/package.xml",
+    "osrf/vrx",
+    "41f2df50fbf75b30264eb4c7a2222d4235f6a70b",
+    805,
+    "829ce38df4c2bbea8ed1742dc566b882fa33a4814c3b055c85c7d9ee8b3253e9"
+  ],
+  [
+    "vrx/vrx_urdf/wamv_description/models/WAM-V-Base/mesh/WAM-V-Base.dae",
+    "osrf/vrx",
+    "41f2df50fbf75b30264eb4c7a2222d4235f6a70b",
+    911707,
+    "be985f3bbf9d178ab9e6ab627c2a41cf16c00b18528840fb1f133d9aa7c9ff1d"
+  ],
+  [
+    "vrx/vrx_urdf/wamv_description/models/WAM-V-Base/mesh/WAM-V_Albedo.png",
+    "osrf/vrx",
+    "41f2df50fbf75b30264eb4c7a2222d4235f6a70b",
+    6636672,
+    "125c882f7575e983f81f8d59b469a1f62fc691d5923d5eee976aaed2a14d6126"
+  ],
+  [
+    "vrx/vrx_urdf/wamv_description/models/WAM-V-Base/mesh/WamV.png",
+    "osrf/vrx",
+    "41f2df50fbf75b30264eb4c7a2222d4235f6a70b",
+    1959532,
+    "86d4559a75f41e35b7f0c6c6e86f014742ee96cd8d5a742051a711d466cad477"
+  ],
+  [
     "tevy/personal-watercraft/v1/lod0.glb",
     "tevy.dev",
     "v1",
@@ -250,6 +292,13 @@
     "v1",
     3691584,
     "c212cbad3a53d7821ced0d3ace44886c520ae4585598832247ccc7166e1996d6"
+  ],
+  [
+    "tevy/rigid-inflatable-boat/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    1323580,
+    "4dc8727582d975ffd93dfdc1ee94daf2f9e1522a027d21a7ca402dbd39988f11"
   ],
   [
     "blender-vehicles-729850699941bc641c798d1437df8554d34609e1/out/cargovan75/cargovan75.glb",

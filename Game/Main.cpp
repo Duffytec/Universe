@@ -1845,6 +1845,20 @@ Game scene(int n) {
             g.command(Command::Satellite);
         g.toastTime = 0.;
     }
+    if (n >= 850 && n < 856) {
+        g = scene(564);
+        g.earth = g.proper = n == 853 ? 33. : n == 854 ? 39. : 828.;
+        auto v = g.ferries().ships[0];
+        V view[] = {{-3.079, 1.36, 7.34}, {.18, .84, 8.451},    {-4.71, 1.87, -8.32},
+                    {4.78, 1.64, 7.63},   {-6.58, 2.88, 7.685}, {-.85, 1.86, -6.3}};
+        V camera = v.toWorld(view[n - 850]);
+        V target = n == 850 || n == 851 || n == 853 ? V(-.56, .45, 4.518)
+                   : n == 855                       ? V(.22, .366, -3.28)
+                                                    : V(0., .98, 0.);
+        V toward = v.toWorld(target) - camera;
+        g.drone = {camera, azimuth(toward), atan2(toward.y, hypot(toward.x, toward.z))};
+        g.quad.start(g.drone);
+    }
     return g;
 }
 } // namespace
