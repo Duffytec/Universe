@@ -162,12 +162,29 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
                                ? l.heading
                                : std::fmod(360. + atan2(axis.Dot(east), axis.Dot(north)) * 180. / pi, 360.);
     const double vr = l.p.v.Dot(up) * 1000., speed = length(l.indicator()) * 1000., payload = f.mass();
-    const double twr = l.fuel > 1.e-6 ? l.twr(payload) : 0., rate = l.rateOfFlow();
+    const double full = l.fuel > 1.e-6 ? l.fullTwr(payload) : 0.;
+    const double twr = full * l.throttle, rate = l.rateOfFlow();
+    const double lift = Ascent::liftTwr / std::max(1.e-6, full);
     const double warp = l.running ? l.activeWarp : Ascent::rate[l.warp];
     const auto air = atmosphere(metres);
     const Color green{.54f, .916f, .685f, 1.f}, dark{.014f, .033f, .052f, .94f};
     const auto accent = l.guided ? ice : amber;
     const double right = width - 30., left = 30.;
+    const bool live = g.tracking() || ui.livePlot(g);
+    std::string hint;
+    auto control = [&](double left, double top, double w, double h, int key, const char* help) {
+        bool hover = live && key && hotspot(left, top, w, h, key);
+        if (hover && help)
+            hint = help;
+        return hover;
+    };
+    auto padButton = [&](double left, double top, double w, double h, const char* name, int code,
+                         const char* description, bool active = false) {
+        bool hover = control(left, top, w, h, code, description);
+        tile(left, top, w, h, hover ? fade(ice, .96) : active ? palette::selected : glass);
+        tile(left, top + h - 1.5, w, 1.5, hover ? white : active ? ice : rule);
+        text(name, left + w * .5, top + h * .5 - 1., 13.75, hover ? night : active ? ice : white, .5);
+    };
     edgeLights(148., 245.);
     // The top strip uses stationary digit wells. A changing least significant digit must
     // never push the other readings sideways at a power-of-ten boundary.
@@ -207,15 +224,24 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
 
     text("T +", left, 30., 16., ice);
     text(duration(l.age), left + 40., 29., 21., white);
-    for (int i = 0; i < 4; i++) {
-        double k = left + 159. + i * 12.;
-        auto c = Ascent::rate[i] <= warp ? ice : grid;
-        line(k, 24., k + 5., 30., 2.4, c);
-        line(k + 5., 30., k, 36., 2.4, c);
+    for (int i = 0; i < 4; ++i) {
+        double start = left + 151. + i * 44.;
+        bool over = control(start, 11., 42., 33., ascentWarp + i,
+                            i ? "时间加速    ,  .  调节    /  恢复" : "正常速度    /");
+        bool selected = l.warp == i;
+        Color accent = selected && i ? amber : ice;
+        tile(start, 11., 42., 33., over ? ice : selected ? palette::selected : glass);
+        tile(start, 42., 42., 2., selected ? accent : rule);
+        text(fmt("%.0f×", Ascent::rate[i]), start + 21., 27., 14.5,
+             over       ? night
+             : selected ? accent
+                        : muted,
+             .5);
     }
-    text(fmt("%.0f ×", warp), left + 214., 30., 16., warp == 1. ? white : amber);
     text(ui.trial ? "F6    返回原进度" : "地球    /    发射", left, 59., 14., ui.trial ? amber : muted);
-    text("按住 T 快进    ,  . 倍速", left + 128., 59., 13.5, muted);
+    bool limited = warp != Ascent::rate[l.warp];
+    text(limited ? fmt("当前  %.1f×", warp) : "按住 T 快进    ,  . 调速", left + 153., 59., 13.5,
+         limited ? amber : muted);
     text(l.mode(), right, 30., 20., accent, 1.);
     text(l.running ? (l.level ? "二级" : "一级") : (l.armed ? "点火待命" : "发射台"), right - 114., 30., 18.,
          white, 1.);
@@ -280,24 +306,32 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
             tile(rack + 75. + 163. * j / 8., b + 10., 1.5, 4., night);
     }
     shadeEdge(rack - 11., base - 184., 266., 35., fade(night, .79), fade(night, .59));
-    text(fmt("TWR  %.2f", twr), left, base - 168., 16., !l.running && twr < 1.04 ? amber : white);
+    text(fmt("TWR  %.2f", twr), left, base - 168., 16., !l.running && twr < Ascent::liftTwr ? amber : white);
     text(fmt("%.1f t", l.mass(payload) * .001), left + 246., base - 168., 16., white, 1.);
     std::string action = a.locked     ? "分级锁定"
-                         : !l.running ? (l.armed                   ? "撤销点火"
-                                         : l.guided || twr >= 1.04 ? "点火离架"
-                                                                   : "接通点火")
+                         : !l.running ? (l.armed                              ? "撤销点火"
+                                         : l.guided || twr >= Ascent::liftTwr ? "点火离架"
+                                                                              : "接通点火")
                          : l.guided   ? "关机"
                          : l.level    ? "释放轨道器"
                                       : "一级分离";
+    bool fire = control(rack - 11., base + 38., 186., 50., GLFW_KEY_SPACE, "空格    点火或执行下一次分级");
+    bool locked = control(rack + 175., base + 38., 80., 50., GLFW_KEY_L, "L    切换分级锁");
     tile(rack - 11., base + 38., 266., 50., fade(night, .89));
+    if (fire)
+        tile(rack - 10., base + 38., 184., 50., fade(a.locked ? alarm : green, .216));
+    if (locked)
+        tile(rack + 175., base + 38., 80., 50., fade(ice, .216));
+    tile(rack + 175., base + 44., 1., 38., rule);
     tile(rack - 11., base + 38., 3., 50., a.locked ? alarm : green);
-    text(a.locked ? "L" : "空格", rack + 9., base + 62., 15., a.locked ? alarm : green);
+    text("空格", rack + 9., base + 62., 15., a.locked ? alarm : green);
     text(action, rack + 72., base + 62., 17., white);
     text(a.locked ? "解锁" : "L   锁定", rack + 239., base + 63., 13., muted, 1.);
 
     if (l.running) {
         shadeEdge(width - 373., 75., 373., 102., fade(night, 0.), fade(night, .67));
         insertionRing(l, orbital, width - 93., 123.);
+        control(width - 152., 70., 121., 105., GLFW_KEY_M, "M    切换实时轨迹");
         shadeEdge(0., 83., 332., 85., fade(night, .70), fade(night, 0.));
         text(fmt("Q   %.1f kPa", l.q * .001), left, 107., 17., l.q > 45000. ? amber : white);
         text(fmt("MAX    %.1f", l.maxQ * .001), left + 246., 108., 14., muted, 1.);
@@ -310,21 +344,33 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
         text(rate > 0. ? fmt("%.0f kg/s", rate) : "关机", left + 246., 152., 15., muted, 1.);
     } else {
         shadeEdge(0., 102., 344., 157., fade(night, .84), fade(night, 0.));
-        text("目标轨道", left, 129., 15., ice);
-        text(fmt("%.0f km", l.target), left + 246., 128., 22., white, 1.);
+        bool goal = control(left - 9., 110., 265., 61., ascentGoal, "拖动目标高度    上 / 下 调节 20 km");
+        double requested = ui.pad.drag == ascentGoal ? ui.goalPosition() : l.target;
+        text("目标轨道", left, 129., 15., goal ? white : ice);
+        text(fmt("%.0f km", requested), left + 246., 128., 22.,
+             goal || ui.pad.drag == ascentGoal ? amber : white, 1.);
+        tile(left, 153., 244., 1., grid);
         for (int i = 0; i <= 16; i++) {
             double d = 180. + 20. * i, px = left + i * 15.2;
-            bool selected = std::abs(d - l.target) < 1.;
+            bool selected = std::abs(d - requested) < 1.;
             tile(px, 149., selected ? 4. : 1.65,
                  selected ? 14.
                  : i % 4  ? 5.
                           : 10.,
-                 selected       ? amber
-                 : d < l.target ? ice
-                                : muted);
+                 selected        ? amber
+                 : d < requested ? ice
+                                 : muted);
         }
         text("发射方位", left, 190., 15., white);
-        text(fmt("%03.0f°", l.heading), left + 246., 190., 19., white, 1.);
+        text(fmt("%03.0f°", l.heading), left + 178., 190., 19., white, .5);
+        for (int s : {-1, 1}) {
+            double b = left + 178. + s * 51.;
+            bool hover = control(b - 18., 172., 36., 36., s == 1 ? GLFW_KEY_RIGHT : GLFW_KEY_LEFT,
+                                 s == 1 ? "向右转 15°" : "向左转 15°");
+            tile(b - 17., 174., 34., 32., hover ? ice : glass);
+            for (double u : {-1., 1.})
+                line(b - 3. * s, 190. + u * 6., b + 3. * s, 190., 1.7, hover ? night : ice);
+        }
         text("上下调高度    左右调方位", left, 223., 14., muted);
         const bool can = l.guided ? l.reachable : l.forecast.closed;
         shadeEdge(width - 381., 75., 381., 110., fade(night, 0.), fade(night, .69));
@@ -333,7 +379,8 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
                       : (can ? fmt("全推预演   %.0f × %.0f km", l.forecast.low, l.forecast.high)
                              : std::string("全推预演未入轨")),
              right, 128., 15., can ? ice : amber, 1.);
-        text("U   装配     O   俯仰曲线", right, 160., 14., white, 1.);
+        padButton(right - 214., 144., 92., 32., "U  装配", GLFW_KEY_U, "U    飞船与助推器装配");
+        padButton(right - 114., 144., 114., 32., "O  俯仰曲线", GLFW_KEY_O, "O    编辑俯仰曲线");
     }
 
     // Flight director, speed reference and the two independent circular scales.
@@ -365,11 +412,31 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
             }
         }
         segment(coord(saturate(level) * count, 98.), coord(saturate(level) * count, 117.), 2.6, white);
+        if (eng && live) {
+            if (!l.running && lift <= 1.) {
+                auto point = coord(lift * count, 122.);
+                segment(point, coord(lift * count, 130.), 2.6, amber);
+                dot(point.x, point.y, 2.75, amber, 12);
+            }
+            bool focus = ui.pad.drag == ascentLever;
+            for (int hit = 0; hit <= 40; hit += 4) {
+                auto p = coord(hit, 105.);
+                focus |= control(p.x - 14., p.y - 14., 28., 28., ascentLever, "拖动油门    滚轮微调");
+            }
+            auto needle = coord(saturate(level) * count, 105.);
+            dot(needle.x, needle.y, focus ? 7.2 : 5.8, focus ? ice : white, 24);
+            dot(needle.x, needle.y, 2.86, dark, 16);
+            if (focus)
+                hint = "拖动油门    滚轮微调";
+            padButton(x - 209., y + 31., 43., 24., "Z 满", GLFW_KEY_Z, "Z    满推");
+            padButton(x - 160., y + 31., 43., 24., "X 关", GLFW_KEY_X, "X    关机并解除点火待命");
+        }
         double sx = x + side * 158.;
         text(eng ? "油门" : "过载", sx, y - 18., 14., muted, .5);
         text(eng ? fmt("%.0f %%", l.throttle * 100.) : fmt("%.2f g", l.acceleration), sx, y + 8., 18., c, .5);
     }
-    tile(x - 105., y - 135., 210., 33., dark);
+    bool speedOver = control(x - 105., y - 135., 210., 33., GLFW_KEY_B, "B    切换速度基准");
+    tile(x - 105., y - 135., 210., 33., speedOver ? palette::selected : dark);
     tile(x - 105., y - 103., 210., 1.3, grid);
     text(l.inertial() ? "轨道" : "地表", x - 90., y - 119., 14., ice);
     text(fmt("%.1f", speed), x + 50., y - 120., 22., white, 1.);
@@ -377,24 +444,72 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
     tile(x - 108., y + 92., 216., 28., dark);
     text(fmt("HDG   %03.0f°", std::fmod(round(heading), 360.)), x - 9., y + 106., 15., white, 1.);
     text(fmt("P   %+.1f°", l.pitch), x + 13., y + 106., 15., ice);
-    auto lamp = [&](double cx, double k, const std::string& name, bool on, Color c) {
-        tile(cx - 46., k - 14., 92., 28., on ? palette::key : glass);
+    auto lamp = [&](double cx, double k, const std::string& name, bool on, Color c, int code, const char* tip) {
+        bool hover = control(cx - 46., k - 15., 92., 30., code, tip);
+        tile(cx - 46., k - 14., 92., 28., hover ? ice : on ? palette::key : glass);
         tile(cx - 46., k + 13., 92., 1.6, on ? c : rule);
-        text(name, cx, k, 14., on ? c : muted, .5);
+        text(name, cx, k, 14., hover ? dark : on ? c : muted, .5);
     };
     lamp(x - 165., y - 86.,
          l.guided    ? "制导"
          : l.program ? "高度俯仰"
          : a.classic ? "旧键位"
                      : std::string("SAS   ") + a.name(),
-         l.guided || l.program || a.hold, ice);
-    lamp(x + 165., y - 86., a.jet > .01 ? "RCS   喷射" : "RCS", a.gas, green);
-    lamp(x - 165., y + 77., "微调", a.fine, amber);
+         l.guided || l.program || a.hold, ice, a.classic ? 0 : ascentSAS, "T    姿态稳定开关");
+    lamp(x + 165., y - 86., a.jet > .01 ? "RCS   喷射" : "RCS", a.gas, green, a.classic ? 0 : GLFW_KEY_R,
+         "R    姿态控制喷口");
+    lamp(x - 165., y + 77., "微调", a.fine, amber, GLFW_KEY_CAPS_LOCK, "Caps    精细姿态和油门");
     lamp(x + 165., y + 77.,
          a.reference == 0   ? "B   自动"
          : a.reference == 1 ? "B   地表"
                             : "B   轨道",
-         a.reference, ice);
+         a.reference, ice, GLFW_KEY_B, "B    切换速度基准");
+    if (!a.classic) {
+        // Six pilot references, always drawn in the same order as the 1–6 keys.
+        const char* labels[] = {"1    稳定当前姿态", "2    顺着速度方向", "3    逆着速度方向",
+                                "4    径向向外",     "5    局部水平",     "6    轨道法向"};
+        for (int j = 0; j < 6; ++j) {
+            double cx = x - 250., cy = y - 100. + j * 36.;
+            bool over = control(cx - 18., cy - 17., 36., 34., GLFW_KEY_1 + j, labels[j]);
+            bool selected = a.hold == j + 1 && !l.guided && !l.program;
+            Color c = over ? night : selected ? ice : muted;
+            dot(cx, cy, 16., over ? ice : selected ? palette::selected : glass, 32);
+            circle(cx, cy, 15.7, selected ? ice : grid, selected ? 1.66 : 1., 32);
+            auto stroke = [&](double x1, double y1, double x2, double y2) {
+                line(cx + x1, cy + y1, cx + x2, cy + y2, 1.56, c);
+            };
+            if (j == 0) {
+                circle(cx, cy, 6.4, c, 1.46, 25);
+                for (double s : {-1., 1.})
+                    stroke(2. * s, 0., 11. * s, 0.);
+                stroke(0., -10., 0., -3.);
+            } else if (j == 1 || j == 2) {
+                circle(cx, cy, 5.6, c, 1.51, 24);
+                stroke(0., -10., 0., -6.);
+                for (double s : {-1., 1.}) {
+                    stroke(5. * s, 2.7, 9. * s, 5.6);
+                    if (j == 2)
+                        stroke(3.34 * s, -3.34, -3.34 * s, 3.34);
+                }
+            } else if (j == 3) {
+                circle(cx, cy, 3.91, c, 1.5, 18);
+                for (double s : {-1., 1.})
+                    for (double t : {-1., 1.})
+                        stroke(4.3 * s, 4.3 * t, 7.47 * s, 7.47 * t);
+            } else if (j == 4) {
+                for (double s : {-1., 1.}) {
+                    stroke(3. * s, 0., 10. * s, 0.);
+                    stroke(6. * s, -4., 6. * s, 4.);
+                }
+                dot(cx, cy, 1.7, c, 10);
+            } else {
+                for (double s : {-1., 1.})
+                    stroke(0., -8., 8. * s, 6.5);
+                stroke(-8., 6.5, 8., 6.5);
+                dot(cx, cy + 1., 1.5, c, 10);
+            }
+        }
+    }
 
     // A contextual checklist yields to the circularisation countdown on stage two.
     double by = height - 218., k = width - 310.;
@@ -404,7 +519,7 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
     std::string lead, readout;
     if (!l.running) {
         lead = l.armed ? "加油门离架" : "离架推重比";
-        readout = fmt("%.2f  /  1.04", twr);
+        readout = fmt("%.2f  /  %.2f", twr, Ascent::liftTwr);
     } else if (l.level) {
         lead = safe ? "已入轨" : "圆轨切向差";
         readout = fmt("%+.0f m/s", l.cutoff());
@@ -421,6 +536,13 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
         auto knot = l.turn.points[std::min(n, TurnProgram::count - 1)];
         text(n < TurnProgram::count ? "俯仰点" : "末段保持", k, by + 32., 14., ice);
         text(fmt("%.1f km   %+.1f°", knot.km, knot.pitch), right, by + 32., 16., white, 1.);
+    } else if (!l.running && live) {
+        text("离架油门", k, by + 33., 14., muted);
+        text(lift <= 1. ? fmt("%.1f %%", std::ceil(lift * 1000.) * .1) : std::string("推力不足"), right,
+             by + 33., 16., amber, 1.);
+    } else if (live) {
+        text("本级 Δv", k, by + 33., 14., muted);
+        text(fmt("%.0f m/s", l.stageReserve(payload, air.pressure)), right, by + 33., 16., ice, 1.);
     } else if (!l.running)
         text(a.classic ? "H    切换飞行键位" : "H    切换旧键位", right, by + 33., 14., muted, 1.);
     else
@@ -430,6 +552,40 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
                                -a.omega.y * 180. / pi, -a.omega.z * 180. / pi),
              right, by + 33., 14., ice, 1.);
     tile(k, by + 55., right - k, 1., rule);
+    if (live) {
+        // Axis deflections are measured body rates (not the last key pressed).
+        const char* labels[] = {"俯仰", "偏航", "滚转"};
+        double axes[] = {a.omega.x, -a.omega.y, -a.omega.z};
+        for (int j = 0; j < 3; ++j) {
+            double x0 = k + j * 96.;
+            text(labels[j], x0, by + 76., 13., muted);
+            double u = axes[j] * 180. / pi;
+            text(fmt(std::abs(u) >= 99.95 ? "%+.0f°/s" : "%+.1f°/s", std::abs(u) < .05 ? 0. : u), x0 + 85.,
+                 by + 76., 12.6, white, 1.);
+            tile(x0, by + 89., 85., 2., grid);
+            tile(x0 + 42., by + 86., 1., 8., white);
+            if (std::abs(u) > .034) {
+                double d = std::clamp(u / 9., -1., 1.) * 42.;
+                tile(x0 + 42. + std::min(0., d), by + 88., std::abs(d), 3.4, ice);
+            }
+        }
+        padButton(k, by + 104., 87., 31., "G   俯仰表", GLFW_KEY_G, "按高度转弯    手动输入可接管", l.program);
+        padButton(k + 94., by + 104., 86., 31., l.guided ? "F   接管" : "F   制导", GLFW_KEY_F,
+                  "F    切换自动制导", l.guided);
+        padButton(k + 187., by + 104., 93., 31., ui.plot.open ? "M   返回" : "M   轨迹", GLFW_KEY_M,
+                  "M    实时轨迹", ui.plot.open);
+        padButton(k, by + 141., 87., 30., "Tab  座舱", GLFW_KEY_TAB, "Tab    操作台");
+        padButton(k + 94., by + 141., 86., 30., "V   视角", GLFW_KEY_V, "V    舱内外视角");
+        padButton(k + 187., by + 141., 93., 30., "F1   按键", GLFW_KEY_F1, "查看完整操作");
+        if (hint.empty())
+            hint = a.classic    ? "W / S 油门     方向键 姿态     H 切换"
+                   : !l.running ? "Shift / Ctrl 油门    空格 点火    右拖视角"
+                                : "W S 俯仰    A D 偏航    Q E 滚转";
+        tile(k - 5., by + 178., right - k + 10., 26., fade(night, .71));
+        double labelSize = std::min(13.9, 277. / std::max(.01, measure(hint, 1.)));
+        text(hint, (k + right) * .5, by + 191., labelSize, ice, .5);
+        return;
+    }
     auto row = [&](int i, const char* cmd, const char* hint) {
         text(cmd, k, by + 81. + i * 27., 14., white);
         text(hint, right, by + 81. + i * 27., 14., muted, 1.);

@@ -12,6 +12,7 @@ struct HotArea {
     int action;
     bool has(double u, double v) const { return u >= x && v >= y && u <= x + w && v <= y + h; }
 };
+constexpr int ascentLever = 5100, ascentGoal = 5101, ascentSAS = 5102, ascentWarp = 5103;
 constexpr int townResult = 130000;
 constexpr int pickMouth = 1097, chartTime = 1095, chartNow = 1096;
 constexpr int pickBody = 1100, pickStar = 2000, switchA = 1060, switchB = 1061;
@@ -186,6 +187,18 @@ struct Display {
         }
     } plot;
     bool livePlot(const Game& g) const { return g.powered() && plot.open && !g.atPanel(); }
+    struct PadGesture {
+        int drag = 0;
+        bool left = false, right = false;
+    } pad;
+    double powerPosition() const {
+        double dx = std::max(1., canvasX * (.5 - pointerX)), dy = canvasY * (1. - pointerY) - 122.;
+        double power = saturate(.5 + atan2(dy, dx) / 2.04);
+        return power < .00001 ? 0. : power > .99999 ? 1. : power;
+    }
+    double goalPosition() const {
+        return 180. + 20. * std::clamp(round((pointerX * canvasX - 30.) / 15.2), 0., 16.);
+    }
     bool menuStill = false;
     bool lunarPractice = false;
     bool trial = false, muted = false, hidden = false, paused = false, map = false, perf = false,

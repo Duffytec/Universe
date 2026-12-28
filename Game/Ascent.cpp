@@ -134,10 +134,10 @@ bool TurnProgram::valid() const {
     }
     return true;
 }
-double Ascent::twr(double orbiter) const {
+double Ascent::fullTwr(double orbiter) const {
     double r = length(p.r);
     double F = stage().thrust(atmosphere(altitude() * 1000.).pressure / 101325.);
-    return F * throttle / (mass(orbiter) * gravityKm(0) * 1000. / (r * r));
+    return F / (mass(orbiter) * gravityKm(0) * 1000. / (r * r));
 }
 void Ascent::setPower(double v) {
     throttle = saturate(v);
@@ -306,6 +306,9 @@ double Ascent::altitude() const {
 }
 double Ascent::mass(double orbiter) const {
     return orbiter + fuel + stage().empty + (!level ? kit.stack(1).loadedFuel + kit.stack(1).empty : 0.);
+}
+double Ascent::stageReserve(double orbiter, double pressurePa) const {
+    return g0 * stage().isp(pressurePa / 101325.) * log1p(fuel / (mass(orbiter) - fuel));
 }
 double Ascent::reserve(double orbiter) const {
     double m = mass(orbiter);
@@ -554,7 +557,7 @@ void Game::fireStage() {
         return;
     }
     if (!launch.running) {
-        if (!launch.guided && launch.twr(flight.mass()) < 1.04) {
+        if (!launch.guided && launch.twr(flight.mass()) < Ascent::liftTwr) {
             launch.armed = !launch.armed;
             launch.warp = 0;
             say(launch.armed ? "已接通点火    提高油门至推重比 1.04 离架" : "已撤销点火");
@@ -585,7 +588,7 @@ void Game::stepLaunch(const Control& in, double dt) {
     if (!launch.running && !launch.guided) {
         if (in.move)
             launch.setPower(launch.throttle + in.move * dt * (in.sprint ? .10 : .48));
-        if (launch.armed && !launch.axes.locked && launch.twr(flight.mass()) >= 1.04)
+        if (launch.armed && !launch.axes.locked && launch.twr(flight.mass()) >= Ascent::liftTwr)
             fireStage();
     }
     if (!launch.running) {

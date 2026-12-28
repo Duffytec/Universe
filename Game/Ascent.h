@@ -94,7 +94,10 @@ struct Ascent {
     double cutoff() const;
     double cutoffSeconds(double orbiter) const;
     double activeWarp = 1.;
-    double twr(double orbiter) const;
+    static constexpr double liftTwr = 1.04;
+    double fullTwr(double orbiter) const;
+    double twr(double orbiter) const { return fullTwr(orbiter) * throttle; }
+    double stageReserve(double orbiter, double pressurePa) const;
     void setPower(double value);
     const char* mode() const { return guided ? "自动制导" : program ? "高度俯仰" : "手动"; }
     void manual(bool curve = false) {

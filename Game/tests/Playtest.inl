@@ -601,6 +601,120 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     press(GLFW_KEY_F7);
     require(g.powered() && g.tracking() && !g.launch.running && app.ui.trial, "open staged launch");
     {
+        // Run a complete pad interaction on the actual HUD with mouse input.
+        // All positions stay in logical canvas units at every window aspect.
+        auto& d = app.ui;
+        auto& l = g.launch;
+        auto& a = l.axes;
+        require(app.pointer() && app.flightPointer() && !app.menu(), "live exterior mouse");
+        int ww = 0, hh = 0;
+        glfwGetWindowSize(w, &ww, &hh);
+        auto mouseAt = [&](double x, double y) { app.mouse(x * ww / d.canvasX, y * hh / d.canvasY); };
+        auto leverAt = [&](double frac) {
+            double angle = (frac - .5) * 2.04;
+            mouseAt(d.canvasX * .5 - 105. * cos(angle), d.canvasY - 122. - 105. * sin(angle));
+        };
+        double initialPan = g.panShip;
+        mouseAt(d.canvasX * .4, 320.);
+        require(g.panShip == initialPan, "hover without camera drift");
+        app.panFlight(GLFW_PRESS);
+        mouseAt(d.canvasX * .4 + 80., 328.);
+        app.panFlight(GLFW_RELEASE);
+        require(std::abs(g.panShip - initialPan) > .15, "drag outside camera");
+        mouseAt(30., 151.);
+        require(d.hit() == ascentGoal, "orbit strip hit");
+        app.click(GLFW_PRESS);
+        mouseAt(30. + 15.2 * 13., 152.);
+        require(l.target == 300. && d.goalPosition() == 440., "defer forecast while dragging");
+        app.click(GLFW_RELEASE);
+        require(l.target == 440., "new orbit height");
+        paint();
+        require(app.scrollFlight(-1.) && l.target == 420., "adjust altitude by wheel");
+        clickAction(GLFW_KEY_RIGHT);
+        require(l.heading == 105., "change bearing");
+        clickAction(GLFW_KEY_LEFT);
+        mouseAt(30. + 15.2 * 6., 151.);
+        app.click(GLFW_PRESS);
+        app.click(GLFW_RELEASE);
+        require(l.heading == 90. && l.target == 300., "restore pad target");
+        clickAction(ascentSAS);
+        require(a.hold == Ascent::Axes::Off, "disable dampers");
+        for (int j = 0; j < 6; ++j) {
+            clickAction(GLFW_KEY_1 + j);
+            require(a.hold == j + 1 && !l.guided && !l.program, "fly selected direction");
+        }
+        clickAction(GLFW_KEY_1);
+        clickAction(GLFW_KEY_CAPS_LOCK);
+        clickAction(GLFW_KEY_R);
+        require(a.fine && a.gas, "exterior RCS and precision switches");
+        mouseAt(d.canvasX * .5, d.canvasY - 241.);
+        require(d.hit() == GLFW_KEY_B, "speed window");
+        app.click(GLFW_PRESS);
+        app.click(GLFW_RELEASE);
+        require(a.reference == 1, "surface speed");
+        clickAction(GLFW_KEY_B);
+        require(a.reference == 2, "orbital speed");
+        clickAction(GLFW_KEY_B);
+        clickAction(ascentWarp + 3);
+        require(l.warp == 3 && app.scrollFlight(-1.) && l.warp == 2, "time rate selector");
+        for (int i = 0; i <= 40; ++i) {
+            leverAt(i / 40.);
+            require(d.hit() == ascentLever, "continuous arc hit area");
+        }
+        leverAt(.5);
+        app.click(GLFW_PRESS);
+        require(std::abs(l.throttle - .5) < .001 && !l.warp, "manual throttle resets warp");
+        leverAt(.77);
+        app.click(GLFW_RELEASE);
+        require(std::abs(l.throttle - .77) < .001 && app.scrollFlight(1.) && std::abs(l.throttle - .775) < .001,
+                "flight throttle drag and fine scroll");
+        app.click(GLFW_PRESS);
+        app.key(GLFW_KEY_X);
+        leverAt(.95);
+        require(!d.pad.drag && l.throttle == 0. && !l.armed, "cutoff cancels held throttle");
+        app.click(GLFW_RELEASE);
+        require(l.fullTwr(g.flight.mass()) > Ascent::liftTwr &&
+                    l.stageReserve(g.flight.mass(), 101325.) < l.stageReserve(g.flight.mass(), 0.),
+                "lift tick and atmospheric impulse");
+        clickAction(GLFW_KEY_X);
+        clickAction(GLFW_KEY_L);
+        clickAction(GLFW_KEY_SPACE);
+        require(!l.armed && !l.running && a.locked, "mouse staging interlock");
+        clickAction(GLFW_KEY_L);
+        clickAction(GLFW_KEY_SPACE);
+        require(l.armed && !l.running, "manual pad arming");
+        clickAction(GLFW_KEY_Z);
+        advance(96);
+        require(l.running && l.age > 0.6 && l.throttle == 1. && !l.guided, "manual mouse ignition");
+        clickAction(GLFW_KEY_M);
+        double angle = d.plot.angle;
+        mouseAt(d.canvasX * .5, 271.);
+        require(!d.hit(), "open plotting area");
+        app.click(GLFW_PRESS);
+        mouseAt(d.canvasX * .5 + 80., 286.);
+        app.click(GLFW_RELEASE);
+        require(std::abs(d.plot.angle - angle) > .18 && d.plot.touched, "drag live trajectory");
+        clickAction(ascentWarp + 1);
+        advance(12);
+        require(l.activeWarp == 5. && g.powered(), "live warp");
+        clickAction(GLFW_KEY_SPACE);
+        require(l.level == 1 && l.since == 0. && l.fuel == l.kit.stack(1).loadedFuel && !l.warp,
+                "stage from live trajectory");
+        clickAction(GLFW_KEY_M);
+        clickAction(GLFW_KEY_V);
+        require(!app.pointer() && !g.tracking(), "release cursor inside craft");
+        press(GLFW_KEY_V);
+        press(GLFW_KEY_F2);
+        require(!app.pointer() && d.actions.empty(), "clean view restores camera mouse");
+        press(GLFW_KEY_F2);
+        require(app.flightPointer(), "return to controls");
+        clickAction(GLFW_KEY_TAB);
+        require(g.atPanel() && app.pointer() && !app.flightPointer(), "live console from pad");
+        press(GLFW_KEY_F6);
+        press(GLFW_KEY_F7);
+        log << "Exterior mouse pad, staging, course, time controls and throttle arc OK\n";
+    }
+    {
         auto sample = [&](std::initializer_list<int> held, double now = 0.) {
             return app.sampleInput(
                 [&](int key) { return std::find(held.begin(), held.end(), key) != held.end() ? 1. : 0.; }, now);
@@ -699,7 +813,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     clickAction(GLFW_KEY_UP);
     clickAction(GLFW_KEY_RIGHT);
     clickAction(GLFW_KEY_V);
-    require(!g.atPanel() && g.tracking() && !app.pointer(), "pad remote");
+    require(!g.atPanel() && g.tracking() && app.flightPointer(), "pad remote");
     require(g.launch.heading == 105 && g.launch.target == 320, "launch configuration");
     require(!g.launch.guided && g.launch.throttle == 0., "no default full power");
     press(GLFW_KEY_O);
@@ -1108,10 +1222,11 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         require(std::abs(dest.lon * 180. / pi - 121.43) < .1 && std::abs(dest.lat * 180. / pi - 31.2) < .1,
                 "Shanghai");
         require(flat(g.body.pos, original.body.pos) < .1, "search moves only the chart");
-        if(g.stage<2){
+        if (g.stage < 2) {
             press(GLFW_KEY_L);
-            require(app.ui.map && flat(g.body.pos,original.body.pos)<.1,"shuttle waits for unlock");
-            g.stage=2;paint();
+            require(app.ui.map && flat(g.body.pos, original.body.pos) < .1, "shuttle waits for unlock");
+            g.stage = 2;
+            paint();
         }
         clickAction(GLFW_KEY_L);
         require(!app.ui.map && flat(g.body.pos, groundPoint(dest)) < 1. && !cityObstacle(g.body.pos, .38),
