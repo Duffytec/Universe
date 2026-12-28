@@ -169,9 +169,10 @@ struct Traffic {
     double accumulator = 0.;
     Traffic();
     void update(double dt, V walker, V remote, V remoteVel = {}, double yaw = 0., V walkerVel = {});
-    // Four nearby delivery circuits share the same steering, gap and impact model.
+    // Delivery circuits around the observer share steering, gaps and impact response.
     // A distant district has no agents and consumes no simulation steps.
     struct Lane {
+        uint32_t circuit = 0;
         V p{}, u{}, v{};
         double x = 0., z = 0., yaw = 0., phase = 0.;
         static constexpr int capacity = 3;
@@ -189,19 +190,27 @@ struct Traffic {
         double nextTurn(double d) const;
         Pilot pose(double d) const;
     };
-    std::array<Lane, 4> routes{};
+    static constexpr int routeLimit = 8;
+    static_assert(routeLimit * Lane::capacity < 32);
+    std::array<Lane, routeLimit> routes{};
     V seen{1.e9, 0., 1.e9};
     uint32_t settlement = 0;
     int used = 0;
     double localStep = 0.;
     int total() const { return count + used * Lane::capacity; }
+    uint32_t identity(int i) const {
+        if (i < count)
+            return i;
+        int k = i - count;
+        return routes[k / Lane::capacity].circuit * Lane::capacity + k % Lane::capacity;
+    }
     void neighbourhood(double dt, double epoch, V eye, V walker, V remote, V velocity, double yaw, V walkerVel);
     double speed(int i) const;
     double travel(int i) const;
     double steer(int i) const;
     bool braking(int i) const;
     Pilot pose(int i) const;
-    // Harbour broad phase reads a 12 m cell. Away from the port the set is bounded by four local lanes.
+    // Harbour broad phase reads a 12 m cell. Other towns test only nearby street edges.
     double contact(V& p, double yaw, double width, double depth, double height, double mass, V& velocity,
                    double* spin = nullptr);
     void save(std::ostream& f) const;

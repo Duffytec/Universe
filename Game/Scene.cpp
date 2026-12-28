@@ -2222,7 +2222,7 @@ void Scene::update(const Game& g, bool exterior) {
             double d = length(car.pos - eye);
             if (d > 378.)
                 continue;
-            int type = model[(k - Traffic::count) % std::size(model)];
+            int type = model[g.traffic.identity(k) % std::size(model)];
             Model agent(moving, car.pos, car.yaw);
             courierEV(agent, nullptr, g.traffic.travel(k) / .344, g.traffic.steer(k), coachPaint(type),
                       g.traffic.braking(k), true, type, d);

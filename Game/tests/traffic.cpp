@@ -1,4 +1,6 @@
 #include "World.h"
+#include "Districts.h"
+#include "Landscape.h"
 #include <sstream>
 #include <fstream>
 #include <iomanip>
@@ -13,7 +15,7 @@ void check(bool c, const char* msg) {
     }
 }
 } // namespace
-int main() {
+int main(int argc, char** argv) {
     for (int i = 0; i <= 7200; i++) {
         double t = i * .02;
         auto r = RailLine::at(t), next = RailLine::at(t + .01), prev = RailLine::at(t - .01);
@@ -24,6 +26,22 @@ int main() {
         check(r.occupied({r.x, 8.68, -81.}, .32) && !r.occupied({r.x, 8.68, -78.36}, .32) &&
                   !r.occupied({r.x, 1.7, -81.}, .32),
               "rail clearance");
+    }
+    // Cross a straight at nearly 40 km/h with a quarter-second offset.
+    // The tail can still be on the road when the other vehicle arrives.
+    for (int side : {-1, 1}) {
+        Traffic cross;
+        constexpr double t0 = 2.13;
+        double clearance = 1.e8;
+        V v(side * 10.64, 0., 0.);
+        for (int k = 0; k < 450; ++k) {
+            V point = V(11.54, 0., 52.) + v * (k * tick - t0);
+            cross.update(tick, V(800.), point, v, side * .5 * pi);
+            V delta = cross.pose(0).pos - point;
+            clearance = std::min(clearance, std::max(std::abs(delta.x), std::abs(delta.z)));
+        }
+        std::cout << "Crossing " << side << " clearance " << clearance << " m\n";
+        check(clearance > 3.43 && cross.speed(0) > 1., "crossing vehicle was clipped or stranded");
     }
     Traffic flow;
     double peak = 0., gap = 1.e8, bend = 0., worst = 0., close = 1.e8, step = 0.;
@@ -128,4 +146,72 @@ int main() {
     }
     std::istringstream invalid("TRAFFIC 0.031 1 7 0 2 8 0");
     check(!flow.load(invalid), "truncated data accepted");
+    loadRelief(argc > 1 ? argv[1] : "Game/data");
+    int sites = 0, cities = 0, changes = 0, matched = 0, samples = 0, offroad = 0, empty = 0, checked = 0;
+    double worstGap = 0.;
+    V far(9e7, 0., 0.);
+    for (auto& site : townSites()) {
+        if (site.rank < 11 || sites++ % 7)
+            continue;
+        auto town = district(int(floor(site.pos.x / townPitch + .5)),
+                             int(floor((site.pos.z - townOffset) / townPitch + .5)));
+        if (town.nx < 4)
+            continue;
+        ++cities;
+        Traffic f;
+        for (int i = -town.nx; i <= town.nx; ++i) {
+            V eye = town.point(town.xStreet(i), 0.);
+            double time = 153.3 + (i + town.nx) * .137;
+            f.neighbourhood(.037, time, eye, far, far, {}, 0., {});
+            auto before = f;
+            f.neighbourhood(0., time, eye + town.v * 101., far, far, {}, 0., {});
+            check(f.used <= Traffic::routeLimit && f.settlement == town.seed, "district traffic ownership");
+            double closest = 1.e5;
+            for (int j = Traffic::count; j < f.total(); ++j) {
+                auto id = f.identity(j);
+                int old = Traffic::count;
+                while (old < before.total() && before.identity(old) != id)
+                    ++old;
+                auto car = f.pose(j);
+                closest = std::min(closest, flat(eye, car.pos));
+                if (old == before.total()) {
+                    ++changes;
+                } else {
+                    check(flat(before.pose(old).pos, car.pos) < 1.e-7 && before.speed(old) == f.speed(j),
+                          "popping local traffic");
+                    ++matched;
+                }
+                if ((j - Traffic::count) % 3 || (i != 0 && i != -town.nx && i != town.nx))
+                    continue;
+                auto& lane = f.routes[(j - Traffic::count) / Traffic::Lane::capacity];
+                for (double s = 0.; s < lane.lap(); s += 4.13) {
+                    auto p = lane.pose(s).pos;
+                    ++samples;
+                    if (!roadSample(p.x, p.z).paved() || districtObstacle(p, 1.18)) {
+                        if (offroad < 4)
+                            std::cerr << "Off road " << site.name << " " << town.local(p).x << " "
+                                      << town.local(p).z << "\n";
+                        ++offroad;
+                    }
+                }
+                V dir = right(car.yaw);
+                V p = car.pos + dir * 1.36, vel = -dir * 6.;
+                auto copy = f;
+                check(copy.contact(p, car.yaw, .79, 1.82, 1.64, 1680., vel) > 5.92,
+                      "contact lost by street bound");
+                ++checked;
+            }
+            if (!f.used)
+                ++empty;
+            worstGap = std::max(worstGap, closest);
+        }
+        f.neighbourhood(.05, 200., town.p + V(0., 330., 0.), far, far, {}, 0., {});
+        check(!f.used, "distant traffic remained active in flight");
+    }
+    std::cout << cities << " cities / " << empty << " empty stops, " << changes << " streamed, " << matched
+              << " carried, " << checked << " contacts, " << samples << " path samples / " << offroad
+              << " off road, farthest " << worstGap << " m\n";
+    check(cities > 100 && matched > changes && changes > 2000 && samples > 200000 && !empty && !offroad &&
+              worstGap < 398.,
+          "street streaming");
 }

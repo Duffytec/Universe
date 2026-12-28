@@ -231,14 +231,23 @@ void follow(std::array<Traffic::Vehicle, N>& cars, const Traffic::Lane* lane, V 
                 double a = std::abs(sin(heading - at.yaw)), b = std::abs(cos(heading - at.yaw));
                 V predicted = point - at.pos;
                 double longitudinal = predicted.Dot(f);
-                double time = std::clamp((longitudinal + d - 2.) / std::max(3., v), 0., .87);
-                if (fabs(longitudinal) > 1.32 ||
-                    fabs(predicted.Dot(r) + time * velocity.Dot(r)) > 1.212 + width * b + length * a)
+                if (fabs(longitudinal) > 1.32)
                     continue;
+                // Sweep the complete crossing interval, from our nose entering
+                // the other vehicle's lane to our tail clearing it. A sample
+                // at a single future instant misses fast perpendicular traffic.
                 double travel = d + longitudinal;
+                double bow = 2.54 + length * b + width * a;
+                double side = predicted.Dot(r), drift = velocity.Dot(r);
+                double margin = 1.212 + width * b + length * a;
+                double begin = std::clamp((travel - bow) / std::max(3., v), 0., 2.46);
+                double end = std::clamp((travel + bow) / std::max(3., v), 0., 2.46);
+                double t0 = side + begin * drift, t1 = side + end * drift;
+                if (std::min(t0, t1) > margin || std::max(t0, t1) < -margin)
+                    continue;
                 if (travel < -.63)
                     return;
-                double free = travel - 2.54 - length * b - width * a;
+                double free = travel - bow;
                 if (free < gap) {
                     gap = free;
                     front = std::max(0., velocity.Dot(f));
@@ -272,14 +281,14 @@ void follow(std::array<Traffic::Vehicle, N>& cars, const Traffic::Lane* lane, V 
 } // namespace
 void Traffic::neighbourhood(double dt, double epoch, V eye, V walker, V remote, V velocity, double yaw,
                             V walkerVel) {
-    if (std::abs(eye.x - seen.x) > 137. || std::abs(eye.z - seen.z) > 137.) {
+    if (std::abs(eye.x - seen.x) > 71. || std::abs(eye.z - seen.z) > 71. || std::abs(eye.y - seen.y) > 49.) {
         seen = eye;
         Town closest;
-        double best = 577.;
-        for (const auto& t : nearbyTowns(eye, 682.)) {
+        double best = 497.;
+        for (const auto& t : nearbyTowns(eye, 619.)) {
             V q = t.local(eye);
             double d = std::max(std::abs(q.x) - t.halfX(), std::abs(q.z) - t.halfZ());
-            if (d < best) {
+            if (d < best && std::abs(q.y) < 239.) {
                 closest = t;
                 best = d;
             }
@@ -289,58 +298,132 @@ void Traffic::neighbourhood(double dt, double epoch, V eye, V walker, V remote, 
             return;
         }
         const auto& t = closest;
-        if (!used || settlement != t.seed) {
+        const bool same = used && settlement == t.seed;
+        const bool metro = (t.place >= 0 || t.city.valid()) && (t.nx > 2 || t.nz > 2);
+        if (metro || !same) {
+            const auto old = routes;
+            const int previous = same ? used : 0;
             settlement = t.seed;
             used = 0;
-            localStep = 0.;
-            Random random{t.seed ^ 0x2fbb971u};
-            for (int b : {-1, 1})
-                for (int a : {-1, 1}) {
-                    // Only use a complete rectangle of streets. Adjacent loops use
-                    // opposite lanes and all turns stay on the near side of the junction.
-                    int nx = std::min(t.nx, 1 + int(random.next() * 3.4));
-                    int nz = std::min(t.nz, 1 + int(random.next() * 3.4));
-                    for (int step = 0; step < nz; ++step) {
-                        int j = b < 0 ? -step - 1 : step;
-                        while (nx > 1 && !t.occupied(a < 0 ? -nx : nx - 1, j))
-                            --nx;
+            if (!same)
+                localStep = 0.;
+            auto find = [&](uint32_t id) {
+                for (int j = 0; j < previous; ++j)
+                    if (old[j].circuit == id)
+                        return j;
+                return -1;
+            };
+            auto add = [&](int i0, int i1, int j0, int j1, uint32_t id, double phase) {
+                auto& lane = routes[used++];
+                int before = find(id);
+                if (before >= 0) {
+                    lane = old[before];
+                    return;
+                }
+                int nx = i1 - i0, nz = j1 - j0;
+                lane.circuit = id;
+                lane.clock = epoch - localStep;
+                double x0 = t.xStreet(i0) + offsetFor(i0, true), x1 = t.xStreet(i1) - offsetFor(i1, true);
+                double z0 = t.zStreet(j0) + offsetFor(j0, false), z1 = t.zStreet(j1) - offsetFor(j1, false);
+                lane.p = t.point(x0 + tightRadius, z1 - tightRadius);
+                lane.x = x1 - x0 - 2. * tightRadius;
+                lane.z = z1 - z0 - 2. * tightRadius;
+                lane.u = t.u;
+                lane.v = t.v;
+                lane.yaw = t.yaw;
+                lane.phase = phase * lane.lap();
+                lane.intersections = 0;
+                auto stop = [&](int i, int j, double s, bool across) {
+                    if ((!i || !j) && t.occupied(i, j) && t.occupied(i - 1, j - 1))
+                        lane.stops[lane.intersections++] = {lane.arc(s - 11.4), across};
+                };
+                for (int n = 0; n < nz; ++n) {
+                    stop(i0, j0 + n, z1 - tightRadius - t.zStreet(j0 + n), false);
+                    stop(i1, j1 - n, lane.lap() * .5 + t.zStreet(j1 - n) - z0 - tightRadius, false);
+                }
+                for (int n = 0; n < nx; ++n) {
+                    stop(i1 - n, j0, lane.z + tightArc + t.xStreet(i1 - n) - x0 - tightRadius, true);
+                    stop(i0 + n, j1, lane.lap() * .5 + lane.z + tightArc + x1 - tightRadius - t.xStreet(i0 + n),
+                         true);
+                }
+                for (int i = 0; i < Lane::capacity; ++i) {
+                    double d = lane.arc(lane.phase + lane.clock * 6.1 + lane.lap() * i / Lane::capacity);
+                    for (int avoid = 0; avoid < 6; ++avoid) {
+                        auto q = lane.pose(d).pos;
+                        if (flat(q, walker) > 13. && flat(q, remote) > 18.)
+                            break;
+                        d = lane.arc(d - 9.1);
                     }
-                    auto& lane = routes[used++];
-                    int i0 = a < 0 ? -nx : 0, i1 = a < 0 ? 0 : nx, j0 = b < 0 ? -nz : 0, j1 = b < 0 ? 0 : nz;
-                    double x0 = t.xStreet(i0) + offsetFor(i0, true), x1 = t.xStreet(i1) - offsetFor(i1, true);
-                    double z0 = t.zStreet(j0) + offsetFor(j0, false), z1 = t.zStreet(j1) - offsetFor(j1, false);
-                    lane.p = t.point(x0 + tightRadius, z1 - tightRadius);
-                    lane.x = x1 - x0 - 2. * tightRadius;
-                    lane.z = z1 - z0 - 2. * tightRadius;
-                    lane.u = t.u;
-                    lane.v = t.v;
-                    lane.yaw = t.yaw;
-                    lane.phase = random.next() * lane.lap();
-                    lane.intersections = 0;
-                    auto stop = [&](int i, int j, double s, bool across) {
-                        if ((!i || !j) && t.occupied(i, j) && t.occupied(i - 1, j - 1))
-                            lane.stops[lane.intersections++] = {lane.arc(s - 11.4), across};
-                    };
-                    for (int n = 0; n < nz; ++n) {
-                        stop(i0, j0 + n, z1 - tightRadius - t.zStreet(j0 + n), false);
-                        stop(i1, j1 - n, lane.lap() * .5 + t.zStreet(j1 - n) - z0 - tightRadius, false);
-                    }
-                    for (int n = 0; n < nx; ++n) {
-                        stop(i1 - n, j0, lane.z + tightArc + t.xStreet(i1 - n) - x0 - tightRadius, true);
-                        stop(i0 + n, j1,
-                             lane.lap() * .5 + lane.z + tightArc + x1 - tightRadius - t.xStreet(i0 + n), true);
-                    }
-                    for (int i = 0; i < Lane::capacity; ++i) {
-                        double d = lane.arc(lane.phase + epoch * 6.1 + lane.lap() * i / Lane::capacity);
-                        for (int avoid = 0; avoid < 6; ++avoid) {
-                            auto q = lane.pose(d).pos;
-                            if (flat(q, walker) > 13. && flat(q, remote) > 18.)
-                                break;
-                            d = lane.arc(d - 9.1);
+                    lane.cars[i] = {d, std::min(8.1, sqrt(13.54 + lane.nextTurn(d) * 3.21)), 0.};
+                }
+            };
+            if (!metro) {
+                // Compact settlements keep four through circuits crossing the main roads.
+                Random random{t.seed ^ 0x2fbb971u};
+                for (int b : {-1, 1})
+                    for (int a : {-1, 1}) {
+                        int nx = std::min(t.nx, 1 + int(random.next() * 3.4));
+                        int nz = std::min(t.nz, 1 + int(random.next() * 3.4));
+                        for (int step = 0; step < nz; ++step) {
+                            int j = b < 0 ? -step - 1 : step;
+                            while (nx > 1 && !t.occupied(a < 0 ? -nx : nx - 1, j))
+                                --nx;
                         }
-                        lane.cars[i] = {d, std::min(8.1, sqrt(13.54 + lane.nextTurn(d) * 3.21)), 0.};
+                        add(a < 0 ? -nx : 0, a < 0 ? 0 : nx, b < 0 ? -nz : 0, b < 0 ? 0 : nz, used,
+                            random.next());
+                    }
+            } else {
+                // Disjoint blocks share a street in opposite directions. Keep all right turns
+                // on their own side of the junction, including a partially developed waterfront.
+                struct Candidate {
+                    int west, east, north, south;
+                    uint32_t id;
+                    double score;
+                };
+                std::array<Candidate, routeLimit> selected{};
+                int n = 0;
+                V q = t.local(eye);
+                auto offer = [&](int i, int u, int j, int v) {
+                    double dx = std::max({0., t.xStreet(i) - q.x, q.x - t.xStreet(u)});
+                    double dz = std::max({0., t.zStreet(j) - q.z, q.z - t.zStreet(v)});
+                    if (dx * dx + dz * dz > 464. * 464.)
+                        return;
+                    uint32_t id = uint32_t((j + Town::limit) * 2 * Town::limit + i + Town::limit);
+                    double score = std::sqrt(dx * dx + dz * dz) - (find(id) >= 0 ? 44. : 0.);
+                    if (n == routeLimit && selected.back().score <= score)
+                        return;
+                    int k = std::min(n, routeLimit - 1);
+                    while (k > 0 && score < selected[k - 1].score) {
+                        selected[k] = selected[k - 1];
+                        --k;
+                    }
+                    selected[k] = {i, u, j, v, id, score};
+                    if (n < routeLimit)
+                        ++n;
+                };
+                for (int j = -t.nz; j < t.nz; j += 2) {
+                    if (t.zStreet(j) > q.z + 464. || t.zStreet(j + 2) < q.z - 464.)
+                        continue;
+                    for (int i = -t.nx; i < t.nx; i += 2) {
+                        if (t.xStreet(i) > q.x + 464. || t.xStreet(i + 2) < q.x - 464.)
+                            continue;
+                        if (t.occupied(i, j) && t.occupied(i + 1, j) && t.occupied(i, j + 1) &&
+                            t.occupied(i + 1, j + 1))
+                            offer(i, i + 2, j, j + 2);
+                        else
+                            for (int row = j; row < j + 2; ++row) {
+                                bool left = t.occupied(i, row), right = t.occupied(i + 1, row);
+                                if (left || right)
+                                    offer(i + !left, i + 1 + right, row, row + 1);
+                            }
                     }
                 }
+                for (int k = 0; k < n; ++k) {
+                    auto a = selected[k];
+                    Random phase{(t.seed ^ 0x49179abU) + a.id * 0x9e3779b9u};
+                    add(a.west, a.east, a.north, a.south, a.id, phase.next());
+                }
+            }
         }
     }
     if (!used)
@@ -370,7 +453,22 @@ double Traffic::contact(V& p, double yaw, double width, double depth, double hei
     bool port = i >= 0 && j >= 0 && i < columns && j < rows;
     if (port && (p.y > 2.43 || p.y + height < 0.))
         return 0.;
-    uint32_t mask = port ? field[j * columns + i] : ((1u << (used * Lane::capacity)) - 1u);
+    uint32_t mask = port ? field[j * columns + i] : 0u;
+    if (!port) {
+        constexpr uint32_t laneMask = (1u << Lane::capacity) - 1u;
+        constexpr double margin = 6.; // bounding circles of a striking pair
+        for (int k = 0; k < used; ++k) {
+            auto& l = routes[k];
+            V d = p - l.p;
+            if (d.y > 2.43 || d.y + height < 0.)
+                continue;
+            double x = d.Dot(l.u), z = -d.Dot(l.v);
+            double border =
+                std::min({x + tightRadius, l.x + tightRadius - x, z + tightRadius, l.z + tightRadius - z});
+            if (border >= -margin && border < margin + tightRadius)
+                mask |= laneMask << (k * Lane::capacity);
+        }
+    }
     if (!mask)
         return 0.;
     V f = forward(yaw), r = right(yaw);
