@@ -163,7 +163,10 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     auto paint = [&]() {
         r.begin();
         auto offset = r.lunarTiles.offset;
-        r.draw(g, width, height);
+        if (app.ui.title && app.ui.practiceOpen)
+            r.draw(app.practiceView(), width, height);
+        else
+            r.draw(g, width, height);
         require(r.lunarTiles.offset <= offset + 524288, "lunar per-frame byte limit");
         if (g.orbit())
             require(r.stats.total == 0 && r.stats.terrainPatches == 0, "ground submissions in orbit");
@@ -238,7 +241,32 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     app.assets = base;
     app.ui.title = true;
     paint();
+    clickAction(GLFW_KEY_TAB);
+    require(app.ui.practiceOpen && app.ui.title, "open practice");
+    for (int group = 0; group < exerciseGroups; group++) {
+        clickAction(practiceGroup + group);
+        for (int j = 0; j < exercisesPerGroup; j++) {
+            int which = group * exercisesPerGroup + j;
+            clickAction(practicePick + which);
+            require(app.ui.trial && !app.ui.title && app.runningExercise == which && !g.autoNav,
+                    "launch exercise");
+            advance(3);
+            press(GLFW_KEY_F6);
+            require(app.ui.title && app.ui.practiceOpen && app.ui.exercise == which && !app.ui.trial &&
+                        !fs::exists(app.path) && g.earth == 0.,
+                    "restore practice");
+        }
+    }
+    press(GLFW_KEY_LEFT);
     press(GLFW_KEY_DOWN);
+    require(app.ui.exercise == int(Exercise::Orbit), "keyboard activity selection");
+    press(GLFW_KEY_ENTER);
+    require(g.phase == Phase::Space && app.ui.trial, "launch from keyboard");
+    press(GLFW_KEY_F6);
+    clickAction(GLFW_KEY_ESCAPE);
+    require(app.ui.title && !app.ui.practiceOpen && !app.preview, "return from exercise");
+    log << "All manual activities, preview, mouse and keyboard, save isolation OK\n";
+    press(GLFW_KEY_UP);
     press(GLFW_KEY_ENTER);
     require(!app.ui.title && app.ui.trial && g.stage == 5 && g.mode == Mode::Foot && g.returned,
             "keyboard free exploration");
@@ -359,7 +387,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(g.alpine, "free exploration ski start");
     press(GLFW_KEY_F6);
     require(app.ui.title && !app.ui.trial && !fs::exists(app.path), "free exploration isolation");
-    clickAction(GLFW_KEY_L);
+    press(GLFW_KEY_L);
     require(g.landingMoon() && !g.flight.valid && g.luna.program == Lander::Hand && !g.luna.throttle &&
                 app.ui.trial && g.tracking(),
             "Lunar manual start");
@@ -488,7 +516,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     {
         // Exercise a complete out-and-back with exactly the menu defaults
         // and public inputs. No pose, date, velocity or inventory writes.
-        clickAction(GLFW_KEY_F7);
+        press(GLFW_KEY_F7);
         press(GLFW_KEY_U);
         for (int slot = 0; slot < 3; ++slot) {
             clickAction(shipSlot + slot);
@@ -545,7 +573,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             << " kg\n";
         press(GLFW_KEY_F6);
     }
-    clickAction(GLFW_KEY_F7);
+    press(GLFW_KEY_F7);
     require(g.powered() && g.tracking() && !g.launch.running && app.ui.trial, "open staged launch");
     press(GLFW_KEY_U);
     require(app.ui.hangar.active && app.menu(), "shipyard");
@@ -587,7 +615,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             "pilot liftoff");
     press(GLFW_KEY_TAB);
     press(GLFW_KEY_F6);
-    clickAction(GLFW_KEY_F7);
+    press(GLFW_KEY_F7);
     press(GLFW_KEY_F);
     require(g.launch.target == 300. && g.launch.heading == 90., "fresh trial pad");
     for (int i = 0; i < 3; ++i)
@@ -656,7 +684,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(g.phase == Phase::Space, "splashdown recovery");
     press(GLFW_KEY_F6);
     require(app.ui.title && !fs::exists(app.path), "staged flight isolation");
-    clickAction(GLFW_KEY_F12);
+    press(GLFW_KEY_F12);
     require(app.ui.trial && app.ui.printer.active && app.ui.printer.order.product == Rover,
             "open fabrication sandbox");
     double stock = g.work.store.mass();
@@ -707,7 +735,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(app.ui.title && !fs::exists(app.path) && g.work.pieces.empty() && g.work.library.empty(),
             "trial isolated");
     log << "Rover, solar roof, controls, local CAD worker, x8 volume, disassembly and ledger OK\n";
-    clickAction(GLFW_KEY_F12);
+    press(GLFW_KEY_F12);
     clickAction(designChoice + JetPod);
     clickAction(GLFW_KEY_Y);
     require(g.body.pos.x < -13. && app.ui.printer.order.product == JetPod, "trial water launch");

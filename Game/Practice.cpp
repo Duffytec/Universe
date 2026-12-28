@@ -1,0 +1,183 @@
+#include "Practice.h"
+#include "World.h"
+#include "Landscape.h"
+
+namespace tide {
+const Activity& activity(Exercise e) {
+    static constexpr Activity list[]{
+        {"滨海公路", "昼岸港", "W 起步     A / D 转向     空格 制动     Z 轮胎辅助", ""},
+        {"楼顶起飞", "昼岸港", "G 启动     空格 升高     W 压头     Z 飞行模式", ""},
+        {"主峰速降", "雪岭", "A / D 切弯     S 刹车     空格 起跳     Shift 收身", ""},
+        {"双喷艇", "昼岸港", "W 推进     A / D 转向     空格 刹车     E 下水", ""},
+        {"打印与装配", "昼岸港", "B 载入示例     T 安装面     Enter 打印     Tab 拆解", "F12"},
+        {"手动发射", "海上发射台", "U 组装     O 俯仰表     空格 待命     W 油门", "F7"},
+        {"轨道机动", "近地轨道", "O 设计轨道     Tab 操作台     M 星图     J 手动巡航", "F6"},
+        {"大气再入", "地球", "方向键 调整攻角和倾侧     空格 开伞     T 快进", ""},
+        {"月面下降", "月球", "1 低月轨     2 进近     3 最后 25 米     F 辅助", "L"},
+        {"月球车", "月球", "W 起步     A / D 转向     C 步行     K 取样", ""},
+        {"土星入口", "土星", "Z 对准     W 推进     Ctrl 修正     空格 制动", ""},
+        {"虫洞穿行", "喉道", "W / S 进退     A / D 横移     Q / E 滚转     F 稳定", ""},
+        {"黑洞近轨", "卡冈图雅", "句号 加快时间     X 驾驶     M 星图     H 追踪", ""},
+        {"海岛垂降", "夜海", "W / S 推力     G 水平制动     空格 悬停推力", ""},
+        {"迎浪游泳", "夜海", "WASD 游动     空格 上浮     Ctrl 下潜     R 回岸", ""},
+    };
+    static_assert(sizeof(list) / sizeof(list[0]) == exerciseCount);
+    return list[std::clamp(int(e), 0, exerciseCount - 1)];
+}
+void equipTrial(Game& g) {
+    g.stage = 5;
+    g.boost = g.work.turbo = true;
+    g.taken = 31;
+    g.work.store = components(5400., 1200.);
+}
+void startExercise(Game& g, Exercise e) {
+    equipTrial(g);
+    auto parking = [&] {
+        g.board();
+        g.phase = Phase::Space;
+        V n = unit(g.aimingPoint() - landing);
+        g.ship = {landing, azimuth(n), asin(std::clamp(n.y, -1., 1.))};
+        g.setParking();
+    };
+    auto look = [&](V dir) {
+        g.flight.attitude = Quaternion::view(azimuth(dir), asin(std::clamp(dir.y, -1., 1.)));
+        g.syncAttitude();
+    };
+    switch (e) {
+    case Exercise::Drive:
+        g.command(Command::Car);
+        g.thirdPerson = true;
+        g.tiltSurface = -.12;
+        g.panSurface = -.24;
+        g.distanceFactor = .78;
+        break;
+    case Exercise::Quad: {
+        g.earth = g.proper = 940.;
+        g.command(Command::Drone);
+        const auto lot = harbourLot(0);
+        g.drone = {lot.centre + V(0., lot.size.y + 1.952, 0.), -1.12, 0.};
+        g.thirdPerson = true;
+        g.tiltSurface = -.35;
+        g.quad.start(g.drone);
+        g.switchMotors();
+        g.quad.speed.fill(0.);
+        g.quad.requested = 0.;
+        break;
+    }
+    case Exercise::Ski:
+        g.earth = g.proper = 73050.;
+        g.lastDelivery = 20;
+        g.enterPeaks();
+        g.changeSkis(true, 2);
+        g.thirdPerson = true;
+        break;
+    case Exercise::Skiff: {
+        g.waterTrial();
+        Order a;
+        a.product = JetPod;
+        g.print(a);
+        for (int side : {-1, 1}) {
+            Order o;
+            o.product = Float;
+            o.parent = 1;
+            o.socket = side < 0 ? Port : Starboard;
+            o.along = -.21;
+            g.print(o);
+        }
+        // Let the supports settle on the live water surface before boarding.
+        for (int t = 0; t < 156; t++)
+            g.step({});
+        g.command(Command::Use);
+        g.command(Command::Battery);
+        g.thirdPerson = true;
+        g.panSurface = -.45;
+        g.tiltSurface = -.21;
+        break;
+    }
+    case Exercise::Print:
+        g.body = {{.4, 0., 21.}, 0., -.16};
+        g.toastTime = 0.;
+        return;
+    case Exercise::Launch:
+        g.startLaunch();
+        return;
+    case Exercise::Orbit:
+        parking();
+        g.say("试飞   /   Tab 驾驶舱    O 变轨    F 飞向虫洞    F6 返回");
+        return;
+    case Exercise::Entry:
+        parking();
+        g.startEntry({{0., bodies[3].radiusKm + 100., 0.}, {7.734, -.184, 0.}});
+        g.descent.guide = false;
+        g.tiltShip = -.43;
+        break;
+    case Exercise::Descent:
+        g.moonTrial();
+        return;
+    case Exercise::Rover:
+        g.moonPractice(2);
+        g.parkMoon();
+        g.command(Command::Car);
+        g.thirdPerson = true;
+        g.panSurface = -.45;
+        g.tiltSurface = -.18;
+        break;
+    case Exercise::Saturn:
+    case Exercise::Passage: {
+        parking();
+        g.pursueGate(false);
+        g.drive.gear = 0;
+        V target = saturnMouth(g.earth);
+        V host = unit(positionOf(6, g.earth) - target);
+        V dir = unit(host - right(azimuth(host)) * .48);
+        V drift = saturnMouth(g.earth + .5) - saturnMouth(g.earth - .5);
+        g.cruisePos = target - dir * (e == Exercise::Saturn ? 2230. : mouthKm);
+        g.cruiseVector = drift + dir * 46.;
+        g.velocity = length(g.cruiseVector);
+        look(dir);
+        if (e == Exercise::Passage) {
+            g.velocity = length(g.cruiseVector - drift);
+            g.cruiseVector = {};
+            g.cross(gate - dir * throat, dir);
+            g.passage.trim = false;
+            g.through(3.8);
+        }
+        break;
+    }
+    case Exercise::Hole:
+    case Exercise::Approach:
+        g.system = g.route = 1;
+        g.trips = 1;
+        g.earth = 14500.;
+        g.proper = 11300.;
+        g.focus = 9;
+        parking();
+        g.toGate = false;
+        if (e == Exercise::Approach) {
+            g.startVertical(false);
+            return;
+        }
+        g.startCruise();
+        g.cruisePos = unit(V(.773, 0., -.631)) * g.orbitTarget();
+        g.cruiseVector = {};
+        g.velocity = 0.;
+        look(g.shadowCone().axis);
+        g.centreShadow();
+        break;
+    case Exercise::Swell:
+        g.system = g.route = 1;
+        g.trips = 1;
+        g.dock();
+        g.proper = 39.;
+        g.earth = g.proper * g.ratio();
+        g.body = {{1., 0., 104.}, pi, .13};
+        g.body.pos.y = g.waterAt(g.body.pos) - 1.42;
+        g.thirdPerson = true;
+        g.distanceFactor = 1.79;
+        break;
+    default:
+        return;
+    }
+    g.say(activity(e).controls);
+}
+} // namespace tide

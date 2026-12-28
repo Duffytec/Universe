@@ -83,67 +83,122 @@ void Hud::wordmark(double x, double y, double s, double phase) {
         x0 += 34 * s;
     }
 }
+void Hud::drawPractice(const Display& u) {
+    double left = std::clamp(width * .063, 64., 137.);
+    double mid = height * .5;
+    constexpr Color ink{.012, .035, .065, 1.};
+    double wing = left + 454.;
+    // The game camera is already drawing the player's exact initial state.
+    // Only the left margin and control strip require a contrast gradient.
+    shadeEdge(0., 0., wing * .56, height, fade(ink, .978), fade(ink, .87));
+    shadeEdge(wing * .56, 0., wing * .44, height, fade(ink, .87), fade(ink, 0.));
+    shadeEdge(0., height - 212., width, 212., fade(ink, 0.), fade(ink, .97), true);
+
+    const char* tabs[] = {"地表", "航天", "深空"};
+    bool home = hotspot(left - 12., 37., 138., 42., GLFW_KEY_ESCAPE);
+    for (double d : {-1., 1.})
+        line(left, 58, left + 6., 58 + 6 * d, 1.5, home ? white : ice);
+    text("主菜单", left + 21., 58., 16., home ? ice : white);
+    text("Esc", left + 89., 58., 13.5, muted);
+    double top = mid - 175.;
+    for (int j = 0; j < exerciseGroups; j++) {
+        double p = left + 107. * j;
+        bool active = u.group() == j;
+        bool hover = hotspot(p - 9., top - 27., 101., 52., practiceGroup + j);
+        text(tabs[j], p, top - 4., 17.5, active ? white : hover ? ice : muted);
+        tile(p, top + 17., 92., active ? 2.3 : 1., active ? ice : hover ? white : rule);
+    }
+    for (int j = 0; j < exercisesPerGroup; j++) {
+        int index = u.group() * exercisesPerGroup + j;
+        auto& info = activity(Exercise(index));
+        bool current = u.exercise == index;
+        double y = top + 66. + j * 53.;
+        bool over = hotspot(left - 18., y - 24., 338., 48., practicePick + index);
+        if (current) {
+            shadeEdge(left - 17., y - 23., 318., 46., fade(ice, .21), fade(ice, 0.));
+            marker(left + 5., y, 8.1, ice);
+        } else {
+            text(std::to_string(j + 1), left + 5., y, 14., muted, .5);
+        }
+        text(info.name, left + 35., y - .7, current ? 23. : 19.,
+             current               ? white
+             : over && !u.keyFocus ? ice
+                                   : fade(white, .78));
+        if (*info.key)
+            text(info.key, left + 293., y, 14., current ? ice : muted, 1.);
+        if (current && !*info.key)
+            for (double d : {-1., 1.})
+                line(left + 292., y, left + 286., y + d * 6., 1.5, ice);
+    }
+    text("A / D    分组       W / S    选择", left, top + 348., 14., muted);
+
+    auto& info = activity(Exercise(u.exercise));
+    const double y = height - 63.;
+    tile(left, y - 28., 2., 48., ice);
+    text(info.site, left + 17., y - 17., 18., white);
+    text("独立练习    F6 返回", left + 17., y + 12., 14., muted);
+    double edge = width - left;
+    bool go = hotspot(edge - 175., y - 28., 177., 51., practiceBegin);
+    text(info.controls, edge - 210., y - 3., 16., white, 1.);
+    tile(edge - 175., y - 28., 177., 51., go ? white : ice);
+    text("进入", edge - 150., y - 3., 19., ink);
+    text("Enter", edge - 24., y - 3., 15., ink, 1.);
+}
 void Hud::drawTitle(const Game& g, const Display& u) {
+    if (u.practiceOpen) {
+        drawPractice(u);
+        return;
+    }
     double t = u.menuStill ? 0. : u.uiTime;
-    double left = std::clamp(width * .078, 78., 150.), start = height * .5 - 278.;
+    double left = std::clamp(width * .078, 78., 150.), start = height * .5 - 250.;
     const Color shadow{.013, .039, .070, 1};
     double w = std::min(width * .59, left + 534.);
     shadeEdge(0, 0, w * .47, height, fade(shadow, .94), fade(shadow, .832));
     shadeEdge(w * .47, 0, w * .53, height, fade(shadow, .832), fade(shadow, 0));
     shadeEdge(0, height - 144, width, 144, fade(shadow, 0), fade(shadow, .74), true);
     wordmark(left - 1, start - 16, .82, t);
-    const char* labels[] = {u.hasSave ? "继续航程" : "开始生存",
-                            "自由探索",
-                            "手动发射",
-                            "轨道试飞",
-                            "打印与装配",
-                            "虫洞远航",
-                            "月面下降",
-                            "操作与设置",
-                            "退出"};
-    const char* keys[] = {"Enter", "E", "F7", "F6", "F12", "F10", "L", "F1", "Q"};
+    const char* labels[] = {
+        u.hasSave ? "继续航程" : "开始生存", "自由探索", "练习场", "虫洞演示", "操作与设置", "退出"};
+    const char* keys[] = {"Enter", "E", "Tab", "F10", "F1", "Q"};
     const char* hints[] = {"从昼岸港出发，带回虫洞彼端的时间记录。",
                            "驾驶汽车、放飞无人机，或去雪岭滑雪。",
-                           "组装多级火箭，控制油门与俯仰入轨。",
-                           "安排变轨，前往月球或进入深空。",
-                           "拖入自己的模型，打印、装配和试车。",
+                           "从地表到黑洞，选择你想练习的起点。",
                            "从地球飞往土星虫洞，可随时接管。",
-                           "从 100 公里环月轨道出发，着陆再返回。",
                            "查看按键、画质与声音。",
                            ""};
-    double top = start + 174;
-    double row = 38.;
-    double base = top + 7 * row + 39;
-    int active = u.keyFocus ? u.titleItem : 0;
-    for (int i = 0; i < 9; i++) {
-        double x = left + (i == 8 ? 164 : 0), y = i < 7 ? top + i * row : base;
+    double top = start + 206;
+    double row = 49.;
+    double base = top + 4 * row + 42;
+    int active = u.keyFocus ? std::clamp(u.titleItem, 0, 5) : 0;
+    for (int i = 0; i < int(u.startKeys.size()); i++) {
+        double x = left + (i == 5 ? 164 : 0), y = i < 4 ? top + i * row : base;
         if (hotspot(x - 19, y - row * .48,
-                    i < 7    ? 303.
-                    : i == 8 ? 105
+                    i < 4    ? 303.
+                    : i == 5 ? 105
                              : 152.,
                     row * .96, u.startKeys[i]) &&
             !u.keyFocus)
             active = i;
     }
-    for (int i = 0; i < 9; i++) {
-        double x = left + (i == 8 ? 164 : 0), y = i < 7 ? top + i * row : base;
+    for (int i = 0; i < int(u.startKeys.size()); i++) {
+        double x = left + (i == 5 ? 164 : 0), y = i < 4 ? top + i * row : base;
         bool focus = i == active;
-        double size = i < 7 ? focus ? 22. : 19. : 16.;
-        auto c = focus ? white : i < 7 ? fade(white, .854) : muted;
+        double size = i < 4 ? focus ? 23. : 20. : 16.;
+        auto c = focus ? white : i < 4 ? fade(white, .854) : muted;
         double lab = x + (focus ? 28 : 0);
         if (focus) {
-            if (i < 7)
-                shadeEdge(x - 16, y - row * .47, 298, row * .94, fade(ice, .153), fade(ice, 0));
+            if (i < 4)
+                shadeEdge(x - 16, y - row * .45, 298, row * .90, fade(ice, .153), fade(ice, 0));
             marker(x + 4, y, 7.4, ice);
         }
         text(labels[i], lab, y - .5, size, c);
-        text(keys[i], x + (i < 7 ? 253. : i == 8 ? 84. : 123.), y, 14, focus ? ice : muted, 1.);
+        text(keys[i], x + (i < 4 ? 253. : i == 5 ? 84. : 123.), y, 14, focus ? ice : muted, 1.);
     }
-    shadeEdge(left, base - 29, 285, 1, rule, fade(rule, 0.));
+    shadeEdge(left, base - 34, 285, 1, rule, fade(rule, 0.));
     std::string info = active == 0 && u.hasSave ? lastPlace(g) : hints[active];
     if (!info.empty())
         text(info, left, height - 43, 14, muted);
-    if (active >= 1 && active <= 6)
+    if (active >= 1 && active <= 3)
         text("独立试玩    F6 返回", left, height - 68, 13, amber);
     // The small mark at the shoreline gives the actual rate between the
     // two clocks. No simulated time is taken from the player's voyage.

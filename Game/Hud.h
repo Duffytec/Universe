@@ -3,6 +3,7 @@
 #include "Render.h"
 #include "Survey.h"
 #include "Preview.h"
+#include "Practice.h"
 #include "Stick.h"
 #include <string_view>
 namespace tide {
@@ -90,6 +91,7 @@ struct Hangar {
 constexpr int bindPad = 7360, alignPad = 7364, cyclePad = 7365, flipPad = 7370, settingPad = 7380,
               endPad = 7388;
 constexpr int workStep = 7280, workDrive = 7290;
+constexpr int practiceGroup = 7500, practicePick = 7510, practiceBegin = 7530;
 struct Worktable {
     int selection = -1;
     bool boost = false;
@@ -141,9 +143,16 @@ struct Display {
     }
 
     bool title = false, hasSave = false, guided = false;
-    static constexpr std::array<int, 9> startKeys = {GLFW_KEY_ENTER, GLFW_KEY_E,   GLFW_KEY_F7,
-                                                     GLFW_KEY_F6,    GLFW_KEY_F12, GLFW_KEY_F10,
-                                                     GLFW_KEY_L,     GLFW_KEY_F1,  GLFW_KEY_Q};
+    static constexpr std::array<int, 6> startKeys = {GLFW_KEY_ENTER, GLFW_KEY_E,  GLFW_KEY_TAB,
+                                                     GLFW_KEY_F10,   GLFW_KEY_F1, GLFW_KEY_Q};
+    bool practiceOpen = false;
+    int exercise = 0;
+    int group() const { return exercise / exercisesPerGroup; }
+    int choice() const { return exercise % exercisesPerGroup; }
+    void selectGroup(int n) { exercise = ((n + exerciseGroups) % exerciseGroups) * exercisesPerGroup; }
+    void selectRow(int n) {
+        exercise = group() * exercisesPerGroup + ((n + exercisesPerGroup) % exercisesPerGroup);
+    }
     int titleItem = 0;
     bool keyFocus = false;
     int guide = 0;
@@ -346,6 +355,7 @@ struct Hud {
     void drawPause(const Display& ui);
     void drawStick(const Stick&, double x, double y);
     void drawTitle(const Game&, const Display&);
+    void drawPractice(const Display&);
     void wordmark(double x, double y, double s, double phase);
     void shadeEdge(double x, double y, double w, double h, Color left, Color right, bool vertical = false);
     void marker(double x, double y, double r, Color c);

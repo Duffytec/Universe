@@ -1649,7 +1649,29 @@ struct Controller {
     Importer inputDesign;
     Display ui;
     Game game;
-    std::unique_ptr<Game> suspended;
+    std::unique_ptr<Game> suspended, preview;
+    int prepared = -1, runningExercise = -1;
+    bool fromPractice = false;
+    const Game& practiceView() {
+        if (!preview || prepared != ui.exercise) {
+            preview = std::make_unique<Game>();
+            startExercise(*preview, Exercise(ui.exercise));
+            prepared = ui.exercise;
+        }
+        return *preview;
+    }
+    void openExercise(int chosen) {
+        ui.exercise = chosen;
+        practiceView();
+        game = std::move(*preview);
+        preview.reset();
+        prepared = -1;
+        ui.lunarPractice = chosen == int(Exercise::Descent);
+        if (chosen == int(Exercise::Print)) {
+            ui.printer.order.product = Rover;
+            ui.printer.begin(game);
+        }
+    }
     FlightDemo demo;
     bool fromTitle = false;
     bool fullscreen = false, first = true, readOnly = false;
@@ -1980,7 +2002,40 @@ struct Controller {
                 cursor();
             return;
         }
-        if (ui.title && !ui.paused) {
+        int chosen = -1;
+        if (ui.title && !ui.paused && ui.practiceOpen) {
+            if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_BACKSPACE) {
+                ui.practiceOpen = false;
+                ui.titleItem = 2;
+                ui.keyFocus = true;
+                ui.actions.clear();
+                preview.reset();
+                return;
+            }
+            if (k >= practiceGroup && k < practiceGroup + exerciseGroups) {
+                ui.selectGroup(k - practiceGroup);
+                ui.actions.clear();
+                return;
+            }
+            if (k == GLFW_KEY_RIGHT || k == GLFW_KEY_D || k == GLFW_KEY_LEFT || k == GLFW_KEY_A ||
+                k == GLFW_KEY_TAB) {
+                ui.selectGroup(ui.group() + (k == GLFW_KEY_LEFT || k == GLFW_KEY_A ? -1 : 1));
+                ui.keyFocus = true;
+                ui.actions.clear();
+                return;
+            }
+            if (k == GLFW_KEY_UP || k == GLFW_KEY_DOWN || k == GLFW_KEY_W || k == GLFW_KEY_S) {
+                ui.selectRow(ui.choice() + (k == GLFW_KEY_UP || k == GLFW_KEY_W ? -1 : 1));
+                ui.keyFocus = true;
+                return;
+            }
+            if (k >= practicePick && k < practicePick + exerciseCount)
+                chosen = k - practicePick;
+            else if (k == GLFW_KEY_ENTER || k == practiceBegin || k == GLFW_KEY_SPACE)
+                chosen = ui.exercise;
+            else if (k >= GLFW_KEY_1 && k < GLFW_KEY_1 + exercisesPerGroup)
+                chosen = ui.group() * exercisesPerGroup + k - GLFW_KEY_1;
+        } else if (ui.title && !ui.paused) {
             int n = int(ui.startKeys.size());
             if (k == GLFW_KEY_UP || k == GLFW_KEY_W || k == GLFW_KEY_DOWN || k == GLFW_KEY_S) {
                 ui.titleItem = (ui.titleItem + n + ((k == GLFW_KEY_UP || k == GLFW_KEY_W) ? -1 : 1)) % n;
@@ -1989,6 +2044,12 @@ struct Controller {
             }
             if (k == GLFW_KEY_ENTER && ui.keyFocus)
                 k = ui.startKeys[ui.titleItem];
+            if (k == GLFW_KEY_TAB) {
+                ui.practiceOpen = true;
+                ui.keyFocus = true;
+                ui.actions.clear();
+                return;
+            }
         }
         if (ui.paused && ui.reset && k != GLFW_KEY_N && k != GLFW_KEY_ESCAPE && k != GLFW_KEY_F1)
             return;
@@ -1999,7 +2060,7 @@ struct Controller {
             }
             return;
         }
-        if (k == GLFW_KEY_F6 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 ||
+        if (chosen >= 0 || k == GLFW_KEY_F6 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 ||
             (ui.title && !ui.paused && (k == GLFW_KEY_F7 || k == GLFW_KEY_E || k == GLFW_KEY_L))) {
             ui.printer = Printer{};
             ui.actions.clear();
@@ -2007,33 +2068,26 @@ struct Controller {
             if (!suspended) {
                 store(false);
                 fromTitle = ui.title;
-                ui.title = false;
+                fromPractice = fromTitle && ui.practiceOpen;
+                ui.title = ui.practiceOpen = ui.lunarPractice = false;
                 suspended = std::make_unique<Game>(std::move(game));
-                game = Game();
-                game.stage = 5;
-                game.boost = game.work.turbo = true;
-                game.taken = 31;
-                game.work.store = components(5400., 1200.);
-                if (k == GLFW_KEY_E) {
-                    game.returned = true;
-                    game.sampled = true;
-                    game.say("自由探索    C 车辆   V 无人机   P 雪岭   I 打印   F6 返回");
-                } else if (k == GLFW_KEY_L) {
-                    game.moonTrial();
-                } else if (k == GLFW_KEY_F7) {
-                    game.startLaunch();
-                } else if (k == GLFW_KEY_F12) {
-                    game.body = {{.4, 0., 21.}, 0., -.16};
-                    game.toastTime = 0.;
-                    ui.printer.order.product = Rover;
-                    ui.printer.begin(game);
-                } else {
-                    game.board();
-                    game.phase = Phase::Space;
-                    V n = unit(game.aimingPoint() - landing);
-                    game.ship = {landing, azimuth(n), asin(std::clamp(n.y, -1., 1.))};
-                    game.setParking();
-                    game.say("试飞   /   Tab 驾驶舱    O 变轨    F 飞向虫洞    F6 返回");
+                if (chosen < 0 && k != GLFW_KEY_E && k != GLFW_KEY_F10)
+                    chosen = int(k == GLFW_KEY_F7    ? Exercise::Launch
+                                 : k == GLFW_KEY_F12 ? Exercise::Print
+                                 : k == GLFW_KEY_L   ? Exercise::Descent
+                                                     : Exercise::Orbit);
+                runningExercise = chosen;
+                if (chosen >= 0)
+                    openExercise(chosen);
+                else {
+                    preview.reset();
+                    game = Game();
+                    if (k == GLFW_KEY_E) {
+                        equipTrial(game);
+                        game.returned = game.sampled = true;
+                        game.say("自由探索    C 车辆   V 无人机   P 雪岭   I 打印   F6 返回");
+                    } else
+                        startExercise(game, Exercise::Orbit);
                     if (k == GLFW_KEY_F10) {
                         // Choose a trial departure near high tide, so waiting for the
                         // crest changes the local ocean clock by less than a second.
@@ -2046,14 +2100,16 @@ struct Controller {
                 game = std::move(*suspended);
                 suspended.reset();
                 ui.title = fromTitle;
+                ui.practiceOpen = fromPractice;
+                ui.lunarPractice = false;
+                runningExercise = -1;
                 ui.titleItem = 0;
-                ui.keyFocus = false;
+                ui.keyFocus = fromPractice;
                 game.say("已恢复原进度");
             }
             ui.surveying = false;
             ui.planning = false;
             ui.trial = bool(suspended);
-            ui.lunarPractice = ui.trial && k == GLFW_KEY_L;
             ui.reset = ui.paused = ui.hidden = ui.map = false;
             cursor();
             return;
@@ -2815,6 +2871,10 @@ struct Controller {
                 ui.pointerY = y / h;
                 if (ui.title && !ui.paused) {
                     int hit = ui.hit();
+                    if (ui.practiceOpen && hit >= practicePick && hit < practicePick + exerciseCount) {
+                        ui.exercise = hit - practicePick;
+                        ui.keyFocus = false;
+                    }
                     auto it = std::find(ui.startKeys.begin(), ui.startKeys.end(), hit);
                     if (it != ui.startKeys.end()) {
                         ui.titleItem = int(it - ui.startKeys.begin());
@@ -2957,7 +3017,10 @@ struct Controller {
         glfwSetScrollCallback(win, [](GLFWwindow* w, double, double y) {
             auto& ctl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
             auto& ui = ctl.ui;
-            if (ui.hangar.active)
+            if (ui.title && ui.practiceOpen && !ui.paused) {
+                ui.selectRow(ui.choice() + (y > 0. ? -1 : 1));
+                ui.keyFocus = true;
+            } else if (ui.hangar.active)
                 ui.hangar.magnify = std::clamp(ui.hangar.magnify * exp(y * .13), .42, 3.6);
             else if (ctl.game.factory)
                 ui.table.magnify = std::clamp(ui.table.magnify * exp(y * .13), .5, 3.6);
@@ -3122,7 +3185,9 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         if (!app.menu() || !app.ui.automatic)
             scale.update(r.stats, app.ui);
         r.begin();
-        if (app.ui.title) {
+        if (app.ui.title && app.ui.practiceOpen)
+            r.draw(app.practiceView(), width, height);
+        else if (app.ui.title) {
             auto opening = shoreView(backdrop, app.ui.menuStill ? 0. : app.ui.uiTime, double(width) / height);
             r.draw(backdrop, width, height, &opening);
         } else if (!app.ui.map && !app.ui.printer.active && !app.ui.hangar.active && !app.game.factory)
@@ -3660,7 +3725,7 @@ int main(int argc, char** argv) {
                         ui.uiTime = i == 66 ? 0. : i == 67 ? 19.2 : (i - 367) * 16.85;
                         opening = shoreView(g, ui.uiTime, double(width) / height);
                         if (i >= 367) {
-                            ui.titleItem = (i - 367) % 8;
+                            ui.titleItem = (i - 367) % int(ui.startKeys.size());
                             ui.keyFocus = true;
                         }
                     }
@@ -3704,6 +3769,15 @@ int main(int argc, char** argv) {
                         }
                     }
                     ui.title = home;
+                    if (i >= 691 && i < 691 + 2 * exerciseCount) {
+                        ui.title = ui.practiceOpen = i < 691 + exerciseCount;
+                        ui.keyFocus = true;
+                        ui.exercise = (i - 691) % exerciseCount;
+                        g = Game{};
+                        startExercise(g, Exercise(ui.exercise));
+                        if (!ui.title)
+                            ui.trial = true;
+                    }
                     ui.hasSave = i == 67;
                     ui.map = i == 11 || (i >= 39 && i <= 55) || (i >= 68 && i <= 80 && i != 70) ||
                              (i >= 89 && i <= 92);

@@ -1,0 +1,35 @@
+#pragma once
+namespace tide {
+struct Game;
+// All practice scenes use an ordinary, independent game state. These are
+// starting conditions only. The next control sample belongs to the pilot.
+enum class Exercise {
+    Drive,
+    Quad,
+    Ski,
+    Skiff,
+    Print,
+    Launch,
+    Orbit,
+    Entry,
+    Descent,
+    Rover,
+    Saturn,
+    Passage,
+    Hole,
+    Approach,
+    Swell,
+    Count
+};
+constexpr int exerciseCount = int(Exercise::Count), exercisesPerGroup = 5;
+constexpr int exerciseGroups = exerciseCount / exercisesPerGroup;
+struct Activity {
+    const char* name;
+    const char* site;
+    const char* controls;
+    const char* key;
+};
+const Activity& activity(Exercise);
+void equipTrial(Game&);
+void startExercise(Game&, Exercise);
+} // namespace tide
