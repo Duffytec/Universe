@@ -470,7 +470,8 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
             mapLink(width - 284., 35, 126., "2  比邻星 b", GLFW_KEY_2, g.route == 2);
     }
     if (g.system && !g.deep())
-        mapLink(width - 329, 35, 193, g.mapped() ? "H  查看测绘" : "H  释放测绘卫星", GLFW_KEY_H, true);
+        mapLink(width - 329, 35, 193, g.satellites[g.system] >= 0. ? "H  查看测绘" : "H  释放测绘卫星",
+                GLFW_KEY_H, true);
     mapLink(width - 119., 35, 94, "M  返回", GLFW_KEY_M);
     // Scale bar in physical modes. Objects themselves are symbolic.
     if (g.system == 1) {

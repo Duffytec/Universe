@@ -1813,6 +1813,38 @@ Game scene(int n) {
         g.panShip = (n - 825) * pi / 6.;
         g.tiltShip = .045;
     }
+    if (n >= 838 && n <= 849) {
+        const int slot = (n - 838) % 4;
+        if (n < 842) {
+            g = scene(793);
+            g.system = g.route = 2;
+            g.hatchOpen = false;
+            g.hatch = 0.;
+            g.setParking();
+        } else if (n < 846) {
+            g = Game();
+            g.moonTrial();
+            if (!g.orbitMoon())
+                throw std::runtime_error("lunar imager");
+        } else {
+            g = scene(14);
+            g.body.pos = g.pad() + V(4.81, 0., -6.5);
+            g.body.pos.y = g.floorAt(g.body.pos);
+            g.body.yaw = azimuth(g.pad() - g.body.pos);
+            g.body.pitch = .27 + .177 * slot;
+        }
+        g.external = true;
+        g.panShip = slot == 3 ? 1.55 : .29;
+        g.tiltShip = slot == 3 ? -.39 : -.53;
+        g.zoomShip = slot < 2 ? .72 : .994;
+        g.command(Command::Satellite);
+        const int take[] = {247, 448, 820, 1268, 27, 252, 426, 904, 13, 85, 141, 194};
+        for (int i = 0; i < take[n - 838]; ++i)
+            g.step({});
+        if (n < 846 && slot >= 2)
+            g.command(Command::Satellite);
+        g.toastTime = 0.;
+    }
     return g;
 }
 } // namespace
@@ -2545,7 +2577,8 @@ struct Controller {
                 return;
             }
             if (k == GLFW_KEY_H && game.system && !game.deep()) {
-                game.command(Command::Satellite);
+                if (game.satellites[game.system] < 0.)
+                    game.command(Command::Satellite);
                 if (game.orbit()) {
                     ui.surveying = true;
                     ui.detail = ui.alternate = ui.lunar = ui.forecast = false;
@@ -2997,7 +3030,9 @@ struct Controller {
             }
             break;
         case GLFW_KEY_Y:
-            if (game.hatchAvailable() && (game.phase == Phase::Space || game.system != 1)) {
+            if (game.drop.interlock() && (game.phase == Phase::Space || game.system != 1))
+                game.say("卫星分离中   /   舱门联锁");
+            else if (game.hatchAvailable() && (game.phase == Phase::Space || game.system != 1)) {
                 game.hatchOpen = !game.hatchOpen;
                 game.say(game.hatchOpen ? "货舱正在开启" : "货舱正在关闭");
             } else if (game.flight.kit.orbiter() && game.rack.dorsal &&
@@ -3551,7 +3586,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
                     app.ui.incline = std::clamp(app.ui.incline + dt * in.tilt, -1.54, 1.54);
                 }
             }
-            app.game.stepSatellites(dt);
+            app.game.stepSatellites(dt, true);
         }
         app.ui.uiTime += dt;
         sound.update(app.game, app.ui.muted || app.menu(), app.ui.soundLevel * .1);

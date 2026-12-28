@@ -350,12 +350,101 @@ void Game::waitOnShore(double seconds) {
     vertical = 0.;
     say("已在高地等到所选时刻   /   M 查看潮汐");
 }
-void Game::stepSatellites(double dt) {
-    if (lunarSurvey >= 0. && lunarSurvey < scanTime)
+void Game::sendSurvey(int primary) {
+    double& clock = primary == moonGravity ? lunarSurvey : satellites[primary];
+    if (clock >= 0.)
+        return;
+    clock = 0.;
+    drop = {};
+    dropView = false;
+    drop.primary = primary;
+    drop.bay = hatchAvailable() && !rack.loaded;
+    if (drop.bay) {
+        hatchOpen = true;
+        if (hatch < .996) {
+            say("正在开舱   /   卫星待分离");
+            return;
+        }
+    }
+    releaseSurvey();
+}
+void Game::stepHatch(double dt) {
+    if (!hatchAvailable())
+        hatchOpen = false;
+    else if (drop.interlock())
+        hatchOpen = true;
+    hatch = std::clamp(hatch + dt * (hatchOpen ? .32 : -.476), 0., 1.);
+    if (drop.primary && drop.age < 0. && (hatch >= .996 || !hatchOpen || rack.loaded)) {
+        // A flight-mode transition can invalidate the planned berth.
+        drop.bay = hatchOpen && !rack.loaded;
+        releaseSurvey();
+    }
+}
+void Game::releaseSurvey() {
+    drop.age = 0.;
+    drop.orbital = phase == Phase::Space && attractor() == drop.primary && flight.valid;
+    V size = flight.kit.body().span;
+    drop.mount = drop.bay      ? rack.deck + V(0., .458, -.17)
+                 : rack.loaded ? V(size.x * .5 + .563, .476, 0.)
+                               : V(0., size.y * .5 + .612, -.12);
+    if (drop.orbital) {
+        // Inherit velocity exactly once. The separating spacecraft, a later
+        // attitude change, and the camera are not part of the probe's orbit.
+        drop.seed = orbitState();
+        drop.frame = vessel();
+        drop.seed.r += drop.frame.turn(drop.mount) * .001;
+        drop.seed.v += drop.frame.turn({.000073, .00086, -.00011});
+    }
+    say(drop.primary == moonGravity ? "月面测绘已启动   /   M 查看覆盖" : "测绘卫星已释放   /   M 查看覆盖");
+}
+bool Game::surveyPosition(V& relative) const {
+    if (!drop.primary || (onMoon() ? moonGravity : attractor()) != drop.primary)
+        return false;
+    if (drop.age < 0.) {
+        relative = rack.deck + V(0., .458, -.17);
+        return true;
+    }
+    if (drop.orbital) {
+        if (phase != Phase::Space || !flight.valid)
+            return false;
+        const auto state = kepler(drop.seed, drop.age, gravityKm(drop.primary));
+        relative = vessel().local((state.r - orbitState().r) * 1000.);
+    } else {
+        if (phase != Phase::Ground && !landingMoon())
+            return false;
+        // Short launch assist for the miniature surface probe. The 18 s
+        // survey is compressed independently of the local flight clocks.
+        double t = drop.age;
+        relative = drop.mount + V(.29 * t * t, 1.64 * t + 1.97 * t * t, -.18 * t * t);
+    }
+    return length(relative) < 180.;
+}
+void Game::stepSatellites(double dt, bool chart) {
+    if (chart)
+        stepHatch(dt);
+    if (drop.primary && drop.age >= 0.) {
+        if (chart && drop.orbital && phase == Phase::Space && dt > 0. && dt < 2.) {
+            // The map pauses the parent ship. Move the conic's reference
+            // with it while keeping the differential separation motion.
+            const double mu = gravityKm(drop.primary);
+            const auto p = orbitState(), a = kepler(p, dt, mu);
+            auto q = kepler(drop.seed, drop.age + dt, mu);
+            q.r += p.r - a.r;
+            q.v += p.v - a.v;
+            drop.seed = kepler(q, -(drop.age + dt), mu);
+        }
+        drop.age += dt;
+        if (drop.age >= (drop.orbital ? 156. : 10.)) {
+            drop = {};
+            dropView = false;
+        }
+    }
+    const int held = drop.age < 0. ? drop.primary : 0;
+    if (held != moonGravity && lunarSurvey >= 0. && lunarSurvey < scanTime)
         lunarSurvey = std::min(scanTime, lunarSurvey + dt);
     for (int i = 1; i <= 2; ++i) {
         double& a = satellites[i];
-        if (a >= 0. && a < scanTime) {
+        if (held != i && a >= 0. && a < scanTime) {
             a = std::min(scanTime, a + dt);
             if (a == scanTime && i == system)
                 say("测绘完成   /   M 查看星球地表");

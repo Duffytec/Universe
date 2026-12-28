@@ -688,6 +688,17 @@ Game::Tracking Game::trackingView() const {
     }
     if (!powered() && flight.kit.orbiter())
         distance *= 1.29;
+    V focus{};
+    if (dropView && phase == Phase::Space) {
+        V probe;
+        if (surveyPosition(probe)) {
+            double blend = smooth((drop.age - .45) / 2.45);
+            focus = probe * blend;
+            distance += (4.17 - distance) * blend;
+            offset *= 1. - blend;
+            tilt -= .21 * blend;
+        }
+    }
     angle += panShip;
     tilt = std::clamp(tilt + tiltShip, -1.50, 1.50);
     const V horizontal = front * cos(angle) + side * sin(angle);
@@ -726,6 +737,6 @@ Game::Tracking Game::trackingView() const {
             return {x, y, z, lo, offset, rise * lo / range};
         }
     }
-    return {x, y, z, range, offset, rise};
+    return {x, y, z, range, offset, rise, focus};
 }
 } // namespace tide

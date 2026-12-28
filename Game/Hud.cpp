@@ -451,13 +451,23 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         }
         drawDrive(g, v, navRange(length(delta)));
     }
-    if (g.system && (g.phase == Phase::Ground || g.phase == Phase::Space) && !g.mapped()) {
-        double age = g.satellites[g.system];
+    V separation;
+    bool canFollow = g.phase == Phase::Space && g.drop.orbital && g.surveyPosition(separation);
+    const bool surveyStrip =
+        canFollow ||
+        ((g.system || g.flight.lunar) && (g.phase == Phase::Ground || g.phase == Phase::Space) && !g.mapped());
+    if (surveyStrip) {
+        double age = g.flight.lunar ? g.lunarSurvey : g.satellites[g.system];
         double bar = height - (space ? 195. : 150.) - (g.system == 1 && !space ? 99. : 0.);
         shadeEdge(width - 415, bar, 415, 34, fade(solid, 0.), fade(solid, .86));
-        text(age < 0. ? "H    发射测绘卫星   /   暂无地形图"
-                      : fmt("M    查看测绘轨迹     剩余 %.1f s", scanTime - age),
-             width - 35, bar + 17, 14, aqua, 1.);
+        std::string msg = age < 0. ? "H    发射测绘卫星   /   暂无地形图"
+                          : g.drop.primary && g.drop.age < 0.
+                              ? "舱门开启中    /    卫星待分离"
+                              : fmt("M    查看测绘轨迹     剩余 %.1f s", scanTime - age);
+        if (canFollow)
+            msg = fmt("%s    %.1f m     H %s    M 星图", g.flight.lunar ? "月面测绘" : "测绘卫星",
+                      length(separation), g.dropView ? "返回飞船" : "跟拍");
+        text(msg, width - 35, bar + 17, 14, aqua, 1.);
     }
     if (g.system == 1 && g.phase == Phase::Ground) {
         Tide tide = g.ocean();
@@ -511,9 +521,8 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         }
         // Never draw a destination over the tide trace or the mapper. For
         // off-screen goals intersect the same bearing with the clear area.
-        double shelf = !space && g.system == 1
-                           ? height - (g.mapped() ? 245. : 284.)
-                           : height - (g.system && !g.mapped() ? (space ? 225. : 184.) : 151.);
+        double shelf = !space && g.system == 1 ? height - (g.mapped() ? 245. : 284.)
+                                               : height - (surveyStrip ? (space ? 225. : 184.) : 151.);
         if (xx > width - 423 && yy > shelf) {
             double fraction = std::clamp((shelf - y) / (yy - y), 0., 1.);
             if (!onScreen)

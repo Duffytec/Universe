@@ -13,7 +13,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 31\n"
+    f << std::setprecision(17) << "FARTIDE 32\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -98,7 +98,15 @@ bool Game::save(const fs::path& path) const {
         launch.axes.save(f);
     f << "COACH " << coach << "\n";
     f << "HATCH " << hatchOpen << " " << hatch << "\n";
-    f << "END\n";
+    f << "PROBE " << drop.primary << " ";
+    if (drop.primary) {
+        f << drop.bay << " " << drop.orbital << " " << drop.age << " " << drop.frame.w << " ";
+        vec(drop.frame.v);
+        vec(drop.mount);
+        vec(drop.seed.r);
+        vec(drop.seed.v);
+    }
+    f << "\nEND\n";
     f.close();
     if (!f)
         return false;
@@ -118,7 +126,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 31))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 32))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -382,6 +390,21 @@ bool Game::load(const fs::path& path) {
         return false;
     if (v >= 31 && (!(f >> tag >> g.hatchOpen >> g.hatch) || tag != "HATCH" || !bounded(g.hatch, 1.)))
         return false;
+    if (v >= 32) {
+        auto& d = g.drop;
+        if (!(f >> tag >> d.primary) || tag != "PROBE" || !bounded(d.primary, moonGravity))
+            return false;
+        if (d.primary) {
+            double clock = d.primary == moonGravity ? g.lunarSurvey : g.satellites[d.primary];
+            if (clock < 0. || !(f >> d.bay >> d.orbital >> d.age >> d.frame.w) ||
+                !(bounded(d.age, d.orbital ? 156. : 10.) || (d.age == -1. && d.bay && !d.orbital)) ||
+                !vec(d.frame.v, 1.000001) || !vec(d.mount, 80.) || !vec(d.seed.r, 1.e9) ||
+                !vec(d.seed.v, 1.e4) ||
+                !(std::abs(d.frame.w * d.frame.w + d.frame.v.Dot(d.frame.v) - 1.) < 1.e-6) ||
+                (d.orbital && length(d.seed.r) < 1.))
+                return false;
+        }
+    }
     if (!(f >> tag) || tag != "END")
         return false;
     g.mode = Mode(m);

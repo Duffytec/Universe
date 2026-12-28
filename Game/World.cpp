@@ -551,10 +551,21 @@ void Game::command(Command c) {
             return;
         }
     }
+    if (c == Command::Satellite && phase == Phase::Space && drop.orbital) {
+        V relative;
+        if (dropView || surveyPosition(relative)) {
+            dropView = !dropView;
+            if (dropView) {
+                external = true;
+                freeLook = false;
+            }
+            say(dropView ? "正在跟踪测绘卫星   /   H 返回飞船" : "视角已返回飞船");
+            return;
+        }
+    }
     if (c == Command::Satellite && (onMoon() || flight.lunar)) {
         if (lunarSurvey < 0.) {
-            lunarSurvey = 0.;
-            say("月球测绘卫星已释放   /   M 查看覆盖");
+            sendSurvey(moonGravity);
         } else
             say(lunarSurvey >= scanTime ? "月球测绘数据已就绪" : "正在接收月面影像");
         return;
@@ -621,10 +632,7 @@ void Game::command(Command c) {
         } else if (mapped())
             say("本星球已有测绘卫星");
         else if (satellites[system] < 0.) {
-            satellites[system] = 0.;
-            if (hatchAvailable())
-                hatchOpen = true;
-            say("测绘卫星已释放   /   预计 18 秒完成");
+            sendSurvey(system);
         } else
             say("正在拼接地形数据");
         return;
@@ -1105,9 +1113,7 @@ void Game::fly(const Control& in, double dt) {
     ship.pos = q;
 }
 void Game::step(const Control& in, double dt) {
-    if (!hatchAvailable())
-        hatchOpen = false;
-    hatch = std::clamp(hatch + dt * (hatchOpen ? .32 : -.476), 0., 1.);
+    stepHatch(dt);
     if (lowFlight()) {
         stepVertical(in, dt);
         return;

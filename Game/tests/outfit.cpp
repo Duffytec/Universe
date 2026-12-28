@@ -55,6 +55,63 @@ int main() {
         h.startLaunch();
         CHECK(!h.hatchOpen && h.hatch == 0.);
     }
+    {
+        Game g;
+        g.stage = 5;
+        g.body.pos = g.pad();
+        g.work.store = components(2900., 1250.);
+        CHECK(g.refit({{3, 0, 0, 0, 0}}));
+        g.board();
+        g.phase = Phase::Space;
+        g.system = g.route = 2;
+        g.ship.pos = landing;
+        g.setParking();
+        g.command(Command::Satellite);
+        CHECK(g.drop.interlock() && g.hatchOpen && g.satellites[2] == 0.);
+        for (int i = 0; i < 264; i++)
+            g.step({});
+        CHECK(g.hatch > .5 && g.drop.age == -1. && g.satellites[2] == 0.);
+        auto file = std::filesystem::path("survey-deploy.sav");
+        auto roundTrip = [&]() {
+            Game h;
+            CHECK(g.save(file));
+            CHECK(h.load(file));
+            std::filesystem::remove(file);
+            V a, b;
+            CHECK(g.surveyPosition(a) && h.surveyPosition(b) && length(a - b) < .00001);
+            CHECK(h.drop.age == g.drop.age && h.hatch == g.hatch);
+            g = h;
+        };
+        roundTrip();
+        for (int i = 0; i < 540; i++)
+            g.stepSatellites(tick, true);
+        CHECK(g.hatch > .99 && g.drop.orbital && g.drop.age > 3. && !g.drop.interlock());
+        V chart;
+        CHECK(g.surveyPosition(chart) &&
+              length(chart - (g.drop.mount + V(.073, .86, -.11) * g.drop.age)) < .001);
+        roundTrip();
+        g.command(Command::Satellite);
+        CHECK(g.dropView && g.tracking());
+        CHECK(length(g.trackingView().focus - chart) < .0001);
+        const auto birth = g.drop.seed;
+        for (int i = 0; i < 270; i++) {
+            Control c{};
+            c.turn = .8;
+            c.strafe = 1.;
+            c.rcs = true;
+            g.step(c);
+        }
+        V actual;
+        CHECK(g.surveyPosition(actual));
+        V dr = (kepler(birth, g.drop.age, gravityKm(2)).r - g.orbitState().r) * 1000.;
+        CHECK(length(g.vessel().turn(actual) - dr) < .00001);
+        CHECK(length(actual - g.drop.mount - V(.073, .86, -.11) * g.drop.age) > .25);
+        roundTrip();
+        CHECK(g.drop.orbital);
+        g.stepSatellites(240.);
+        CHECK(!g.drop.primary && g.mapped() && !g.dropView);
+        CHECK(!g.surveyPosition(actual));
+    }
     int covered = 0, ok = 0;
     double bottom = 1.e8, top = 0.;
     for (bool fast : {false, true}) {

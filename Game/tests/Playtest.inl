@@ -211,7 +211,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             else if (app.ui.map) {
                 app.ui.updateChart(g, tick);
                 app.ui.uiTime += tick;
-                g.stepSatellites(tick);
+                g.stepSatellites(tick, true);
             }
             if (i % 36 == 0)
                 paint();

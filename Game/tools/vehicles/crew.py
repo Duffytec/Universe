@@ -112,3 +112,37 @@ def capsules(bank,root):
         (motor if p.material==15 else shell).append(t)
     bank.add('ServicePod',shell,csm,(14400,4370,581),14)
     bank.add('ServiceBell',motor,csm,(870,295,85),12)
+
+
+
+def surveyors(bank,root):
+    # Compact game-scale buses. Split at the actual wing roots in source
+    # coordinates so the covers can stay clear until the spring has fired.
+    for lunar,name,indices,materials in [
+        (False,'Mars Global Surveyor',[0,3,5,6],[0,4,6,7]),
+        (True,'Lunar Reconnaissance Orbiter (B)',[1,2,4,5],[1,2,4,5])]:
+        f=nasa(root,name)
+        layer=tiles(bank,'LRO' if lunar else 'MGS',[f.image(i) for i in indices])
+        def finish(p):
+            if p.material in materials:
+                return Finish(rough=.264 if 'panel' in p.mat else .482,metal=.26,layer=layer)
+            if 'foil' in p.mat or 'krinkle' in p.mat:
+                return Finish((.903,.669,.218) if 'gold' in p.mat else (.772,.765,.734),.367,.611)
+            return Finish((.151,.153,.162) if 'grey' in p.mat else (.064,.063,.072),.59,.17)
+        align=np.eye(3)*.235 if lunar else .35*np.array([[0,0,1],[1,0,0],[0,1,0]])
+        origin=(0.,-.059,.054) if lunar else (0.,0.,0.)
+        groups=[[],[]] if lunar else [[],[],[]]
+        for p in f.iterate():
+            if p.material<0:
+                continue
+            if p.material in materials:
+                p=mapped(p,materials.index(p.material))
+            v=p.pos[p.tri][:,:,0 if lunar else 2]
+            masks=[v.max(1)>1.35] if lunar else [v.max(1)>1.25,v.min(1)<-1.25]
+            masks.insert(0,~np.logical_or.reduce(masks))
+            for group,mask in zip(groups,masks):
+                if np.any(mask):
+                    group.append(p.subset(mask).transform(align,origin))
+        parts=['LunarImager','LunarWing'] if lunar else ['MapperBus','MapperR','MapperL']
+        for i,(label,group) in enumerate(zip(parts,groups)):
+            bank.add(label,group,finish,(4200,1160,242) if not i else (1600,308,63),10)

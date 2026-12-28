@@ -2071,7 +2071,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                 V d = g.vessel().turn(local);
                 return V(v.x.Dot(d), v.y.Dot(d), v.z.Dot(d));
             };
-            V axis = cam({0., 0., 1.}), center = V(0., t.rise, t.distance) - axis * t.offset;
+            V axis = cam({0., 0., 1.}), center = V(0., t.rise, t.distance) - axis * t.offset - cam(t.focus);
             jet.set("axis", axis);
             jet.set("power", V(fmod(g.proper * .89, 24.), sqrt(saturate(power)),
                                g.powered() ? g.launch.level * .69 : 1.));

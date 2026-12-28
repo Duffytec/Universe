@@ -206,9 +206,10 @@ def main():
     moon_truck(bank,root,components)
     from launch import stack
     stack(bank,root)
-    from crew import orbiter,capsules
+    from crew import orbiter,capsules,surveyors
     orbiter(bank,root)
     capsules(bank,root)
+    surveyors(bank,root)
     from tevy import harbour,launch_mount
     harbour(bank,root)
     launch_mount(bank,root)

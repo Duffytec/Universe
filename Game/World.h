@@ -332,6 +332,7 @@ struct Game {
     struct Tracking {
         V x, y, z;
         double distance, offset, rise;
+        V focus{};
     };
     Tracking trackingView() const;
     double panShip = 0., tiltShip = 0., zoomShip = 1., released = 0.;
@@ -402,6 +403,22 @@ struct Game {
     }
     Traffic traffic;
     // Satellite ages are local mission seconds. -1 means still stowed.
+    // Only the current close release needs an inertial bus. Once out of
+    // visual range the coverage clock alone represents its survey.
+    struct SurveyDrop {
+        int primary = 0;
+        bool bay = false, orbital = false;
+        double age = -1.;
+        V mount{};
+        Quaternion frame{};
+        KeplerState seed{};
+        bool interlock() const { return bay && age < 1.78; }
+    } drop;
+    bool dropView = false;
+    void sendSurvey(int primary);
+    void releaseSurvey();
+    void stepHatch(double dt);
+    bool surveyPosition(V& relative) const;
     double lunarSurvey = -1.;
     std::array<double, 3> satellites{scanTime, -1., -1.};
     V entryNormal{0, 0, 1}, cruisePos{0, 0, 0};
@@ -441,7 +458,7 @@ struct Game {
     Tide ocean() const { return tideAt(nightTime()); }
     int site() const { return onMoon() ? 4 : alpine ? 3 : system; }
     bool streaming() const { return site() == 0 || site() == 2 || site() == 3; }
-    bool mapped() const { return (onMoon() ? lunarSurvey : satellites[system]) >= scanTime; }
+    bool mapped() const { return ((onMoon() || flight.lunar) ? lunarSurvey : satellites[system]) >= scanTime; }
     bool transit() const { return phase == Phase::Transit; }
     bool deep() const { return phase == Phase::Cruise; }
     Passage passage;
@@ -449,7 +466,7 @@ struct Game {
     double vibration() const { return sin(pi * pathPhase()) * (.82 + .18 * saturate(passage.load * .041)); }
     double beta() const { return orbit() && !transit() ? velocity / lightSpeed : 0.; }
     double floorAt(V p) const;
-    void stepSatellites(double dt);
+    void stepSatellites(double dt, bool chart = false);
     void waitOnShore(double localSeconds);
     bool targetBody(int id);
     void cruise(const Control& in, double dt);

@@ -718,6 +718,46 @@ void walker(Model& m, double t) {
 }
 // The NASA bodies share the game's drive choices and landing assembly.
 // The actual number, positions and sizes of the bells are hull-specific.
+void surveyor(Model carrier, const Game& g) {
+    V r;
+    if (!g.surveyPosition(r))
+        return;
+    const auto& drop = g.drop;
+    const bool lunar = drop.primary == moonGravity;
+    const double t = std::max(0., drop.age);
+    const double deploy = smooth((t - (drop.orbital ? 1.85 : .91)) / (drop.orbital ? 3.7 : 1.92));
+    Model bus = carrier;
+    bus.p += carrier.axis(r);
+    auto orient = [&](V a) {
+        if (drop.orbital)
+            return carrier.axis(g.vessel().local(drop.frame.turn(a)));
+        return carrier.axis(a);
+    };
+    bus.u = orient(X);
+    bus.v = orient(Y);
+    bus.w = orient(Z);
+    bus.stockPart(lunar ? LunarImager : MapperBus);
+    auto panel = [&](Shape shape, V hinge, V axis) {
+        const auto& a = stock(shape);
+        auto q = Quaternion::axis(axis * ((1. - deploy) * pi * .5));
+        bus.put(hinge + q.turn(a.centre - hinge), q.turn(X) * a.span.x, q.turn(Y) * a.span.y,
+                q.turn(Z) * a.span.z, V(1.), Finish, shape);
+    };
+    if (lunar)
+        panel(LunarWing, {.31255, -.2893, .054}, Z);
+    else {
+        panel(MapperL, {-.434, 0., 0.}, Y);
+        panel(MapperR, {.434, 0., 0.}, -Y);
+    }
+    if (!drop.orbital && drop.age > .29) {
+        // A short powered kick clears the bus from the surface launch rail.
+        double root = lunar ? .428 : .287;
+        bus.rod(-Y * root, -Y * (root + .102), .145, ink);
+        bus.put(-Y * (root + .181), X * .143, Z * .143, -Y * .184, V(1.), Finish, OrbiterEngine);
+        const double jet = smooth((t - .29) * 5.) * (.73 + .14 * cos(t * 61.));
+        bus.rod(-Y * (root + .264), -Y * (root + .27 + jet), .044, V(.494, .762, 1.), Light);
+    }
+}
 void crewShip(Model& m, const Loadout& kit, bool far, double power, int focus, double gear, double hatch) {
     const int cabin = kit.pick[0], fuel = kit.pick[2];
     Shape hull = cabin == 3 ? Orbiter : cabin == 4 ? GeminiPod : ServicePod;
@@ -1335,6 +1375,7 @@ void Scene::update(const Game& g, bool exterior) {
                 Model hull(moving, {0., g.lunarCabin(), 0.}, g.luna.heading);
                 shipShell(hull, g.flight.kit, flat(eye, {}) > 80., 0., -1, 1., g.hatch);
                 jets(hull, g, 0.);
+                surveyor(hull, g);
                 cradle(hull, g.rack);
                 for (const auto& p : g.work.pieces)
                     if (p.onboard()) {
@@ -1568,14 +1609,6 @@ void Scene::update(const Game& g, bool exterior) {
             }
         }
     }
-    if ((system == 1 || system == 2) && g.satellites[system] >= 0. && g.satellites[system] < 8.) {
-        double age = g.satellites[system];
-        V p = pads[system] + V(.6 * age * age, 2.76 + age * age * 3.8, -age * .84);
-        Model launch(moving, p);
-        launch.rod(-Y * .62, Y * .62, .24, white);
-        launch.gem(Y * .67, {.37, .47, .39}, ink);
-        launch.rod(-Y * .65, -Y * (.9 + 1.1 * std::abs(sin(t * 37.))), .14, amber, Light);
-    }
     if (system != 3 && g.phase == Phase::Ground && g.stage >= 3 && flat(eye, g.pad()) < 500.) {
         Model hull(moving, g.pad(), g.system ? g.approach.yaw : 0.);
         if (g.outpost() && g.pad().y < -1.99) {
@@ -1598,6 +1631,7 @@ void Scene::update(const Game& g, bool exterior) {
         else {
             hull.p += hull.axis({0, g.flight.kit.body().span.y * .5 + .04, -.094});
             shipShell(hull, g.flight.kit, flat(eye, g.pad()) > 64., 0., -1, 1., g.hatch);
+            surveyor(hull, g);
             cradle(hull, g.rack);
         }
     }
@@ -1745,7 +1779,7 @@ void Scene::vehicleView(const Game& g) {
         V p = q.turn(local);
         return V(p.Dot(view.x), p.Dot(view.y), -p.Dot(view.z));
     };
-    Model m(moving, V(0., view.rise, -view.distance) - cam(Z) * view.offset);
+    Model m(moving, V(0., view.rise, -view.distance) - cam(Z) * view.offset - cam(view.focus));
     m.u = cam(X);
     m.v = cam(Y);
     m.w = cam(Z);
@@ -1781,6 +1815,8 @@ void Scene::vehicleView(const Game& g) {
             m.rod(Z * 1.962, Z * 3.151, 1.391, ink);
     }
     hull(crew);
+    if (g.phase == Phase::Space || g.landingMoon())
+        surveyor(crew, g);
     if (g.entering() && g.descent.canopy > .002) {
         // Each of the three reefing canopies shares one curved cloth panel.
         // Cords use the same edge points as the opening hem.
