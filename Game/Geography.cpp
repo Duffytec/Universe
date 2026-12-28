@@ -1,4 +1,5 @@
 #include "Geography.h"
+#include "Coast.h"
 #include "Districts.h"
 #include "World.h"
 #include <fstream>
@@ -257,6 +258,7 @@ void loadRelief(const std::filesystem::path& directory) {
         Cover cover;
         cover.load(directory / "landcover.bin");
         loadPlaces(directory);
+        loadCoast(directory);
         surface = std::move(cover);
         raster = std::move(data);
     });

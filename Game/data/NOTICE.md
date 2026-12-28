@@ -176,6 +176,20 @@ The height and density priors in `heights.bin` use [GHS-BUILT-H R2023A](https://
 
 `python Game/tools/heights.py build/height-sources` reads only the 8× overviews of the World Mollweide products. The range digests are pinned in `heights.json`. Around each Natural Earth point, the tool samples a 15×15 neighbourhood of roughly 800 m cells. It reduces net and gross built height to quantiles, a density proxy, a direction of concentration and a coverage count. There are eight bytes per place. Cells including water and voids may bias these statistics. The building designs and street graph are synthetic, with an independent fallback where the samples are sparse.
 
+The same script writes `built.bin` for 994 larger centres. Each 15 × 15 field spans about 12 km in the source projection. Each byte retains four bits of net height and four bits of the gross-to-net ratio, or zero where the observations are inadequate. Height and density guide a compact procedurally generated district. Street orientation, outlines and building locations are invented.
+
+### Urban coastlines
+
+`tidal.bin` contains 17 × 17 signed square-root height samples from the NOAA ETOPO 2022 60 arc-second surface described above at each of the 994 centres. For 586 locations with low terrain it also uses a modified selection of water pixels from [ESA WorldCover 10 m 2021 v200](https://doi.org/10.5281/zenodo.7254221) obtained through [ESA WorldCover data access](https://esa-worldcover.org/en/data-access) on 2026-12-28, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium
+
+Zanaga, D., Van De Kerchove, R., Daems, D., De Keersmaecker, W., Brockmann, C., Kirches, G., Wevers, J., Cartus, O., Santoro, M., Fritz, S., Lesiv, M., Herold, M., Tsendbazar, N.E., Xu, P., Ramoino, F., Arino, O. (2022). ESA WorldCover 10 m 2021 v200. [doi:10.5281/zenodo.7254221](https://doi.org/10.5281/zenodo.7254221).
+
+`python Game/tools/water.py path/to/ETOPO2022_60s.tif build/worldcover` checks the NOAA file and the byte ranges listed in `water.json` from 346 Cloud Optimized GeoTIFFs. It samples permanent water (class 80) at 80 m spacing from the 8× overview. The runtime blends the 224 × 224 masks into low-lying land, tapering their edges into the global DEM. Only sea-level water is simulated. Inland lakes at other elevations and small rivers are incomplete. Near roads and buildings, the ground is graded for play. No source organisation endorses these modifications.
+
+### Street meshes
+
 The four building meshes and thirteen street or roof accessories are [tevy](https://tevy.dev/) assets released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Original model URLs, lengths and hashes are pinned in `Game/tools/vehicles/inputs.json`. The offline build reorients the models, selects structural components, bakes occlusion and roof elevations, separates glass and packs colour maps and more distant geometry.
 
 - [corner shop block](https://tevy.dev/models/corner-shop-block)

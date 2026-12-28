@@ -4,7 +4,7 @@
 namespace tide {
 // One cell owns a settlement; its roads and influence may cross into adjacent cells.
 // All local street, parcel and collision coordinates are metres in the same frame.
-constexpr double townPitch = 3072., townOffset = -1280.;
+constexpr double townPitch = 3072., townOffset = -1280., maxTownRadius = 1810.;
 // The JRC building-height overviews are reduced to eight bytes at each
 // Natural Earth urban centre. These are priors for massing, not addresses.
 struct Morphology {
@@ -18,12 +18,17 @@ struct Town {
     Morphology city{};
     V p{}, u{1., 0., 0.}, v{0., 0., 1.};
     double yaw = 0., sx = 0., sz = 0., intensity = 0., aridity = 0.;
-    std::array<int16_t, 13> xLines{}, zLines{};
-    std::array<uint16_t, 12> occupancy{};
-    double xStreet(int k) const { return xLines[k + 6]; }
-    double zStreet(int k) const { return zLines[k + 6]; }
+    // Affine transformation from this street frame in metres to a local
+    // 15 by 15 neighbourhood in the Mollweide overview. Inactive in villages.
+    int field = -1;
+    F chartX{}, chartZ{};
+    static constexpr int limit = 16;
+    std::array<int16_t, 2 * limit + 1> xLines{}, zLines{};
+    std::array<uint32_t, 2 * limit> occupancy{};
+    double xStreet(int k) const { return xLines[k + limit]; }
+    double zStreet(int k) const { return zLines[k + limit]; }
     bool occupied(int a, int b) const {
-        return a >= -nx && a < nx && b >= -nz && b < nz && (occupancy[b + 6] & (1u << (a + 6)));
+        return a >= -nx && a < nx && b >= -nz && b < nz && (occupancy[b + limit] & (1u << (a + limit)));
     }
     int xBlock(double x) const {
         int k = std::clamp(int(floor(x / sx)), -nx, nx - 1);
@@ -48,6 +53,7 @@ struct TownSite {
     std::string name;
     int rank = 0;
     Morphology city{};
+    int field = -1;
 };
 std::string townLabel(const Town&);
 std::string regionLabel(V p);

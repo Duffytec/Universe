@@ -192,6 +192,21 @@ def profiles(values):
     return result
 
 
+def districts(rows, values):
+    # At the larger centres retain the neighbourhood, not just its mean.
+    # One byte per 800 m cell: square-root height and a density proxy.
+    net, gross = values
+    chosen = np.flatnonzero(np.array([row[3] for row in rows]) >= 11)
+    valid = (net > 1.0) & (gross > 0.005)
+    height = np.clip(np.rint(2.0 * np.sqrt(np.maximum(0.0, net))), 1, 15).astype("u1")
+    filled = np.clip(np.rint(24.0 * gross / np.maximum(1.0, net)), 1, 15).astype("u1")
+    layers = np.where(valid, height * 16 + filled, 0).astype("u1")
+    out = bytearray(struct.pack("<8sI", b"FTGRID01", len(chosen)))
+    for i in chosen:
+        out += struct.pack("<H", int(i)) + layers[i].tobytes()
+    return out
+
+
 if __name__ == "__main__":
     source = HERE.parent / "data" / "places.bin"
     if hashlib.sha256(source.read_bytes()).hexdigest() != manifest["places"]:
@@ -201,7 +216,11 @@ if __name__ == "__main__":
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
         for i in range(2):
             list(ex.map(obtain, bands(i)))
-    p = profiles(extract(rows))
+    values = extract(rows)
+    grid = districts(rows, values)
+    (HERE.parent / "data" / "built.bin").write_bytes(grid)
+    print("districts", len(grid), hashlib.sha256(grid).hexdigest())
+    p = profiles(values)
     assert len(p) == 8 * len(rows)
     b = struct.pack("<8sI", b"FTCITY01", len(rows)) + p
     (HERE.parent / "data" / "heights.bin").write_bytes(b)

@@ -1,4 +1,5 @@
 #include "Palette.h"
+#include "Coast.h"
 #include "Survey.h"
 #include <cstdio>
 #include <cctype>
@@ -978,6 +979,11 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                      mint);
                 double sea = relief(centre), metres = flightDistance(g.location(), centre);
                 bool local = layer == 1 || morph > .46;
+                if (!local) {
+                    auto point = groundPoint(centre);
+                    auto detail = coastalSurvey(point.x, point.z);
+                    sea += (detail.elevation - sea) * detail.strength;
+                }
                 pair(313, local ? "地形高度" : "区域高程",
                      f("%+.0f m", local ? surfaceHeight(g.site(), origin.x, origin.z) + 2. +
                                               (g.alpine ? valleyDatum() : 0.)

@@ -1,4 +1,5 @@
 #include "Landscape.h"
+#include "Coast.h"
 #include "World.h"
 #include <chrono>
 #include <stdexcept>
@@ -83,7 +84,7 @@ double wilderness(double x, double z) {
         }
     }
     double coast = smooth((r.mean + 16.) / 41.);
-    return (1. - f) * home + f * (r.mean - 2. + local * (.16 + .84 * coast));
+    return (1. - f) * home + f * coastalGround(x, z, r.mean, local * (.16 + .84 * coast));
 }
 double rangeToCity(double x, double z) {
     return std::max(std::abs(x) - 352., std::abs(z + 32.) - 282.);

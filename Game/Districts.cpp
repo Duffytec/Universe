@@ -1,4 +1,5 @@
 #include "Roads.h"
+#include "Coast.h"
 #include "Landscape.h"
 #include <fstream>
 #include <mutex>
@@ -65,6 +66,7 @@ double trunkHeight(double z) {
 }
 struct Gazetteer {
     std::vector<TownSite> places;
+    std::vector<std::array<uint8_t, 225>> density;
     std::unordered_map<uint64_t, std::vector<int>> bins;
 };
 Gazetteer index;
@@ -93,6 +95,89 @@ double nearest(int x, int z, V p, int& focus, int& influence) {
             }
         }
     return attraction;
+}
+// Keep the native grid orientation even when the ground plane is oblique
+// to true north. Only a settlement proposal performs a projection.
+V builtCell(Geo place) {
+    double theta = place.lat;
+    for (int k = 0; k < 10; ++k) {
+        double ds =
+            (2. * theta + sin(2. * theta) - pi * sin(place.lat)) / std::max(.000001, 2. + 2. * cos(2. * theta));
+        theta -= ds;
+        if (std::abs(ds) < 1.e-10)
+            break;
+    }
+    constexpr double scale = 1.4142135623730951 * 6378137.;
+    return {(18041000. + 2. * scale / pi * place.lon * cos(theta)) * 45103. / 36082000., 0.,
+            (9000000. - scale * sin(theta)) / 800.};
+}
+struct Built {
+    double height = 0., coverage = 0., weight = 0.;
+};
+Built massAt(const Town& town, double x, double z) {
+    Built result;
+    if (town.field < 0)
+        return result;
+    auto transform = [&](F a) { return a.x * x + a.z * z + a.y; };
+    double u = transform(town.chartX), v = transform(town.chartZ);
+    if (u < 0. || v < 0. || u >= 14. || v >= 14.)
+        return result;
+    int i = int(u), j = int(v);
+    auto& data = index.density[town.field];
+    for (int b = 0; b < 2; ++b)
+        for (int a = 0; a < 2; ++a) {
+            double s = (a ? u - i : 1. - (u - i)) * (b ? v - j : 1. - (v - j));
+            int d = data[(j + b) * 15 + i + a];
+            result.coverage += s * (d & 15) / 24.;
+            if (d) {
+                result.weight += s;
+                result.height += s * square((d >> 4) * .5);
+            }
+        }
+    if (result.weight > .01)
+        result.height /= result.weight;
+    return result;
+}
+void locate(Town& t, int slot) {
+    if (slot < 0 || index.places[slot].field < 0 || d2(t.p, index.places[slot].pos) > square(7900.))
+        return;
+    auto& centre = index.places[slot];
+    V mid = builtCell(centre.location), at = builtCell(geography(t.p));
+    V dx = (builtCell(geography(t.p + t.u * 100.)) - at) * .01;
+    V dz = (builtCell(geography(t.p + t.v * 100.)) - at) * .01;
+    if (flat(dx, {}) > .01 || flat(dz, {}) > .01)
+        return;
+    t.field = centre.field;
+    t.chartX = floats({dx.x, at.x - floor(mid.x) + 6.5, dz.x});
+    t.chartZ = floats({dx.z, at.z - floor(mid.z) + 6.5, dz.z});
+}
+bool inundated(const Town& t, double x, double z) {
+    auto p = t.point(x, z);
+    auto q = coastalSurvey(p.x, p.z);
+    return q.mapped > .62 && q.water > .58 && q.elevation < 33.;
+}
+void trimShore(Town& t) {
+    if (t.field < 0)
+        return;
+    // Maintain a contiguous street on each side of the arterial spine.
+    // Trim flooded outer plots without marooning adjacent blocks.
+    for (int j = -t.nz; j < t.nz; ++j) {
+        if (j == 0 || j == -1)
+            continue;
+        double z = (t.zStreet(j) + t.zStreet(j + 1)) * .5;
+        for (int sign : {-1, 1}) {
+            bool wet = false;
+            for (int a = 1; a < t.nx; ++a) {
+                int i = sign < 0 ? -a - 1 : a;
+                if (!t.occupied(i, j))
+                    break;
+                if (!wet)
+                    wet = inundated(t, (t.xStreet(i) + t.xStreet(i + 1)) * .5, z);
+                if (wet)
+                    t.occupancy[j + Town::limit] &= ~(1u << (i + Town::limit));
+            }
+        }
+    }
 }
 Town propose(int i, int j) {
     Town t;
@@ -123,6 +208,10 @@ Town propose(int i, int j) {
     if (!main && t.place >= 0)
         t.p = index.places[t.place].pos;
     Region region = regionAt(t.p.x, t.p.z);
+    auto basin = coastalSurvey(t.p.x, t.p.z);
+    bool mappedLand = basin.mapped > .63 && basin.water < .57;
+    if (mappedLand && urban > .46)
+        urban = std::max(.86, urban);
     t.aridity = region.dryness;
     urban = std::max(urban, .96 * region.urban);
     const double local = 1. - smooth((std::max(std::abs(m.x), std::abs(m.z)) - 5200.) / 13000.);
@@ -136,7 +225,8 @@ Town propose(int i, int j) {
     } else {
         double prob = (.114 + .904 * sqrt(urban)) * (1. - .78 * region.roughness) * (1. - .61 * region.dryness);
         prob *= 1. - .69 * smooth((region.forest - .474) * 2.17);
-        if (rng.next() > std::max(prob, local * .927) || region.mean < -22. || region.mean > region.snow + 440.)
+        if (rng.next() > std::max(prob, local * .927) || (region.mean < -22. && !mappedLand) ||
+            region.mean > region.snow + 440.)
             return t;
         // Try a few footprints before accepting a hill or a marsh. The best
         // compact shelf wins. No surfaceHeight calls from this layer.
@@ -179,11 +269,25 @@ Town propose(int i, int j) {
     t.nz = std::clamp(int(1.45 + t.intensity * 5.3 + rng.range(-.6, .65)), 1, 6);
     if (main)
         t.nz = std::min(t.nz, 4);
+    if (!main && t.city.valid())
+        locate(t, t.place >= 0 ? t.place : influence);
+    if (t.field >= 0) {
+        // Only rows next to the two main streets are mandatory. Narrow the
+        // core if a surveyed river, estuary or coast crosses either street.
+        for (int k = 2; k <= t.nx; ++k)
+            if (inundated(t, k * t.sx, 0.) || inundated(t, -k * t.sx, 0.))
+                t.nx = k - 1;
+        for (int k = 2; k <= t.nz; ++k)
+            if (inundated(t, 0., k * t.sz) || inundated(t, 0., -k * t.sz))
+                t.nz = k - 1;
+    }
     // Shift interior streets without disturbing the four arterial gates.
     for (int k = -t.nx; k <= t.nx; ++k)
-        t.xLines[k + 6] = int16_t(k * t.sx + (k && std::abs(k) < t.nx ? round(rng.range(-13., 13.)) : 0.));
+        t.xLines[k + Town::limit] =
+            int16_t(k * t.sx + (k && std::abs(k) < t.nx ? round(rng.range(-13., 13.)) : 0.));
     for (int k = -t.nz; k <= t.nz; ++k)
-        t.zLines[k + 6] = int16_t(k * t.sz + (k && std::abs(k) < t.nz ? round(rng.range(-11., 11.)) : 0.));
+        t.zLines[k + Town::limit] =
+            int16_t(k * t.sz + (k && std::abs(k) < t.nz ? round(rng.range(-11., 11.)) : 0.));
     // Rows grow out from the main junction, thinning into farmsteads and woodlots.
     double bias = rng.range(-.286, .286);
     for (int b = -t.nz; b < t.nz; ++b) {
@@ -193,7 +297,7 @@ Town propose(int i, int j) {
             int n = std::abs(b + .5) < 1. ? t.nx : std::clamp(int(round(t.nx * factor)), 1, t.nx);
             for (int k = 0; k < n; ++k) {
                 int a = sign < 0 ? -k - 1 : k;
-                t.occupancy[b + 6] |= uint16_t(1u << (a + 6));
+                t.occupancy[b + Town::limit] |= 1u << (a + Town::limit);
             }
         }
     }
@@ -237,6 +341,24 @@ void loadPlaces(const std::filesystem::path& directory) {
             throw std::runtime_error("Bad city height record");
     if (data.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Trailing city height data");
+    std::ifstream layers(directory / "built.bin", std::ios::binary);
+    uint32_t n = 0;
+    if (!layers.read(tag, 8) || std::string(tag, 8) != "FTGRID01" ||
+        !layers.read(reinterpret_cast<char*>(&n), 4) ||
+        n != uint32_t(std::count_if(result.places.begin(), result.places.end(),
+                                    [](auto& q) { return q.rank >= 11; })))
+        throw std::runtime_error("Incompatible district coverage");
+    result.density.resize(n);
+    for (uint32_t k = 0; k < n; ++k) {
+        uint16_t town;
+        if (!layers.read(reinterpret_cast<char*>(&town), 2) || town >= count || result.places[town].rank < 11 ||
+            result.places[town].field >= 0 ||
+            !layers.read(reinterpret_cast<char*>(result.density[k].data()), 225))
+            throw std::runtime_error("Bad district coverage");
+        result.places[town].field = int(k);
+    }
+    if (layers.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("Trailing district coverage");
     index = std::move(result);
 }
 const std::vector<TownSite>& townSites() {
@@ -254,26 +376,132 @@ double highway(double z) {
     double k = double(int(seedFor(18, std::min(j, next)) % 311) - 155);
     return trunkX(j) + (trunkX(next) - trunkX(j)) * smooth(t) + k * square(sin(pi * t));
 }
-Town district(int i, int j) {
-    struct Slot {
-        int i = empty, j = empty;
-        bool loaded = false;
-        Town t{};
-    };
+namespace {
+struct Slot {
+    int i = empty, j = empty;
+    bool loaded = false, expanded = false;
+    Town t{};
+    double compact = 0.;
+};
+// Neighbours only need one another's original footprint and centre.
+// Separate proposal and growth to avoid either recursion or load-order effects.
+Slot& seedTown(int i, int j) {
     thread_local std::array<Slot, 256> cache;
     auto& q = cache[(i & 15) + 16 * (j & 15)];
     bool loaded = !index.places.empty();
-    if (q.i != i || q.j != j || q.loaded != loaded)
-        q = {i, j, loaded, propose(i, j)};
-    return q.t;
+    if (q.i != i || q.j != j || q.loaded != loaded) {
+        q = {i, j, loaded, false, propose(i, j)};
+        q.compact = std::hypot(q.t.halfX(), q.t.halfZ());
+    }
+    return q;
+}
+void extend(Town& t) {
+    if (t.field < 0 || !t.exists() || t.intensity < .35 || t.city.samples < 26 || d2(t.p, {}) < square(23100.))
+        return;
+    Built mid = massAt(t, 0., 0.);
+    const bool centre = t.place >= 0;
+    if (!centre && (mid.coverage < .055 || mid.weight < .48))
+        return;
+    double spread = std::min(1., .0042 * t.city.samples + .18 * mid.weight);
+    double ambition = (centre ? .69 : .29) + mid.coverage * .98;
+    double limit = std::min(maxTownRadius, 468. + (centre ? 1490. : 1120.) * spread * ambition);
+    // Keep the ungraded gap for a road connection including two gate throats.
+    // If a compact neighbour was already close by, never grow into its plots.
+    for (int j = t.j - 2; j <= t.j + 2; ++j)
+        for (int i = t.i - 2; i <= t.i + 2; ++i) {
+            if (i == t.i && j == t.j)
+                continue;
+            auto& other = seedTown(i, j);
+            if (!other.t.exists())
+                continue;
+            double d = flat(t.p, other.t.p);
+            const double split = centre == (other.t.place >= 0) ? .5 : centre ? .606 : .394;
+            limit = std::min({limit, split * (d - 381.), d - other.compact - 381.});
+        }
+    if (limit <= std::hypot(t.halfX(), t.halfZ()) + 42.)
+        return;
+    int nx = t.nx, nz = t.nz;
+    Random rng{t.seed ^ 0x3784a21u};
+    auto grow = [&](bool along) {
+        int x = t.nx + int(along), z = t.nz + int(!along);
+        if (x > Town::limit || z > Town::limit || std::hypot(x * t.sx, z * t.sz) > limit)
+            return false;
+        // Avoid extending a level platform across a bay, cliff or steep hillside.
+        for (int side : {-1, 1}) {
+            double u = along ? side * x * t.sx : 0., v = along ? 0. : side * z * t.sz;
+            V p = t.point(u, v);
+            double raw = naturalElevation(p.x, p.z);
+            auto local = massAt(t, u, v);
+            if (inundated(t, u, v) || std::abs(p.y - raw) > 41. ||
+                (raw < .5 && (local.coverage < .053 || raw < -7.5)))
+                return false;
+        }
+        t.nx = x;
+        t.nz = z;
+        int k = along ? x : z;
+        auto& lines = along ? t.xLines : t.zLines;
+        double step = along ? t.sx : t.sz;
+        for (int s : {-1, 1})
+            lines[Town::limit + s * k] = int16_t(s * k * step);
+        if (k > (along ? nx : nz) + 1)
+            for (int s : {-1, 1})
+                lines[Town::limit + s * (k - 1)] += int16_t(round(rng.range(-11., 11.)));
+        return true;
+    };
+    for (;;) {
+        bool x = t.halfX() < t.halfZ();
+        if (!grow(x) && !grow(!x))
+            break;
+    }
+    if (t.nx == nx && t.nz == nz)
+        return;
+    for (int j = -t.nz; j < t.nz; ++j) {
+        double z = (j + .5) * t.sz;
+        double v = (j + .5) / t.nz;
+        for (int side : {-1, 1}) {
+            // Each row reaches the spine. A hollow on one side of a town
+            // does not cut off the other bank's roads or private entrances.
+            double taper = std::sqrt(std::max(0., 1. - .72 * v * v));
+            double reach = (taper + rng.range(-.185, .147)) * t.nx;
+            for (int k = 0; k < t.nx; ++k) {
+                int i = side < 0 ? -k - 1 : k;
+                double x = (i + .5) * t.sx;
+                if (k > 0 && std::abs(j + .5) > .6) {
+                    auto local = massAt(t, x, z);
+                    double occupied = saturate(3.3 * local.coverage);
+                    if (k + .5 > reach * (.67 + .56 * occupied) || local.weight < .23)
+                        break;
+                    if (k >= nx || j < -nz || j >= nz) {
+                        V p = t.point(x, z);
+                        double raw = naturalElevation(p.x, p.z);
+                        if (std::abs(p.y - raw) > 46. || raw < -8. || (raw < .4 && local.coverage < .055))
+                            break;
+                    }
+                }
+                t.occupancy[j + Town::limit] |= 1u << (i + Town::limit);
+            }
+        }
+    }
+}
+} // namespace
+Town district(int i, int j) {
+    auto& slot = seedTown(i, j);
+    if (!slot.expanded) {
+        extend(slot.t);
+        trimShore(slot.t);
+        slot.expanded = true;
+    }
+    return slot.t;
 }
 std::vector<Town> nearbyTowns(V eye, double range) {
     std::vector<Town> out;
-    const double boundary = std::min(range, 40000.) + 970.;
+    double span = std::min(range, 40000.);
+    const double boundary = span + maxTownRadius + 80.;
     for (int j = cz(eye.z - boundary); j <= cz(eye.z + boundary); ++j)
         for (int i = cx(eye.x - boundary); i <= cx(eye.x + boundary); ++i) {
             auto t = district(i, j);
-            if (t.exists() && d2(t.p, eye) < square(boundary))
+            if (t.exists() &&
+                d2(t.p, eye) < square(span + std::max(970., std::hypot(t.halfX(), t.halfZ()) + 80.)))
                 out.push_back(t);
         }
     return out;
@@ -432,6 +660,13 @@ template <class Output> void connect(Output& out, const Town& a, const Town& b) 
         for (int s = 1; s <= count; ++s) {
             double t = double(s) / count;
             V p1 = mix(A, B, smooth(t)) + (U * (1. - t) - W * t) * (t * (1. - t));
+            // Uniform Hermite time is not uniform road distance, especially
+            // near the gates. Limit grade by the actual chord. Keep enough
+            // vertical travel left to reach B with the same bound.
+            double rise = .083 * flat(last, p1), remaining = .083 * flat(p1, B);
+            double low = std::max(last.y - rise, B.y - remaining);
+            double high = std::min(last.y + rise, B.y + remaining);
+            p1.y = s == count ? B.y : std::max(low, std::min(high, p1.y));
             out.segment(last, p1, width);
             last = p1;
         }
@@ -445,7 +680,7 @@ void prepare(Page& out, int ix, int iz) {
     for (int j = iz - 1; j <= iz + 1; ++j)
         for (int i = ix - 1; i <= ix + 1; ++i) {
             auto a = district(i, j);
-            if (a.exists() && out.near(a.p, a.p, 1150.))
+            if (a.exists() && out.near(a.p, a.p, std::max(1150., std::hypot(a.halfX(), a.halfZ()) + pad + 20.)))
                 out.towns.push_back(a);
         }
     for (int j = iz - 3; j <= iz + 3; ++j)
@@ -456,7 +691,7 @@ void prepare(Page& out, int ix, int iz) {
             for (int dz = 0; dz <= 2; ++dz)
                 for (int dx = dz ? -2 : 1; dx <= 2; ++dx) {
                     auto b = district(i + dx, j + dz);
-                    if (b.exists() && out.near(a.p, b.p, 1280.) && neighbours(a, b))
+                    if (b.exists() && out.near(a.p, b.p, maxTownRadius + shoulder + 220.) && neighbours(a, b))
                         connect(out, a, b);
                 }
         }
@@ -533,16 +768,39 @@ Sample inspect(double x, double z) {
         double edge = terrace(t, q);
         if (edge > pad)
             continue;
-        double factor = 1. - smooth((edge - 14.) / (pad - 14.));
+        const int i = std::clamp(t.xBlock(q.x), -t.nx, t.nx - 1),
+                  j = std::clamp(t.zBlock(q.z), -t.nz, t.nz - 1);
+        bool filled = t.occupied(i, j);
+        double reach = pad;
+        if (t.field >= 0) {
+            // Do not flatten an entire rectangular pad over curved inlets.
+            // At an unoccupied point only a nearby plot can affect the grade.
+            reach = 68.;
+            if (edge > 83.)
+                continue;
+            if (!filled) {
+                double gap = 84.;
+                for (int row = std::max(j - 2, -t.nz); row <= std::min(j + 2, t.nz - 1); ++row) {
+                    double dz = std::max({0., t.zStreet(row) - q.z, q.z - t.zStreet(row + 1)});
+                    if (dz >= gap)
+                        continue;
+                    for (int col = std::max(i - 2, -t.nx); col <= std::min(i + 2, t.nx - 1); ++col) {
+                        if (!t.occupied(col, row))
+                            continue;
+                        double dx = std::max({0., t.xStreet(col) - q.x, q.x - t.xStreet(col + 1)});
+                        gap = std::min(gap, std::max(dx, dz));
+                    }
+                }
+                edge = std::max(edge, gap);
+            }
+        }
+        double factor = 1. - smooth((edge - 14.) / (reach - 14.));
         if (factor > s.urban) {
             s.urban = factor;
             s.foundation = t.p.y;
         }
         if (edge > 83.)
             continue;
-        const int i = std::clamp(t.xBlock(q.x), -t.nx, t.nx - 1),
-                  j = std::clamp(t.zBlock(q.z), -t.nz, t.nz - 1);
-        bool filled = t.occupied(i, j);
         s.built |= filled && edge < 7.;
         double along = missed, across = missed;
         for (int k = 0; k <= 1; ++k) {
@@ -636,7 +894,7 @@ RoadNetwork roadNetwork(V eye, double range) {
         if (sq > square(8280.) || sq < square(1020.))
             return;
         double f = saturate(((eye.x - a.p.x) * axis.x + (eye.z - a.p.z) * axis.z) / sq);
-        if (d2(eye, a.p + axis * f) > square(range + 1120.))
+        if (d2(eye, a.p + axis * f) > square(range + maxTownRadius + 160.))
             return;
         RoadArc edge;
         edge.a = u;
@@ -733,9 +991,13 @@ Block blockPlan(const Town& t, int i, int j) {
     uint32_t code = mixBits(t.seed ^ seedFor(i + 18, j - 24));
     Random rng{code};
     const double radius = std::max(std::abs(i + .5) / t.nx, std::abs(j + .5) / t.nz);
-    const double intensity = t.intensity * (1.18 - .86 * radius * radius);
+    const double localX = (t.xStreet(i) + t.xStreet(i + 1)) * .5;
+    const double localZ = (t.zStreet(j) + t.zStreet(j + 1)) * .5;
+    const auto sector = massAt(t, localX, localZ);
+    const double scale = t.field >= 0 ? 1. + .54 * (sector.coverage - .235) : 1.;
+    const double intensity = t.intensity * (1.18 - .86 * radius * radius) * scale;
     const double zoning = rng.next();
-    const bool works = radius > .48 && zoning > .744;
+    const bool works = radius > .48 && zoning > (sector.coverage > .18 ? .911 : .744);
     const bool houses = intensity < .24 || (intensity < .51 && zoning < .27);
     const auto& city = t.city;
     bool measured = city.valid();
@@ -748,10 +1010,17 @@ Block blockPlan(const Town& t, int i, int j) {
         canopy = std::max(4.3, fringe * .869 + (centre - fringe * .869) * cluster);
         contrast = saturate((city.peak * .5 - 28.) / 28. + (city.high / 3. - 24.) * .018);
         spacing = std::clamp(.76 + city.density * .00286, .758, 1.071);
+        if (t.field >= 0 && sector.weight > .22) {
+            double f = std::min(1., sector.weight) * (.31 + .357 * radius);
+            canopy += (std::max(4.3, sector.height) - canopy) * f;
+            spacing = std::clamp(spacing + .58 * (sector.coverage - city.density / 255.), .696, 1.105);
+            contrast *= .57 + .56 * std::min(1., sector.height / centre);
+        }
     }
     const bool cbd = measured ? intensity > .48 && zoning > .653 - .26 * contrast && canopy > 9.
                               : intensity > .54 && zoning > .41;
-    const bool park = zoning < .068 && t.nx + t.nz > 2;
+    const bool park =
+        (zoning < .068 || (t.field >= 0 && sector.weight < .18 && radius > .38)) && t.nx + t.nz > 2;
     double sx = t.xStreet(i + 1) - t.xStreet(i), sz = t.zStreet(j + 1) - t.zStreet(j);
     const int mx = works ? 1 : houses ? (sx > 77. ? 3 : 2) : cbd ? 2 : (sx > 89. ? 3 : 2);
     const int mz = works && sz < 82. ? 1 : 2;

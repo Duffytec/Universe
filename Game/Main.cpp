@@ -1,4 +1,5 @@
 #include "Hud.h"
+#include "Coast.h"
 #include "Sound.h"
 #include "Blueprint.h"
 #include <chrono>
@@ -1950,6 +1951,43 @@ Game scene(int n) {
         g.earth = g.proper = std::fmod(
             86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
             86400.);
+    }
+    if (n >= 959 && n < 975) {
+        constexpr const char* locations[]{"Havana", "Santo Domingo", "Hong Kong", "New York",
+                                          "Tokyo",  "Cotonou",       "Sydney",    "Shanghai"};
+        g = Game();
+        g.stage = 5;
+        int k = (n - 959) % 8;
+        for (auto& city : townSites()) {
+            if (city.rank < 11 || city.name != locations[k])
+                continue;
+            V p = city.pos;
+            p.y = surfaceHeight(0, p.x, p.z);
+            g.body = {p};
+            const V reference = p + V(0., 0., 830.);
+            V eye = reference;
+            double nearest = 1.e8;
+            for (int j = -24; j <= 24; ++j)
+                for (int i = -24; i <= 24; ++i) {
+                    V q = p + V(i * 75., 0., j * 75.);
+                    auto depth = coastalSurvey(q.x, q.z);
+                    if (depth.mapped * depth.water < .76 || naturalElevation(q.x, q.z) > -3.)
+                        continue;
+                    double score = std::abs(763. - flat(q, p)) + .087 * flat(q, reference);
+                    if (score < nearest) {
+                        eye = q;
+                        nearest = score;
+                    }
+                }
+            eye.y = std::max(0., p.y) + 294.;
+            auto aim = unit(p - eye);
+            g.mode = Mode::Drone;
+            g.drone = {n >= 967 ? p + V(0., 97., 0.) : eye, azimuth(aim), asin(aim.y)};
+            g.earth = g.proper =
+                std::fmod(86400. + (15.42 - 7.5 - city.location.lon * 12. / pi) * 3600., 86400.);
+            g.toastTime = 0.;
+            break;
+        }
     }
     if (n >= 870 && n <= 891) {
         g.stage = 5;
@@ -4864,6 +4902,11 @@ int main(int argc, char** argv) {
                             g.car.pos.y = g.floorAt(g.car.pos);
                             g.velocity = 14.;
                         }
+                    }
+                    if (i >= 967 && i <= 974) {
+                        ui.map = true;
+                        ui.resetView(g);
+                        ui.zoom = 2.177;
                     }
                     if (i >= 910 && i <= 915) {
                         g = Game{};

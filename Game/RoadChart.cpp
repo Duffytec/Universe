@@ -27,7 +27,7 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
             next.error = error;
             next.roads = mapLines(net, origin, range + 20., error);
             for (auto& t : net.towns)
-                if (flat(origin, t.p) < range + 980.)
+                if (flat(origin, t.p) < range + maxTownRadius + 80.)
                     next.areas.push_back(t);
             return next;
         };
@@ -112,7 +112,7 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
         }
     }
     for (auto& town : streets.areas) {
-        if (flat(town.p, origin) < visible + 970.) {
+        if (flat(town.p, origin) < visible + maxTownRadius + 80.) {
             const auto main = tint(Color{.821f, .795f, .588f, 1.f}, .88);
             stroke(town.point(-town.halfX(), 0.), town.point(town.halfX(), 0.), std::max(1.15, 9.68 * pixel),
                    main);
