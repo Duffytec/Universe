@@ -107,7 +107,7 @@ struct Parcel {
     Use use;
     int floors;
     Exterior shell = Exterior::Ordinary;
-    bool flipped = false;
+    bool flipped = false, rowhouse = false;
 };
 void fitDwelling(const Town&, Parcel&, bool fringe);
 // Positions relative to the lot centre, in the street basis. A zero height is a gap.

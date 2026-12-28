@@ -6,6 +6,8 @@ in vec4 paving;
 #endif
 #ifdef HEIGHTFIELD
 uniform vec2 holdingOrigin,holdingBase;
+uniform sampler2D pavingMap;
+uniform vec3 streetGrid;
 uint plotSeed(ivec2 cell){
     uvec2 c=uvec2(cell);
     uint a=c.x*1597334677u ^ c.y*3812015801u ^ 0x859a674bu;
@@ -419,6 +421,30 @@ void main(){
             base=mix(base,(.513+.27*grain)*walk,a*gutter*.917);
         }
 #ifdef HEIGHTFIELD
+        // A filtered street map survives patches much coarser than a lane.
+        if(streetGrid.z>0. && dist>44. && P.y>1.1){
+            vec2 offset=(P.xz-streetGrid.xy)*streetGrid.z;
+            float extent=max(abs(offset.x),abs(offset.y));
+            if(extent<.5){
+                vec2 uv=offset+.5;
+                vec2 info=textureLod(pavingMap,uv,0.).rg;
+                if(info.r>.018){
+                    float fade=smoothstep(44.,126.,dist)*(1.-smoothstep(.40,.496,extent))*smoothstep(.011,.247,info.r);
+                    float pavement=smoothstep(.259,.523,info.r);
+                    float lane=smoothstep(.643,.839,info.r);
+                    vec3 grass=mix(base,vec3(.198,.252,.149),.66);
+                    vec3 yard=mix(grass,vec3(.401,.39,.364),pavement);
+                    yard=mix(yard,vec3(.203,.213,.227),lane);
+                    vec2 along=streetGrid.z*sun.xz/max(.28,sun.y);
+                    float roof=textureLod(pavingMap,uv+along*8.1,0.).g;
+                    float higher=textureLod(pavingMap,uv+along*23.6,0.).g;
+                    float contact=smoothstep(.016,.113,info.g);
+                    float shade=max(smoothstep(.031,.115,roof),smoothstep(.146,.228,higher));
+                    yard*=(1.-.29*contact-.258*shade*day)*(.94+.29*coarse.r+.41*grain);
+                    base=mix(base,yard,fade*(1.-.87*road));
+                }
+            }
+        }
         // Recover distant streets after terrain grid points diverge by
         // more than the width of a lane. Close to the player only the
         // signed metric paving field determines the interaction boundary.

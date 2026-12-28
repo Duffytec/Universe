@@ -299,7 +299,19 @@ struct Builder {
                     bool flatRoof = floors == 3 || r.next() < (.076 + .18 * town.aridity);
                     double roof = floors * 3.02 + (flatRoof ? .57 : 1.21);
                     Parcel lot{p, {w, roof, h}, id, flatRoof ? Use::Terrace : Use::House, floors};
-                    fitDwelling(town, lot, true);
+                    // In a dense basin the same narrow plot can carry a walk-up
+                    // or a row of shops. Keep building and traffic seeds independent.
+                    double density = town.city.valid() ? smooth((town.city.typical - 38.) / 41.) : 0.;
+                    double central = town.city.valid() ? smooth((town.city.core - 60.) / 57.) : 0.;
+                    Random style{id ^ 0x76d3ca31u};
+                    double chance = .42 * density + .37 * central + .153 * (town.highDensity ? 1. : 0.);
+                    if (style.next() < chance * (w < 9.84 ? .79 : 1.)) {
+                        lot.floors = std::clamp(int(style.range(2., 5. + density * 4.4)), 2, 9);
+                        lot.size.y = lot.floors * 3.19 + .69;
+                        lot.use = Use::Terrace;
+                        lot.rowhouse = true;
+                    } else
+                        fitDwelling(town, lot, true);
                     space.insert(Residence{lot, u, v, verge});
                 }
             }

@@ -1908,7 +1908,7 @@ void Scene::streets(V eye, int quality) {
                             low.y = std::min(low.y, delta.y);
                             low.z = std::min(low.z, delta.z);
                             high.x = std::max(high.x, delta.x);
-                            high.y = std::max(high.y, delta.y);
+                            high.y = std::max(high.y, delta.y + lot.size.y);
                             high.z = std::max(high.z, delta.z);
                             const bool near = dist < detailed, medium = dist < middle;
                             Random random{lot.id};
@@ -1920,6 +1920,8 @@ void Scene::streets(V eye, int quality) {
                                 exterior(home, lot);
                             else {
                                 int layer = gable ? int((lot.id >> 17u) % 4u) : int((lot.id >> 1) & 1u);
+                                if (lot.rowhouse && lot.floors > 4)
+                                    layer = 4 + int((lot.id >> 10) & 1u);
                                 V tone = mineral(layer, random);
                                 if (gable)
                                     tone = mix(tone, V(1.55, 1.57, 1.56), .232);
@@ -1929,7 +1931,7 @@ void Scene::streets(V eye, int quality) {
                                 V tint = finish[(lot.id >> 21u) % 6u];
                                 tone = V(tone.x * tint.x, tone.y * tint.y, tone.z * tint.z);
                                 V cap = mix(V(.156, .164, .161), V(.379, .347, .296), random.next());
-                                if (random.next() < .391 + t.aridity * .24)
+                                if (random.next() < .391 + t.aridity * .24 && !lot.rowhouse)
                                     cap = mix(V(.306, .168, .111), V(.584, .291, .173), random.next());
                                 apartment(home, lot, layer, tone, cap, frame, dist, eye.y - p.y, near, medium,
                                           quality);
@@ -1942,7 +1944,18 @@ void Scene::streets(V eye, int quality) {
                                 if (!imported) {
                                     home.box({0., -.143, 0.}, {x + .14, .701, z + .14}, V(.466, .448, .419),
                                              Concrete);
-                                    home.box({door, 1.27, -z * .5}, {1.34, 2.607, .185}, ink, Weatherboard);
+                                    if (lot.rowhouse) {
+                                        home.box({0., 1.529, -z * .5 - .05}, {x * .771, 2.89, .119},
+                                                 V(.128, .223, .268), Lobby);
+                                        home.box({0., 3.021, -z * .5 - .48}, {x * .916, .223, 1.12},
+                                                 frame * 1.07, GravelRoof);
+                                        for (int side : {-1, 1})
+                                            home.box({side * x * .237, 1.521, -z * .5 - .126},
+                                                     {.159, 2.92, .123}, frame, Concrete);
+                                        home.box({0., -.046, -z * .5 - .993}, {x + .53, .24, 2.099}, stone,
+                                                 PavementSlab);
+                                    } else
+                                        home.box({door, 1.27, -z * .5}, {1.34, 2.607, .185}, ink, Weatherboard);
                                     home.box({door, 2.644, -z * .5 - .43}, {2.01, .151, 1.11}, frame,
                                              GravelRoof);
                                     if ((lot.id & 3u) != 2u && gable)
@@ -2044,6 +2057,83 @@ void Scene::streets(V eye, int quality) {
                 }
             }
         }
+        // Service districts share one frustum test per 96 m cell. A skyline
+        // lot more than a kilometre away has just its exterior envelope.
+        double horizon = quality == 2 ? 4420. : quality == 1 ? 3470. : 2660.;
+        cache.pages = cityPages(eye, horizon + 87.);
+        for (auto& area : cache.pages)
+            for (const auto& block : area->blocks) {
+                V p = area->origin(block.cell);
+                double d2 = (p.x - eye.x) * (p.x - eye.x) + (p.z - eye.z) * (p.z - eye.z);
+                if (d2 > horizon * horizon)
+                    continue;
+                double low = 1.e6, high = -1.e6;
+                double dist = sqrt(d2);
+                for (int k = 0; k < 4; ++k) {
+                    auto& b = block.plots[k];
+                    if (!b.storeys)
+                        continue;
+                    auto lot = block.lot(p, k);
+                    low = std::min(low, lot.base.y);
+                    high = std::max(high, lot.base.y + lot.size.y + 4.);
+                    Random r{lot.id};
+                    V paint = mineral(b.layer, r);
+                    Model house(draft, lot.base);
+                    double height = lot.size.y;
+                    if (dist > 1230.) {
+                        double skirt = dist < 1920. ? 2.2 : 8.;
+                        house.box(Y * ((height - skirt) * .5), {lot.size.x, height + skirt, lot.size.z}, paint,
+                                  wallFinish(b.layer));
+                        continue;
+                    }
+                    V frame = mix(V(.34, .32, .29), V(.81, .79, .755), r.next());
+                    V cap = mix(V(.266, .269, .272), V(.518, .513, .489), r.next());
+                    if (lot.use == Use::Works && r.next() > .49)
+                        cap = V(.296, .357, .406);
+                    apartment(house, lot, b.layer, paint, cap, frame, dist, eye.y - lot.base.y, dist < detailed,
+                              dist < middle, quality);
+                    if (dist < 710.) {
+                        auto size = lot.size;
+                        house.box(Y * (-.173), {size.x + 3.25, .447, size.z + 3.25}, V(.438, .44, .429),
+                                  PavementSlab);
+                        V front = V(0., .0, k < 2 ? 1. : -1.);
+                        if (dist < middle) {
+                            double door = std::min(size.x * .227, 3.7);
+                            house.box(front * (size.z * .5 + .014) + Y * 1.404, {door, 2.72, .092},
+                                      V(.127, .187, .213), Lobby);
+                            house.box(front * (size.z * .5 + .712) + Y * 2.896, {door + .654, .157, 1.48},
+                                      V(.271, .294, .291), Concrete);
+                            house.box(front * (size.z * .5 + 1.03) + Y * .085, {door + .392, .181, 1.8},
+                                      V(.51, .49, .483), Concrete);
+                        }
+                        if ((lot.id & 7u) != 1) {
+                            for (int s : {-1, 1}) {
+                                auto pos =
+                                    lot.base + front * (size.z * .5 + 1.39) + V(s * (size.x * .45), .068, 0.);
+                                plant(pos, r.range(4.49, 9.56), r.range(0., 6.28), r.next(), 1);
+                            }
+                        }
+                    }
+                }
+                V centre = p + Y * ((low + high) * .5);
+                double bounds = std::hypot(68., .5 * (high - low)) + 8.;
+                auto save = [&](int shape) {
+                    auto& items = draft[shape];
+                    if (items.empty())
+                        return;
+                    cache.blocks.push_back(
+                        {centre, bounds, horizon, int(cache.parts.size()), int(items.size()), Shape(shape)});
+                    cache.parts.insert(cache.parts.end(), items.begin(), items.end());
+                    items.clear();
+                };
+                save(Box);
+                if (dist < middle) {
+                    save(Tube);
+                    save(Bevel);
+                    for (int k = RoofTanks; k <= RoofVents; ++k)
+                        save(k);
+                }
+            }
     }
     plants.insert(plants.end(), cache.canopy.begin(), cache.canopy.end());
 }

@@ -800,6 +800,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     terrainProgram.use();
     terrainProgram.set("snowMap", 3);
     terrainProgram.set("trackField", 15);
+    terrainProgram.set("pavingMap", 11);
     for (auto* p : {&world, &terrainProgram}) {
         p->use();
         p->set("soilColor", 13);
@@ -968,6 +969,61 @@ void Render::finish() {
         pending[current] = true;
     }
     current = (current + 1) % 8;
+}
+// A texel covers 8 metres. Road edges, yards and extruded roof silhouettes
+// are rasterised when the camera leaves this half-kilometre neighbourhood.
+// There is no entry per building in the terrain shader.
+void Render::shadeStreets(const Scene::Urban& cache, V eye) {
+    if (cache.pages.empty()) {
+        surroundings = false;
+        return;
+    }
+    surroundings = true;
+    if (streetArea && std::max(std::abs(streetCentre.x - eye.x), std::abs(streetCentre.z - eye.z)) < 471.)
+        return;
+    streetCentre = {std::round(eye.x / 384.) * 384., 0.,
+                    std::round((eye.z - townOffset) / 384.) * 384. + townOffset};
+    using Sample = std::array<uint8_t, 2>;
+    constexpr int edge = streetSpan / 8;
+    std::vector<Sample> bits(edge * edge);
+    for (auto& page : cache.pages)
+        for (auto& block : page->blocks) {
+            V p = page->origin(block.cell) - streetCentre;
+            int ix = int(p.x / 8.) + edge / 2, iz = int(p.z / 8.) + edge / 2;
+            if (ix < 6 || iz < 6 || ix + 6 > edge || iz + 6 > edge)
+                continue;
+            uint8_t soil = uint8_t(block.layout == 0 ? 137 : 57 + block.seed % 43u);
+            for (int z = -6; z < 6; ++z)
+                for (int x = -6; x < 6; ++x) {
+                    auto& cell = bits[(iz + z) * edge + ix + x];
+                    cell[0] = (x == -6 || z == -6 || x == 5 || z == 5) ? 218 : soil;
+                }
+            for (auto& b : block.plots) {
+                if (!b.storeys)
+                    continue;
+                double top = b.storeys * (b.layer < 2   ? 3.16
+                                          : b.layer < 4 ? 4.59
+                                          : b.layer < 6 ? 3.16
+                                                        : 3.72) +
+                             .72;
+                int left = int(floor((b.x - b.width * .5) / 8.)), right = int(ceil((b.x + b.width * .5) / 8.));
+                int front = int(floor((b.z - b.depth * .5) / 8.)), rear = int(ceil((b.z + b.depth * .5) / 8.));
+                for (int z = front; z < rear; ++z)
+                    for (int x = left; x < right; ++x) {
+                        auto& cell = bits[(iz + z) * edge + ix + x];
+                        cell[0] = 149;
+                        cell[1] = uint8_t(std::round(top * 2.));
+                    }
+            }
+        }
+    glActiveTexture(GL_TEXTURE11);
+    if (!streetArea)
+        streetArea = texture(GL_RG8, GL_UNSIGNED_BYTE, GL_RG, edge, edge, bits.data(), false, false);
+    else {
+        glBindTexture(GL_TEXTURE_2D, streetArea);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, edge, edge, GL_RG, GL_UNSIGNED_BYTE, bits.data());
+    }
+    glActiveTexture(GL_TEXTURE0);
 }
 // The town map contains roof elevation and a filtered description of streets
 // for distant terrain pixels. It depends on the town, never the camera origin.
@@ -1697,6 +1753,12 @@ void Render::drawLand(const Game& g, const View& v, int pass, V lx, V ly) {
     pr.set("climate", float(region.snow), float(region.dryness));
     pr.set("habitat", float(region.forest), float(region.conifer));
     auto shift = scenes[g.site()].moving.origin;
+    if (pass != 2) {
+        V delta = streetCentre - shift;
+        bool active = !g.site() && surroundings;
+        pr.set("streetGrid", active ? V(delta.x, delta.z, 1. / streetSpan) : V{});
+        sample(11, active ? streetArea : 0);
+    }
     if (!g.site() && pass != 2) {
         double u = shift.x * .918 + shift.z * .391, v = shift.z * .918 - shift.x * .391;
         double a = floor(u / 586.), b = floor(v / 586.);
@@ -1840,6 +1902,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             if (!g.site()) {
                 s.streets(v.pos, stats.quality);
                 shadeTown(s.urban.district);
+                shadeStreets(s.urban, v.pos);
             }
             stats.tiles = int(land.active.size());
             stats.uploaded = land.generated;
@@ -2551,6 +2614,7 @@ Render::~Render() {
     glDeleteTextures(1, elevation);
     glDeleteTextures(1, &skins);
     glDeleteTextures(2, masonry);
+    glDeleteTextures(1, &streetArea);
     glDeleteTextures(1, &skyline);
     glDeleteTextures(1, &neighbourhood);
     glDeleteTextures(1, &snow);

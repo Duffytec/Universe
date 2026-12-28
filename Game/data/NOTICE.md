@@ -223,3 +223,13 @@ The fourteen building meshes and thirteen street or roof accessories are [tevy](
 - [rooftop condenser pair](https://tevy.dev/models/rooftop-condenser-pair)
 - [rooftop air handler](https://tevy.dev/models/rooftop-air-handler)
 - [rooftop vent stacks](https://tevy.dev/models/rooftop-vent-stacks)
+
+### Urban relief and service districts
+
+[Copernicus DEM GLO-90](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) from the [public AWS mirror](https://registry.opendata.aws/copernicus-dem/), retrieved 2026-12-28. Attribution for the modified data in `uplands.bin`
+
+> produced using Copernicus WorldDEM-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+
+The game uses the 6 arc-second overview of 1,163 cloud-optimised GeoTIFFs. These measure surface heights including vegetation and structures. We reduce isolated peaks, use the GHSL height and coverage fields described above to estimate the ground below dense buildings, and resample 994 regions in local east/south coordinates. The result is an approximation for gameplay. The 192, 384 and 768 m spacings depend on the variation in relief. The runtime stores 5,914,978 rounded heights in 3,028,092 bytes. It unpacks up to six charts per terrain worker and blends their edges with ETOPO. The street profiles, buildings and fine-scale relief are generated.
+
+Run `python Game/tools/uplands.py build/copernicus` with NumPy and Pillow. The script checks the gazetteer and requested GeoTIFF byte ranges against `Game/tools/uplands.json`. It also reads `built.bin` from the GHSL conversion. The download cache stays outside the game.

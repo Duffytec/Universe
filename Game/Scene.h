@@ -2,6 +2,7 @@
 #include "World.h"
 #include <string_view>
 #include "Landscape.h"
+#include "Quarters.h"
 namespace tide {
 enum Material {
     Metal,
@@ -167,6 +168,7 @@ struct Scene {
     Lists moving;
     std::vector<Plant> plants, avenue;
     struct Urban {
+        std::vector<std::shared_ptr<const CityPage>> pages;
         std::vector<Instance> parts;
         std::vector<Chunk> blocks;
         std::vector<Plant> canopy;

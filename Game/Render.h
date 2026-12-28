@@ -179,6 +179,11 @@ struct Render {
     TargetBuffer districtShade;
     int skylineSize = 0;
     GLuint neighbourhood = 0;
+    static constexpr int streetSpan = 7680;
+    GLuint streetArea = 0;
+    bool surroundings = false;
+    V streetCentre{};
+    void shadeStreets(const Scene::Urban&, V);
     GLuint skyline = 0, snow = 0, landscape = 0, atlas = 0, spectrum = 0;
     // One 16-bit pattern, reused at the base vertex of each visible patch.
     static constexpr int side = 16, grid = (terrainN - 1) / side, patches = grid * grid;

@@ -1,5 +1,6 @@
 #include "Coast.h"
 #include "Districts.h"
+#include "Uplands.h"
 #include <fstream>
 #include <cstring>
 #include <stdexcept>
@@ -31,6 +32,7 @@ struct TidalMap {
         V p, dx, dz;
         double baseX, baseZ, lonScale;
         int shore = -1;
+        Uplands uplands;
         std::array<int8_t, span * span> elevation;
         double at(int i, int j) const {
             int v = elevation[span * j + i];
@@ -135,6 +137,23 @@ void loadCoast(const std::filesystem::path& root) {
     }
     if (next.water.size() != wet || f.peek() != std::char_traits<char>::eof())
         throw std::runtime_error(issue);
+    std::ifstream hills(root / "uplands.bin", std::ios::binary);
+    uint32_t records = 0;
+    hills.read(tag, 8);
+    hills.read(reinterpret_cast<char*>(&records), 4);
+    if (!hills || std::memcmp(tag, "FTRIDGE1", 8) || !records || records != count)
+        throw std::runtime_error("Incompatible uplands data");
+    int last = -1;
+    for (uint32_t i = 0; i < records; ++i) {
+        uint16_t id = 0;
+        hills.read(reinterpret_cast<char*>(&id), 2);
+        if (!hills || id >= places.size() || places[id].field <= last || places[id].field >= int(count))
+            throw std::runtime_error("Wrong uplands place");
+        last = places[id].field;
+        next.patches[last].uplands.read(hills);
+    }
+    if (hills.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("Trailing uplands data");
     world = std::move(next);
 }
 
@@ -145,7 +164,7 @@ CoastalSample coastalSurvey(double x, double z) {
     auto ids = chartAt(x, z);
     if (!ids)
         return s;
-    double weight = 0., wet = 0.;
+    double weight = 0., wet = 0., sampled = 0.;
     for (auto i : *ids) {
         auto& q = world.patches[i];
         double dx = x - q.p.x, dz = z - q.p.z;
@@ -158,7 +177,15 @@ CoastalSample coastalSurvey(double x, double z) {
         if (rim >= 7.99)
             continue;
         double w = (1. - smooth((rim - 4.1) / 3.89)) * (1. - smooth((r - 11400.) / 3100.));
-        s.elevation += w * q.height(u, v);
+        double fine;
+        double elev = q.uplands.sample(east, south, q.height(u, v), fine);
+        // A neighbouring chart can still supply the shoreline even where
+        // its terrain has already blended to the coarse halo.
+        double overlap = w * (.16 + .84 * fine);
+        sampled += overlap;
+        s.elevation += overlap * elev;
+        // A full-strength urban chart is not diluted by a neighbour's coarse halo.
+        s.detail = std::max(s.detail, w * fine);
         weight += w;
         if (q.shore < 0)
             continue;
@@ -169,8 +196,9 @@ CoastalSample coastalSurvey(double x, double z) {
         s.water += t * world.water[q.shore].amount(east / pitch + 111.5, south / pitch + 111.5);
         wet += t;
     }
-    if (weight > 0.)
-        s.elevation /= weight;
+    if (weight > 0.) {
+        s.elevation /= sampled;
+    }
     if (wet > 0.)
         s.water /= wet;
     s.strength = std::min(1., weight);
@@ -183,6 +211,8 @@ double coastalGround(double x, double z, double mean, double local) {
     if (q.strength <= 0.)
         return h;
     double a = q.elevation;
+    // Leave the fine-scale surface texture but do not add a second ridge.
+    local *= 1. - .76 * q.detail;
     double crags = smooth((std::abs(a) - 20.) / 164.);
     double level = a - 2. + std::clamp(local, -4. - 55. * crags, 5. + 55. * crags) * (.32 + .68 * crags);
     // Sea level and the DEM datum need not coincide. Restore dry coastal
@@ -196,6 +226,10 @@ double coastalGround(double x, double z, double mean, double local) {
         bottom = std::max(bottom, -7. - smooth((q.water - .67) / .33) * std::max(0., -level));
         level += q.mapped * (dry + (bottom - dry) * water * tide - level);
     }
-    return h + (level - h) * q.strength;
+    // Across the outer longitude cells the coarse land pixel can be
+    // hundreds of metres above a mapped channel. Give the shore priority
+    // while it is reliable and fade back to the world DEM at its rim.
+    double priority = smooth((q.mapped - .21) / .51) * smooth((24. - a) / 14.);
+    return h + (level - h) * (q.strength + priority * (1. - q.strength));
 }
 } // namespace tide

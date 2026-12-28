@@ -1,4 +1,5 @@
 #include "Roads.h"
+#include "Quarters.h"
 #include "Suburbs.h"
 #include "Coast.h"
 #include "Landscape.h"
@@ -531,6 +532,7 @@ struct Page {
     bool loaded = false;
     V corner;
     std::vector<Town> towns;
+    std::shared_ptr<const CityPage> city;
     std::vector<Cut> paths;
     std::vector<Ref> refs;
     std::array<uint16_t, cells * cells> heads{};
@@ -600,13 +602,39 @@ Gate gate(const Town& t, V goal) {
     V p = t.p + direction * (across ? t.halfX() : t.halfZ());
     return {p, p + direction * 118.};
 }
+struct Approaches {
+    Gate from, to;
+    double run = 0.;
+    bool usable() const { return run >= 220. && std::abs(from.tip.y - to.tip.y) <= run * .082; }
+};
+Approaches approaches(const Town& a, const Town& b) {
+    Gate from = gate(a, b.p), to = gate(b, a.p);
+    Approaches best{from, to, flat(from.tip, to.tip)};
+    if (best.usable())
+        return best;
+    // Reserve a short tangent so the intersection stays level. For nearby
+    // settlements recover the rest of the length for climbing the hill.
+    for (double extent : {82., 51., 28., 15.}) {
+        Gate u{from.foot, mix(from.foot, from.tip, extent / 118.)};
+        Gate v{to.foot, mix(to.foot, to.tip, extent / 118.)};
+        Approaches plan{u, v, flat(u.tip, v.tip)};
+        if (plan.run > best.run)
+            best = plan;
+        if (plan.run >= 325. && std::abs(u.tip.y - v.tip.y) < .071 * plan.run)
+            break;
+    }
+    return best;
+}
+bool canGrade(const Town& a, const Town& b) {
+    return approaches(a, b).usable();
+}
 bool neighbours(const Town& a, const Town& b) {
     if (!b.exists() || (trunk(a.i, a.j) && trunk(b.i, b.j)))
         return false;
     if (a.i * b.i < 0 && std::max(a.j, b.j) >= first && std::min(a.j, b.j) <= last)
         return false;
     const double dd = d2(a.p, b.p);
-    if (dd > square(8280.) || dd < square(1020.))
+    if (dd > square(8280.) || dd < square(1020.) || !canGrade(a, b))
         return false;
     // Relative neighbourhood test. Evaluate the same unordered edge in
     // every page, so generating grids in a different order cannot break a link.
@@ -617,7 +645,18 @@ bool neighbours(const Town& a, const Town& b) {
             if ((i == a.i && j == a.j) || (i == b.i && j == b.j))
                 continue;
             Town c = district(i, j);
-            if (c.exists() && std::max(d2(a.p, c.p), d2(b.p, c.p)) < dd * .939)
+            // An unusable shortcut must not suppress the next valley route.
+            if (!c.exists() || std::max(d2(a.p, c.p), d2(b.p, c.p)) >= dd * .939)
+                continue;
+            if (canGrade(a, c) && canGrade(b, c))
+                return false;
+            // Where the intermediate pass is too steep, a detour is possible
+            // only outside the other settlement and its curve-fitting margin.
+            auto bypass = approaches(a, b);
+            V p = bypass.from.tip, d = bypass.to.tip - p;
+            d.y = 0.;
+            double along = saturate((c.p - p).Dot(d) / d.Dot(d));
+            if (d2(p + d * along, c.p) < square(std::hypot(c.halfX(), c.halfZ()) + 398.))
                 return false;
         }
     return true;
@@ -625,14 +664,16 @@ bool neighbours(const Town& a, const Town& b) {
 // Pick a curved valley route, then smooth and grade its vertical profile.
 // Route fitting only samples raw relief. A route must never depend on itself.
 template <class Output> void connect(Output& out, const Town& a, const Town& b) {
-    auto from = gate(a, b.p), to = gate(b, a.p);
-    V p = from.tip, q = to.tip;
-    const double run = flat(p, q);
-    if (run < 220. || std::abs(p.y - q.y) > run * .082)
+    auto path = approaches(a, b);
+    if (!path.usable())
         return;
+    auto from = path.from, to = path.to;
+    V p = from.tip, q = to.tip;
+    const double run = path.run;
     V side{(q.z - p.z) / run, 0., (p.x - q.x) / run};
     Random rng{mixBits(a.seed ^ b.seed)};
-    const double sway = rng.range(-193., 193.), bend = rng.range(-107., 107.);
+    const double room = std::min(1., run / 1170.);
+    const double sway = room * rng.range(-193., 193.), bend = room * rng.range(-107., 107.);
     const int n = std::clamp(int(round(run / 151.)), 4, 64);
     const double ds = run / n;
     std::array<V, 67> nodes;
@@ -646,7 +687,7 @@ template <class Output> void connect(Output& out, const Town& a, const Town& b) 
         double guess = (sway + bend * 2. * cos(pi * t)) * square(sin(pi * t));
         double cost = 1.e12, delta = 0.;
         for (int attempt = 0; attempt < 5; ++attempt) {
-            double off = guess + double(attempt - 2) * 69. * sin(pi * t);
+            double off = guess + double(attempt - 2) * 69. * room * sin(pi * t);
             V s = mix(p, q, t) + side * off;
             double h = naturalElevation(s.x, s.z);
             if (h < -34.)
@@ -707,6 +748,173 @@ template <class Output> void connect(Output& out, const Town& a, const Town& b) 
         }
     }
 }
+// Secondary housing follows the measured 800 m built-up cells. This step
+// can only inspect completed roads and proposals, never query another Page.
+void fillQuarters(Page& a) {
+    static_assert(cells == CityPage::columns && step == CityPage::step);
+    if (index.density.empty() || d2(a.corner, {}) < square(25200.))
+        return;
+    constexpr double reach = 8370.;
+    V mid = a.corner + V(townPitch * .5, 0., townPitch * .5);
+    std::vector<Town> charts;
+    for (int j = bin(mid.z - reach); j <= bin(mid.z + reach); ++j)
+        for (int i = bin(mid.x - reach); i <= bin(mid.x + reach); ++i) {
+            auto it = index.bins.find(key(i, j));
+            if (it == index.bins.end())
+                continue;
+            for (int id : it->second) {
+                auto& site = index.places[id];
+                if (site.field < 0 || d2(site.pos, mid) > square(7790.))
+                    continue;
+                Town atlas;
+                atlas.p = mid;
+                atlas.place = id;
+                atlas.city = site.city;
+                locate(atlas, id);
+                if (atlas.field >= 0)
+                    charts.push_back(atlas);
+            }
+        }
+    if (charts.empty())
+        return;
+    auto result = std::make_shared<CityPage>();
+    result->corner = a.corner;
+    for (int bin = 0; bin < cells * cells; ++bin) {
+        V p = result->origin(bin);
+        V q = p - mid;
+        Built local{};
+        int rank = 0;
+        for (auto& site : charts) {
+            auto mass = massAt(site, q.x, q.z);
+            if (mass.coverage > local.coverage) {
+                local = mass;
+                rank = index.places[site.place].rank;
+            }
+        }
+        if (local.weight < .34 || local.coverage < .062)
+            continue;
+        int row = a.j * cells + bin / cells, col = a.i * cells + bin % cells;
+        Quarter block;
+        block.cell = uint16_t(bin);
+        block.seed = seedFor(col, row);
+        Random rng{block.seed};
+        double intensity = saturate((local.coverage - .051) * 2.17);
+        if (rng.next() > .39 + intensity * .568)
+            continue;
+        bool skip = false;
+        for (auto& t : a.towns) {
+            V d = t.local(p);
+            if (std::abs(d.x) < t.halfX() + 79. && std::abs(d.z) < t.halfZ() + 79.) {
+                skip = true;
+                break;
+            }
+        }
+        if (skip || a.estates[bin])
+            continue;
+        // Roads run between the blocks. Subdivide the interior independently:
+        // strips, deep yards, slab pairs, and four-sided courtyards. Only the
+        // storage grid is regular. Streets and lot boundaries are not the same.
+        uint32_t districtSeed = seedFor(int(std::floor(col / 3.)), int(std::floor(row / 3.)));
+        Random ward{districtSeed};
+        double zone = ward.next(), cityScale = ward.range(.58, 1.38);
+        double cap = std::clamp(local.height * (.69 + .57 * intensity) * cityScale, 4.8, 58.);
+        bool depot = (zone < .19 && cap < 21.) || (cap < 9. && rng.next() < .32);
+        bool high = rank >= 12 && intensity > .46 && cap > 13.;
+        double border = naturalElevation(p.x, p.z);
+        if (border < 1.9 || border > 5330.)
+            continue;
+        double kind = rng.next();
+        int pattern = depot ? 0 : kind < .29 ? 1 : kind < .58 ? 2 : kind < .88 ? 3 : 4;
+        bool turn = (ward.next() > .49) != (rng.next() < .17);
+        int splitX = int(rng.range(-8., 9.)), splitZ = int(rng.range(-10., 11.));
+        struct Lot {
+            int x, z, w, d;
+        };
+        std::array<Lot, 4> layout{};
+        int number = 0;
+        auto plots = [&](int l, int t, int r, int b, double lo, double hi) {
+            int w = std::min(r - l, int(rng.range(lo, hi)));
+            int d = std::min(b - t, int(rng.range((hi >= 47. ? 19. : 13.), hi >= 47. ? 36. : 32.)));
+            int x = int(std::round(rng.range(l + .5 * w, r - .5 * w)));
+            int z = int(std::round(rng.range(t + .5 * d, b - .5 * d)));
+            layout[number++] = turn ? Lot{z, x, d, w} : Lot{x, z, w, d};
+        };
+        if (pattern == 0) {
+            plots(-39, -39, 39, splitZ - 4, 44., 75.);
+            plots(-39, splitZ + 4, 39, 39, 34., 73.);
+        } else if (pattern == 1) {
+            for (int i = 0; i < 3; ++i)
+                plots(-39, -39 + i * 28, 39, -19 + i * 28, 33., 76.);
+        } else if (pattern == 2) {
+            plots(-39, -39, 39, splitZ - 4, 39., 75.);
+            plots(-39, splitZ + 4, splitX - 4, 39, 18., 41.);
+            plots(splitX + 4, splitZ + 4, 39, 39, 17., 37.);
+        } else if (pattern == 3) {
+            for (int n = 0; n < 4; ++n)
+                plots(n % 2 ? splitX + 4 : -39, n >= 2 ? splitZ + 4 : -39, n % 2 ? 39 : splitX - 4,
+                      n >= 2 ? 39 : splitZ - 4, 17., 39.);
+        } else {
+            // Courtyard, with an open end facing one of the lanes.
+            plots(-39, -39, 39, -18, 49., 75.);
+            plots(-39, -10, -13, 39, 18., 32.);
+            plots(13, -10, 39, 39, 18., 32.);
+        }
+        block.layout = uint8_t(pattern);
+        for (int n = 0; n < number; ++n) {
+            if (n > 0 && rng.next() > .69 + .27 * intensity)
+                continue;
+            auto [x, z, w, d] = layout[n];
+            V pos = p + V(x, 0., z);
+            bool clear = true;
+            for (auto head = a.heads[bin]; head;) {
+                auto r = a.refs[head - 1];
+                head = r.next;
+                const auto& cut = a.paths[r.line];
+                V s = pos - cut.a;
+                double t = saturate((s.x * cut.axis.x + s.z * cut.axis.z) * cut.inv);
+                if (d2(pos, cut.a + cut.axis * t) <
+                    square(.5 * std::hypot(double(w), double(d)) + cut.width + 7.5)) {
+                    clear = false;
+                    break;
+                }
+            }
+            if (!clear)
+                continue;
+            double h = naturalElevation(pos.x, pos.z);
+            if (h < 1.95 || std::abs(h - border) > 4.12)
+                continue;
+            // Do not lay a foundation over a mapped channel or cliff.
+            for (int k : {-1, 1})
+                for (int l : {-1, 1}) {
+                    double edge = naturalElevation(pos.x + .5 * k * w, pos.z + .5 * l * d);
+                    if (edge < 1.61 || std::abs(edge - h) > 2.93)
+                        clear = false;
+                }
+            if (!clear)
+                continue;
+            double rise = pattern == 1 ? rng.range(.72, .946) : rng.range(.51, 1.38);
+            if (n == 0 && high && (block.seed % 13u) == 0)
+                rise = 2.;
+            int stories = std::clamp(int(cap * rise / 3.23), 2, high ? 28 : 12);
+            int wall = depot ? 2 : stories <= 3 ? 0 : high && rng.next() < .325 ? 6 : 4;
+            if (depot)
+                stories = 1 + (rng.next() < .58);
+            block.plots[n] = {int16_t(std::round(4. * h)),
+                              int8_t(x),
+                              int8_t(z),
+                              uint8_t(w),
+                              uint8_t(d),
+                              uint8_t(stories),
+                              uint8_t(wall + (rng.next() < .5))};
+        }
+        if (block.occupied()) {
+            result->blocks.push_back(block);
+            result->index[bin] = uint16_t(result->blocks.size());
+        }
+    }
+    if (!result->blocks.empty())
+        a.city = result;
+}
 void prepare(Page& out, int ix, int iz) {
     out.i = ix;
     out.j = iz;
@@ -734,6 +942,7 @@ void prepare(Page& out, int ix, int iz) {
                         connect(out, a, b);
                 }
         }
+    fillQuarters(out);
 }
 // Fixed-size shared working set. The terrain workers are short lived; they
 // hold a small hot set of immutable pages without locking the sampling loop.
@@ -783,7 +992,12 @@ struct Sample {
         } else if (distance < 64. && std::abs(x * dz - z * dx) > .49 * d * distance)
             cross = std::min(cross, distance - half);
     }
+    Pavement service{};
     Pavement pavement() const {
+        // The urban falloff is a terrain blend, not a street exclusion.
+        // A service lane can cross it on the way to the main street.
+        if (service.width > 0.f && d > width + 2.35)
+            return service;
         if (d > 64.)
             return {};
         return {float(dx), float(dz), float(width), float(cross)};
@@ -872,6 +1086,17 @@ Sample inspect(double x, double z) {
         s.cross = std::min(s.cross, std::max(along, across) - 4.);
     }
     int bin = a.bucket(x, z);
+    if (a.city)
+        if (auto block = a.city->at(bin)) {
+            V local = p - a.city->origin(bin);
+            double y = 0.;
+            double amount = block->yard(local, y, s.built);
+            if (amount > s.yard) {
+                s.yard = amount;
+                s.platform = y;
+            }
+            s.service = block->road(local);
+        }
     for (auto k = a.estates[bin]; k;) {
         auto& ref = a.lots[k - 1];
         k = ref.next;
@@ -902,6 +1127,34 @@ Sample inspect(double x, double z) {
     return s;
 }
 } // namespace
+std::vector<std::shared_ptr<const CityPage>> cityPages(V p, double range) {
+    std::vector<std::shared_ptr<const CityPage>> out;
+    if (index.density.empty() || d2(p, {}) < square(18400.))
+        return out;
+    range = std::min(6410., range);
+    double limit = range + 10100.;
+    bool any = false;
+    for (int j = bin(p.z - limit); !any && j <= bin(p.z + limit); ++j)
+        for (int i = bin(p.x - limit); !any && i <= bin(p.x + limit); ++i) {
+            auto ids = index.bins.find(key(i, j));
+            if (ids == index.bins.end())
+                continue;
+            for (int id : ids->second)
+                if (index.places[id].field >= 0 && d2(p, index.places[id].pos) < square(limit)) {
+                    any = true;
+                    break;
+                }
+        }
+    if (!any)
+        return out;
+    for (int z = cz(p.z - range); z <= cz(p.z + range); ++z)
+        for (int x = cx(p.x - range); x <= cx(p.x + range); ++x) {
+            auto& a = page(x * townPitch, townOffset + z * townPitch);
+            if (a.city)
+                out.push_back(a.city);
+        }
+    return out;
+}
 double Town::mainWidth() const {
     return trunk(i, j) ? 5.43 : 5.06;
 }
@@ -910,7 +1163,7 @@ Pavement roadSample(double x, double z) {
 }
 bool developed(double x, double z, double margin) {
     auto s = inspect(x, z);
-    return s.built || s.d < s.width + margin;
+    return s.built || s.d < s.width + margin || s.service.paved(margin);
 }
 double gradeLandscape(double x, double z, double natural, Pavement* paint) {
     auto s = inspect(x, z);
@@ -1004,7 +1257,8 @@ Structure structure(const Parcel& p) {
         return result;
     auto& m = result.masses;
     m[result.walls++] = {V{}, p.size};
-    if (p.shell != Exterior::Ordinary || p.use == Use::House || p.use == Use::Works || p.floors < 4)
+    if (p.shell != Exterior::Ordinary || p.use == Use::House || p.use == Use::Works || p.rowhouse ||
+        p.floors < 4)
         return result;
     Random rng{p.id ^ 0x41d5d861u};
     const bool office = p.use == Use::Business;
@@ -1336,7 +1590,31 @@ namespace {
 double probe(V p, double radius, bool landing) {
     const auto& a = page(p.x, p.z);
     double best = -1.e6;
-    for (auto k = a.estates[a.bucket(p.x, p.z)]; k;) {
+    int bin = a.bucket(p.x, p.z);
+    if (a.city)
+        if (auto quarter = a.city->at(bin)) {
+            V origin = a.city->origin(bin);
+            for (int n = 0; n < 4; ++n) {
+                auto& b = quarter->plots[n];
+                if (!b.storeys)
+                    continue;
+                auto lot = quarter->lot(origin, n);
+                V q = p - lot.base;
+                if (q.y < -1. || std::abs(q.x) > b.width * .5 + radius || std::abs(q.z) > b.depth * .5 + radius)
+                    continue;
+                auto group = structure(lot);
+                for (int j = 0; j < group.count(); ++j) {
+                    auto& m = group.masses[j];
+                    if (std::abs(q.x - m.base.x) > m.size.x * .5 + radius ||
+                        std::abs(q.z - m.base.z) > m.size.z * .5 + radius)
+                        break;
+                    double h = lot.base.y + m.roof();
+                    if (landing ? h <= p.y + .46 : h > p.y)
+                        best = std::max(best, h);
+                }
+            }
+        }
+    for (auto k = a.estates[bin]; k;) {
         auto& ref = a.lots[k - 1];
         k = ref.next;
         auto& plot = *ref.plot;
