@@ -703,6 +703,7 @@ void main(){
         }
         result*=1.-ao*(1.-smoothstep(29.,42.,dist));
     }
+    if(yardLight[1].w>.5 && kind!=1) result+=(base+.035)*yardPool(P,n)*(1.-day)*.867;
     if(poleCount>0 && dist<87. && kind!=1){
         vec3 pool=vec3(0.);
         for(int i=0;i<poleCount;++i){

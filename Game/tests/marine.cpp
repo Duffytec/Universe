@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Wharf.h"
 #include <iostream>
 #include <stdexcept>
 using namespace tide;
@@ -31,8 +32,7 @@ int main(int argc, char** argv) {
             for (double bridge : {-53., -142.})
                 for (double beam : {-3.2, 3.2})
                     d = std::min(d, hypot(x - bridge, z + 81. - beam) - 1.15);
-            for (int i = 0; i < 3; i++)
-                d = std::min(d, hypot(x + 57. + 43. * i, z - 58. + 18. * i) - .76);
+            need(homeBerth().probe(v.centre, 6.41, false) < -1.e5, "cargo vessel or tug in ferry lane");
             clearance = std::min(clearance, d);
             heave = std::max(heave, std::abs(v.centre.y + 2.));
             pitch = std::max(pitch, std::abs(v.z.y));

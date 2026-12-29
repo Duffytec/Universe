@@ -40,4 +40,28 @@ Pavement Quarter::road(V p, unsigned mask) {
         return {};
     return {a < b ? float(u) : 0.f, a < b ? 0.f : float(v), 2.85f, float(std::max(a, b) - 2.85)};
 }
+// One segment per uninterrupted frontage, including outer halves on a
+// page boundary. Keep coordinates in metres until the map is projected.
+void CityPage::frontages(std::vector<Link>& out) const {
+    for (int turn : {0, 1})
+        for (int k = 0; k <= columns; ++k) {
+            int first = -1;
+            V axis = turn ? V{1., 0., 0.} : V{0., 0., 1.};
+            V p = corner + (turn ? V{0., 0., 1.} : V{1., 0., 0.}) * (step * k);
+            for (int t = 0; t <= columns; ++t) {
+                bool connected = false;
+                if (t < columns) {
+                    int w = std::min(k, columns - 1);
+                    unsigned mask = edges(turn ? t + w * columns : w + t * columns);
+                    connected = mask & (1u << (turn * 2 + (k == columns)));
+                }
+                if (connected && first < 0)
+                    first = t;
+                if (!connected && first >= 0) {
+                    out.push_back({p + axis * (step * first), p + axis * (step * t), 2.85});
+                    first = -1;
+                }
+            }
+        }
+}
 } // namespace tide

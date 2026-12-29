@@ -237,6 +237,8 @@ def main():
         streets(bank,root,work)
         from robots import robots
         robots(bank,root,work)
+        from quay import quay
+        quay(bank,root,work,components)
         bank.finish(work)
         packed=work/"vehicles.bin"
         subprocess.run([str(opts.pack.resolve(strict=True)),str(work/"data"/"vehicles.bin"),str(packed)],
@@ -245,7 +247,7 @@ def main():
         report=json.loads(info.read_text(encoding="utf-8"))
         report.update(packed_bytes=packed.stat().st_size,packed_sha256=sha256(packed.read_bytes()).hexdigest())
         info.write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
-        for name in ("Vehicles.inc","Roofs.inc","RobotJoints.inc"):
+        for name in ("Vehicles.inc","Roofs.inc","RobotJoints.inc","Mooring.inc"):
             (work/name).replace(opts.game/name)
         packed.replace(opts.game/"data"/"vehicles.bin")
 

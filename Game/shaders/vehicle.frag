@@ -70,6 +70,7 @@ void main(){
     } else if(layer>0)albedo=texture(skin,vec3(texCoord,layer-1)).rgb;
     vec3 paint=trim*albedo;
     if(effect==1)paint=paintedSurface.rgb;
+    if(effect==16)paint*=paintedSurface.rgb;
     bool building=effect==12||effect==13||effect==15||panel||tile||effect==84;
     if(building)paint*=paintedSurface.rgb;
     int lamps=int(paintedSurface.w+.5);
@@ -81,6 +82,7 @@ void main(){
     if(pass==1)E.y=2.*seaLevel-E.y;
     float dist=length(E-P);
     vec3 v=(E-P)/max(.0001,dist),n=normalize(N);
+    if (!gl_FrontFacing) n=-n;
     if(building) {
         // Do not interpolate a chamfer's normals across an entire decimated
         // concrete sill. Retain the normals of pieces viewed almost edge-on.
@@ -165,6 +167,7 @@ void main(){
             result+=vec3(1.,.797,.601)*(.58*base*irradiance+.371*coat)*(1.-daylight)/(1.+.033*sq);
         }
     }
+    if(yardLight[1].w>.5) result+=(base+.035)*yardPool(P,n)*(1.-daylight)*.94;
     result+=env*env*indirect*(1.-.58*rough);
     if(effect==1||glass){
         float stripe=exp(-86.*abs(ray.y+.334*ray.x-.225))*(.37+.63*abs(ray.z));
@@ -249,6 +252,7 @@ void main(){
     if(effect==14)result+=paint*paint*.54*(1.-daylight);
     if(lamps!=24){
         if(effect==3)result+=paint*(.62+.685*(1.-daylight));
+        if(effect==17)result+=paint*(1.-smoothstep(.12,.7,daylight))*1.45;
         if(effect==4)result+=paint*((lamps==23||lamps==43)?1.36:.37+.16*(1.-daylight));
         if(effect==5)result+=paint*.092;
         if(effect==6)result=paint*(.82+.2*daylight);

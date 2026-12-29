@@ -4,6 +4,7 @@
 #include "Suburbs.h"
 #include "Coast.h"
 #include "Viaduct.h"
+#include "Wharf.h"
 
 namespace tide {
 const Activity& activity(Exercise e) {
@@ -28,6 +29,11 @@ const Activity& activity(Exercise e) {
         {"山城高架", "重庆 · 山谷", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
         {"东岸夜行", "纽约 · 河岸", "W 起步    A / D 转向    Tab 驾驶位    M 地图", ""},
         {"越岭航拍", "里约热内卢 · 山谷", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
+        {"岸桥巡飞", "香港 · 货运码头", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
+        {"进港道路", "上海 · 堆场", "W 起步    A / D 转向    空格 制动    M 地图", ""},
+        {"绕船航行", "里斯本 · 港池", "W 推进    A / D 转向    空格 制动    E 下水", ""},
+        {"码头步行", "横滨 · 装卸区", "WASD 行走    C 接管汽车    V 无人机    M 地图", ""},
+        {"随机港口", "全球 · 生成港区", "W / S 俯仰    Q / E 偏航    F6 换一个港口", ""},
         {"海湾航拍", "香港 · 生成海岸", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
         {"弯道进城", "上海 · 近郊", "W 起步    A / D 转向    N 导航    M 地图", ""},
         {"沿街散步", "悉尼 · 住宅区", "WASD 行走    C 接管汽车    V 无人机    M 地图", ""},
@@ -94,6 +100,75 @@ void startExercise(Game& g, Exercise e, unsigned visit) {
         g.syncAttitude();
     };
     switch (e) {
+    case Exercise::DockFlight:
+    case Exercise::PortRoad:
+    case Exercise::Mooring:
+    case Exercise::HarbourWalk:
+    case Exercise::WorldPorts: {
+        static const int ports[] = {972, 952, 523, 1051};
+        auto& coast = berths();
+        const Berth* selected = &homeBerth();
+        if (e == Exercise::WorldPorts && !coast.empty()) {
+            Random rng{0x2d7373b1u + visit * 0x9e3779b9u};
+            selected = &coast[size_t(rng.next() * coast.size())];
+        } else if (e != Exercise::WorldPorts) {
+            int id = ports[int(e) - int(Exercise::DockFlight)];
+            for (auto& b : coast)
+                if (b.port == id)
+                    selected = &b;
+        }
+        auto& b = *selected;
+        if (e == Exercise::Mooring)
+            startExercise(g, Exercise::Skiff);
+        double hour = e == Exercise::Mooring ? 11.19 : e == Exercise::DockFlight ? 8.24 : 15.37;
+        g.earth = g.proper =
+            std::fmod(86400. + (hour - 7.5 - geography(b.edge).lon * (12. / pi)) * 3600., 86400.);
+        g.body = {b.point(94., 39.), b.yaw - pi * .43, -.03};
+        g.car = {b.point(93., 29.), b.yaw - pi * .5};
+        if (e == Exercise::Mooring) {
+            if (auto pod = g.helmPod()) {
+                auto& hull = g.work.pieces[pod->base];
+                hull.p = b.point(102., -39.);
+                hull.p.y = g.waterAt(hull.p) + .08;
+                hull.yaw = b.yaw - pi * .5;
+                hull.pitch = hull.bank = 0.;
+                hull.v = {};
+                g.attach();
+                g.rideSkiff();
+                g.panSurface = -.478;
+                g.tiltSurface = .094;
+                g.distanceFactor = 1.18;
+            }
+        } else if (e == Exercise::PortRoad && b.reciprocal > 0.) {
+            double yaw = azimuth(-b.along);
+            V p = mix(b.start, b.end, .754);
+            g.car = {p + right(yaw) * 1.76, yaw};
+            g.car.pos.y = g.floorAt(g.car.pos);
+            g.body = {p - right(yaw) * 5.18 - forward(yaw) * 13.5, yaw};
+            g.body.pos.y = g.floorAt(g.body.pos);
+            g.command(Command::Car);
+            g.thirdPerson = true;
+            g.tiltSurface = .036;
+            g.panSurface = .026;
+            g.distanceFactor = .963;
+        } else if (e == Exercise::DockFlight || e == Exercise::WorldPorts) {
+            V eye = b.point(-149., -162., 121.);
+            eye.y = std::max(eye.y, g.floorAt(eye) + 69.);
+            auto aim = unit(b.point(-6., 15., 10.) - eye);
+            g.command(Command::Drone);
+            g.drone = {eye, azimuth(aim), asin(aim.y)};
+            g.quad.start(g.drone);
+        } else if (e == Exercise::HarbourWalk) {
+            g.body = {b.point(96., 31.), b.yaw - pi * .446, .154};
+            g.car = {b.point(89., 24.), b.yaw - pi * .5};
+        }
+        g.traffic.neighbourhood(0., g.earth, g.active().pos, g.body.pos, g.car.pos, {}, g.car.yaw, {});
+        if (e == Exercise::WorldPorts && b.place >= 0) {
+            g.say((placeName(townSites()[b.place]) + "    /    F6 换一个港口").c_str());
+            return;
+        }
+        break;
+    }
     case Exercise::Causeway:
     case Exercise::Channel:
     case Exercise::Gorge:

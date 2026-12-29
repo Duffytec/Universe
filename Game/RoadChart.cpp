@@ -1,5 +1,7 @@
 #include "Palette.h"
 #include "Suburbs.h"
+#include "Quarters.h"
+#include "Wharf.h"
 #include <cstdio>
 
 namespace tide {
@@ -15,18 +17,24 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
     if (chartJob.valid() &&
         (synchronous || chartJob.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready))
         streets = chartJob.get();
-    if (!chartJob.valid() &&
-        (streets.range < cover + 28. || streets.range > range * 1.89 || streets.error * pixel > .53 ||
-         flat(streets.centre, origin) > std::max(39., streets.range - cover - 7.))) {
+    if (!chartJob.valid() && ((span < 3360. && !streets.detailed) || streets.range < cover + 28. ||
+                              streets.range > range * 1.89 || streets.error * pixel > .53 ||
+                              flat(streets.centre, origin) > std::max(39., streets.range - cover - 7.))) {
         // Keep the previous roads registered to the terrain as the player
         // pans. Only a single, immutable request can be in flight.
-        auto prepare = [origin, range, error = .31 / pixel]() {
+        auto prepare = [origin, range, span, error = .31 / pixel]() {
             auto net = roadNetwork(origin, range + 20.);
             DistrictChart next;
             next.centre = origin;
             next.range = range;
             next.error = error;
             next.roads = mapLines(net, origin, range + 20., error);
+            if (span < 3510.) {
+                next.detailed = true;
+                next.blocks = cityPages(origin, range + 82.);
+                for (auto& page : next.blocks)
+                    page->frontages(next.local);
+            }
             for (auto& t : net.towns)
                 if (flat(origin, t.p) < range + maxTownRadius + fringeWidth)
                     next.areas.push_back(t);
@@ -66,6 +74,72 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
         V p = mix(a, b, lo), q = mix(a, b, hi);
         line(p.x, p.y, q.x, q.y, thick, color);
     };
+    if (span < 3360.) {
+        auto lane = tint(Color{.631f, .786f, .795f, 1.f}, .625 * (1. - smooth((span - 2100.) / 1260.)));
+        auto residential = tint(Color{.456f, .601f, .637f, 1.f}, .656 * (1. - smooth((span - 1050.) / 790.)));
+        auto workshop = tint(Color{.724f, .582f, .445f, 1.f}, .591 * (1. - smooth((span - 1050.) / 790.)));
+        for (auto& page : streets.blocks) {
+            if (span < 1840.)
+                for (auto& block : page->blocks) {
+                    V centre = page->origin(block.cell);
+                    if (std::abs(centre.x - origin.x) > visible + 71. ||
+                        std::abs(centre.z - origin.z) > visible + 71.)
+                        continue;
+                    for (auto& plot : block.plots) {
+                        if (!plot.storeys)
+                            continue;
+                        V p = centre + V{double(plot.x), 0., double(plot.z)}, dx{.5 * plot.width, 0., 0.};
+                        stroke(p - dx, p + dx, plot.depth * pixel,
+                               plot.layer >= 2 && plot.layer < 4 ? workshop : residential);
+                    }
+                }
+        }
+        for (auto& e : streets.local)
+            stroke(e.a, e.b, std::max(.82, 2. * pixel * e.width), lane);
+    }
+    auto terminal = [&](const Berth& b) {
+        if (!b.nearby(origin.x, origin.z, visible + 560.))
+            return;
+        auto edge = tint(Color{.896f, .761f, .543f, 1.f}, .951);
+        auto spur = tint(Color{.852f, .776f, .551f, 1.f}, .854);
+        auto hull = tint(Color{.497f, .812f, .896f, 1.f}, .864);
+        if (span < 5350.) {
+            stroke(b.point(-108., 38.), b.point(108., 38.), std::max(2., 76. * pixel),
+                   tint(Color{.423f, .466f, .485f, 1.f}, .87));
+            stroke(b.point(-108., 0.), b.point(108., 0.), std::max(1.24, 1.17 * pixel), edge);
+            if (b.reciprocal > 0.)
+                stroke(b.start, b.end, std::max(1.23, 7.22 * pixel), spur);
+            if (span < 1740.) {
+                stroke(b.point(b.shipX - 72., b.shipZ), b.point(b.shipX + 71., b.shipZ), 22.4 * pixel, hull);
+                stroke(b.point(b.tugX - 16., b.tugZ), b.point(b.tugX + 15., b.tugZ), 11.8 * pixel, hull);
+                for (int i = 0; i < b.cranes(); ++i)
+                    stroke(b.point(b.gantry(i), -47.), b.point(b.gantry(i), 49.), 6.17 * pixel, edge);
+                for (int bay = 0; bay < 6; ++bay)
+                    for (int row = 0; row < 3; ++row) {
+                        for (int col = 0; col < 4; ++col) {
+                            if (!b.storage(bay, row, col))
+                                continue;
+                            auto p = b.point(b.yardX(bay, col), b.yardZ(row));
+                            stroke(p - b.u * 2.63, p + b.u * 2.63, 5.79 * pixel, spur);
+                        }
+                    }
+            }
+        }
+        if (span > 1430.) {
+            V p = project(b.edge);
+            if (p.x < 16. || p.x > pane - 16. || p.y < 81. || p.y > height - 72.)
+                return;
+            dot(p.x, p.y, 8.3, palette::panel);
+            circle(p.x, p.y - 3.1, 1.47, hull, 1.36, 10);
+            line(p.x, p.y - 1.8, p.x, p.y + 4.58, 1.4, hull);
+            line(p.x - 2.78, p.y - .37, p.x + 2.78, p.y - .37, 1.44, hull);
+            for (int sign : {-1, 1})
+                line(p.x, p.y + 4.64, p.x + sign * 4.4, p.y + 1.72, 1.55, hull);
+        }
+    };
+    terminal(homeBerth());
+    for (auto& b : berths())
+        terminal(b);
     // Metres and heading match the ground sampler. Houses disappear before
     // minor streets, then only the regional routes remain.
     if (span < 3300.) {

@@ -120,7 +120,8 @@ class Scan:
 
 
 class Skin:
-    def __init__(self, tiles, key, layers):
+    def __init__(self, tiles, key, layers, effect=84):
+        self.effect = effect
         self.layers = layers
         self.tiles = tiles
         self.key = key
@@ -155,7 +156,7 @@ class Skin:
                 self.layers[page],
                 180,
                 5,
-                84,
+                self.effect,
             )
         for k in range(1, len(v) - 1):
             for level, t in enumerate(self.indices):

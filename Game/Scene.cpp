@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "Wharf.h"
 #include "Suburbs.h"
 #include "Viaduct.h"
 #include "Scenery.h"
@@ -35,6 +36,87 @@ struct Model {
         rod(pos - X * (width * .5), pos + X * (width * .5), r, col, Tread);
     }
 };
+
+// A terminal is a small set of instanced shared meshes. Railings, ropes,
+// painted bays and fenders drop out as the eye leaves the immediate shore.
+void wharfModel(Lists& draft, const Berth& b, double d, double nearRange, double middle) {
+    Model deck(draft, b.edge, b.yaw);
+    const bool detail = d < nearRange + 128., mid = d < middle + 120.;
+    const V concrete{.47, .465, .442}, paint{.794, .734, .601}, ochre{.884, .61, .168}, zinc{.416, .441, .431};
+    auto part = [&](double x, double z, double h, double turn, Shape type, V shade = V(1.)) {
+        Model item(draft, b.point(x, z, h), b.yaw + turn);
+        item.stockPart(type, shade);
+    };
+    deck.box({0., -3.11, 38.}, {216., 6.22, 76.}, concrete, Concrete);
+    double water = -2. - b.edge.y;
+    part(b.shipX, b.shipZ, water, -pi * .5, FeederVessel);
+    part(b.tugX, b.tugZ, water, -pi * .5, HarbourTug);
+    for (int i = 0; i < b.cranes(); ++i)
+        part(b.gantry(i), b.railZ, .023, 0., DockGantry);
+    for (double x : {-101., 0., 101.})
+        part(x, b.mastZ, 0., 0., YardMast);
+    part(b.coach(), b.coachZ, .018, pi * .5, LowFloorBus,
+         (b.port & 2) ? V(.837, .912, .933) : V(.743, .906, .796));
+    static const V weather[] = {{1., 1., 1.},      {.79, .91, .913},   {.727, .746, .849}, {.94, .731, .635},
+                                {.772, .68, .528}, {.762, .741, .708}, {.64, .766, .667},  {.943, .892, .763}};
+    for (int bay = 0; bay < 6; ++bay)
+        for (int row = 0; row < 3; ++row)
+            for (int col = 0; col < 4; ++col) {
+                uint32_t paint = b.storage(bay, row, col);
+                if (!paint)
+                    continue;
+                part(b.yardX(bay, col), b.yardZ(row), .004, (paint & 512) ? pi : 0., DockStack,
+                     weather[(paint >> 10) & 7]);
+            }
+    if (!mid)
+        return;
+    // Continuous rails at the 30.48 m gauge of the original crane. Leave
+    // two unobstructed lanes under its legs and an exit behind the stacks.
+    for (double z : {b.railZ - 15.24, b.railZ + 15.24}) {
+        deck.box({0., .014, z}, {209., .025, .474}, ink, Asphalt);
+        deck.box({0., .046, z}, {209., .075, .117}, zinc, Metal);
+    }
+    for (double z : {.43, 6.74, 32.85, 44.26, 66.86})
+        deck.box({0., .023, z}, {210., .044, .135}, ochre, Paint);
+    deck.box({0., -1.71, -.027}, {216., 3.47, .19}, V(.296, .306, .288), Concrete);
+    deck.box({0., -.206, -.137}, {216., .457, .37}, pewter, Concrete);
+    for (int i = -8; i <= 8; ++i) {
+        double x = i * 12.4;
+        deck.box({x, -1.926, -.404}, {1.423, 3.18, .651}, black, Tread);
+        deck.box({x, .053, .932}, {.759, .139, .971}, zinc);
+        deck.box({x, .31, .932}, {.479, .562, .475}, ochre, Metal, Tube);
+        deck.box({x, .547, .932}, {.551, .169, .673}, ochre);
+        if (!detail)
+            continue;
+        for (double dx : {-4., 0., 4.})
+            for (double z : {13., 19.69, 26.36, 70.884})
+                deck.box({x + dx, .021, z}, {2.21, .031, .118}, paint, Paint);
+        deck.box({x, -.199, -.371}, {3.42, .353, .083}, ochre, Paint);
+        for (int k : {-2, -1, 0, 1, 2})
+            deck.box({x + k * .656, -.199, -.417}, {.291, .357, .04}, ink, Paint);
+    }
+    if (!detail)
+        return;
+    for (int bay = 0; bay < 6; ++bay) {
+        for (int i = 0; i < 5; ++i)
+            deck.box({b.yardX(bay, i) - 3.24, .021, 55.929}, {.144, .027, 19.74}, paint, Paint);
+        for (int j = 0; j < 4; ++j)
+            deck.box({b.yardX(bay, 1) + 3.24, .021, b.yardZ(j) - 3.29}, {26., .027, .139}, paint, Paint);
+    }
+    // Pairs of mooring lines from the bitts fore and aft, with a little sag.
+    for (int i = 0; i < 4; ++i) {
+        V p = i == 0   ? V{-76., water + 7.78, -9.58}
+              : i == 1 ? V{48., water + 5.857, -6.6}
+              : i == 2 ? V{69., water + 3.26, -6.8}
+                       : V{95., water + 2.87, -5.74};
+        for (int k : {0, 1}) {
+            V end{12.4 * ((i == 0 ? -8 : i == 1 ? 4 : i == 2 ? 5 : 7) + k), .35, .8};
+            V centre = (p + end) * .5 - Y * .314;
+            deck.rod(p, centre, .068, sand, Tread, Box);
+            deck.rod(centre, end, .068, sand, Tread, Box);
+        }
+    }
+}
 
 // Dimensions are in metres from the civil alignment, independent of LOD.
 // Only the top needs skewed corners. Longitudinal beams and the two rows
@@ -1418,6 +1500,8 @@ void Scene::build(int id) {
         for (int i = 0; i < 44; ++i) {
             for (int side : {-1, 1}) {
                 auto lot = bankLot(i, side);
+                if (!lot.size.x)
+                    continue;
                 Model t(all, lot.centre);
                 tower(t, lot.size.x, lot.size.y, lot.size.z, rng, true);
             }
@@ -1600,10 +1684,6 @@ void Scene::build(int id) {
             m.box({x, 54, -81}, {2.3, 1., 5.87}, amber);
             m.box({x, 54.7, -81}, {.55, .47, .56}, red, Light);
         }
-        for (int j = 0; j < 3; j++) {
-            V p(-57. - j * 43., -3, 58. - j * 18.);
-            m.rod(p, p + Y * 37, .76, white);
-        }
         Model work(all, fabricator);
         station(work);
         bays(m);
@@ -1747,6 +1827,8 @@ void Scene::streets(V eye, int quality) {
         cache.blocks.clear();
         cache.canopy.clear();
         cache.lights.clear();
+        cache.yard = {};
+        double litRange = 509.;
         Lists draft;
         draft.origin = moving.origin;
         // Near, medium, horizon. A distant block never allocates railings or street props.
@@ -1757,6 +1839,35 @@ void Scene::streets(V eye, int quality) {
             cache.canopy.push_back({floats(p - moving.origin), float(h), float(cos(angle)), float(sin(angle)),
                                     float(tone), float(kind)});
         };
+        auto quay = [&](const Berth& b) {
+            if (!b.nearby(eye.x, eye.z, radius + 225.))
+                return;
+            V middlePoint = b.point(0., 14., 17.);
+            double distance = length(middlePoint - eye);
+            if (distance > radius + 162.)
+                return;
+            wharfModel(draft, b, distance, detailed, middle);
+            if (distance < litRange) {
+                litRange = distance;
+                auto q = b.edge - moving.origin;
+                cache.yard = {float(q.x),         float(q.z),
+                              float(b.u.x),       float(b.u.z),
+                              float(b.gantry(0)), float(b.gantry(b.cranes() - 1)),
+                              float(q.y),         1.f};
+            }
+            for (int k = 0; k < Count; ++k) {
+                auto& list = draft[k];
+                if (list.empty())
+                    continue;
+                cache.blocks.push_back(
+                    {middlePoint, 137., radius, int(cache.parts.size()), int(list.size()), Shape(k)});
+                cache.parts.insert(cache.parts.end(), list.begin(), list.end());
+                list.clear();
+            }
+        };
+        quay(homeBerth());
+        for (auto& dock : berths())
+            quay(dock);
         const double bridgeRange = quality == 2 ? 3150. : quality == 1 ? 2395. : 1630.;
         for (const auto& span : nearbyBridges(eye, bridgeRange)) {
             V mid = (span.a + span.b) * .5;
@@ -2540,13 +2651,6 @@ void Scene::update(const Game& g, bool exterior) {
                     ferry.box({s * .899, 1.07, -3.309}, {.44, .082, .037}, V(.917, .957, 1.), Light);
                     ferry.box({s * .58, .764, 4.29}, {.067, .035, .534}, amber, Light);
                 }
-            }
-        }
-        for (int j = 0; j < 3; j++) {
-            V p(-57. - j * 43., 34, 58. - j * 18.);
-            for (int i = 0; i < 3; i++) {
-                double a = t * .79 + 2 * pi * i / 3 + j;
-                m.rod(p, p + V(cos(a) * 18, sin(a) * 18, 0), .45, white, Metal, Box);
             }
         }
         RailLine train = RailLine::at(g.earth);

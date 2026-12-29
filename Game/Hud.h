@@ -393,7 +393,9 @@ struct Hud {
         V centre{1.e9, 0., 1.e9};
         double range = 0., error = 0.;
         std::vector<Town> areas;
-        std::vector<Link> roads;
+        std::vector<Link> roads, local;
+        std::vector<std::shared_ptr<const CityPage>> blocks;
+        bool detailed = false;
     } streets;
     std::future<DistrictChart> chartJob;
     void roadChart(V origin, double span, double cx, double cy, double pane, const Display& ui, const Game& g);

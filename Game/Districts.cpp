@@ -3,6 +3,7 @@
 #include "Quarters.h"
 #include "Suburbs.h"
 #include "Coast.h"
+#include "Wharf.h"
 #include "Landscape.h"
 #include <fstream>
 #include <mutex>
@@ -578,6 +579,7 @@ struct Page {
     std::vector<Cut> paths;
     uint16_t serial = 0, route = 0;
     std::vector<BridgeSpan> spans;
+    std::vector<const Berth*> docks;
     struct Crossing {
         V point, lowDirection, slope;
         uint16_t upper, lower;
@@ -1231,6 +1233,11 @@ void prepare(Page& out, int ix, int iz) {
     out.markSpans(first);
     fillQuarters(out);
     footings(out);
+    // The offline pass excluded plots and through roads. Register the
+    // selected lots only after page layout, never during its construction.
+    for (auto& b : berths())
+        if (out.near(b.edge, b.end, 195.))
+            out.docks.push_back(&b);
 }
 // Fixed-size shared working set. The terrain workers are short lived; they
 // hold a small hot set of immutable pages without locking the sampling loop.
@@ -1268,6 +1275,25 @@ struct Sample {
     bool built = false;
     double yard = 0., platform = 0., opening = 0.;
     bool parapet = false;
+    const Berth* pier = nullptr;
+    V lane{};
+    void wharf(const Berth& b, V p) {
+        V d = b.approach(p.x, p.z);
+        double sq = d.x * d.x + d.z * d.z;
+        if (sq > 256. && !b.nearby(p.x, p.z))
+            return;
+        pier = &b;
+        lane = d;
+        if (sq < 256.) {
+            float span = float(std::sqrt(sq));
+            if (!service.width || span - 3.61f < std::hypot(service.dx, service.dz) - service.width) {
+                float crossing = float(std::min(d2(b.end, p), d2(b.start, p)));
+                service = {float(d.x), float(d.z), 3.61f, std::sqrt(crossing)};
+            }
+        }
+        V q = b.local(p);
+        built |= std::abs(q.x) < 114. && q.z >= -1. && q.z < 82.;
+    }
     bool offer(double x, double z, double elevation, double half) {
         double distance = std::sqrt(x * x + z * z);
         if (distance - half < d - width) {
@@ -1304,8 +1330,11 @@ Sample inspect(double x, double z, double level = 1.e6, Sample* upper = nullptr,
         if (std::abs(u) < 189.)
             s.offer(u, 0., trunkHeight(z), 5.43);
     }
-    if (std::abs(x) < 430. && std::abs(z) < 326.)
+    if (std::abs(x) < 430. && std::abs(z) < 326.) {
+        if (homeBerth().nearby(x, z))
+            s.wharf(homeBerth(), {x, 0., z});
         return s;
+    }
     const auto& a = fixed ? *fixed : page(x, z);
     V p{x, 0., z};
     for (auto& t : a.towns) {
@@ -1455,6 +1484,9 @@ Sample inspect(double x, double z, double level = 1.e6, Sample* upper = nullptr,
             }
         }
     }
+    if (!fixed && !a.docks.empty())
+        for (auto b : a.docks)
+            s.wharf(*b, p);
     return s;
 }
 // Where two roads cut the same slope, intersect their excavations and
@@ -1517,7 +1549,7 @@ double earthworks(double x, double z, double natural, Pavement* paint, bool bed,
         double amount = s.yard * smooth((edge - .71) / 2.41);
         result += (s.platform - result) * amount;
     }
-    return result;
+    return s.pier ? s.pier->bed(x, z, result, s.lane) : result;
 }
 void footings(Page& a) {
     for (auto& span : a.spans) {
@@ -1535,6 +1567,14 @@ void footings(Page& a) {
 } // namespace
 // Broad phase uses the existing 96 m road index. Only a moving root that
 // overlaps a pile asks for per-part tests, never the full visual mesh.
+const Berth* nearbyBerth(V p, double r) {
+    if (homeBerth().nearby(p.x, p.z, 185. + r))
+        return &homeBerth();
+    for (auto b : page(p.x, p.z).docks)
+        if (b->nearby(p.x, p.z, 185. + r))
+            return b;
+    return nullptr;
+}
 int crossingPiles(V p, double radius, std::array<Pier, 8>& result) {
     auto& a = page(p.x, p.z);
     if (a.spans.empty())
@@ -2027,6 +2067,8 @@ namespace {
 double probe(V p, double radius, bool landing) {
     const auto& a = page(p.x, p.z);
     double best = -1.e6;
+    for (auto b : a.docks)
+        best = std::max(best, b->probe(p, radius, landing));
     int bin = a.bucket(p.x, p.z);
     if (!a.spans.empty()) {
         for (auto k = a.heads[bin]; k;) {

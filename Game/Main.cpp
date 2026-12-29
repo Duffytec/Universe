@@ -1,5 +1,6 @@
 #include "Hud.h"
 #include "Coast.h"
+#include "Wharf.h"
 #include "Viaduct.h"
 #include "Suburbs.h"
 #include "Sound.h"
@@ -17,7 +18,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1054;
+constexpr int lastScene = 1087;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1956,6 +1957,82 @@ Game scene(int n) {
             86400.);
     }
     // Grade-separated junctions, paired overhead and lower-road views.
+    if (n >= 1073 && n <= 1087) {
+        g = Game{};
+        startExercise(g, Exercise(int(Exercise::DockFlight) + (n - 1073) % 5));
+        g.toastTime = 0.;
+    }
+    if (n >= 1055 && n <= 1072) {
+        g = Game{};
+        startExercise(g, Exercise::Bends);
+        static const int ports[] = {-1, 972, 952, 1020, 1051, 1074, 523, 977, 1078};
+        int id = ports[(n - 1055) / 2];
+        const auto* dock = &homeBerth();
+        if (id >= 0) {
+            auto it =
+                std::find_if(berths().begin(), berths().end(), [&](const Berth& b) { return b.port == id; });
+            if (it == berths().end())
+                throw std::runtime_error("Selected port unavailable");
+            dock = &*it;
+        }
+        auto& b = *dock;
+        V eye, look;
+        double hour = 15.38;
+        if (n % 2) {
+            eye = b.point(-145., -143., 77.);
+            look = b.point(-5., 4., 9.);
+        } else {
+            eye = b.point(-102., -38., 4.3);
+            look = b.point(-48., -3., 18.);
+        }
+        if (n == 1055)
+            eye = b.point(6., -126., 30.);
+        if (n == 1058) {
+            eye = b.point(23., -87., 4.3);
+            look = b.point(-7., -8., 15.);
+            hour = 8.04;
+        }
+        if (n == 1060) {
+            eye = b.point(74., 28., 1.72);
+            look = b.point(-11., 17., 10.);
+        }
+        if (n == 1062) {
+            eye = b.point(-102., -97., 31.);
+            hour = 17.48;
+        }
+        if (n == 1064) {
+            eye = b.point(98., 40., 3.);
+            look = b.point(58., 34., 4.);
+        }
+        if (n == 1066) {
+            eye = b.end + V{0., 14., 0.};
+            look = b.point(0., 55., 5.);
+        }
+        if (n == 1068) {
+            eye = b.point(104., -33., 1.27);
+            look = b.point(31., -6., 8.);
+        }
+        if (n == 1070) {
+            eye = b.point(103., -121., 38.);
+            hour = 19.14;
+        }
+        if (n == 1072) {
+            eye = b.point(-3., -234., 132.);
+            look = b.point(0., 40., 5.);
+            hour = 9.14;
+        }
+        g.earth = g.proper =
+            std::fmod(86400. + (hour - 7.5 - geography(b.edge).lon * (12. / pi)) * 3600., 86400.);
+        g.body = {b.point(71., 72.), b.yaw};
+        g.car = {b.point(68., 71.), b.yaw};
+        V aim = unit(look - eye);
+        g.mode = Mode::Drone;
+        g.thirdPerson = false;
+        g.toastTime = 0.;
+        g.quad.live = false;
+        g.drone = {eye, azimuth(aim), asin(aim.y)};
+        g.traffic.neighbourhood(0., g.earth, eye, g.body.pos, g.car.pos, {}, g.car.yaw, {});
+    }
     if (n >= 1043 && n <= 1054) {
         g = Game{};
         startExercise(g, Exercise::Bends);
@@ -2398,7 +2475,7 @@ struct Controller {
         ui.exercise = chosen;
         practiceView();
         game = std::move(*preview);
-        if (chosen == int(Exercise::Roam))
+        if (chosen == int(Exercise::Roam) || chosen == int(Exercise::WorldPorts))
             ++visits;
         preview.reset();
         prepared = -1;
@@ -5184,6 +5261,16 @@ int main(int argc, char** argv) {
                             g.car.pos.y = g.floorAt(g.car.pos);
                             g.velocity = 14.;
                         }
+                    }
+                    if (i >= 1073 && i <= 1087) {
+                        ui.title = ui.practiceOpen = i >= 1078 && i < 1083;
+                        ui.keyFocus = true;
+                        ui.exercise = int(Exercise::DockFlight) + (i - 1073) % 5;
+                        ui.trial = !ui.title;
+                        ui.map = i >= 1083;
+                        ui.resetView(g);
+                        if (ui.map)
+                            ui.zoom = 2.72;
                     }
                     if (i >= 1033 && i < 1043) {
                         g = Game{};

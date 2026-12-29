@@ -896,6 +896,48 @@
     "f39d2caf5504022514f3b9f94faf3d4fd6d6a72a720ed3d4b3f547f0f48c6f45"
   ],
   [
+    "tevy/harbour-crane/v2/lod0.glb",
+    "tevy.dev",
+    "v2",
+    2685280,
+    "24f133175c2e85914ca3b65ea3fa29a7313979b75d3bc4a0ba5ff98f652f69c9"
+  ],
+  [
+    "tevy/container-yard-floodlight-mast/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    147640,
+    "31ac1d54c51d3a977ef204d938acd702a022c77da36adafe4d24f11b95c20a78"
+  ],
+  [
+    "tevy/container-stack-20-ft-three-high/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    810460,
+    "5761539ddf7f98b3dd085a780e4dffe3e2364000b61f285614fe48ba41fb2160"
+  ],
+  [
+    "tevy/container-ship/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    2530504,
+    "300fea5533700464ff9cc9d0ef8fb0a8e177033ea9be78ccd1d80a6ac8214d0d"
+  ],
+  [
+    "tevy/tugboat/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    2539904,
+    "84167a8e349a5d48c8ec52256989e9a59a6e62206a24f2f98a12cdfe8a72b8b9"
+  ],
+  [
+    "tevy/city-bus/v1/lod0.glb",
+    "tevy.dev",
+    "v1",
+    640676,
+    "179db489f1b35c6413f08a676385f86d37478ae4089f204ece1c3fbfd009841c"
+  ],
+  [
     "blender-vehicles-729850699941bc641c798d1437df8554d34609e1/out/cargovan75/cargovan75.glb",
     "mcfletch/blender-vehicles",
     "generated",

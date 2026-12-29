@@ -201,6 +201,8 @@ CityLot backLot(int i, int j) {
 CityLot bankLot(int i, int side) {
     Random rng{hash2(i + 1150, side)};
     int row = i % 4;
+    if (side < 0 && row < 2 && i / 4 >= 3 && i / 4 <= 9)
+        return {};
     double x = side * (189. + row * 43. + rng.range(-4., 4.)), z = 33. * (i / 4) - 100. + rng.range(-1.2, 1.2);
     double width = rng.range(22., 34.), depth = rng.range(19., 28.);
     double height = 6.6 + 3.25 * floor(rng.range(1., 4. + row * 4.6));
@@ -337,7 +339,7 @@ std::vector<Landscape::Key> Landscape::cover(V center, bool horizon) {
     return keys;
 }
 Landscape::Pixels Landscape::build(Tile& tile, int site) {
-    auto [x, z, step] = tile.origin;
+    const int x = tile.origin.x, z = tile.origin.z, step = tile.origin.step;
     const int width = step * edge;
     constexpr int stride = samples + 2;
     Pixels data;

@@ -17,7 +17,7 @@ V valleyOrigin();
 double valleyDatum();
 double gridNorth(V local);
 double flightDistance(Geo a, Geo b);
-void loadRelief(const std::filesystem::path& directory);
+void loadRelief(const std::filesystem::path& directory, bool includePorts = true);
 double relief(Geo place);
 // Immutable after loadRelief, row 0 is the northernmost latitude.
 const unsigned char* elevationData(int& width, int& height);

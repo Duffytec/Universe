@@ -1485,6 +1485,9 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             }
             pr.set("sun", light);
             if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle) {
+                static const std::array<float, 8> dark{};
+                auto& spot = !g.site() && g.streaming() && pass < 2 && light.y < .178 ? s.urban.yard : dark;
+                glUniform4fv(pr.get("yardLight[0]"), 2, spot.data());
                 pr.set("poleCount", numPoles);
                 if (numPoles)
                     glUniform3fv(pr.get("streetPoles[0]"), numPoles, &lights[0].x);
@@ -1662,6 +1665,11 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 glass = true;
             }
         }
+        // The CC0 corrugated storage walls are authored as two-sided
+        // panels. Keep back-face rejection on the other opaque meshes.
+        bool twoSided = k == DockStack && !b.empty();
+        if (twoSided)
+            glDisable(GL_CULL_FACE);
         glBindVertexArray(vao[k]);
         glBindBuffer(GL_ARRAY_BUFFER, instances[k]);
         auto draw = [&](const std::vector<Instance>& group, int n, size_t offset) {
@@ -1696,6 +1704,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             draw(level.objects, level.count, level.offset);
             level.objects.clear();
         }
+        if (twoSided)
+            glEnable(GL_CULL_FACE);
     }
     if (glass)
         glDisable(GL_BLEND);

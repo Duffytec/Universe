@@ -1,6 +1,6 @@
 # Vehicle asset build
 
-Gameplay only reads the shipped `Game/data/vehicles.bin` and generated `Game/Vehicles.inc`, `Game/Roofs.inc` and `Game/RobotJoints.inc`. Run these steps only to rebuild them. See [vehicle credits](../../data/NOTICE.md#imported-vehicles) and each upstream licence before redistributing anything. The raw artwork and build tools are separate from the game.
+Gameplay only reads the shipped `Game/data/vehicles.bin` and generated `Game/Vehicles.inc`, `Game/Roofs.inc`, `Game/Mooring.inc` and `Game/RobotJoints.inc`. Run these steps only to rebuild them. See [vehicle credits](../../data/NOTICE.md#imported-vehicles) and each upstream licence before redistributing anything. The raw artwork and build tools are separate from the game.
 
 ## Rebuild
 
@@ -26,6 +26,20 @@ On Windows pass the full path of `reduce.exe`. Run from a trusted working direct
 ## Town kit
 
 `streets.py` keeps whole connected architectural parts, labels glazing before texture filtering, and replaces narrow balcony spindles with two-sided strips at their original positions. Fourteen building types share four close-view atlases. Tiling textures have independent wrapped borders. Thirteen street and roof accessories share a fifth atlas. The shelter frame and glass are separate for transparency. Each roof projection uses a 24 × 24 grid with nine downward samples per cell. `silhouette.py` samples five orthographic views of the original meshes. Two more BC1 pages hold distant walls, roofs, and a folded mask of the original window lights in their unused strip. The lower detail meshes keep closed walls even when the original walls consist of independent slats. All views use the same metre-space parcel and support grid. Regenerate `overflight.bin` with the `overflight` target after updating the building footprints or roof profiles.
+
+## Working waterfront
+
+`quay.py` shares one 1,024² BC1 layer across six CC0 models. It orients the watertight hull through welded edge adjacency while retaining the UV seams and original positions. Baked support planes from the two waterline sections let small watercraft collide with the sides and bow without a triangle query. Medium and distant stack meshes use five offline projections in the same atlas.
+
+For port placement use the same elevation, land cover, coastal, city and terrace data as the release. Start in the repository root. Rebuild the placement file after changing any of the street or plot generators. Raw files stay in the build tree.
+
+```sh
+python Game/tools/ports.py build/ne_10m_ports.zip build/ports.tsv
+cmake --build build --target berth_pack harbour_test
+build/Game/berth_pack Game/data build/ports.tsv build/ports.bin
+```
+
+Compare the log and the new binary before replacing `Game/data/ports.bin`. Run `build/Game/harbour_test Game/data --all` afterwards. The placement tool deliberately skips the packaged berths when it loads the world. Each 24-byte record stores two int32 ground coordinates, the angle in 1/65536 turns, port and settlement indices, a gate offset in metres, a street join in quarter metres from the quay, its elevation in centimetres and a reserved field. `FTDOCK02` and the little-endian uint32 count precede the records.
 
 ## Runtime format
 

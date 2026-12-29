@@ -30,6 +30,7 @@ struct CityPage {
     V corner;
     std::array<uint16_t, columns * columns> index{};
     std::vector<Quarter> blocks;
+    void frontages(std::vector<Link>& out) const;
     V origin(int i) const { return corner + V((i % columns + .5) * step, 0., (i / columns + .5) * step); }
     // Keep the four street edges in the free high bits. Empty neighbours
     // then draw the outer half of a shared road without a second parcel.

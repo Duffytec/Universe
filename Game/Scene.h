@@ -175,6 +175,7 @@ struct Scene {
         std::vector<Chunk> blocks;
         std::vector<Plant> canopy;
         std::vector<F> lights;
+        std::array<float, 8> yard{};
         Town district;
         V centre{1.e9, 1.e9, 1.e9}, origin{};
         int quality = -1;

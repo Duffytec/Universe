@@ -1,5 +1,6 @@
 #include "World.h"
 #include "Viaduct.h"
+#include "Wharf.h"
 
 namespace tide {
 namespace {
@@ -154,6 +155,21 @@ struct RigBasis {
 // Resolve each actual hull or pontoon footprint separately. A pole inside
 // the gap between two outriggers is not a hit on the convex envelope.
 bool contactPiles(Piece& hull, const std::vector<Piece>& all) {
+    if (auto dock = nearbyBerth(hull.p, hull.radius())) {
+        RigBasis basis(hull);
+        auto contact = [&](const Piece& item) {
+            V d = basis.rotate(item.offset), centre = hull.p + d;
+            if (!dock->contact(centre, hull.v, item.yaw, item.size))
+                return false;
+            hull.p = centre - d;
+            return true;
+        };
+        bool hit = contact(hull);
+        for (int i = hull.first; i >= 0; i = all[i].next)
+            hit |= contact(all[i]);
+        if (hit)
+            return true;
+    }
     std::array<Pier, 8> piles;
     auto n = crossingPiles(hull.p, hull.radius() + .29, piles);
     if (!n)

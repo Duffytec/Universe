@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 
+#include "Wharf.h"
 namespace tide {
 namespace {
 // A city column contains a few simple convex solids. The grid is built once
@@ -93,7 +94,8 @@ struct Skyline {
             }
         for (int i = 0; i < 44; ++i)
             for (int side : {-1, 1})
-                tower(bankLot(i, side), false, false);
+                if (auto lot = bankLot(i, side); lot.size.x)
+                    tower(lot, false, false);
         for (int j = 0; j < 20; j++) {
             double x = -162. + j * 11.;
             if (std::abs(x - 14.) < 10.)
@@ -155,6 +157,8 @@ bool inCity(V p, double r) {
 bool cityObstacle(V p, double radius) {
     if (!inCity(p, radius))
         return districtObstacle(p, radius);
+    if (homeBerth().probe(p, radius, false) > -1.e5)
+        return true;
     return skyline().test(p, radius, [&](const Solid& s) {
         return s.top > .15 && p.y < s.top && p.y + std::min(radius, .24) > s.bottom;
     });
@@ -178,6 +182,7 @@ double citySupport(V p) {
     double h = -1.e6;
     if (!inCity(p, 0.))
         return districtSupport(p);
+    h = homeBerth().probe(p, 0., true);
     skyline().test(p, 0., [&](const Solid& s) {
         if (s.top <= p.y + .46)
             h = std::max(h, double(s.top));
