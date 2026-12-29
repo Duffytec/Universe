@@ -47,7 +47,8 @@ enum Material {
     QuayRoad = 48,
     RoofTile = 49,
     StandingSeam = 50,
-    RoofLight = 51
+    RoofLight = 51,
+    BoundaryBrick = 52
 };
 enum Shape {
     Box,

@@ -1,6 +1,7 @@
 #include "Scene.h"
 #include "Forecourt.h"
 #include "Greenway.h"
+#include "Verge.h"
 #include "Wharf.h"
 #include "Promenade.h"
 #include "Suburbs.h"
@@ -996,6 +997,114 @@ void lamp(Model& m) {
     m.box({2, 6.37, 0}, {1.3, .05, .17}, V(.81, .764, .616), StreetLED);
     m.box({0, 3, 0}, {.275, .85, .23}, ink);
     m.box({0, 3, .12}, {.13, .62, .04}, amber, Paint);
+}
+// A short run shares footings with its neighbours. Shear along the actual
+// slope so that the capping stone, rails and walkable top stay aligned.
+void boundary(Lists& draft, const Verge& v, int k, V a, V b, double d, int quality) {
+    Model m(draft, (a + b) * .5);
+    V along = b - a, side = v.axis.Cross(Y);
+    bool open = v.style == Verge::Rail;
+    bool near = d < (quality == 2 ? 116. : quality == 1 ? 79. : 51.);
+    bool fine = quality && d < (quality == 2 ? 66. : 39.);
+    double grey = double((v.seed >> 7) & 255u) / 255.;
+    V stone = mix(V(.311, .306, .281), V(.627, .6, .543), grey);
+    V wall = v.style == Verge::Brick ? mix(V(.303, .229, .202), V(.589, .342, .234), grey) : stone;
+    V coping = mix(wall, V(.621, .616, .587), .537);
+    V steel = mix(V(.111, .14, .136), V(.237, .273, .258), grey);
+    double h = v.height;
+    auto beam = [&](double lower, double upper, double width, V colour, Material mat) {
+        m.put(Y * ((upper + lower) * .5), along, Y * (upper - lower), side * width, colour, mat, Box);
+    };
+    auto pillar = [&](double t, double base, double top, double size, V colour, Material finish) {
+        m.box(along * t + Y * ((top + base) * .5), {size, top - base, size}, colour, finish);
+    };
+    if (open) {
+        beam(-.41, .211, .172, stone, Concrete);
+        beam(h - .062, h, .068, steel, Metal);
+        if (near) {
+            beam(.285, .337, .046, steel, Metal);
+            int div = fine ? 16 : 6;
+            for (int j = 1; j < div; ++j)
+                pillar(double(j) / div - .5, .211, h - .041,
+                       j == div / 2 ? .058
+                       : fine       ? .024
+                                    : .035,
+                       steel, Metal);
+        }
+    } else {
+        auto mat = v.style == Verge::Brick ? BoundaryBrick : Concrete;
+        beam(-.48, h - .087, .194, wall, mat);
+        beam(h - .094, h, .256, coping, Concrete);
+        if (near)
+            beam(-.19, .114, .228, wall * .727, Concrete);
+    }
+    if (near || open) {
+        for (int j : {-1, 1}) {
+            if (j < 0 && k > 0 && (v.fences & (1u << (k - 1))))
+                continue;
+            pillar(.5 * j, -.325, h, open ? .109 : .267, open ? steel : wall, open ? Metal : Concrete);
+            if (fine && !open)
+                pillar(.5 * j, h - .116, h, .309, coping, Concrete);
+        }
+    }
+}
+template <class PlantFn>
+void vergeModel(Lists& draft, Scene::Urban& cache, PlantFn& plant, const Quarter& block, V p, V eye,
+                unsigned edges, double dist, double mid, int quality) {
+    bool close = dist < (quality == 2 ? 264. : quality == 1 ? 207. : 156.);
+    for (int face = 0; face < 4; ++face) {
+        if (!(edges & (1u << face)))
+            continue;
+        Verge v(block, p, face);
+        for (int k = 0; k < Verge::count; ++k) {
+            unsigned bit = 1u << k;
+            if (v.trees & bit) {
+                double h, tone, turn;
+                int kind;
+                V pos = v.tree(k, h, tone, turn, kind);
+                if (Verge::ground(pos))
+                    plant(pos, h, turn, tone, kind);
+            }
+            if (dist >= mid)
+                continue;
+            if (v.lamps & bit) {
+                V pos = v.position(k, v.lampLine);
+                if (Verge::ground(pos)) {
+                    Model pole(draft, pos);
+                    pole.u = v.outward;
+                    pole.w = pole.u.Cross(Y);
+                    if (close)
+                        lamp(pole);
+                    else {
+                        pole.box(Y * 2.796, {.129, 5.592, .129}, ink);
+                        pole.rod(Y * 5.337, Y * 6.43 + X * 2., .065, pewter, Metal, Box);
+                        pole.box({2., 6.41, 0.}, {1.215, .096, .204}, V(.89, .826, .741), StreetLED);
+                    }
+                    if (dist < 182.)
+                        cache.lights.push_back(floats(pos + pole.axis({2., 6.37, 0.}) - draft.origin));
+                }
+            }
+            if (close && (v.fences & bit)) {
+                V a, b;
+                if (!v.panel(k, a, b))
+                    continue;
+                double d = length((a + b) * .5 - eye);
+                boundary(draft, v, k, a, b, d, quality);
+                if (quality && d < 130. && v.style == Verge::Garden) {
+                    Random r{v.seed + unsigned(k) * 0x9e3779b9u};
+                    V line = (a + b) * .5 - v.outward * .681;
+                    int n = (v.seed & 1u) ? 3 : 2;
+                    for (int i = 0; i < n; ++i) {
+                        V q = line + v.axis * ((i - (n - 1) * .5) * 1.747 + r.range(-.178, .178));
+                        if (Verge::ground(q)) {
+                            double height = r.range(.941, 1.714), yaw = r.range(.0, 6.28);
+                            plant(q, height, yaw, r.next(), 2);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 void rail(Model& m, int n) {
     for (int i = 0; i <= n; ++i) {
@@ -2868,6 +2977,9 @@ void Scene::streets(V eye, int quality) {
                         }
                     }
                 }
+                if (block.verge && dist < (quality == 2 ? 571. : quality == 1 ? 440. : 313.))
+                    vergeModel(draft, cache, plant, block, p, eye, area->edges(block.cell), dist, middle,
+                               quality);
                 if (block.courts && dist < (quality == 2 ? 697. : quality == 1 ? 537. : 383.)) {
                     for (int face : {1, 3})
                         if (block.courts & (1u << face)) {

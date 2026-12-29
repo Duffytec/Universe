@@ -3,6 +3,7 @@
 #include "Quarters.h"
 #include "Forecourt.h"
 #include "Greenway.h"
+#include "Verge.h"
 #include "Suburbs.h"
 #include "Coast.h"
 #include "Wharf.h"
@@ -1546,8 +1547,27 @@ void prepare(Page& out, int ix, int iz) {
     if (allowCourts)
         openCourts(out);
     gradeEntrances(out);
-    if (out.city)
+    if (out.city) {
         reopenLinks(*out.city);
+        // Keep the approach to a bridge, dock or regional arterial
+        // unobstructed. The last flag fits in the cell address word.
+        for (auto& block : out.city->blocks) {
+            int i = block.cell;
+            if (out.heads[i] || out.estates[i] || !out.city->edges(i))
+                continue;
+            bool clear = true;
+            for (auto& plot : block.plots)
+                if (plot.storeys && !plot.graded())
+                    clear = false;
+            for (auto b : out.docks) {
+                auto p = out.city->origin(i);
+                auto lane = b->approach(p.x, p.z);
+                if (b->nearby(p.x, p.z, 193.) || lane.x * lane.x + lane.z * lane.z < square(84.))
+                    clear = false;
+            }
+            block.verge = clear;
+        }
+    }
 }
 // Fixed-size shared working set. The terrain workers are short lived; they
 // hold a small hot set of immutable pages without locking the sampling loop.
@@ -2628,6 +2648,18 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
     if (a.city)
         if (auto quarter = a.city->at(bin)) {
             V origin = a.city->origin(bin);
+            if (quarter->verge && Verge::touches(p - origin, radius)) {
+                auto local = p - origin;
+                bool z = std::abs(local.z) > std::abs(local.x);
+                auto face = Greenway::face(local, z);
+                if ((a.city->edges(bin) & (1u << face)) != 0)
+                    best = Verge(*quarter, origin, face).probe(p, radius, landing, best);
+                if (std::min(std::abs(local.x), std::abs(local.z)) + radius > 40.82) {
+                    face = Greenway::face(local, !z);
+                    if ((a.city->edges(bin) & (1u << face)) != 0)
+                        best = Verge(*quarter, origin, face).probe(p, radius, landing, best);
+                }
+            }
             if (quarter->courts)
                 for (bool z : {false, true}) {
                     auto local = p - origin;

@@ -306,6 +306,24 @@ void main(){
             base*=1.-.22*smoothstep(w-.124,w+.82,q);
             spec=.038;shine=25.;
         }
+    }else if(kind==52){
+        // Stretcher bond. Brick colour is per unit, the mortar is
+        // filtered separately in each direction at grazing angles.
+        if(dist<76. && abs(n.y)<.55){
+            vec2 brick=modelPos.xy*vec2(4.,12.5);
+            vec2 foot=max(fwidth(brick),vec2(.0001));
+            brick.x+=.5*mod(floor(brick.y),2.);
+            vec2 joint=.5-abs(fract(brick)-.5);
+            vec2 cover=vec2(1.)-smoothstep(vec2(.024,.067)-foot*.5,vec2(.024,.067)+foot*.5,joint);
+            cover*=min(vec2(1.),vec2(.089,.219)/foot);
+            float shade=hash(floor(brick))-.5;
+            float fade=1.-smoothstep(18.,76.,dist);
+            vec2 grit=texture(noiseMap,P.xz*.345+P.yy*.296).rg;
+            base*=1.+(.31*shade+.31*grit.r+.16*grit.g-.235)*fade;
+            base=mix(base,vec3(.529,.489,.427),max(cover.x,cover.y)*fade*.826);
+        }
+        spec=.063;
+        shine=9.;
     }else if(kind==41) {
         vec2 k=abs(modelPos.xy-vec2(1.03,2.185))/vec2(1.03,2.185);
         float a=1.-smoothstep(.61,1.,max(k.x,k.y));

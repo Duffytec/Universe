@@ -1,0 +1,104 @@
+#include "Verge.h"
+#include "Forecourt.h"
+#include <iostream>
+#include <set>
+#include <string>
+using namespace tide;
+namespace {
+uint64_t walls = 0, lamps = 0, trees = 0, road = 0, doors = 0, bays = 0;
+double gap = 0., crest = 0.;
+int errors = 0;
+void check(bool ok, V p, const char* failure) {
+    if (!ok && errors++ < 12)
+        std::cerr << std::fixed << failure << " at " << p.x << ", " << p.y << ", " << p.z << "\n";
+}
+void solid(V p, double height) {
+    check(districtObstacle(p + V(0., .154, 0.), .14), p, "missing base");
+    p.y += height;
+    check(std::abs(districtSupport(p + V(0., .004, 0.)) - p.y) < .008, p, "detached top");
+}
+void inspect(const CityPage& page, const Quarter& block) {
+    const auto& b = block;
+    V base = page.origin(block.cell);
+    unsigned edges = page.edges(block.cell);
+    for (int i = 0; i < 4; ++i) {
+        if (!b.plots[i].storeys)
+            continue;
+        Forecourt access(b, i, edges);
+        check(access.through, base, "no access");
+        for (double x : {41.7, 42.55, 44.54}) {
+            V p = base + access.door + access.outward * (x - access.outward.Dot(access.door));
+            p.y = earthFloor(p.x, p.z) + .261;
+            check(!districtObstacle(p, .508), p, "obstructed entrance");
+            ++doors;
+        }
+    }
+    for (int face = 0; face < 4; ++face) {
+        if (!(edges & (1u << face)))
+            continue;
+        Verge v(b, base, face);
+        for (int k = 0; k < Verge::count; ++k) {
+            ++bays;
+            int bit = 1 << k;
+            V a, b;
+            if ((v.fences & bit) && v.panel(k, a, b)) {
+                ++walls;
+                solid((a + b) * .5, v.height);
+                for (int i = 1; i < 12; ++i) {
+                    V at = mix(a, b, i / 12.);
+                    double diff = at.y - earthFloor(at.x, at.z);
+                    gap = std::max(gap, diff);
+                    crest = std::max(crest, -diff);
+                    check(diff < .39 && diff > -.356, at, "panel misses terrain");
+                }
+            }
+            auto post = v.position(k, v.lampLine);
+            if ((v.lamps & bit) && v.ground(post)) {
+                ++lamps;
+                solid(post, v.lampHeight);
+            }
+            if (v.trees & bit) {
+                double h, tone, yaw;
+                int kind;
+                auto tree = v.tree(k, h, tone, yaw, kind);
+                if (v.ground(tree)) {
+                    ++trees;
+                    solid(tree, .743 * h);
+                }
+            }
+            // The concrete footway runs between the pole and the fence.
+            // Test across the aisle as well as on both wheel lines.
+            for (auto dist : {43.732, 46.58, 49.42}) {
+                V p = v.position(k, dist);
+                p.y = earthFloor(p.x, p.z) + .28;
+                check(!districtObstacle(p, dist < 45. ? .316 : 1.056), p, "obstructed pavement");
+                ++road;
+            }
+        }
+    }
+}
+} // namespace
+int main(int argc, char** argv) {
+    loadRelief(argc > 1 ? argv[1] : "Game/data");
+    bool all = argc > 2 && std::string(argv[2]) == "--all";
+    int count = 0, blocks = 0;
+    std::set<uint64_t> seen;
+    for (auto& site : townSites()) {
+        if (site.field < 0 || (!all && ++count % 79 != 0))
+            continue;
+        for (auto& data : cityPages(site.pos, 2750.)) {
+            if (!seen.emplace(courtPageKey(data->corner)).second)
+                continue;
+            for (auto& b : data->blocks) {
+                if (!b.verge || b.seed % (all ? 251 : 133) != 0)
+                    continue;
+                ++blocks;
+                inspect(*data, b);
+            }
+        }
+    }
+    std::cout << seen.size() << " pages " << blocks << " blocks " << bays << " bays " << walls << " walls "
+              << lamps << " streetlights " << trees << " trees " << doors << " entrances " << road
+              << " street samples " << gap << " m sag " << crest << " m rise " << errors << " errors\n";
+    return errors || walls < 700 || trees < 500 || lamps < 500 || road < 10000;
+}

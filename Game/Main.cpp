@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1177;
+constexpr int lastScene = 1185;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1960,7 +1960,7 @@ Game scene(int n) {
             86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
             86400.);
     }
-    if (n >= 1138 && n <= 1177) {
+    if (n >= 1138 && n <= 1185) {
         // Service districts in Shanghai, Cairo, Kuala Lumpur, Moscow, Bangkok,
         // Berlin, Lisbon and Tokyo. Two heights with the same sun and focus.
         struct Overlook {
@@ -1974,9 +1974,9 @@ Game scene(int n) {
         auto a = streets[(n - 1138) % 8];
         g = Game{};
         startExercise(g, Exercise::Bends);
-        V eye = a.cell + (n < 1146 ? V(98., 99., 121.) : V(32., 32., 33.));
+        V eye = a.cell + (n < 1146 || n >= 1178 ? V(98., 99., 121.) : V(32., 32., 33.));
         V aim = unit(a.cell + V(0., 6., 0.) - eye);
-        if (n >= 1154) {
+        if (n >= 1154 && n <= 1177) {
             struct Lane {
                 V park;
                 int edge;
@@ -1993,7 +1993,7 @@ Game scene(int n) {
             auto sample = local[(n - 1154) % 8];
             auto target = n < 1162 ? sample.park : sample.road;
             V axis = sample.edge == 1 ? V(0., 0., 1.) : V(1., 0., 0.);
-            eye = target + (n < 1162 ? axis * 28.4 : n < 1170 ? V(16.73, 0., -3.95) : V(18.62, 0., -13.6));
+            eye = target + (n < 1162 ? axis * 28.4 : n < 1170 ? V(13.82, 0., -4.248) : V(18.62, 0., -13.6));
             eye.y = earthFloor(eye.x, eye.z) + (n < 1170 ? 1.685 : 14.425);
             target.y = earthFloor(target.x, target.z) + (n < 1162 ? 1.621 : n < 1170 ? .74 : .038);
             aim = unit(target - eye);
@@ -4615,6 +4615,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         cpu.reserve(frames);
         gpu.reserve(frames);
         const double angle = g.active().yaw;
+        const V flightStart = g.drone.pos;
         double start = 0, last = 0;
         for (int i = -72; i < frames; i++) {
             if (i == 0) {
@@ -4637,6 +4638,12 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 }
                 g.step(in);
                 g.step(in);
+            } else if (n >= 1178 && n <= 1185) {
+                // 1.536 km at a fixed heading and height. This benchmark
+                // exercises both atlas scales, streamed geometry and rebases.
+                g.drone.pos = flightStart + forward(angle) * (unitTime * 1536.);
+                g.proper += tick * 2.;
+                g.earth += tick * 2.;
             } else if ((n >= 905 && n <= 909) || (n >= 980 && n <= 984)) {
                 Control input;
                 if (g.mode == Mode::Car) {
