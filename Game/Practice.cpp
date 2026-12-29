@@ -6,6 +6,8 @@
 #include "Viaduct.h"
 #include "Wharf.h"
 #include "Quarters.h"
+#include "Corridors.h"
+#include "Roads.h"
 
 namespace tide {
 const Activity& activity(Exercise e) {
@@ -35,6 +37,11 @@ const Activity& activity(Exercise e) {
         {"绕船航行", "里斯本 · 港池", "W 推进    A / D 转向    空格 制动    E 下水", ""},
         {"码头步行", "横滨 · 装卸区", "WASD 行走    C 接管汽车    V 无人机    M 地图", ""},
         {"随机港口", "全球 · 生成港区", "W / S 俯仰    Q / E 偏航    F6 换一个港口", ""},
+        {"水乡公路", "中国 · 往苏州", "W 加速    A / D 转向    M 地图    N 结束导航", ""},
+        {"圩田低地", "荷兰 · 往鹿特丹", "W 加速    A / D 转向    M 地图    N 结束导航", ""},
+        {"三角洲村落", "埃及 · 往亚历山大", "W 加速    A / D 转向    M 地图    N 结束导航", ""},
+        {"山口长坡", "印度 · 往浦那", "W 加速    A / D 转向    M 地图    N 结束导航", ""},
+        {"随机公路", "全球 · 乡间路口", "W 加速    A / D 转向    F6 返回后再选可换地点", ""},
         {"沿街商铺", "开罗 · 午后", "WASD 步行    C 接管汽车    V 无人机    M 地图", ""},
         {"街口起步", "东京 · 傍晚", "W 加速    A / D 转向    空格 制动    Tab 驾驶位", ""},
         {"街区散步", "里斯本 · 住宅街", "WASD 步行    C 接管汽车    V 无人机    M 地图", ""},
@@ -92,7 +99,9 @@ void startSurvey(Game& g, int k, bool onFoot) {
     }
     g.toastTime = 0.;
 }
-void startExercise(Game& g, Exercise e, unsigned visit) {
+void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
+    if (roadGoal)
+        *roadGoal = {};
     equipTrial(g);
     auto parking = [&] {
         g.board();
@@ -259,6 +268,93 @@ void startExercise(Game& g, Exercise e, unsigned visit) {
             return;
         }
         startExercise(g, Exercise::Drive);
+        return;
+    }
+    case Exercise::Lakes:
+    case Exercise::Polders:
+    case Exercise::Delta:
+    case Exercise::Pass:
+    case Exercise::Country: {
+        // Reference points on fitted roads. A preview builds a single
+        // neighbourhood. Long-range planning starts off-thread on entry.
+        struct Drive {
+            V p;
+            double yaw, hour;
+            const char* to;
+        };
+        const Drive route[]{{{55843.093, 3.600, -116027.319}, -.041, 15.12, "Suzhou"},
+                            {{8276192.801, 3.194, -3448361.813}, .013, 9.08, "Rotterdam"},
+                            {{5253416.615, 5.498, -6562392.074}, 1.852, 16.21, "Alexandria"},
+                            {{640131.078, 466.682, -5002123.267}, -1.991, 14.13, "Pune"}};
+        bool shuffle = e == Exercise::Country;
+        auto road = route[shuffle ? 0 : int(e) - int(Exercise::Lakes)];
+        V target{};
+        Random random{0xf7ab9543u + visit * 0x9e3779b9u};
+        if (shuffle)
+            for (int attempt = 0; attempt < 13; ++attempt) {
+                Town hub = roadsideJunction(random.next());
+                if (!hub.exists())
+                    break;
+                int first = int(random.next() * 25);
+                for (int k = 0; k < 25; ++k) {
+                    int index = (first + k) % 25;
+                    if (index == 12)
+                        continue;
+                    Town from = district(hub.i + index % 5 - 2, hub.j + index / 5 - 2);
+                    if (!from.exists() || flat(from.p, hub.p) < 2800.)
+                        continue;
+                    auto link = throughRoad(from, hub);
+                    if (link.path.size() < 55)
+                        continue;
+                    // Clear sightline and a straight first stretch for a
+                    // stationary car. The next corner is up to the player.
+                    for (size_t n = link.path.size() / 2; n + 7 < link.path.size(); n += 3) {
+                        V p = link.path[n], f = unit(link.path[n + 2] - p);
+                        if (flat(p, hub.p) > 3950. || flat(p, hub.p) < 535. ||
+                            f.Dot(unit(link.path[n + 5] - p)) < .997 ||
+                            f.Dot(unit(p - link.path[n - 2])) < .997 || std::abs(f.y) > .064)
+                            continue;
+                        auto sample = roadSample(p);
+                        if (!sample.paved() || sample.junction < 39. || std::abs(roadLevel(p) - p.y) > .21)
+                            continue;
+                        road = {p, azimuth(f), random.range(8.36, 16.73), nullptr};
+                        target = hub.p;
+                        break;
+                    }
+                    if (!road.to)
+                        break;
+                }
+                if (!road.to)
+                    break;
+            }
+        if (road.to) {
+            auto& ids = matchPlace(road.to);
+            if (!ids.empty())
+                target = townSites()[ids.front()].pos;
+        }
+        V p = road.p;
+        double yaw = road.yaw;
+        auto lane = roadSample(p);
+        if (!lane.paved() || target == V{}) {
+            startExercise(g, Exercise::Drive);
+            return;
+        }
+        if (roadGoal)
+            *roadGoal = target;
+        g.earth = g.proper =
+            std::fmod(86400. + (road.hour - 7.5 - geography(p).lon * 12. / pi) * 3600., 86400.);
+        g.car = {p + right(yaw) * 1.52, yaw};
+        auto seat = [&](V here) { return g.floorAt(here + V(0., .19, 0.)); };
+        g.car.pos.y = seat(g.car.pos);
+        g.body = {p + right(yaw) * 3.24 - forward(yaw) * 9.12, yaw, -.052};
+        g.body.pos.y = seat(g.body.pos);
+        g.command(Command::Car);
+        g.thirdPerson = true;
+        g.tiltSurface = -.175;
+        g.panSurface = .025;
+        g.distanceFactor = .93;
+        g.traffic.neighbourhood(0., g.earth, g.car.pos, g.body.pos, g.car.pos, {}, g.car.yaw, {});
+        g.say(activity(e).controls);
         return;
     }
     case Exercise::Arcades:

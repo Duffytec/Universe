@@ -127,6 +127,34 @@ Control follow(const Game& g, const RoadPlan& way, const RoadCue& cue) {
 
     return c;
 }
+// Test the geometry rather than assuming a given port will keep its
+// approach when the shoreline or nearby junctions change. Detect the
+// corners from the links themselves, independently of the cue list.
+int pairedCorners(const RoadPlan& plan, const Berth& b) {
+    double before = -99., angle = 0.;
+    int pairs = 0;
+    for (size_t i = 1; i + 1 < plan.line.size(); ++i) {
+        V p = plan.line[i], a = p - plan.line[i - 1], c = plan.line[i + 1] - p;
+        if (length(a) < 3.5 || length(c) < 3.5)
+            continue;
+        double s = plan.lengths[i];
+        double change = wrap(azimuth(c) - azimuth(a));
+        if (std::abs(change) < .94)
+            continue;
+        if (s - before < 25. && s - before > 4. && change * angle < 0.) {
+            auto marked = [&](double offset, double turn) {
+                return std::any_of(plan.turns.begin(), plan.turns.end(), [&](const auto& cue) {
+                    return std::abs(cue.offset - offset) < .35 && cue.angle * turn > 0.;
+                });
+            };
+            check(marked(before, angle) && marked(s, change), b, "missed opposing turn");
+            ++pairs;
+        }
+        before = s;
+        angle = change;
+    }
+    return pairs;
+}
 // Test pedals and steering only. Never place the vehicle on the next
 // waypoint. In isolation exercise every ramp with the normal tyre, water,
 // suspension and collision steps. Representative routes include traffic.
@@ -191,7 +219,7 @@ void supersede(const Berth& b, V town) {
 int main(int argc, char** argv) {
     loadRelief(argc > 1 ? argv[1] : "Game/data");
     bool full = argc > 2 && std::string(argv[2]) == "--all";
-    int samples = 0;
+    int samples = 0, pairs = 0;
     for (const auto& b : berths()) {
         bool live = b.port == 952 || b.port == 523 || b.port == 972 || b.port == 1051 || b.port == 904 ||
                     b.port == 1074 || b.port == 1020 || b.port == 821;
@@ -210,7 +238,8 @@ int main(int argc, char** argv) {
             check(local.required && local.connected() && local.points.size() <= 11, b, "avoidable staircase");
             supersede(b, town);
         }
-        if (b.port == 1020 || b.port == 1074)
+        pairs += pairedCorners(way, b) + pairedCorners(back, b);
+        if (b.port == 1020 || b.port == 904)
             check(way.turns.size() >= 2 && way.turns[0].angle * way.turns[1].angle < 0. &&
                       way.turns[1].offset - way.turns[0].offset < 25.,
                   b, "missed chicane");
@@ -227,7 +256,7 @@ int main(int argc, char** argv) {
     }
     std::cout << roundTrips << " round trips, " << routes / 1000. << " km, " << probes << " samples, " << drives
               << " drives (" << samples << " live), " << travelled / 1000. << " km driven, " << turns
-              << " turns, peak vertical step " << worst << " m\n";
-    if (samples != (full ? roundTrips : 8) || (full && roundTrips < 193))
+              << " turns, " << pairs << " opposing corner pairs, peak vertical step " << worst << " m\n";
+    if (samples != (full ? roundTrips : 8) || pairs < (full ? 9 : 2) || (full && roundTrips < 193))
         return 1;
 }

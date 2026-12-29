@@ -1104,7 +1104,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                             auto cue = u.road.cue(g.active().pos, forward(g.active().yaw));
                             text(u.road.destination, x0, 474., 16., paper);
                             pair(509, "沿公路剩余", f("%.2f km", cue.remaining * .001), mint);
-                            text("点城镇或港口改道    M 返回驾驶", x0, 548., 14., muted);
+                            button(x0, 531., 269., 39., "F    路线全览", GLFW_KEY_F);
                         } else
                             text("点城镇或港口    M 返回驾驶", x0, 471., 14., muted);
                     }

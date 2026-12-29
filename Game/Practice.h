@@ -1,4 +1,5 @@
 #pragma once
+#include "Basis.h"
 namespace tide {
 struct Game;
 // All practice scenes use an ordinary, independent game state. These are
@@ -29,6 +30,11 @@ enum class Exercise {
     Mooring,
     HarbourWalk,
     WorldPorts,
+    Lakes,
+    Polders,
+    Delta,
+    Pass,
+    Country,
     Arcades,
     Crossroads,
     Esplanade,
@@ -62,5 +68,5 @@ struct Activity {
 const Activity& activity(Exercise);
 void equipTrial(Game&);
 void startSurvey(Game&, int region, bool onFoot);
-void startExercise(Game&, Exercise, unsigned visit = 0);
+void startExercise(Game&, Exercise, unsigned visit = 0, V* roadGoal = nullptr);
 } // namespace tide

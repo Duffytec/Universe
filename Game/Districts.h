@@ -21,7 +21,7 @@ struct Town {
     // Affine transformation from this street frame in metres to a local
     // 15 by 15 neighbourhood in the Mollweide overview. Inactive in villages.
     int field = -1;
-    bool highDensity = false, cold = false;
+    bool highDensity = false, cold = false, roadside = false;
     F chartX{}, chartZ{};
     static constexpr int limit = 16;
     std::array<int16_t, 2 * limit + 1> xLines{}, zLines{};

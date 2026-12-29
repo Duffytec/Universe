@@ -7,6 +7,7 @@
 #include <set>
 #include "Landscape.h"
 #include "Quarters.h"
+#include "Roads.h"
 using namespace tide;
 static void check(bool ok, const char* what) {
     if (!ok)
@@ -44,6 +45,31 @@ void streetVisits(int count) {
     std::cout << count + 4 << " drives, " << stops.size() << " distinct random streets, " << roads
               << " with traffic\n";
 }
+void countryVisits(int count) {
+    std::set<std::pair<int, int>> starts;
+    for (int i = -4; i < count; ++i) {
+        Game g;
+        V goal;
+        auto e = i < 0 ? Exercise(int(Exercise::Country) + i) : Exercise::Country;
+        startExercise(g, e, i < 0 ? 0u : unsigned(i), &goal);
+        const V start = g.car.pos;
+        auto plan = planRoad(start, forward(g.car.yaw), goal, false);
+        check(g.roadSeat() && !g.autoNav && plan.active() && flat(plan.line.back(), goal) < 2.,
+              "country route");
+        auto guide = plan.cue(start, forward(g.car.yaw));
+        check(!guide.reverse && guide.off < 2.6 && guide.remaining > 310., "wrong departure direction");
+        if (i >= 0)
+            starts.emplace(int(start.x), int(start.z));
+        Control c;
+        c.move = 1.;
+        for (int j = 0; j < 470; ++j)
+            g.step(c);
+        check(flat(start, g.car.pos) > 10. && !g.water.contacts && roadSample(g.car.pos).paved(),
+              "country departure");
+    }
+    check(int(starts.size()) * 10 >= 9 * count, "repeated journey");
+    std::cout << (count + 4) << " rural departures, " << starts.size() << " distinct random approaches\n";
+}
 int main(int argc, char** argv) {
     check(argc > 1, "missing path");
     loadLunarStates(argv[1]);
@@ -64,6 +90,11 @@ int main(int argc, char** argv) {
                 g.step(c);
         };
         switch (e) {
+        case Exercise::Lakes:
+        case Exercise::Polders:
+        case Exercise::Delta:
+        case Exercise::Pass:
+        case Exercise::Country:
         case Exercise::Crossroads:
         case Exercise::PortRoad:
         case Exercise::Causeway:
@@ -253,5 +284,7 @@ int main(int argc, char** argv) {
         }
         std::cout << "ok\n";
     }
-    streetVisits(argc > 2 && std::string(argv[2]) == "--all" ? 512 : 16);
+    bool all = argc > 2 && std::string(argv[2]) == "--all";
+    streetVisits(all ? 512 : 16);
+    countryVisits(all ? 768 : 12);
 }

@@ -15,6 +15,22 @@ struct TidalMap {
     struct Shore {
         std::array<uint16_t, groups> tiles;
         std::vector<uint64_t> bits;
+        void read(std::istream& input) {
+            std::array<uint8_t, groups / 4> keys;
+            if (!input.read(reinterpret_cast<char*>(keys.data()), keys.size()))
+                throw std::runtime_error("Truncated shoreline index");
+            int size = 2;
+            for (int k = 0; k < groups; ++k) {
+                int mode = (keys[k >> 2] >> ((k & 3) * 2)) & 3;
+                if (mode == 3)
+                    throw std::runtime_error("Bad shoreline index");
+                tiles[k] = uint16_t(mode < 2 ? mode : size++);
+            }
+            bits.resize(size);
+            bits[1] = ~uint64_t(0);
+            if (!input.read(reinterpret_cast<char*>(bits.data() + 2), size_t(size - 2) * 8))
+                throw std::runtime_error("Truncated shoreline");
+        }
         unsigned wet(int u, int v) const {
             unsigned which = tiles[(v >> 3) * across + (u >> 3)];
             return unsigned((bits[which] >> ((u & 7) + ((v & 7) << 3))) & 1);
@@ -52,6 +68,95 @@ TidalMap world;
 uint64_t cellKey(int i, int j) {
     return (uint64_t(uint32_t(i)) << 32) | uint32_t(j);
 }
+struct Lowlands {
+    static constexpr int scale = 448;
+    static constexpr double width = 32768., fringe = 49600.;
+    struct Area {
+        V p;
+        TidalMap::Shore mask;
+    };
+    std::vector<Area> plains;
+    std::unordered_map<uint64_t, std::vector<uint16_t>> nearby;
+    // Hottest queries (heightfield generation, roads and vegetation)
+    // usually touch only one or two of the same 32 km squares.
+    const std::vector<uint16_t>* cell(double x, double z) const {
+        struct Last {
+            uint64_t key = 0;
+            const std::vector<uint16_t>* indices = nullptr;
+            bool known = false;
+        };
+        thread_local std::array<Last, 16> cache;
+        int i = int(floor(x / width)), j = int(floor(z / width));
+        auto k = cellKey(i, j);
+        auto& q = cache[(i & 3) + 4 * (j & 3)];
+        if (!q.known || q.key != k) {
+            auto it = nearby.find(k);
+            q = {k, it == nearby.end() ? nullptr : &it->second, true};
+        }
+        return q.indices;
+    }
+    void load(const std::filesystem::path& root, const TidalMap& details) {
+        std::ifstream in(root / "lowlands.bin", std::ios::binary);
+        if (!in)
+            return;
+        auto issue = "Damaged plains survey";
+        char tag[8];
+        uint32_t count = 0, spacing = 0;
+        if (!in.read(tag, 8) || std::memcmp(tag, "FTDELTA1", 8) ||
+            !in.read(reinterpret_cast<char*>(&count), 4) || !in.read(reinterpret_cast<char*>(&spacing), 4) ||
+            count != details.water.size() || spacing != scale)
+            throw std::runtime_error(issue);
+        plains.resize(count);
+        auto& places = townSites();
+        for (uint32_t i = 0; i < count; ++i) {
+            uint16_t id = 0;
+            if (!in.read(reinterpret_cast<char*>(&id), 2) || id >= places.size() || places[id].field < 0 ||
+                details.patches[places[id].field].shore != int(i))
+                throw std::runtime_error(issue);
+            auto& area = plains[i];
+            area.p = places[id].pos;
+            area.mask.read(in);
+            for (int z = int(floor((area.p.z - fringe) / width)); z <= int(floor((area.p.z + fringe) / width));
+                 ++z)
+                for (int x = int(floor((area.p.x - fringe) / width));
+                     x <= int(floor((area.p.x + fringe) / width)); ++x)
+                    nearby[cellKey(x, z)].push_back(uint16_t(i));
+        }
+        if (in.peek() != std::char_traits<char>::eof())
+            throw std::runtime_error(issue);
+    }
+    // Blend envelopes use the same local metres as the source resampling.
+    // Very close to town the higher resolution water chart takes precedence.
+    double apply(double x, double z, double height, double local, double finer) const {
+        if (plains.empty() || height > 23. || height < -56. || finer >= .9999)
+            return height;
+        auto list = cell(x, z);
+        if (!list)
+            return height;
+        double total = 0., amount = 0.;
+        for (auto i : *list) {
+            const auto& a = plains[i];
+            double dx = x - a.p.x, dz = z - a.p.z;
+            double d = std::max(std::abs(dx), std::abs(dz));
+            if (d >= fringe)
+                continue;
+            double weight = 1. - smooth((d - 41700.) / (fringe - 41700.));
+            amount += a.mask.amount(dx / scale + 111.5, dz / scale + 111.5) * weight;
+            total += weight;
+        }
+        if (total <= 0.)
+            return height;
+        double presence = std::min(1., total) * (1. - smooth((finer - .46) / .54));
+        // Handle low-lying farms and dyked urban land while keeping open
+        // estuaries wet. No change to mountain lakes or deep ocean basins.
+        double land = std::max(height, 2.85 + std::clamp(local * .196, -1.12, 2.23));
+        double sea = std::min(height, -4.17 + std::clamp(local * .14, -1.55, 1.16));
+        double blend = smooth((amount / total - .19) / .62);
+        double fill = (land - height) * smooth((height + 56.) / 41.);
+        double cut = (sea - height) * smooth((23. - height) / 15.);
+        return height + presence * (fill * (1. - blend) + cut * blend);
+    }
+} lowlands;
 const std::vector<uint16_t>* chartAt(double x, double z) {
     struct Cell {
         uint64_t key = 0;
@@ -116,20 +221,8 @@ void loadCoast(const std::filesystem::path& root) {
         q.baseZ = 7.5 + y - floor(y);
         read(q.elevation.data(), span * span);
         if (flag) {
-            std::array<uint8_t, groups / 4> keys;
-            read(keys.data(), keys.size());
             q.shore = int(next.water.size());
-            auto& detail = next.water.emplace_back();
-            int size = 2;
-            for (int k = 0; k < groups; ++k) {
-                int mode = (keys[k >> 2] >> ((k & 3) * 2)) & 3;
-                if (mode == 3)
-                    throw std::runtime_error(issue);
-                detail.tiles[k] = uint16_t(mode < 2 ? mode : size++);
-            }
-            detail.bits.resize(size);
-            detail.bits[1] = ~uint64_t(0);
-            read(detail.bits.data() + 2, size_t(size - 2) * 8);
+            next.water.emplace_back().read(f);
         }
         for (int v = int(floor((q.p.z - support) / chart)); v <= int(floor((q.p.z + support) / chart)); ++v)
             for (int u = int(floor((q.p.x - support) / chart)); u <= int(floor((q.p.x + support) / chart)); ++u)
@@ -154,6 +247,7 @@ void loadCoast(const std::filesystem::path& root) {
     }
     if (hills.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Trailing uplands data");
+    lowlands.load(root, next);
     world = std::move(next);
 }
 
@@ -209,7 +303,7 @@ double coastalGround(double x, double z, double mean, double local) {
     auto q = coastalSurvey(x, z);
     double h = mean - 2. + local;
     if (q.strength <= 0.)
-        return h;
+        return lowlands.apply(x, z, h, local, 0.);
     double a = q.elevation;
     // Leave the fine-scale surface texture but do not add a second ridge.
     local *= 1. - .76 * q.detail;
@@ -230,6 +324,7 @@ double coastalGround(double x, double z, double mean, double local) {
     // hundreds of metres above a mapped channel. Give the shore priority
     // while it is reliable and fade back to the world DEM at its rim.
     double priority = smooth((q.mapped - .21) / .51) * smooth((24. - a) / 14.);
-    return h + (level - h) * (q.strength + priority * (1. - q.strength));
+    double value = h + (level - h) * (q.strength + priority * (1. - q.strength));
+    return lowlands.apply(x, z, value, local, q.mapped);
 }
 } // namespace tide

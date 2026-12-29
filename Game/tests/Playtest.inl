@@ -360,6 +360,18 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                 press(GLFW_KEY_M);
                 require(!u.map && !g.autoNav && g.velocity == 0., "player owns port steering");
             }
+            if (which >= int(Exercise::Lakes) && which <= int(Exercise::Country)) {
+                auto& u = app.ui;
+                finishRoad();
+                require(u.road.active() && !g.autoNav && g.velocity < .1, "manual journey start");
+                require(!u.road.cue(g.car.pos, forward(g.car.yaw)).reverse, "forward route");
+                press(GLFW_KEY_M);
+                press(GLFW_KEY_F);
+                require(u.map && u.pointAway && u.road.active() && u.layer(g) == 0, "road overview");
+                press(GLFW_KEY_M);
+                press(GLFW_KEY_N);
+                require(!u.map && !u.road.active(), "stop directions in the car");
+            }
             if (which == int(Exercise::Drive)) {
                 int previous = g.coach;
                 press(GLFW_KEY_RIGHT_BRACKET);

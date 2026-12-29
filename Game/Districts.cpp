@@ -1,4 +1,5 @@
 #include "Roads.h"
+#include "Corridors.h"
 #include "Viaduct.h"
 #include "Quarters.h"
 #include "Forecourt.h"
@@ -188,7 +189,7 @@ void trimShore(Town& t) {
         }
     }
 }
-Town propose(int i, int j) {
+Town propose(int i, int j, bool roadside = false) {
     Town t;
     t.i = i;
     t.j = j;
@@ -234,7 +235,7 @@ Town propose(int i, int j) {
     } else {
         double prob = (.114 + .904 * sqrt(urban)) * (1. - .78 * region.roughness) * (1. - .61 * region.dryness);
         prob *= 1. - .69 * smooth((region.forest - .474) * 2.17);
-        if (rng.next() > std::max(prob, local * .927) || (region.mean < -22. && !mappedLand) ||
+        if ((rng.next() > std::max(prob, local * .927) && !roadside) || (region.mean < -22. && !mappedLand) ||
             region.mean > region.snow + 440.)
             return t;
         // Try a few footprints before accepting a hill or a marsh. The best
@@ -318,6 +319,82 @@ Town propose(int i, int j) {
     return t;
 }
 } // namespace
+
+namespace {
+struct Corridor {
+    std::vector<uint32_t> marks;
+    // No per-cell hash table or per-road allocations during play.
+    // Only allocate the row directory if this data pack is present.
+    std::vector<uint32_t> rows;
+    unsigned find(int i, int j) const {
+        if (rows.empty() || i < -8192 || i >= 8192 || j < -8192 || j >= 8192)
+            return 16u;
+        auto k = trailKey(i, j);
+        auto a = marks.begin() + rows[j + 8192], b = marks.begin() + rows[j + 8193];
+        auto it = std::lower_bound(a, b, k);
+        return it == b || (*it >> 4) != (k >> 4) ? 16u : *it & 15u;
+    }
+} corridor;
+} // namespace
+void loadRoadside(const std::filesystem::path& root) {
+    std::ifstream f(root / "corridors.bin", std::ios::binary | std::ios::ate);
+    if (!f)
+        return;
+    char tag[8];
+    std::streamoff size = f.tellg();
+    f.seekg(0);
+    Corridor data;
+    if (size < 8 || size > 4 * 1024 * 1024 || (size - 8) % 4 || !f.read(tag, 8) ||
+        std::string(tag, 8) != "FTWAY001")
+        throw std::runtime_error("Invalid intercity survey");
+    data.marks.resize(size_t((size - 8) / 4));
+    if (!f.read(reinterpret_cast<char*>(data.marks.data()), size - 8))
+        throw std::runtime_error("Truncated intercity survey");
+    data.rows.resize(16385);
+    for (size_t k = 0; k < data.marks.size(); ++k) {
+        auto v = data.marks[k];
+        if (k && (data.marks[k - 1] >> 4) >= (v >> 4))
+            throw std::runtime_error("Unsorted intercity survey");
+        data.rows[1 + (v >> 18)]++;
+    }
+    for (int j = 1; j <= 16384; ++j)
+        data.rows[j] += data.rows[j - 1];
+    corridor = std::move(data);
+}
+Town roadsideJunction(double draw) {
+    if (corridor.marks.empty())
+        return {};
+    auto code =
+        corridor.marks[std::min(corridor.marks.size() - 1, size_t(saturate(draw) * corridor.marks.size()))];
+    return district(int((code >> 4) & 16383u) - 8192, int(code >> 18) - 8192);
+}
+Town roadsideSite(int i, int j, unsigned bearing) {
+    // Keep the original seed and all geophysical rejection criteria.
+    // There is room for a tiny road junction on just two opposite corners.
+    auto t = propose(i, j, true);
+    if (!t.exists() || t.place >= 0 || trunk(i, j))
+        return {};
+    t.roadside = true;
+    t.field = -1;
+    t.city = {};
+    t.highDensity = false;
+    t.nx = t.nz = 1;
+    t.intensity = .063;
+    t.yaw = (bearing & 15u) * (pi / 32.);
+    t.u = right(t.yaw);
+    t.v = forward(t.yaw) * -1.;
+    t.occupancy = {};
+    for (int k : {-1, 0}) {
+        int x = t.seed & 1 ? k : -k - 1;
+        t.occupancy[k + Town::limit] = 1u << (x + Town::limit);
+    }
+    // The original proposal may have jittered the first interior road.
+    for (int k : {-1, 1}) {
+        t.xLines[Town::limit + k] = int16_t(k * t.sx);
+        t.zLines[Town::limit + k] = int16_t(k * t.sz);
+    }
+    return t;
+}
 
 void loadPlaces(const std::filesystem::path& directory) {
     std::ifstream f(directory / "places.bin", std::ios::binary);
@@ -445,6 +522,11 @@ Slot& seedTown(int i, int j) {
     bool loaded = !index.places.empty();
     if (q.i != i || q.j != j || q.loaded != loaded) {
         q = {i, j, loaded, false, propose(i, j)};
+        if (!q.t.exists()) {
+            unsigned turn = corridor.find(i, j);
+            if (turn < 16)
+                q.t = roadsideSite(i, j, turn);
+        }
         q.compact = std::hypot(q.t.halfX(), q.t.halfZ());
     }
     return q;
@@ -466,7 +548,7 @@ void extend(Town& t) {
             if (i == t.i && j == t.j)
                 continue;
             auto& other = seedTown(i, j);
-            if (!other.t.exists())
+            if (!other.t.exists() || other.t.roadside)
                 continue;
             double d = flat(t.p, other.t.p);
             const double split = centre == (other.t.place >= 0) ? .5 : centre ? .606 : .394;
@@ -820,14 +902,22 @@ bool permitted(const Town& a, const Town& b, const Approaches& path) {
         return m.ok;
     auto from = path.from.tip, to = path.to.tip;
     auto cheap = [&]() {
-        if (std::max(a.p.y, b.p.y) < 21. && path.run < 3100.)
+        if (!a.roadside && !b.roadside && std::max(a.p.y, b.p.y) < 21. && path.run < 3100.)
             return true;
         int n = std::clamp(int(path.run / 423.), 3, 19);
         double up = path.run * .0825 / n;
         double floor = from.y, ceiling = from.y;
+        // A candidate regional road cannot turn an offshore sandbar into a
+        // cheap land route. Short river valleys may use the existing spans.
+        int water = 0;
         for (int i = 1; i < n; ++i) {
             V p = mix(from, to, double(i) / n);
             double h = naturalElevation(p.x, p.z);
+            if (a.roadside || b.roadside) {
+                water = h < -3. ? water + 1 : 0;
+                if (h < -26. || water * path.run / n > 1450.)
+                    return false;
+            }
             floor = std::max(floor - up, h - (91. + 93. * smooth((h - 1670.) / 630.)));
             ceiling = std::min(ceiling + up, h + 66.);
             if (floor > ceiling)
@@ -861,6 +951,10 @@ bool neighbours(const Town& a, const Town& b) {
             if ((i == a.i && j == a.j) || (i == b.i && j == b.j))
                 continue;
             Town c = district(i, j);
+            // Keep every established connection. The survey excludes
+            // junctions on top of those roads before accepting a site.
+            if (c.roadside && !a.roadside && !b.roadside)
+                continue;
             // An unusable shortcut must not suppress the next valley route.
             if (!c.exists() || std::max(d2(a.p, c.p), d2(b.p, c.p)) >= dd * .939)
                 continue;
@@ -2163,6 +2257,10 @@ double gradeLandscape(double x, double z, double natural, Pavement* paint, bool 
     return earthworks(x, z, natural, paint, bed);
 }
 
+bool passable(const Town& a, const Town& b) {
+    double r = d2(a.p, b.p);
+    return a.exists() && b.exists() && r >= square(1020.) && r <= square(8280.) && canGrade(a, b);
+}
 RoadArc throughRoad(const Town& a, const Town& b) {
     // Build a connection in the same canonical order as Page::prepare.
     // Inverting the road after fitting it preserves every terrain bend.
@@ -2868,45 +2966,87 @@ struct LocalName {
     const char* ascii;
     const char* local;
 };
-constexpr LocalName translations[] = {{"Shanghai", "上海"},       {"Wuhu", "芜湖"},
-                                      {"Xuanzhou", "宣州"},       {"Taizhou", "泰州"},
-                                      {"Tongling", "铜陵"},       {"New York", "纽约"},
-                                      {"Tokyo", "东京"},          {"Paris", "巴黎"},
-                                      {"Sydney", "悉尼"},         {"Beijing", "北京"},
-                                      {"Shenzhen", "深圳"},       {"Guangzhou", "广州"},
-                                      {"Hangzhou", "杭州"},       {"Nanjing", "南京"},
-                                      {"Ningbo", "宁波"},         {"Chengdu", "成都"},
-                                      {"Changsha", "长沙"},       {"Chongqing", "重庆"},
-                                      {"Tianjin", "天津"},        {"Hong Kong", "香港"},
-                                      {"Wuhan", "武汉"},          {"Xian", "西安"},
-                                      {"Lhasa", "拉萨"},          {"Harbin", "哈尔滨"},
-                                      {"Suzhou", "苏州"},         {"Xiamen", "厦门"},
-                                      {"Qingdao", "青岛"},        {"Dalian", "大连"},
-                                      {"Wuxi", "无锡"},           {"London", "伦敦"},
-                                      {"Vienna", "维也纳"},       {"San Francisco", "旧金山"},
-                                      {"Los Angeles", "洛杉矶"},  {"Rome", "罗马"},
-                                      {"Cairo", "开罗"},          {"Moscow", "莫斯科"},
-                                      {"Berlin", "柏林"},         {"Amsterdam", "阿姆斯特丹"},
-                                      {"Singapore", "新加坡"},    {"Osaka", "大阪"},
-                                      {"Seoul", "首尔"},          {"Cape Town", "开普敦"},
-                                      {"Bangkok", "曼谷"},        {"New Delhi", "新德里"},
-                                      {"Melbourne", "墨尔本"},    {"Madrid", "马德里"},
-                                      {"Vancouver", "温哥华"},    {"Toronto", "多伦多"},
-                                      {"Istanbul", "伊斯坦布尔"}, {"Hong Kong SAR", "香港"},
-                                      {"Yokohama", "横滨"},       {"Kawasaki", "川崎"},
-                                      {"Lisbon", "里斯本"},       {"Setubal", "塞图巴尔"},
-                                      {"Rotterdam", "鹿特丹"},    {"Leipzig", "莱比锡"},
-                                      {"Rouen", "鲁昂"},          {"Lille", "里尔"},
-                                      {"Alexandria", "亚历山大"}, {"Incheon", "仁川"},
-                                      {"Turin", "都灵"},          {"Milan", "米兰"},
-                                      {"San Diego", "圣迭戈"},    {"Newcastle", "纽卡斯尔"},
-                                      {"Zhuhai", "珠海"},         {"Oxford", "牛津"},
-                                      {"Taipei", "台北"},         {"Hsinchu", "新竹"},
-                                      {"Taichung", "台中"},       {"Nantong", "南通"},
-                                      {"Changzhou", "常州"},      {"Huzhou", "湖州"},
-                                      {"Jiaxing", "嘉兴"},        {"Shaoxing", "绍兴"},
-                                      {"Yangzhou", "扬州"},       {"Zhenjiang", "镇江"},
-                                      {"Yancheng", "盐城"},       {"Jinhua", "金华"},
+constexpr LocalName translations[] = {{"Shanghai", "上海"},
+                                      {"Maanshan", "马鞍山"},
+                                      {"Pune", "浦那"},
+                                      {"Mumbai", "孟买"},
+                                      {"Wuhu", "芜湖"},
+                                      {"Xuanzhou", "宣州"},
+                                      {"Taizhou", "泰州"},
+                                      {"Tongling", "铜陵"},
+                                      {"New York", "纽约"},
+                                      {"Tokyo", "东京"},
+                                      {"Paris", "巴黎"},
+                                      {"Sydney", "悉尼"},
+                                      {"Beijing", "北京"},
+                                      {"Shenzhen", "深圳"},
+                                      {"Guangzhou", "广州"},
+                                      {"Hangzhou", "杭州"},
+                                      {"Nanjing", "南京"},
+                                      {"Ningbo", "宁波"},
+                                      {"Chengdu", "成都"},
+                                      {"Changsha", "长沙"},
+                                      {"Chongqing", "重庆"},
+                                      {"Tianjin", "天津"},
+                                      {"Hong Kong", "香港"},
+                                      {"Wuhan", "武汉"},
+                                      {"Xian", "西安"},
+                                      {"Lhasa", "拉萨"},
+                                      {"Harbin", "哈尔滨"},
+                                      {"Suzhou", "苏州"},
+                                      {"Xiamen", "厦门"},
+                                      {"Qingdao", "青岛"},
+                                      {"Dalian", "大连"},
+                                      {"Wuxi", "无锡"},
+                                      {"London", "伦敦"},
+                                      {"Vienna", "维也纳"},
+                                      {"San Francisco", "旧金山"},
+                                      {"Los Angeles", "洛杉矶"},
+                                      {"Rome", "罗马"},
+                                      {"Cairo", "开罗"},
+                                      {"Moscow", "莫斯科"},
+                                      {"Berlin", "柏林"},
+                                      {"Amsterdam", "阿姆斯特丹"},
+                                      {"Singapore", "新加坡"},
+                                      {"Osaka", "大阪"},
+                                      {"Seoul", "首尔"},
+                                      {"Cape Town", "开普敦"},
+                                      {"Bangkok", "曼谷"},
+                                      {"New Delhi", "新德里"},
+                                      {"Melbourne", "墨尔本"},
+                                      {"Madrid", "马德里"},
+                                      {"Vancouver", "温哥华"},
+                                      {"Toronto", "多伦多"},
+                                      {"Istanbul", "伊斯坦布尔"},
+                                      {"Hong Kong SAR", "香港"},
+                                      {"Yokohama", "横滨"},
+                                      {"Kawasaki", "川崎"},
+                                      {"Lisbon", "里斯本"},
+                                      {"Setubal", "塞图巴尔"},
+                                      {"Rotterdam", "鹿特丹"},
+                                      {"Leipzig", "莱比锡"},
+                                      {"Rouen", "鲁昂"},
+                                      {"Lille", "里尔"},
+                                      {"Alexandria", "亚历山大"},
+                                      {"Incheon", "仁川"},
+                                      {"Turin", "都灵"},
+                                      {"Milan", "米兰"},
+                                      {"San Diego", "圣迭戈"},
+                                      {"Newcastle", "纽卡斯尔"},
+                                      {"Zhuhai", "珠海"},
+                                      {"Oxford", "牛津"},
+                                      {"Taipei", "台北"},
+                                      {"Hsinchu", "新竹"},
+                                      {"Taichung", "台中"},
+                                      {"Nantong", "南通"},
+                                      {"Changzhou", "常州"},
+                                      {"Huzhou", "湖州"},
+                                      {"Jiaxing", "嘉兴"},
+                                      {"Shaoxing", "绍兴"},
+                                      {"Yangzhou", "扬州"},
+                                      {"Zhenjiang", "镇江"},
+                                      {"Yancheng", "盐城"},
+                                      {"Jinhua", "金华"},
                                       {"Hefei", "合肥"}};
 std::string normalise(std::string input) {
     for (auto& ch : input)
@@ -2929,6 +3069,8 @@ std::string townLabel(const Town& t) {
         return {};
     if (t.place >= 0)
         return placeName(index.places[t.place]);
+    if (t.roadside)
+        return "乡镇 " + std::to_string(1000 + t.seed % 9000);
     if (!t.i && !t.j)
         return "北岸";
     if (!t.i && t.j == 1)

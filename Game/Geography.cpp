@@ -1,4 +1,5 @@
 #include "Geography.h"
+#include "Corridors.h"
 #include "Coast.h"
 #include "Wharf.h"
 #include "Quarters.h"
@@ -279,7 +280,9 @@ void loadRelief(const std::filesystem::path& directory, GroundData level) {
         loadPlaces(directory);
         loadCoast(directory);
         loadTerraces(directory);
-        if (level != GroundData::Terrain)
+        if (level != GroundData::RuralSurvey)
+            loadRoadside(directory);
+        if (level != GroundData::Terrain && level != GroundData::RuralSurvey)
             loadFrontages(directory);
         if (level == GroundData::Full || level == GroundData::CourtSurvey) {
             loadBerths(directory);

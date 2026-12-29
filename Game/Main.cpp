@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1206;
+constexpr int lastScene = 1226;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1960,6 +1960,21 @@ Game scene(int n) {
             86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
             86400.);
     }
+    if (n >= 1207 && n <= 1226) {
+        g = Game{};
+        V goal;
+        startExercise(g, Exercise(int(Exercise::Lakes) + (n - 1207) % 5), 0, &goal);
+        g.toastTime = 0.;
+        if (n >= 1222) {
+            auto way = planRoad(g.car.pos, forward(g.car.yaw), goal, false);
+            V eye = g.car.pos + right(g.car.yaw) * 93. - forward(g.car.yaw) * 86. + V(0., 128., 0.);
+            V dir = unit(way.sample(145.) - eye);
+            g.mode = Mode::Drone;
+            g.thirdPerson = false;
+            g.drone = {eye, azimuth(dir), asin(dir.y)};
+            g.quad.start(g.drone);
+        }
+    }
     if (n >= 1186 && n <= 1200) {
         g = Game{};
         startExercise(g, Exercise(int(Exercise::Arcades) + (n - 1186) % 5));
@@ -2562,6 +2577,7 @@ struct Controller {
     Display ui;
     Game game;
     std::unique_ptr<Game> suspended, preview;
+    V previewGoal;
     RoadPlan suspendedRoad;
     RoadRequest roadSearch;
     void selectRoad(bool onMap, int pin = -1) {
@@ -2614,7 +2630,7 @@ struct Controller {
     const Game& practiceView() {
         if (!preview || prepared != ui.exercise) {
             preview = std::make_unique<Game>();
-            startExercise(*preview, Exercise(ui.exercise), visits);
+            startExercise(*preview, Exercise(ui.exercise), visits, &previewGoal);
             prepared = ui.exercise;
         }
         return *preview;
@@ -2624,8 +2640,13 @@ struct Controller {
         practiceView();
         game = std::move(*preview);
         if (chosen == int(Exercise::Roam) || chosen == int(Exercise::WorldPorts) ||
-            chosen == int(Exercise::Backstreet))
+            chosen == int(Exercise::Backstreet) || chosen == int(Exercise::Country))
             ++visits;
+        if (previewGoal != V{} && game.roadSeat()) {
+            ui.roadFailed = -100.;
+            roadSearch.submit(game.car.pos, forward(game.car.yaw), previewGoal, false, false);
+        }
+        previewGoal = {};
         preview.reset();
         prepared = -1;
         ui.lunarPractice = chosen == int(Exercise::Descent);
@@ -3370,6 +3391,12 @@ struct Controller {
                     ui.wheel = ui.panX = ui.panZ = 0.;
                     ui.pointAway = true;
                 }
+                ui.actions.clear();
+                return;
+            }
+            if (k == GLFW_KEY_F && (layer == 0 || layer == 1) && ui.roadMode(game) && ui.road.active()) {
+                ui.alternate = false;
+                ui.frameRoute(game);
                 ui.actions.clear();
                 return;
             }
@@ -5515,6 +5542,25 @@ int main(int argc, char** argv) {
                         ui.trial = !ui.title;
                         ui.resetView(g);
                         g.toastTime = 0.;
+                    }
+                    if (i >= 1207 && i <= 1226) {
+                        ui.exercise = int(Exercise::Lakes) + (i - 1207) % 5;
+                        ui.map = i >= 1217 && i <= 1221;
+                        ui.title = ui.practiceOpen = i >= 1212 && i <= 1216;
+                        ui.trial = !ui.title;
+                        ui.keyFocus = true;
+                        ui.resetView(g);
+                        if (!ui.title && i < 1222) {
+                            V goal;
+                            g = Game{};
+                            startExercise(g, Exercise(ui.exercise), 0, &goal);
+                            g.toastTime = 0.;
+                            ui.road = planRoad(g.car.pos, forward(g.car.yaw), goal, false);
+                            if (!ui.road.active())
+                                throw std::runtime_error("no long-drive start");
+                            if (ui.map)
+                                ui.frameRoute(g);
+                        }
                     }
                     if (i >= 1201 && i <= 1206) {
                         static constexpr Exercise starts[]{Exercise::Drive,     Exercise::Bends,

@@ -75,7 +75,7 @@ bool accessible(const Berth& b) {
     }
     return true;
 }
-std::vector<Choice> surveyPort(const Source& port, int city, const TownSite& town) {
+std::vector<Choice> surveyPort(const Source& port, int city, const TownSite& town, bool refine) {
     const V marked = groundPoint(port.pos);
     std::vector<Choice> choices;
     // Restrict the search to the surveyed coast of a nearby city. When a
@@ -84,9 +84,11 @@ std::vector<Choice> surveyPort(const Source& port, int city, const TownSite& tow
     double r = flat(centre, town.pos);
     if (r > 5900.)
         centre = mix(town.pos, marked, 5900. / r);
-    for (int j = -81; j <= 81; ++j)
-        for (int i = -81; i <= 81; ++i) {
-            V p = centre + V{78. * i, 0., 78. * j};
+    const int cells = refine ? 162 : 81;
+    double pitch = refine ? 39. : 78.;
+    for (int j = -cells; j <= cells; ++j)
+        for (int i = -cells; i <= cells; ++i) {
+            V p = centre + V{pitch * i, 0., pitch * j};
             double dist = flat(marked, p);
             if (dist > 13800. || flat(p, town.pos) > 12900. || flat(p, {}) < 19400.)
                 continue;
@@ -228,6 +230,38 @@ std::vector<BerthRecord> fit(const std::vector<Source>& ports) {
     std::vector<BerthRecord> out;
     std::vector<int> cities(sites.size());
     int near = 0, wet = 0;
+    auto trySite = [&](const Source& port, int city, bool refine) {
+        auto& site = sites[city];
+        auto options = surveyPort(port, city, site, refine);
+        if (!options.empty() && !refine)
+            ++wet;
+        std::vector<V> tried;
+        for (auto& choice : options) {
+            if (tried.size() >= (refine ? 96u : 68u))
+                break;
+            Berth b(choice.record);
+            if (std::any_of(out.begin(), out.end(),
+                            [&](BerthRecord q) { return flat(b.edge, Berth(q).edge) < 485.; }))
+                continue;
+            if (std::any_of(tried.begin(), tried.end(),
+                            [&](V v) { return flat(b.edge, v) < (refine ? 49. : 109.); }))
+                continue;
+            if (!accessible(b))
+                continue;
+            tried.push_back(b.edge);
+            if (!connect(choice.record))
+                continue;
+            int away = int(flightDistance(port.pos, geography(b.edge)));
+            std::cout << port.id << " " << port.name << " / " << site.name << " city " << city << " offset "
+                      << away << " m to centre " << int(flat(b.edge, site.pos)) << " m road "
+                      << int(length(Berth(choice.record).along)) << " m" << (refine ? " refined" : "") << "\n";
+            out.push_back(choice.record);
+            ++cities[city];
+            return true;
+        }
+        return false;
+    };
+    std::vector<std::pair<int, int>> retry;
     for (const auto& port : ports) {
         double best = 23400.;
         int city = -1;
@@ -243,34 +277,15 @@ std::vector<BerthRecord> fit(const std::vector<Source>& ports) {
         if (city < 0 || cities[city] >= 3)
             continue;
         ++near;
-        auto& site = sites[city];
-        auto options = surveyPort(port, city, site);
-        if (!options.empty())
-            ++wet;
-        std::vector<V> tried;
-        for (auto& choice : options) {
-            if (tried.size() >= 68)
-                break;
-            Berth b(choice.record);
-            if (std::any_of(out.begin(), out.end(),
-                            [&](BerthRecord q) { return flat(b.edge, Berth(q).edge) < 485.; }))
-                continue;
-            if (std::any_of(tried.begin(), tried.end(), [&](V v) { return flat(b.edge, v) < 109.; }))
-                continue;
-            if (!accessible(b))
-                continue;
-            tried.push_back(b.edge);
-            if (!connect(choice.record))
-                continue;
-            int away = int(flightDistance(port.pos, geography(b.edge)));
-            std::cout << port.id << " " << port.name << " / " << site.name << " city " << city << " offset "
-                      << away << " m to centre " << int(flat(b.edge, site.pos)) << " m road "
-                      << int(length(Berth(choice.record).along)) << " m\n";
-            out.push_back(choice.record);
-            ++cities[city];
-            break;
-        }
+        if (!trySite(port, city, false))
+            retry.emplace_back(port.id, city);
     }
+    // Refine unresolved shores only after the established terminals have
+    // reserved their footprints. Recheck the identical access requirements.
+    for (auto [id, city] : retry)
+        if (cities[city] < 3)
+            trySite(ports[id], city, true);
+    std::sort(out.begin(), out.end(), [](auto a, auto b) { return a.port < b.port; });
     std::cout << ports.size() << " catalogue entries, " << near << " near mapped cities, " << wet
               << " on viable shores, "
               << std::count_if(cities.begin(), cities.end(), [](int i) { return i > 0; }) << " cities served\n";
