@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1200;
+constexpr int lastScene = 1206;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -2598,27 +2598,14 @@ struct Controller {
             return;
         if (!plan.active()) {
             ui.roadFailed = ui.uiTime;
-            game.say("附近没有连通的公路    M    移动准星选择城镇");
+            ui.roadLimited = plan.limit;
+            game.say(plan.limit ? "路线搜索到达上限    M    请分段选点"
+                                : "附近没有连通的公路    M    移动准星选择城镇");
             return;
         }
         ui.road = std::move(plan);
-        if (onMap && ui.map && ui.layer(game) == 0) {
-            ui.pointAway = true;
-            ui.roadFocus = (pilot.pos + ui.road.line.back()) * .5;
-            auto geo = game.mapGeo(ui.roadFocus);
-            ui.angle = geo.lon;
-            ui.incline = geo.lat;
-            ui.panX = ui.panZ = ui.wheel = 0.;
-            double desired = std::clamp(1.6 * flat(pilot.pos, ui.road.line.back()), 1680., 15100.);
-            double a = 1., b = 2.85;
-            for (int k = 0; k < 16; ++k) {
-                ui.zoom = (a + b) * .5;
-                if (ui.globeSpan(game) > desired)
-                    a = ui.zoom;
-                else
-                    b = ui.zoom;
-            }
-        }
+        if (onMap && ui.map && ui.layer(game) == 0)
+            ui.frameRoute(game);
         game.say(("公路导航    " + ui.road.destination).c_str());
     }
     int prepared = -1, runningExercise = -1;
@@ -5528,6 +5515,27 @@ int main(int argc, char** argv) {
                         ui.trial = !ui.title;
                         ui.resetView(g);
                         g.toastTime = 0.;
+                    }
+                    if (i >= 1201 && i <= 1206) {
+                        static constexpr Exercise starts[]{Exercise::Drive,     Exercise::Bends,
+                                                           Exercise::PortRoad,  Exercise::Crossroads,
+                                                           Exercise::Esplanade, Exercise::Drive};
+                        static constexpr const char* towns[]{"Nanjing",  "Suzhou",  "Hangzhou",
+                                                             "Yokohama", "Setubal", "Shanghai"};
+                        g = Game{};
+                        startExercise(g, starts[i - 1201]);
+                        g.toastTime = 0.;
+                        ui.map = ui.trial = true;
+                        ui.exercise = int(starts[i - 1201]);
+                        ui.resetView(g);
+                        auto found = matchPlace(towns[i - 1201]);
+                        if (found.empty())
+                            throw std::runtime_error("no city");
+                        const auto target = groundPoint(townSites()[found.front()].location);
+                        ui.road = planRoad(g.car.pos, forward(g.car.yaw), target, false);
+                        if (!ui.road.active())
+                            throw std::runtime_error("no route");
+                        ui.frameRoute(g);
                     }
                     if (i >= 1186 && i <= 1200) {
                         ui.title = ui.practiceOpen = i >= 1191 && i <= 1195;

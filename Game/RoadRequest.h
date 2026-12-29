@@ -2,6 +2,7 @@
 #include "Roads.h"
 #include <chrono>
 #include <future>
+#include <memory>
 
 namespace tide {
 // Never launch a second search while the first one holds world pages.
@@ -17,24 +18,31 @@ class RoadRequest {
         RoadPlan plan;
     };
     bool waiting = false, ignore = false;
+    std::shared_ptr<std::atomic_bool> stop;
     std::future<Result> job;
     void launch() {
         waiting = ignore = false;
-        job = std::async(std::launch::async,
-                         [q = next] { return Result{q, planRoad(q.origin, q.face, q.target, q.automatic)}; });
+        stop = std::make_shared<std::atomic_bool>(false);
+        job = std::async(std::launch::async, [q = next, flag = stop] {
+            return Result{q, planRoad(q.origin, q.face, q.target, q.automatic, flag.get())};
+        });
     }
 
   public:
+    ~RoadRequest() { cancel(); }
     void submit(V origin, V face, V target, bool automatic, bool onMap) {
         next = {origin, face, target, automatic, onMap};
-        if (job.valid())
+        if (job.valid()) {
+            stop->store(true, std::memory_order_relaxed);
             waiting = true;
-        else
+        } else
             launch();
     }
     void cancel() {
         waiting = false;
         ignore = true;
+        if (stop)
+            stop->store(true, std::memory_order_relaxed);
     }
     bool busy() const { return job.valid() && (waiting || !ignore); }
     bool poll(RoadPlan& plan, V& origin, bool& onMap) {

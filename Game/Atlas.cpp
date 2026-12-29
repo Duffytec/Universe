@@ -475,8 +475,10 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
     for (double k : {0., .5, 1.})
         tile(x + k * metres * scale - 1, y - 4, 2, 8, paper);
     text(f("%.0f m", metres), x, y - 18, 14, paper);
+    mapCompass(pane, g.system ? 0. : gridNorth(g.alpine ? valleyOrigin() + origin : origin));
+}
+void Hud::mapCompass(double pane, double north) {
     dot(pane - 50, 128, 25, navy);
-    double north = g.system ? 0. : gridNorth(g.alpine ? valleyOrigin() + origin : origin);
     V base(pane - 50, 128, 0), toward(sin(north), -cos(north), 0), b(cos(north), sin(north), 0);
     V tag = base + toward * 14., tip = base + toward * 5., tail = base - toward * 15.;
     text("N", tag.x, tag.y, 13, mint, .5);
@@ -499,6 +501,41 @@ double Display::globeSpan(const Game& g) const {
     double end = localSpan(g) / .85;
     double progress = saturate(log(zoom) / log(2.85));
     return start * std::pow(end / start, progress);
+}
+void Display::frameRoute(const Game& g) {
+    if (!road.active())
+        return;
+    pointAway = true;
+    V lo = g.active().pos, hi = lo;
+    for (auto p : road.line) {
+        lo.x = std::min(lo.x, p.x);
+        lo.z = std::min(lo.z, p.z);
+        hi.x = std::max(hi.x, p.x);
+        hi.z = std::max(hi.z, p.z);
+    }
+    roadFocus = (lo + hi) * .5;
+    auto geo = g.mapGeo(roadFocus);
+    angle = geo.lon;
+    incline = geo.lat;
+    panX = panZ = wheel = 0.;
+    double aspect = std::max(.32, (canvasX - 318.) / std::max(1., canvasY));
+    // During the globe transition a ground rectangle may rotate, so
+    // bound the whole line in both map bases, not just the end points.
+    double desired = std::max(1680., 1.59 * std::max((hi.x - lo.x) / aspect, hi.z - lo.z));
+    if (desired > 79000.) {
+        double radius = 0.;
+        for (auto p : road.line)
+            radius = std::max(radius, flat(roadFocus, p));
+        desired = std::max(desired, 2.93 * radius / std::min(1., aspect));
+    }
+    double a = 1., b = 2.85;
+    for (int k = 0; k < 16; ++k) {
+        zoom = (a + b) * .5;
+        if (globeSpan(g) > desired)
+            a = zoom;
+        else
+            b = zoom;
+    }
 }
 void Display::slideChart(const Game& g, double dx, double dy) {
     if (g.onMoon()) {
@@ -698,7 +735,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     sample(8, engine->atlas);
     chart.set("lotGrid", V{});
     if (!g.site() && g.streaming() && (layer == 0 || layer == 1))
-        roadChart(origin, span, cx, cy, pane, u, g);
+        roadChart(origin, span, cx, cy, pane, u, g, morph, globeRadius, gridEast, gridUp, front);
     if (layer == 3)
         drawStars(g, cat, u, cx, cy, pane);
     glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -863,9 +900,15 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                 line(p.x + dir * 9, p.y + (yy < p.y ? -9 : 9), p.x + dir * 37, yy, 1.4, gold);
                 double tx = p.x + dir * 93;
                 tile(tx - 56, yy - 18, 112, 36, navy);
-                text(!g.site() && groundChart && span < 22000. ? (g.mode == Mode::Car ? "当前车辆" : "当前位置")
-                                                               : surfaceName,
-                     tx, yy, 16, paper, .5);
+                std::string tag = surfaceName;
+                if (!g.site() && groundChart && span < 2250000.) {
+                    tag = regionLabel(g.active().pos);
+                    if (flat(g.active().pos, initial) < 420.)
+                        tag = "昼岸港";
+                    if (tag.empty() || measure(tag, 16.) > 101. || span < 22000.)
+                        tag = g.mode == Mode::Car ? "当前车辆" : "当前位置";
+                }
+                text(tag, tx, yy, 16, paper, .5);
                 hotspot(tx - 56, yy - 18, 112, 36, switchB);
                 hotspot(p.x - 18, p.y - 18, 36, 36, switchB);
             }
@@ -881,9 +924,12 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
              : g.system == 1 ? "回声   /   ECHO 09"
                              : "比邻星 b   /   PROX b",
              x0, 115, 14, mint);
-        text(surfaceName, x0, 165, 31, paper);
+        text(!g.site() && groundChart && u.road.active() && span > 17800. ? "公路导航" : surfaceName, x0, 165,
+             31, paper);
         rule(202);
         if (groundChart && span > localSpan(g) * 2.4) {
+            if (!g.site() && span < 2250000.)
+                mapCompass(pane, bearing);
             double lim = span * 115. / height;
             double decade = pow(10., floor(log10(lim)));
             double step = lim / decade >= 5. ? 5. : lim / decade >= 2. ? 2. : 1.;
@@ -1031,7 +1077,8 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                                : "L    携车接驳至街区",
                            GLFW_KEY_L, true);
                     if (u.uiTime - u.roadFailed < 3.)
-                        text("附近没有连通的公路", x0, 467., 14., gold);
+                        text(u.roadLimited ? "路线搜索到达上限，请分段选点" : "附近没有连通的公路", x0, 467.,
+                             14., gold);
                     else if (u.road.active() && u.roadMode(g))
                         text("公路    " + u.road.destination, x0, 467., 14., mint);
                     else if (u.uiTime - u.refusedAt < 3.)
@@ -1051,7 +1098,8 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                            GLFW_KEY_N, g.mode == Mode::Car);
                     if (g.mode == Mode::Car) {
                         if (u.uiTime - u.roadFailed < 3.)
-                            text("附近没有连通的公路", x0, 471., 15., gold);
+                            text(u.roadLimited ? "路线搜索到达上限，请分段选点" : "附近没有连通的公路", x0,
+                                 471., 15., gold);
                         else if (u.road.active()) {
                             auto cue = u.road.cue(g.active().pos, forward(g.active().yaw));
                             text(u.road.destination, x0, 474., 16., paper);

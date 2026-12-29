@@ -1,5 +1,6 @@
 #pragma once
 #include "Districts.h"
+#include <atomic>
 
 namespace tide {
 // Shared centreline. Each non-trunk arc starts and ends at the boundary
@@ -20,6 +21,7 @@ struct RoadNetwork {
     std::vector<Town> towns;
     std::vector<RoadArc> routes;
 };
+RoadArc throughRoad(const Town& a, const Town& b);
 RoadNetwork roadNetwork(V origin, double range);
 std::vector<Link> mapLines(const RoadNetwork&, V centre, double range, double tolerance = 0.);
 struct RoadCue {
@@ -31,6 +33,23 @@ struct RoadPlan {
     struct Turn {
         double offset = 0., angle = 0., speed = 0.;
     };
+    struct Span {
+        int a, b;
+        V lo, hi;
+        double distance2(V p) const {
+            double x = std::max({0., lo.x - p.x, p.x - hi.x});
+            double z = std::max({0., lo.z - p.z, p.z - hi.z});
+            return x * x + z * z;
+        }
+    };
+    struct Vertex {
+        int point;
+        float error;
+        F globe;
+    };
+    std::vector<Span> bounds;
+    std::vector<Vertex> outline;
+    bool limit = false;
     std::string destination;
     std::vector<V> line;
     std::vector<double> lengths;
@@ -41,5 +60,5 @@ struct RoadPlan {
 };
 // Snap the start to the road it actually occupies and the goal to a town.
 // With no crosshair, prefer an attainable settlement in front of the car.
-RoadPlan planRoad(V vehicle, V facing, V goal, bool autoPick);
+RoadPlan planRoad(V vehicle, V facing, V goal, bool autoPick, const std::atomic_bool* cancelled = nullptr);
 } // namespace tide

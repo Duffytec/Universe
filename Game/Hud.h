@@ -112,6 +112,7 @@ struct Display {
                (flat(p, car) < 260. || flat(p, road.line.back()) < 230. || flat(p, roadFocus) < 4.);
     }
     double roadFailed = -100.;
+    bool roadLimited = false;
     bool roadMode(const Game& g) const {
         return g.phase == Phase::Ground && !g.site() &&
                (g.mode == Mode::Car || (g.mode == Mode::Foot && !g.sailing()));
@@ -133,6 +134,7 @@ struct Display {
     }
     double wheel = 0.;
     double globeSpan(const Game&) const;
+    void frameRoute(const Game& g);
     void slideChart(const Game&, double dx, double dy);
     void updateChart(const Game&, double dt);
     void zoomChart(const Game&, double);
@@ -403,9 +405,12 @@ struct Hud {
     } streets;
     GLuint lotMap = 0;
     std::future<DistrictChart> chartJob;
-    void roadChart(V origin, double span, double cx, double cy, double pane, const Display& ui, const Game& g);
+    std::vector<V> routeShape;
+    void roadChart(V origin, double span, double cx, double cy, double pane, const Display& ui, const Game& g,
+                   double morph, double globeRadius, V east, V north, V front);
     void roadCue(const Game& g, const RoadPlan& trip);
     void headingMarker(V centre, double yaw);
+    void mapCompass(double pane, double north);
     void drawTerrainMap(const Game&, const Display&, double, double, double);
     GLuint vao = 0, buffer = 0, atlas = 0;
     double width = 0, height = 0, scale = 1;

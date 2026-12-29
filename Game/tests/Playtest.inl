@@ -372,6 +372,21 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                 g.velocity = 0.;
                 press(GLFW_KEY_LEFT_BRACKET);
                 require(g.coach == previous, "vehicle restored");
+                auto& u = app.ui;
+                press(GLFW_KEY_M);
+                press(GLFW_KEY_SLASH);
+                for (char c : std::string("Nanjing"))
+                    app.character(c);
+                press(GLFW_KEY_ENTER);
+                press(GLFW_KEY_N);
+                finishRoad();
+                require(u.map && u.road.active() && u.road.lengths.back() > 250000. &&
+                            u.globeSpan(g) > 17800. && !g.autoNav && g.velocity == 0.,
+                        "fit the cross-country route from a city search");
+                paint();
+                press(GLFW_KEY_N);
+                require(!u.road.active() && !app.roadSearch.busy(), "end route on the fitted map");
+                press(GLFW_KEY_M);
             }
             press(GLFW_KEY_F6);
             require(!app.ui.road.active() && app.ui.title && app.ui.practiceOpen && app.ui.exercise == which &&

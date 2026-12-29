@@ -41,14 +41,184 @@ void Hud::DistrictChart::bakeLots() {
         }
     }
 }
-void Hud::roadChart(V origin, double span, double cx, double cy, double pane, const Display& ui,
-                    const Game& g) {
+void Hud::roadChart(V origin, double span, double cx, double cy, double pane, const Display& ui, const Game& g,
+                    double morph, double globeRadius, V east, V north, V front) {
     const auto& trip = ui.road;
-    if (span > 17800.)
+    if (span >= 2250000. && !trip.active())
         return;
     const double pixel = height / span, margin = span * .29;
     const double visible = std::hypot(std::max(cx, pane - cx), std::max(cy, height - cy)) / pixel;
     const double range = std::min(21900., std::max(570., visible + margin));
+    auto project = [&](V p) { return V(cx + (p.x - origin.x) * pixel, cy + (p.z - origin.z) * pixel, 0.); };
+    auto screenLine = [&](V a, V b, double thick, Color color) {
+        if (std::min(a.x, b.x) > pane || std::max(a.x, b.x) < 0 || std::min(a.y, b.y) > height - 57. ||
+            std::max(a.y, b.y) < 67.)
+            return;
+        double lo = 0., hi = 1.;
+        auto clip = [&](double p, double q) {
+            if (std::abs(p) < .000001)
+                return q >= 0.;
+            double t = q / p;
+            if (p < 0.)
+                lo = std::max(lo, t);
+            else
+                hi = std::min(hi, t);
+            return hi > lo;
+        };
+        double m = thick * .5;
+        if (!clip(a.x - b.x, a.x - m) || !clip(b.x - a.x, pane - m - a.x) || !clip(a.y - b.y, a.y - 63. - m) ||
+            !clip(b.y - a.y, height - 57. - m - a.y))
+            return;
+        V p = mix(a, b, lo), q = mix(a, b, hi);
+        line(p.x, p.y, q.x, q.y, thick, color);
+    };
+    if (span > 17800.) {
+        auto projection = [&](V p, V n) {
+            V globe(cx + globeRadius * n.Dot(east), cy - globeRadius * n.Dot(north), n.Dot(front));
+            auto local = project(p);
+            local.z = 1.;
+            return mix(globe, local, morph);
+        };
+        // Only project retained samples. Reuse this buffer for label
+        // placement and both strokes of the route, including the zoom blend.
+        routeShape.clear();
+        if (trip.active() && trip.lengths.back() * pixel >= 13.) {
+            double error = .41 / pixel;
+            for (const auto& q : trip.outline)
+                if (q.error >= error)
+                    routeShape.push_back(projection(trip.line[q.point], {q.globe.x, q.globe.y, q.globe.z}));
+        }
+        // Cache normals, not city pages or meshes. Place the largest centres
+        // first and keep room for the crosshair, compass and route callouts.
+        if (span < 2250000.) {
+            struct Key {
+                int id;
+                F normal;
+            };
+            static const auto marks = [] {
+                std::vector<Key> out;
+                const auto& data = townSites();
+                out.reserve(data.size());
+                for (size_t i = 0; i < data.size(); ++i)
+                    out.push_back({int(i), floats(data[i].location.normal())});
+                std::stable_sort(out.begin(), out.end(),
+                                 [&](const Key& a, const Key& b) { return data[a.id].rank > data[b.id].rank; });
+                return out;
+            }();
+            struct Box {
+                double l, t, r, b;
+                bool overlaps(Box o) const { return l <= o.r && r >= o.l && t <= o.b && b >= o.t; }
+            };
+            std::array<Box, 26> occupied;
+            int count = 0;
+            auto avoid = [&](double x, double y, double w, double h) {
+                occupied[count++] = {x - w, y - h, x + w, y + h};
+            };
+            avoid(cx, cy, 19., 18.);
+            avoid(pane - 50., 128., 36., 36.);
+            avoid(92., height - 106., 83., 37.);
+            V player = projection(g.active().pos, g.location().normal());
+            if (player.z > 0.) {
+                avoid(player.x, player.y, 18., 18.);
+                avoid(player.x + (player.x + 164. < pane ? 93. : -93.),
+                      player.y + (player.y > 153. ? -37. : 37.), 63., 20.);
+            }
+            if (trip.active()) {
+                V q = trip.line.back();
+                auto d = projection(q, geography(q).normal());
+                if (d.z > 0.)
+                    avoid(d.x, d.y, 13. + measure(trip.destination, 15.) * .5, 37.);
+            }
+            int rank = span > 1400000. ? 10 : span > 710000. ? 8 : span > 360000. ? 5 : 0;
+            for (const auto& mark : marks) {
+                const auto& place = townSites()[mark.id];
+                if (place.rank < rank || count == int(occupied.size()))
+                    break;
+                auto n = mark.normal;
+                if (morph == 1. &&
+                    (std::abs(place.pos.x - origin.x) > visible || std::abs(place.pos.z - origin.z) > visible))
+                    continue;
+                auto p = projection(place.pos, {n.x, n.y, n.z});
+                if (p.z <= 0. || p.x < 13. || p.x > pane - 13. || p.y < 95. || p.y > height - 83.)
+                    continue;
+                if (flat(place.pos, g.active().pos) * pixel < 24. ||
+                    (trip.active() && flat(place.pos, trip.line.back()) < 1700.))
+                    continue;
+                auto name = placeName(place);
+                const double size = place.rank >= 13 ? 16. : 14.;
+                double w = measure(name, size);
+                if (w > 148. || name.empty())
+                    continue;
+                Box box;
+                double x = 0.;
+                for (double dir : {1., -1.}) {
+                    double left = p.x + (dir > 0. ? 10. : -10. - w);
+                    if (left < 7. || left + w > pane - 7.)
+                        continue;
+                    Box area{std::min(p.x, left) - 9., p.y - 16., std::max(p.x, left + w) + 9., p.y + 16.};
+                    if (std::any_of(occupied.begin(), occupied.begin() + count,
+                                    [&](Box b) { return b.overlaps(area); }))
+                        continue;
+                    Box letters{left - 4., p.y - 12., left + w + 4., p.y + 12.};
+                    bool cross = false;
+                    for (size_t i = 1; i < routeShape.size(); ++i) {
+                        V a = routeShape[i - 1], b = routeShape[i];
+                        if (a.z > 0. && b.z > 0. &&
+                            letters.overlaps({std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x),
+                                              std::max(a.y, b.y)})) {
+                            cross = true;
+                            break;
+                        }
+                    }
+                    if (!cross) {
+                        box = area;
+                        x = left;
+                        break;
+                    }
+                }
+                if (!x)
+                    continue;
+                occupied[count++] = box;
+                bool hot = false;
+                if (ui.roadMode(g) && !ui.search) {
+                    hot = hotspot(box.l, box.t, box.r - box.l, 32., townPin + int(ui.roadPins.size()));
+                    ui.roadPins.push_back(place.pos);
+                }
+                if (hot)
+                    tile(box.l, box.t + 3., box.r - box.l, 26., palette::selected);
+                dot(p.x, p.y, hot ? 6.5 : 5., palette::panel);
+                dot(p.x, p.y, hot ? 4. : 2.7, hot ? palette::ice : palette::amber);
+                for (V d : {V{1., 1., 0.}, V{-1., 1., 0.}, V{0., -1., 0.}})
+                    text(name, x + d.x, p.y + d.y, size, palette::glass);
+                text(name, x, p.y, size, hot ? palette::ice : palette::white);
+            }
+        }
+        if (routeShape.empty())
+            return;
+        for (double width : {6.5, 3.3})
+            for (size_t i = 1; i < routeShape.size(); ++i) {
+                V a = routeShape[i - 1], b = routeShape[i];
+                if (a.z <= 0. || b.z <= 0.)
+                    continue;
+                V d = b - a;
+                V over = d * std::min(.42, width * .25 / std::max(.01, std::hypot(d.x, d.y)));
+                screenLine(a - over, b + over, width, width > 4. ? palette::panel : palette::ice);
+            }
+        V dest = routeShape.back();
+        if (dest.z > 0. && dest.x > 13. && dest.x < pane - 13. && dest.y > 78. && dest.y < height - 70.) {
+            dot(dest.x, dest.y, 11., palette::panel);
+            circle(dest.x, dest.y, 8.5, palette::ice, 2.75);
+            dot(dest.x, dest.y, 4., palette::white);
+            double w = measure(trip.destination, 15.);
+            if (w < pane - 40.) {
+                double x = std::clamp(dest.x, 17. + w * .5, pane - 17. - w * .5);
+                double y = dest.y > 102. ? dest.y - 26. : dest.y + 26.;
+                tile(x - w * .5 - 6., y - 11., w + 12., 22., palette::panel);
+                text(trip.destination, x, y, 15., palette::ice, .5);
+            }
+        }
+        return;
+    }
     const double cover = std::min(visible, 21780.);
     if (chartJob.valid() &&
         (synchronous || chartJob.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready))
@@ -98,34 +268,13 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
         V shift = streets.centre - origin;
         chart.set("lotGrid", V{shift.x, shift.z, streets.inverse});
     }
-    auto project = [&](V p) { return V(cx + (p.x - origin.x) * pixel, cy + (p.z - origin.z) * pixel, 0.); };
     const double opacity = 1. - smooth((span - 12400.) / 5400.);
     auto tint = [=](Color c, double alpha) {
         c.a = float(opacity * alpha);
         return c;
     };
     auto stroke = [&](V from, V to, double thick, Color color) {
-        V a = project(from), b = project(to);
-        if (std::min(a.x, b.x) > pane || std::max(a.x, b.x) < 0 || std::min(a.y, b.y) > height - 57. ||
-            std::max(a.y, b.y) < 67.)
-            return;
-        double lo = 0., hi = 1.;
-        auto clip = [&](double p, double q) {
-            if (std::abs(p) < .000001)
-                return q >= 0.;
-            double t = q / p;
-            if (p < 0.)
-                lo = std::max(lo, t);
-            else
-                hi = std::min(hi, t);
-            return hi > lo;
-        };
-        double m = thick * .5;
-        if (!clip(a.x - b.x, a.x - m) || !clip(b.x - a.x, pane - m - a.x) || !clip(a.y - b.y, a.y - 63. - m) ||
-            !clip(b.y - a.y, height - 57. - m - a.y))
-            return;
-        V p = mix(a, b, lo), q = mix(a, b, hi);
-        line(p.x, p.y, q.x, q.y, thick, color);
+        screenLine(project(from), project(to), thick, color);
     };
     if (span < 9950.) {
         double close = 1. - smooth((span - 1700.) / 1570.);
@@ -310,9 +459,17 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
                color);
     }
     if (trip.active()) {
-        for (double w : {6.5, 3.3})
-            for (size_t i = 1; i < trip.line.size(); ++i)
-                stroke(trip.line[i - 1], trip.line[i], w, w > 4. ? palette::panel : palette::ice);
+        for (double w : {6.5, 3.3}) {
+            auto draw = [&](int a, int b) {
+                for (int i = a + 1; i <= b; ++i)
+                    stroke(trip.line[i - 1], trip.line[i], w, w > 4. ? palette::panel : palette::ice);
+            };
+            if (trip.bounds.empty())
+                draw(0, int(trip.line.size()) - 1);
+            for (auto& group : trip.bounds)
+                if (group.distance2(origin) < (visible + 18.) * (visible + 18.))
+                    draw(group.a, group.b);
+        }
         V dest = project(trip.line.back());
         if (dest.x > 13. && dest.x < pane - 13. && dest.y > 79. && dest.y < height - 70.) {
             dot(dest.x, dest.y, 11., palette::panel);

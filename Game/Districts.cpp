@@ -2163,6 +2163,28 @@ double gradeLandscape(double x, double z, double natural, Pavement* paint, bool 
     return earthworks(x, z, natural, paint, bed);
 }
 
+RoadArc throughRoad(const Town& a, const Town& b) {
+    // Build a connection in the same canonical order as Page::prepare.
+    // Inverting the road after fitting it preserves every terrain bend.
+    if (!a.exists() || !b.exists() || std::max(std::abs(a.i - b.i), std::abs(a.j - b.j)) > 2)
+        return {};
+    if (a.j > b.j || (a.j == b.j && a.i > b.i)) {
+        auto reverse = throughRoad(b, a);
+        std::reverse(reverse.path.begin(), reverse.path.end());
+        return reverse;
+    }
+    RoadArc edge;
+    if (trunk(a.i, a.j) && trunk(b.i, b.j) && b.j == a.j + 1) {
+        edge.width = 5.43;
+        edge.path.reserve(97);
+        for (int n = 0; n <= 96; ++n) {
+            double z = a.p.z + n * 32.;
+            edge.path.emplace_back(highway(z), trunkHeight(z), z);
+        }
+    } else if (neighbours(a, b))
+        connect(edge, a, b);
+    return edge;
+}
 RoadNetwork roadNetwork(V eye, double range) {
     // Fit each unordered edge once. Rendering a large chart must not fill the
     // bounded road-sampler pages with distant segments and their bucket lists.
@@ -2190,18 +2212,9 @@ RoadNetwork roadNetwork(V eye, double range) {
         double f = saturate(((eye.x - a.p.x) * axis.x + (eye.z - a.p.z) * axis.z) / sq);
         if (d2(eye, a.p + axis * f) > square(range + maxTownRadius + 160.))
             return;
-        RoadArc edge;
+        auto edge = throughRoad(a, b);
         edge.a = u;
         edge.b = v;
-        if (trunk(a.i, a.j) && trunk(b.i, b.j) && b.j == a.j + 1) {
-            edge.width = 5.43;
-            edge.path.reserve(97);
-            for (int n = 0; n <= 96; ++n) {
-                double z = a.p.z + n * 32.;
-                edge.path.emplace_back(highway(z), trunkHeight(z), z);
-            }
-        } else if (neighbours(a, b))
-            connect(edge, a, b);
         if (edge.path.size() > 1)
             net.routes.push_back(std::move(edge));
     };
@@ -2855,7 +2868,9 @@ struct LocalName {
     const char* ascii;
     const char* local;
 };
-constexpr LocalName translations[] = {{"Shanghai", "上海"},       {"New York", "纽约"},
+constexpr LocalName translations[] = {{"Shanghai", "上海"},       {"Wuhu", "芜湖"},
+                                      {"Xuanzhou", "宣州"},       {"Taizhou", "泰州"},
+                                      {"Tongling", "铜陵"},       {"New York", "纽约"},
                                       {"Tokyo", "东京"},          {"Paris", "巴黎"},
                                       {"Sydney", "悉尼"},         {"Beijing", "北京"},
                                       {"Shenzhen", "深圳"},       {"Guangzhou", "广州"},
@@ -2877,7 +2892,22 @@ constexpr LocalName translations[] = {{"Shanghai", "上海"},       {"New York",
                                       {"Bangkok", "曼谷"},        {"New Delhi", "新德里"},
                                       {"Melbourne", "墨尔本"},    {"Madrid", "马德里"},
                                       {"Vancouver", "温哥华"},    {"Toronto", "多伦多"},
-                                      {"Istanbul", "伊斯坦布尔"}, {"Hong Kong SAR", "香港"}};
+                                      {"Istanbul", "伊斯坦布尔"}, {"Hong Kong SAR", "香港"},
+                                      {"Yokohama", "横滨"},       {"Kawasaki", "川崎"},
+                                      {"Lisbon", "里斯本"},       {"Setubal", "塞图巴尔"},
+                                      {"Rotterdam", "鹿特丹"},    {"Leipzig", "莱比锡"},
+                                      {"Rouen", "鲁昂"},          {"Lille", "里尔"},
+                                      {"Alexandria", "亚历山大"}, {"Incheon", "仁川"},
+                                      {"Turin", "都灵"},          {"Milan", "米兰"},
+                                      {"San Diego", "圣迭戈"},    {"Newcastle", "纽卡斯尔"},
+                                      {"Zhuhai", "珠海"},         {"Oxford", "牛津"},
+                                      {"Taipei", "台北"},         {"Hsinchu", "新竹"},
+                                      {"Taichung", "台中"},       {"Nantong", "南通"},
+                                      {"Changzhou", "常州"},      {"Huzhou", "湖州"},
+                                      {"Jiaxing", "嘉兴"},        {"Shaoxing", "绍兴"},
+                                      {"Yangzhou", "扬州"},       {"Zhenjiang", "镇江"},
+                                      {"Yancheng", "盐城"},       {"Jinhua", "金华"},
+                                      {"Hefei", "合肥"}};
 std::string normalise(std::string input) {
     for (auto& ch : input)
         if (ch >= 'A' && ch <= 'Z')
