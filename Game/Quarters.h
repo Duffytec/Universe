@@ -9,10 +9,20 @@ struct Quarter {
     struct Plot {
         int16_t altitude = 0; // quarter metres
         int8_t x = 0, z = 0;
-        uint8_t width = 0, depth = 0, storeys = 0, layer = 0;
+        uint8_t width = 0, depth = 0;
+        // 0..28 floors and eight finishes share a byte on active pages.
+        // Zero retains natural ground. 255 is a short hillside landing.
+        // All other values hold signed grade at 1/250.
+        static constexpr uint8_t terrace = 255;
+        uint8_t storeys : 5;
+        uint8_t layer : 3;
+        uint8_t ramp = 0;
+        bool graded() const { return ramp && ramp != terrace; }
+        double grade() const { return graded() ? (int(ramp) - 128) * .004 : 0.; }
     };
     uint16_t cell = 0;
-    uint8_t layout = 0;
+    uint8_t layout = 0, gates = 0;
+    unsigned approach(int i) const { return (gates >> (i * 2)) & 3u; }
     uint32_t seed = 0;
     std::array<Plot, 4> plots{};
     bool occupied() const {
@@ -23,7 +33,7 @@ struct Quarter {
     double yard(V local, double& height, bool& covered) const;
     static Pavement road(V local, unsigned mask);
 };
-static_assert(sizeof(Quarter::Plot) == 8);
+static_assert(sizeof(Quarter::Plot) == 8 && sizeof(Quarter) == 40);
 struct CityPage {
     static constexpr int columns = 32;
     static constexpr double step = townPitch / columns;

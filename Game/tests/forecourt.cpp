@@ -1,17 +1,71 @@
 #include "Forecourt.h"
 #include "Landscape.h"
 #include "Wharf.h"
+#include "World.h"
 #include <iostream>
 #include <set>
 #include <chrono>
 using namespace tide;
 namespace {
-size_t doorways = 0, cargo = 0, fronts = 0, dry = 0, fittings = 0, tiles = 0, pixels = 0, drives = 0,
+size_t doorways = 0, cargo = 0, fronts = 0, dry = 0, streetItems = 0, tiles = 0, pixels = 0, drives = 0,
        vehicles = 0;
-size_t failures = 0;
+size_t failures = 0, walks = 0, terraces = 0, steps = 0;
 void check(bool ok, const char* message, V p = {}) {
     if (!ok && ++failures < 12)
         std::cerr << message << " at " << std::fixed << p.x << " " << p.z << "\n";
+}
+// Use the same piecewise planar terrain and the same collision width as a
+// traveller walking or delivering cargo. This catches a final steep triangle
+// on the neighbouring lot which a door-to-street average conceals.
+bool allGrades = false;
+size_t profiles = 0;
+double maxGrade = 0.;
+void approach(V p, const Forecourt& f) {
+    if (!f.through)
+        return;
+    ++profiles;
+    double last = f.elevation, steep = 0.;
+    const int n = std::max(1, int(std::ceil(f.gap / 1.72)));
+    const double step = (f.gap + 2.74) / n;
+    for (int i = 1; i <= n; ++i) {
+        V q = p + f.door + f.outward * (step * i);
+        double h = earthFloor(q.x, q.z);
+        steep = std::max(steep, std::abs(h - last) / step);
+        check(h >= -.12, "submerged driveway", q);
+        q.y = h + .351;
+        if (i > 1)
+            check(!districtObstacle(q, f.cargo ? 1.12 : .31), "blocked driveway", q);
+        last = h;
+    }
+    maxGrade = std::max(steep, maxGrade);
+    check(steep <= (f.cargo ? .265 : .32), "steep kerb", p);
+}
+void boundaries() {
+    check(std::abs(earthKnot(1208832., 1058680., nullptr, true) -
+                   earthKnot(1208831.99, 1058680., nullptr, true)) < .01,
+          "discontinuous street shoulder");
+    struct Site {
+        double x, z;
+        int k;
+        bool direct;
+    };
+    constexpr Site sites[] = {{1208784, 1058704, 1, true},   {377328, 527440, 3, true},
+                              {-7788528, 17021776, 2, true}, {428592, -986864, 2, false},
+                              {4293648, -4775984, 1, true},  {8660304, -3002960, 0, true}};
+    for (const auto& s : sites) {
+        V p{s.x, 0., s.z};
+        bool found = false;
+        for (const auto& page : cityPages(p, 1.))
+            for (const auto& block : page->blocks) {
+                if (page->origin(block.cell) != p || !block.plots[s.k].storeys)
+                    continue;
+                found = true;
+                Forecourt f(block, s.k, page->edges(block.cell));
+                check(f.through || (!s.direct && f.terrace), "hill access lost", p);
+                approach(p, f);
+            }
+        check(found, "missing hillside fixture", p);
+    }
 }
 void fixture() {
     Quarter q;
@@ -43,7 +97,7 @@ void fixture() {
         check(image.pixels[i][0] == 255 && image.pixels[i + 6][0] == 0, "floating origin");
     }
 }
-void real(const CityPage& page, const Quarter& block, int k, YardCover& map) {
+void real(const CityPage& page, const Quarter& block, int k, YardCover& map, const Game& player) {
     V p = page.origin(block.cell);
     auto lot = block.lot(p, k);
     unsigned roads = page.edges(block.cell);
@@ -56,16 +110,59 @@ void real(const CityPage& page, const Quarter& block, int k, YardCover& map) {
           wall);
     check(f.sealed(f.door) && std::abs((wall - lot.base).Dot(f.outward) - .5 * f.depth) < .001, "door off wall",
           wall);
-    if (!f.through)
+    if (f.terrace) {
+        ++terraces;
+        check(!f.through && f.gap <= 3.82 && f.parking == V{}, "drive on a cliff", wall);
         return;
+    }
+    if (!f.through) {
+        ++walks;
+        check(f.walk != V{} && f.sealed(f.walk) && Quarter::road(f.walk, roads).paved(), "no walk to street",
+              wall);
+        for (int m = std::max(0, f.count - 2); m < f.count; ++m) {
+            auto pad = f.pads[m];
+            check(!districtObstacle(p + V{pad.x, wall.y + .55, pad.z}, .31), "blocked rear path", wall);
+        }
+        return;
+    }
     ++fronts;
+    if (allGrades)
+        approach(p, f);
+    auto& unit = block.plots[k];
+    if (unit.graded() && std::abs(unit.grade()) >= .169) {
+        EntrySteps s(block, k);
+        if (s.count) {
+            ++steps;
+            check(s.axis == f.outward, "stairs face away from road", wall);
+            for (int dir : {-1, 1}) {
+                V previous{};
+                for (int n = 0; n < s.count; ++n) {
+                    int j = dir == 1 ? n : s.count - 1 - n;
+                    double distance = s.start + s.pitch * (j + .5);
+                    V point = wall + f.outward * distance;
+                    point.y += s.top(j);
+                    check(std::abs(districtSupport(point) - point.y) < .005, "tread support", point);
+                    check(std::abs(player.floorAt(point) - point.y) < .077, "ground through steps", point);
+                    if (n) {
+                        auto oldHeight = point;
+                        oldHeight.y = previous.y;
+                        check(player.clearSurface(oldHeight, previous, Mode::Foot), "blocked stair", point);
+                        check(std::abs(point.y - previous.y) <= .14601, "oversized riser", point);
+                    }
+                    check(districtObstacle(point + f.side * s.rail, .125), "missing handrail", point);
+                    previous = point;
+                }
+            }
+        }
+    }
+
     V centre = wall + f.outward * (f.gap + 2.76);
     check(Quarter::road(centre - p, roads).paved(), "incomplete access", wall);
     // Confirm there is no foundation or solid prop blocking the approach,
     // including service lanes on the other side of a page boundary.
     Fixture item;
     if (f.furniture(lot.id, item)) {
-        ++fittings;
+        ++streetItems;
         V at = lot.base + item.pos;
         check(districtObstacle(at + V{0., .16, 0.}, .154), "furniture collision", at);
         check(std::abs(districtSupport(at + V{0., item.dimensions().y + .02, 0.}) - at.y -
@@ -123,7 +220,11 @@ int main(int argc, char** argv) {
     loadRelief(argc > 1 ? argv[1] : "Game/data");
     fixture();
     auto start = std::chrono::steady_clock::now();
-    bool full = argc > 2 && std::string(argv[2]) == "--all";
+    Game player;
+    boundaries();
+    bool detailed = argc > 2 && std::string(argv[2]) == "--all-grades";
+    bool full = detailed || (argc > 2 && std::string(argv[2]) == "--all");
+    allGrades = detailed || !full;
     YardCover image;
     std::set<std::pair<int, int>> seen;
     for (const auto& site : townSites()) {
@@ -140,7 +241,7 @@ int main(int argc, char** argv) {
             for (auto& block : page->blocks)
                 for (int k = 0; k < 4; ++k)
                     if (block.plots[k].storeys)
-                        real(*page, block, k, image);
+                        real(*page, block, k, image, player);
         }
     }
     for (auto& b : berths()) {
@@ -162,10 +263,11 @@ int main(int argc, char** argv) {
         }
     }
     std::cout << tiles << " pages " << doorways << " buildings " << cargo << " industrial " << fronts
-              << " direct entrances " << dry << " grip and clearance samples " << pixels << " texels "
-              << fittings << " fixtures " << vehicles << " parked cars " << drives << " quay samples "
-              << failures << " failures in "
+              << " direct entrances " << walks << " rear walks " << terraces << " short landings " << steps
+              << " stairways " << dry << " grip and clearance samples " << pixels << " texels " << streetItems
+              << " fixtures " << vehicles << " parked cars " << drives << " quay samples " << profiles
+              << " grade checks " << maxGrade << " maximum grade " << failures << " failures in "
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s\n";
-    return failures || doorways < 100 || !cargo || !vehicles || !fittings || !pixels ||
-           fronts < doorways * .42 || !drives;
+    return failures || doorways < 100 || !cargo || !vehicles || !streetItems || !pixels ||
+           fronts < doorways * .97 || fronts + walks + terraces != doorways || !drives;
 }

@@ -12,15 +12,31 @@ struct Forecourt {
         Finish surface;
         bool covers(V p) const { return std::abs(p.x - x) <= hx && std::abs(p.z - z) <= hz; }
     };
-    V outward{}, side{}, door{}, parking{};
+    V outward{}, side{}, door{}, parking{}, walk{};
     double front = 0., depth = 0., gap = 0., aisle = 0., elevation = 0.;
-    bool cargo = false, shop = false, through = false;
-    std::array<Pad, 6> pads{};
+    bool cargo = false, shop = false, through = false, terrace = false;
+    std::array<Pad, 7> pads{};
     int count = 0;
     Forecourt(const Quarter& block, int plot, unsigned roads);
     bool sealed(V p) const;
     bool park(V p, uint32_t id, Fixture& car, V& normal) const;
     bool furniture(uint32_t id, Fixture& item) const;
+};
+// Ground-relative stair profile along a steep pedestrian entrance. The
+// renderer, the walking surface and the rail contacts use the same steps.
+struct EntrySteps {
+    static constexpr double rail = 1.018;
+    V axis;
+    int count = 0;
+    double start = 1.7, pitch = 0., slope = 0., wall = 0.;
+    EntrySteps(const Quarter& block, int k);
+    double top(int i) const { return .039 + slope * (start + (i + (slope > 0. ? 1. : 0.)) * pitch - 1.28); }
+    double railTop(double d) const { return 1.084 + slope * (d - 1.28); }
+    int index(double d) const {
+        if (!count || d < start || d >= start + pitch * count)
+            return -1;
+        return std::min(count - 1, int((d - start) / pitch));
+    }
 };
 bool hardstanding(V position);
 struct YardCover {

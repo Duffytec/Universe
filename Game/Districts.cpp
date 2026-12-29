@@ -561,7 +561,7 @@ std::vector<Town> nearbyTowns(V eye, double range) {
 namespace {
 constexpr int cells = 32;
 constexpr double step = townPitch / cells;
-constexpr double shoulder = 128.;
+constexpr double shoulder = 128., localShoulder = 39.;
 struct Cut {
     V a, axis;
     double width, inv;
@@ -745,7 +745,7 @@ struct Page {
         const auto& s = *edges.back();
         for (auto& r : s.streets)
             for (size_t k = 1; k < r.path.size(); ++k)
-                segment(r.path[k - 1], r.path[k], laneWidth, 39.);
+                segment(r.path[k - 1], r.path[k], laneWidth, localShoulder);
         for (auto& plot : s.plots) {
             const V pos = plot.lot.base;
             if (!near(pos, pos, 31.))
@@ -1216,6 +1216,131 @@ void completeStreets(Page& out) {
     for (uint16_t row : it->second)
         out.city->connect(row & 1023, row >> 12);
 }
+// Use the already completed terrain before shaping the ramps. The query
+// stops at the street centreline. Query the local page even at the edge
+// to avoid recursively preparing neighbouring pages. Keep the ramps
+// four metres clear of the centreline used by the navigation graph.
+void gradeEntrances(Page& area) {
+    if (!area.city)
+        return;
+    for (auto& block : area.city->blocks) {
+        V centre = area.city->origin(block.cell);
+        unsigned mask = area.city->edges(block.cell);
+        V midpoint[4], extents[4];
+        for (int k = 0; k < 4; ++k) {
+            auto& unit = block.plots[k];
+            if (!unit.storeys)
+                continue;
+            Forecourt first(block, k, mask);
+            if (!first.through)
+                continue;
+            unsigned face = 0;
+            double best = 1.e9, grade = 0.;
+            int shift = 0;
+            auto evaluate = [&](const Forecourt& plan) {
+                if (!plan.through)
+                    return;
+                unsigned direction = plan.outward.x < 0.   ? 0
+                                     : plan.outward.x > 0. ? 1
+                                     : plan.outward.z < 0. ? 2
+                                                           : 3;
+                V lip = centre + plan.door + plan.outward * (plan.gap - 1.24);
+                // A geometrically short gate must not cut across the fill
+                // or cutting of an intercity road. Separate the horizontal
+                // segment from a padded driveway box on all three axes.
+                V door = centre + plan.door;
+                V mid = (lip + door) * .5, d = (lip - door) * .5;
+                for (auto head = area.heads[block.cell]; head;) {
+                    auto ref = area.refs[head - 1];
+                    head = ref.next;
+                    const Cut& path = area.paths[ref.line];
+                    double r = path.width + (plan.cargo ? 6.32 : 4.865);
+                    double x = std::abs(d.x) + r, z = std::abs(d.z) + r;
+                    V axis = path.axis * .5, delta = mid - (path.a + axis);
+                    if (std::abs(delta.x) > x + std::abs(axis.x) || std::abs(delta.z) > z + std::abs(axis.z))
+                        continue;
+                    if (std::abs(delta.x * axis.z - delta.z * axis.x) <=
+                        x * std::abs(axis.z) + z * std::abs(axis.x))
+                        return;
+                }
+                const double halfX = std::abs(d.x), halfZ = std::abs(d.z);
+                // Avoid routing the back door of one house straight over
+                // the drive of a neighbour at a different level.
+                for (int j = 0; j < k; ++j)
+                    if (block.plots[j].graded()) {
+                        const V other = mid - centre - midpoint[j];
+                        if (std::abs(other.x) < halfX + extents[j].x + 5.5 &&
+                            std::abs(other.z) < halfZ + extents[j].z + 5.5)
+                            return;
+                    }
+                auto at = [&](V point) {
+                    return earthworks(point.x, point.z, naturalElevation(point.x, point.z), nullptr, true,
+                                      &area);
+                };
+                // The surveyed ordinate must match the rendered triangles.
+                bool half = direction < 2 ? unit.z % 2 != 0 : unit.x % 2 != 0;
+                double end = half ? .5 * (at(lip - plan.side) + at(lip + plan.side)) : at(lip);
+                double run = std::max(1., plan.gap - 2.52);
+                double difference = end - plan.elevation;
+                double cost = std::abs(difference) / run + .00115 * plan.gap;
+                if (plan.cargo)
+                    cost += .0021 * std::max(.0, 16. - plan.gap);
+                if (area.heads[block.cell] || !area.towns.empty() || cost > .092) {
+                    // There can be a retaining wall at the kerb itself.
+                    // Check both triangles at the lane boundary, also by
+                    // a town terrace even where there is no arterial.
+                    auto along = [&](double t) {
+                        V point = lip + plan.outward * t;
+                        return half ? .5 * (at(point - plan.side) + at(point + plan.side)) : at(point);
+                    };
+                    double toe = along(2.), edge = along(4.);
+                    if (std::max(std::abs(toe - end), std::abs(edge - toe)) > (plan.cargo ? .342 : .525))
+                        return;
+                }
+                if (cost < best && end > 1.35) {
+                    best = cost;
+                    face = direction;
+                    // Small cut or fill to seat the entrance closer to the
+                    // kerb on hillside lots. Keep the quarter-metre datum
+                    // used by the renderer, landing and contact tests.
+                    double target = plan.cargo ? .123 : .146;
+                    double excess = difference - std::clamp(difference, -run * target, run * target);
+                    shift = std::max(8 - int(unit.altitude), std::clamp(int(std::round(4. * excess)), -5, 5));
+                    grade = (difference - .25 * shift) / run;
+                    midpoint[k] = mid - centre;
+                    extents[k] = {halfX, 0., halfZ};
+                }
+            };
+            evaluate(first);
+            if (best > .133) {
+                auto skip = best == 1.e9 ? 4u : face;
+                for (unsigned dir = 0; dir < 4; ++dir)
+                    if ((mask & (1u << dir)) && dir != skip)
+                        evaluate(Forecourt(block, k, 1u << dir));
+            }
+            if (best == 1.e9 || std::abs(grade) > (first.cargo ? .168 : .271)) {
+                // An intersecting lane can still be on the same level as
+                // the house. Keep such drives without grading the crossing.
+                // If a retaining wall intervenes, end at a short landing.
+                int n = int(std::ceil((first.gap + 2.76) / 1.84));
+                double step = (first.gap + 2.76) / n, last = first.elevation;
+                for (int j = 1; j <= n; ++j) {
+                    V v = centre + first.door + first.outward * (j * step);
+                    double h = earthworks(v.x, v.z, naturalElevation(v.x, v.z), nullptr, true, &area);
+                    if (std::abs(h - last) > (first.cargo ? .178 : .267) * step) {
+                        unit.ramp = Quarter::Plot::terrace;
+                        break;
+                    }
+                    last = h;
+                }
+                continue;
+            }
+            unit.altitude += int16_t(shift);
+            unit.ramp = uint8_t(128 + std::round(grade * 250.));
+            block.gates |= uint8_t(face << (2 * k));
+        }
+    }
+}
 void footings(Page&);
 void prepare(Page& out, int ix, int iz) {
     out.i = ix;
@@ -1252,6 +1377,7 @@ void prepare(Page& out, int ix, int iz) {
     fillQuarters(out);
     footings(out);
     completeStreets(out);
+    gradeEntrances(out);
     // The offline pass excluded plots and through roads. Register the
     // selected lots only after page layout, never during its construction.
     for (auto& b : berths())
@@ -1569,7 +1695,11 @@ double earthworks(double x, double z, double natural, Pavement* paint, bool bed,
     if (!together && !s.parapet && s.opening == 0. && s.service.width == 2.85f && s.d < 92.) {
         double d = margin(s);
         double offset = std::max(std::abs(s.service.dx), std::abs(s.service.dz));
-        double amount = (1. - smooth((offset - 3.34) / 4.16)) * (1. - smooth((d - 59.) / 24.));
+        // Residential cuts are indexed with a much smaller margin than
+        // an arterial. End the falloff on this side of its query radius,
+        // including the lane width and the 1.44 m hard shoulder.
+        const double end = s.width == laneWidth ? localShoulder - laneWidth - 1.5 : 83.;
+        double amount = (1. - smooth((offset - 3.34) / 4.16)) * smooth((end - d) / 24.);
         // A cliff or a separate hillside road is not a junction. Amplifying
         // a distant cutting would introduce a step when the lane ends.
         amount *= 1. - smooth((std::abs(base - s.h) - 4.75) / 3.75);
@@ -2274,6 +2404,22 @@ double probe(V p, double radius, bool landing) {
                             double top = car.pos.y + car.dimensions().y;
                             if (p.y > car.pos.y - .9 && (landing ? top <= p.y + .46 : top > p.y))
                                 best = std::max(best, top);
+                        }
+                    }
+                }
+                if (b.graded() && std::abs(b.grade()) >= .169) {
+                    EntrySteps steps(*quarter, n);
+                    double d = q.Dot(steps.axis) - steps.wall;
+                    int index = steps.index(d);
+                    if (index >= 0) {
+                        double side = std::abs(q.x * steps.axis.z - q.z * steps.axis.x);
+                        double h = steps.top(index);
+                        if (landing && side <= 1.0695 && h <= q.y + .46)
+                            best = std::max(best, lot.base.y + h);
+                        if (std::abs(side - steps.rail) < .046 + radius) {
+                            double rail = steps.railTop(d);
+                            if (landing ? rail <= q.y + .46 : q.y < rail && q.y > h - .44)
+                                best = std::max(best, lot.base.y + rail);
                         }
                     }
                 }

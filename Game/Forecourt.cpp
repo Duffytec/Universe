@@ -7,12 +7,16 @@ Forecourt::Forecourt(const Quarter& block, int index, unsigned roads) {
     const auto& unit = block.plots[index];
     if (!unit.storeys)
         return;
+    terrace = unit.ramp == Quarter::Plot::terrace;
+    if (unit.graded() && (roads & (1u << block.approach(index))))
+        roads = 1u << block.approach(index);
     elevation = unit.altitude * .25;
     cargo = unit.layer == 2 || unit.layer == 3;
     shop = unit.layer >= 6;
     // Choose the nearest accessible side. A loading bay needs space
     // for reversing. Avoid driving across a neighbouring foundation.
     double best = 1.e9;
+    bool clear = false;
     V base{double(unit.x), 0., double(unit.z)};
     for (int k = 0; k < 4; ++k) {
         V normal = k < 2 ? V{k ? 1. : -1., 0., 0.} : V{0., 0., k == 3 ? 1. : -1.};
@@ -28,22 +32,29 @@ Forecourt::Forecourt(const Quarter& block, int index, unsigned roads) {
             V diff = V{double(other.x), 0., double(other.z)} - base;
             double d = diff.Dot(normal);
             if (d <= 0. ||
-                std::abs(diff.Dot(tangent)) > .5 * (k < 2 ? other.depth : other.width) + (cargo ? 4.8 : 1.51))
+                std::abs(diff.Dot(tangent)) > .5 * (k < 2 ? other.depth : other.width) + (cargo ? 5.26 : 3.41))
                 continue;
             length = std::min(length, d - half - .5 * (k < 2 ? other.width : other.depth));
         }
         bool connected = length >= separation && (roads & (1u << k));
-        double cost = (connected ? 0. : 128.) + separation +
-                      (cargo ? 4.15 * std::max(0., 19. - separation) - .24 * width : 0.);
+        double cost = (connected              ? 0.
+                       : length >= separation ? 192.
+                                              : 384.) +
+                      separation + (cargo ? 4.15 * std::max(0., 19. - separation) - .24 * width : 0.);
         if (cost >= best)
             continue;
         best = cost;
+        clear = length >= separation;
         through = connected;
         outward = normal;
         side = tangent;
         front = width;
         depth = half * 2.;
         gap = std::max(0., (connected ? separation - 2.76 : std::min(length * .48, 6.)));
+    }
+    if (terrace) {
+        gap = std::min(gap, 3.82);
+        through = false;
     }
     door = base + outward * (.5 * depth);
     aisle = cargo ? std::clamp(.27 * front, 6.5, 10.6) : shop ? 4.5 : unit.storeys > 4 ? 3.66 : 2.14;
@@ -107,6 +118,22 @@ Forecourt::Forecourt(const Quarter& block, int index, unsigned roads) {
             }
         }
     }
+    // A back building on a one-sided street may have a neighbour between
+    // its door and every road. The plots stop at 39.5 m, leaving a
+    // continuous inner walk around the perimeter. Draw at most two turns.
+    if (!through && !terrace && clear && roads) {
+        auto street = [&](V a) { return roads & (a.x < 0. ? 1u : a.x > 0. ? 2u : a.z < 0. ? 4u : 8u); };
+        bool left = street(-side), right = street(side);
+        double sign = right && !left ? 1. : left && !right ? -1. : door.Dot(side) < 0. ? -1. : 1.;
+        bool turn = left || right;
+        double offset = sign * (turn ? 45.38 : 42.) - door.Dot(side);
+        double start = 42. - door.Dot(outward);
+        add(0., 0., 2.22, start + 1.11, Finish::Concrete);
+        add(offset * .5, start - 1.11, std::abs(offset) + 2.22, 2.22, Finish::Concrete);
+        if (!turn)
+            add(offset, start - 87.68, 2.22, 88.79, Finish::Concrete);
+        walk = turn ? side * (sign * 45.38) + outward * 42. : side * (sign * 42.) - outward * 45.38;
+    }
 }
 // The low fixtures stay wholly on the 1.625 m foundation apron. Coordinates
 // are relative to lot.base, so the collision test and the mesh never differ
@@ -166,6 +193,23 @@ bool Forecourt::park(V p, uint32_t id, Fixture& car, V& normal) const {
     static constexpr uint8_t variants[] = {1, 2, 3, 8, 7, 4, 1, 2, 0};
     car = {FixtureKind::Car, p, turn, variants[(id >> 18) % 9u]};
     return true;
+}
+EntrySteps::EntrySteps(const Quarter& block, int k) {
+    const auto& b = block.plots[k];
+    if (!b.graded())
+        return;
+    slope = b.grade();
+    if (std::abs(slope) < .169)
+        return;
+    unsigned side = block.approach(k);
+    double sign = side & 1 ? 1. : -1.;
+    axis = side < 2 ? V{sign, 0., 0.} : V{0., 0., sign};
+    wall = (side < 2 ? b.width : b.depth) * .5;
+    double reach = 42. - sign * (side < 2 ? b.x : b.z) - wall - start;
+    if (reach < .71 || reach > 24.)
+        return;
+    count = std::max(2, int(std::ceil(reach * std::abs(slope) / .146)));
+    pitch = reach / count;
 }
 bool Forecourt::sealed(V p) const {
     for (int i = 0; i < count; ++i)

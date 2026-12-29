@@ -21,7 +21,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1103;
+constexpr int lastScene = 1111;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1959,20 +1959,23 @@ Game scene(int n) {
             86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
             86400.);
     }
-    // Grade-separated junctions, paired overhead and lower-road views.
     // Freight access, apartments and mixed commercial frontages. Locate
     // the same generated lot as the player, with no world overrides.
-    if (n >= 1094 && n <= 1103) {
+    if (n >= 1094 && n <= 1111) {
         struct Address {
             int x, z, k;
             double offset, back, up, hour;
         };
         static constexpr Address tests[] = {
-            {30864, -51632, 1, 14., 2., 1.79, 12.5},   {335472, 1689904, 1, -16., 1., 7., 14.09},
-            {333648, 1689904, 2, 8., .0, 1.71, 9.92},  {10875696, 4743568, 1, -4.2, 2., 1.73, 12.1},
-            {31440, -51920, 1, 11., 1.23, 1.72, 8.76}, {333840, 1689904, 2, 8., -4., 1.71, 19.23},
-            {335472, 1690000, 0, 18., 1., 35., 10.37}, {10875888, 4743472, 0, -7., 1., 1.76, 17.42},
-            {30960, -51728, 1, -3., -2., 1.8, 19.17},  {30576, -51824, 0, -10., .0, 3.14, 16.06}};
+            {30864, -51632, 1, 14., 2., 1.79, 12.5},         {335472, 1689904, 1, -16., 1., 7., 14.09},
+            {333648, 1689904, 2, 8., .0, 1.71, 9.92},        {10875696, 4743568, 1, -4.2, 2., 1.73, 12.1},
+            {31440, -51920, 1, 11., 1.23, 1.72, 8.76},       {333840, 1689904, 2, 8., -4., 1.71, 19.23},
+            {335472, 1690000, 0, 18., 1., 35., 10.37},       {10875888, 4743472, 0, -7., 1., 1.76, 17.42},
+            {30960, -51728, 1, -3., -2., 1.8, 19.17},        {30576, -51824, 0, -10., .0, 3.14, 16.06},
+            {225648, -1473776, 2, 4., -.34, 1.72, 9.12},     {226512, -1471376, 1, -6., -.81, 2.18, 12.13},
+            {643440, 569968, 0, 8., 1., 2.15, 9.91},         {643344, 570832, 1, 3., -2.1, 1.76, 16.1},
+            {-771216, -975152, 3, -8., .26, 2.74, 13.83},    {-764592, -974288, 1, 6., 1.1, 2.1, 14.23},
+            {11509776, -14228528, 1, 6.2, -.73, 1.82, 9.48}, {223632, -1472816, 2, -8., 6., 57., 13.21}};
         auto a = tests[n - 1094];
         V p{double(a.x), 0., double(a.z)};
         g = Game{};
@@ -1987,6 +1990,8 @@ Game scene(int n) {
                 V eye = p + plan.door + plan.outward * (plan.gap + 2.76 + a.back) + plan.side * a.offset;
                 eye.y = earthFloor(eye.x, eye.z) + a.up;
                 V look = p + plan.door + V{0., lot.base.y + std::min(5.21, lot.size.y * .295 + .93), 0.};
+                if (n >= 1104 && n <= 1111)
+                    look = p + plan.door + V{0., lot.base.y + 1.2, 0.};
                 V aim = unit(look - eye);
                 g.mode = Mode::Drone;
                 g.thirdPerson = false;
@@ -2079,6 +2084,7 @@ Game scene(int n) {
         g.drone = {eye, azimuth(aim), asin(aim.y)};
         g.traffic.neighbourhood(0., g.earth, eye, g.body.pos, g.car.pos, {}, g.car.yaw, {});
     }
+    // Grade-separated junctions, paired overhead and lower-road views.
     if (n >= 1043 && n <= 1054) {
         g = Game{};
         startExercise(g, Exercise::Bends);

@@ -17,22 +17,50 @@ Parcel Quarter::lot(V p, int i) const {
             b.storeys};
 }
 double Quarter::yard(V p, double& height, bool& covered) const {
-    double best = 5.;
-    for (auto& b : plots) {
+    // Grade just the forecourt. The last knot is four metres from
+    // the street centre. The through road and all of its adjacent
+    // interpolation triangles therefore retain the original elevation.
+    double best = 5., pull = 0., target = 0.;
+    bool interior = std::max(std::abs(p.x), std::abs(p.z)) < 44.;
+    for (int k = 0; k < 4; ++k) {
+        const auto& b = plots[k];
         if (!b.storeys)
             continue;
-        double outside = std::max(std::abs(p.x - b.x) - b.width * .5, std::abs(p.z - b.z) - b.depth * .5);
+        double x = p.x - b.x, z = p.z - b.z;
+        double outside = std::max(std::abs(x) - b.width * .5, std::abs(z) - b.depth * .5);
         if (outside < best) {
             best = outside;
             height = b.altitude * .25;
-            if (best < 1.28)
-                break;
+            if (best < 1.28) {
+                covered = true;
+                return 1.;
+            }
+        }
+        if (!interior || !b.graded())
+            continue;
+        unsigned face = approach(k);
+        double across = std::abs(face < 2 ? z : x);
+        double reach = b.layer == 2 || b.layer == 3 ? 3.82 : b.layer >= 6 ? 2.69 : 2.01;
+        if (across > reach + 2.46)
+            continue;
+        double along = (face < 2 ? x : z) * (face & 1 ? 1. : -1.) - (face < 2 ? b.width : b.depth) * .5 - 1.28;
+        if (along < 0.)
+            continue;
+        double amount = 1. - smooth((across - reach) / 2.46);
+        if (amount > pull) {
+            pull = amount;
+            target = b.altitude * .25 + along * b.grade();
         }
     }
-    if (best >= 5.)
-        return 0.;
-    covered = true;
-    return 1. - smooth((best - 1.28) / 3.72);
+    double influence = 1. - smooth((best - 1.28) / 3.72);
+    if (pull > 0.) {
+        double w = influence * (1. - pull);
+        height = w > 0. ? (w * height + target * pull) / (w + pull) : target;
+        influence = w + pull;
+    }
+    if (influence > 0.)
+        covered = true;
+    return influence;
 }
 Pavement Quarter::road(V p, unsigned mask) {
     double u = p.x - (p.x < 0. ? -48. : 48.), v = p.z - (p.z < 0. ? -48. : 48.);

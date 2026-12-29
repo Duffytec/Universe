@@ -403,6 +403,28 @@ void threshold(Model& m, const Forecourt& plan, const Parcel& lot, V frame, bool
     }
 }
 
+void flightOfSteps(Model& m, const EntrySteps& s, bool detail) {
+    if (!s.count)
+        return;
+    V steel(.203, .224, .238), cast(.579, .556, .498), stripe(.771, .676, .409);
+    for (int k = 0; k < s.count; ++k) {
+        double d = s.start + (k + .5) * s.pitch, y = s.top(k);
+        m.box({0., y - .162, -d}, {2.139, .324, s.pitch + .002}, cast, PavementSlab);
+        if (detail && (k == 0 || k == s.count - 1))
+            m.box({0., y + .004, -d + (s.slope > 0. ? 1. : -1.) * (s.pitch * .5 - .085)}, {1.964, .012, .083},
+                  stripe, Paint);
+    }
+    double end = s.start + s.count * s.pitch;
+    for (int sign : {-1, 1}) {
+        double x = sign * s.rail;
+        m.rod({x, s.railTop(s.start), -s.start}, {x, s.railTop(end), -end}, .046, steel, Metal, Tube);
+        int n = std::max(1, int(std::ceil(s.count * s.pitch / 1.88)));
+        for (int i = 0; i <= n; ++i) {
+            double d = s.start + (end - s.start) * i / n;
+            m.rod({x, s.railTop(d) - 1.18, -d}, {x, s.railTop(d), -d}, .043, steel, Metal, Box);
+        }
+    }
+}
 void worksRoof(Model& home, const Parcel& lot, bool detailed, int quality) {
     auto size = lot.size;
     V cap(.514, .551, .563);
@@ -2468,6 +2490,8 @@ void Scene::streets(V eye, int quality) {
                             bool close = dist < detailed;
                             Model entry(draft, front, azimuth(plan.outward));
                             threshold(entry, plan, lot, frame, close, quality);
+                            if (b.graded() && std::abs(b.grade()) >= .169)
+                                flightOfSteps(entry, EntrySteps(block, k), close);
                             if (dist < 182.) {
                                 V lamp = front + plan.outward * 1.24 + Y * (plan.cargo ? 4.17 : 2.73);
                                 cache.lights.push_back(floats(lamp - moving.origin));
@@ -2684,7 +2708,6 @@ void Scene::update(const Game& g, bool exterior) {
         }
     }
     Model m(moving);
-    double t = fmod(g.earth, 3600.);
     if ((!system || g.alpine) && !g.work.stripped) {
         auto& ev = g.work.pilot ? g.roadCar : g.car;
         if (flat(ev.pos, eye) < 360.) {
