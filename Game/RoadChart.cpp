@@ -47,26 +47,64 @@ void Hud::DistrictChart::bakeLots() {
     }
 }
 void Hud::mapStroke(V a, V b, double thick, Color color, double pane) {
-    if (std::min(a.x, b.x) > pane || std::max(a.x, b.x) < 0 || std::min(a.y, b.y) > height - 57. ||
-        std::max(a.y, b.y) < 63.)
+    // Retain the whole strip inside the viewport. Insetting the centre
+    // line by half its thickness removed the ends of broad avenues and
+    // rooftops, leaving their much thinner lane markings floating in space.
+    constexpr double top = 63.;
+    const double bottom = height - 57., half = (thick + 1. / scale) * .5;
+    double x0 = std::min(a.x, b.x) - half, x1 = std::max(a.x, b.x) + half;
+    double y0 = std::min(a.y, b.y) - half, y1 = std::max(a.y, b.y) + half;
+    if (x0 >= pane || x1 <= 0. || y0 >= bottom || y1 <= top || color.a <= .001f)
         return;
-    double lo = 0., hi = 1.;
-    auto clip = [&](double p, double q) {
-        if (std::abs(p) < .000001)
-            return q >= 0.;
-        double t = q / p;
-        if (p < 0.)
-            lo = std::max(lo, t);
-        else
-            hi = std::min(hi, t);
-        return hi > lo;
+    if (x0 >= 0. && x1 <= pane && y0 >= top && y1 <= bottom) {
+        line(a.x, a.y, b.x, b.y, thick, color);
+        return;
+    }
+    const double d = std::hypot(b.x - a.x, b.y - a.y);
+    if (d < .001)
+        return;
+    // Clip only partial quads. z carries the signed edge coordinate
+    // for the same antialiasing shader as Hud::line. Each clip plane
+    // adds at most one vertex to a convex polygon.
+    V n{(a.y - b.y) * half / d, (b.x - a.x) * half / d, 1.};
+    a.z = b.z = 0.;
+    V local[2][8] = {{a + n, a - n, b - n, b + n}};
+    V *src = local[0], *dst = local[1];
+    int count = 4;
+    auto cut = [&](auto distance) {
+        int out = 0;
+        V prev = src[count - 1];
+        double p = distance(prev);
+        for (int i = 0; i < count; ++i) {
+            V cur = src[i];
+            double q = distance(cur);
+            if ((p < 0. && q > 0.) || (p > 0. && q < 0.))
+                dst[out++] = mix(prev, cur, p / (p - q));
+            if (q >= 0.)
+                dst[out++] = cur;
+            prev = cur;
+            p = q;
+        }
+        std::swap(src, dst);
+        count = out;
+        return count >= 3;
     };
-    double m = thick * .5;
-    if (!clip(a.x - b.x, a.x - m) || !clip(b.x - a.x, pane - m - a.x) || !clip(a.y - b.y, a.y - 63. - m) ||
-        !clip(b.y - a.y, height - 57. - m - a.y))
+    if (x0 < 0. && !cut([](V p) { return p.x; }))
         return;
-    V p = mix(a, b, lo), q = mix(a, b, hi);
-    line(p.x, p.y, q.x, q.y, thick, color);
+    if (x1 > pane && !cut([pane](V p) { return pane - p.x; }))
+        return;
+    if (y0 < top && !cut([=](V p) { return p.y - top; }))
+        return;
+    if (y1 > bottom && !cut([bottom](V p) { return bottom - p.y; }))
+        return;
+    const float tag = -.99f + float(std::min(20., half * scale)) * .001f;
+    auto vertex = [&](int i) { return Point{float(src[i].x), float(src[i].y), tag, float(src[i].z), color}; };
+    auto first = vertex(0), prev = vertex(1);
+    for (int i = 2; i < count; ++i) {
+        auto cur = vertex(i);
+        points.insert(points.end(), {first, prev, cur});
+        prev = cur;
+    }
 }
 // Axis-aligned district parcels can be much larger than the viewport at
 // foot scale. Clip their two edges separately, even with the centre offscreen.
@@ -796,8 +834,29 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
             const auto main = tint(Color{.821f, .795f, .588f, 1.f}, .88);
             stroke(town.point(-town.halfX(), 0.), town.point(town.halfX(), 0.), std::max(1.15, 9.68 * pixel),
                    main);
-            stroke(town.point(0., -town.halfZ()), town.point(0., town.halfZ()), std::max(1.15, 10.12 * pixel),
-                   main);
+            if (town.avenue.pairs <= 1 || pixel < .092) {
+                stroke(town.point(0., -town.halfZ()), town.point(0., town.halfZ()),
+                       std::max(1.15, 2. * town.mainWidth() * pixel), main);
+            } else {
+                auto divider = tint(Color{.098f, .153f, .162f, 1.f}, .61);
+                for (int j = -town.nz; j < town.nz; ++j) {
+                    double from = town.zStreet(j), to = town.zStreet(j + 1);
+                    int lanes = town.avenue.lanes(j);
+                    stroke(town.point(0., from), town.point(0., to),
+                           std::max(1.15, 2. * pixel * town.mainWidth(j)), main);
+                    if (lanes < 2 || pixel < .266)
+                        continue;
+                    from += j ? 3.67 : 4.92;
+                    to -= j == -1 ? 4.92 : 3.67;
+                    stroke(town.point(0., from), town.point(0., to), std::max(1., 1.41 * pixel), divider);
+                    if (pixel > .773)
+                        for (int k = 1; k < lanes; k++)
+                            for (int side : {-1, 1}) {
+                                double delta = side * (Avenue::median + Avenue::pitch * k);
+                                stroke(town.point(delta, from), town.point(delta, to), .53, divider);
+                            }
+                }
+            }
         }
     }
     for (auto& lane : streets.roads) {

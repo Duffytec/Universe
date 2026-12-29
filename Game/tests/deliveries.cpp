@@ -20,8 +20,10 @@ void encounter(Traffic t, V eye, bool walker) {
     // The controller must come to a standstill and drive off again.
     auto& lane = t.routes.front();
     double pos = 19.;
-    for (int k = 0; k < Traffic::Lane::capacity; ++k) {
-        lane.cars[k] = {lane.arc(pos + lane.lap() * k / Traffic::Lane::capacity), 8., 0.};
+    check(lane.active == Traffic::Lane::normalCars && lane.active == int(lane.bed.size()), eye,
+          "local population");
+    for (int k = 0; k < lane.active; ++k) {
+        lane.cars[k] = {lane.arc(pos + lane.lap() * k / lane.active), 8., 0.};
         lane.seat(k);
     }
     auto obstacle = lane.pose(pos + 23.);
@@ -84,7 +86,7 @@ void visit(V p, bool live) {
         t.neighbourhood(.05, 331. + .05 * n, p, off, off, {}, 0., {});
         for (int i = Traffic::count; i < t.localEnd(); ++i) {
             auto at = t.pose(i);
-            auto& lane = t.routes[(i - Traffic::count) / Traffic::Lane::capacity];
+            auto& lane = t.routes[t.circuit(i)];
             auto exact = lane.pose(t.travel(i));
             double step = flat(last.pose(i).pos, at.pos);
             maxStep = std::max(step, maxStep);

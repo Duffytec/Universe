@@ -195,7 +195,8 @@ struct Traffic {
         uint32_t circuit = 0;
         V p{}, u{}, v{};
         double x = 0., z = 0., yaw = 0., phase = 0.;
-        static constexpr int capacity = 3;
+        static constexpr int normalCars = 3, capacity = 15;
+        int first = 0, active = normalCars;
         struct Crossing {
             double s;
             bool alongX;
@@ -212,14 +213,16 @@ struct Traffic {
         struct Bed {
             double level, pitch;
         };
-        std::array<Bed, capacity> bed{};
+        std::array<Bed, normalCars> bed{};
         Pilot plan(double d) const;
         Pilot pose(double d) const;
         Pilot frame(int car, double dt) const;
         void seat(int car);
     };
-    static constexpr int routeLimit = 8;
-    static_assert(routeLimit * Lane::capacity < 32);
+    // At most three additional pairs of local circuits feed an avenue.
+    // The broad phase assigns one bit to a circuit, then tests only
+    // its contiguous group of vehicles close to the swept rectangle.
+    static constexpr int localLimit = 8, routeLimit = localLimit + 6;
     std::array<Lane, routeLimit> routes{};
     V seen{1.e9, 0., 1.e9};
     uint32_t settlement = 0;
@@ -228,7 +231,11 @@ struct Traffic {
     // A few open-road services cross the boundary of the active district.
     // Routes are immutable and can be shared by a copied simulation state.
     static constexpr int highwayLimit = 22;
-    static constexpr int capacity = count + routeLimit * Lane::capacity + highwayLimit;
+    static constexpr int localCars = localLimit * Lane::normalCars + 6 * Lane::capacity;
+    static constexpr int capacity = count + localCars + highwayLimit;
+    std::array<uint8_t, localCars> membership{};
+    int circuit(int i) const { return membership[i - count]; }
+    int ordinal(int i) const { return i - routes[circuit(i)].first; }
     struct Motor {
         Vehicle motion;
         std::shared_ptr<const ServiceRoute> path;
@@ -242,15 +249,15 @@ struct Traffic {
     V serviceCentre{1.e9, 0., 1.e9};
     int supply = 0;
     double roadStep = 0.;
-    int localEnd() const { return count + used * Lane::capacity; }
+    int localEnd() const { return used ? routes[used - 1].first + routes[used - 1].active : count; }
     int total() const { return localEnd() + cruising; }
     uint32_t identity(int i) const {
         if (i < count)
             return i;
         if (i >= localEnd())
             return motors[i - localEnd()].token;
-        int k = i - count;
-        return routes[k / Lane::capacity].circuit * Lane::capacity + k % Lane::capacity;
+        auto& loop = routes[circuit(i)];
+        return loop.circuit * unsigned(loop.active) + unsigned(i - loop.first);
     }
     void neighbourhood(double dt, double epoch, V eye, V walker, V remote, V velocity, double yaw, V walkerVel);
     double speed(int i) const;

@@ -93,8 +93,8 @@ double Traffic::travel(int i) const {
     if (i >= localEnd())
         return motors[i - localEnd()].distance(roadStep);
     if (i >= count) {
-        auto& lane = routes[(i - count) / Lane::capacity];
-        auto& car = lane.cars[(i - count) % Lane::capacity];
+        auto& lane = routes[circuit(i)];
+        auto& car = lane.cars[ordinal(i)];
         return lane.arc(car.arcLength + car.shift(localStep));
     }
     return arc(cars[i].arcLength + cars[i].shift(accumulator));
@@ -105,7 +105,7 @@ double Traffic::speed(int i) const {
         return std::max(0., v.speed + v.accel * roadStep);
     }
     if (i >= count) {
-        auto& car = routes[(i - count) / Lane::capacity].cars[(i - count) % Lane::capacity];
+        auto& car = routes[circuit(i)].cars[ordinal(i)];
         return std::max(0., car.speed + car.accel * localStep);
     }
     return std::max(0., cars[i].speed + cars[i].accel * accumulator);
@@ -114,8 +114,7 @@ bool Traffic::braking(int i) const {
     if (i >= localEnd())
         return motors[i - localEnd()].motion.accel < -.69 || speed(i) < .61;
     if (i >= count)
-        return routes[(i - count) / Lane::capacity].cars[(i - count) % Lane::capacity].accel < -.69 ||
-               speed(i) < .61;
+        return routes[circuit(i)].cars[ordinal(i)].accel < -.69 || speed(i) < .61;
     return cars[i].accel < -.69 || speed(i) < .61;
 }
 double Traffic::steer(int i) const {
@@ -123,7 +122,7 @@ double Traffic::steer(int i) const {
     if (i >= localEnd())
         return motors[i - localEnd()].path->wheel(s);
     if (i >= count) {
-        auto& lane = routes[(i - count) / Lane::capacity];
+        auto& lane = routes[circuit(i)];
         return atan(2.79 * wrap(lane.plan(s + 1.56).yaw - lane.plan(s - 1.56).yaw) / 3.12);
     }
     return atan(2.79 * wrap(roadAt(s + 1.56).yaw - roadAt(s - 1.56).yaw) / 3.12);
@@ -142,7 +141,7 @@ Pilot Traffic::pose(int i) const {
         return now;
     }
     if (i >= count)
-        return routes[(i - count) / Lane::capacity].frame((i - count) % Lane::capacity, localStep);
+        return routes[circuit(i)].frame(ordinal(i), localStep);
     return roadAt(travel(i));
 }
 void Traffic::refresh() {
@@ -240,7 +239,7 @@ Pilot Traffic::Lane::pose(double s) const {
 }
 void Traffic::Lane::seat(int i) {
     auto at = pose(cars[i].arcLength);
-    bed[i] = {at.pos.y, at.pitch};
+    bed.at(i) = {at.pos.y, at.pitch};
 }
 Pilot Traffic::Lane::frame(int i, double dt) const {
     double shift = cars[i].shift(dt);
@@ -257,18 +256,18 @@ namespace {
 // vehicles through one another. A retained lane never runs this again.
 void populate(Traffic::Lane& lane, V walker, V remote, uint32_t seed) {
     using Lane = Traffic::Lane;
-    constexpr int n = Lane::capacity;
+    const int n = lane.active;
     Random r{seed * 0x9e3779b9u + 0xa5433ee7u};
     const double period = lane.lap() / n;
-    double slot[n];
+    double slot[Lane::capacity];
     for (int i = 0; i < n; ++i)
         slot[i] = lane.phase + lane.clock * 6.1 + period * (i + r.range(-.372, .372));
     double best = -1., phase = 0.;
     for (int j = 0; j < 12 && best < 1.; ++j) {
         double shift = period * (-.179 * j);
         double cost = 1.;
-        for (auto s : slot) {
-            V q = lane.plan(lane.arc(s + shift)).pos;
+        for (int i = 0; i < n; ++i) {
+            V q = lane.plan(lane.arc(slot[i] + shift)).pos;
             cost = std::min({cost, flat(q, walker) / 16., flat(q, remote) / 25.});
         }
         if (cost > best) {
@@ -288,11 +287,12 @@ void populate(Traffic::Lane& lane, V walker, V remote, uint32_t seed) {
 template <size_t N>
 void follow(std::array<Traffic::Vehicle, N>& cars, Traffic::Lane* lane, V walker, V remote, V remoteVel,
             double yaw, V walkerVel, const Traffic* highway = nullptr) {
-    constexpr int count = N;
+    const int count = lane ? lane->active : int(N);
     constexpr double period = Traffic::period;
     auto cycle = [lane](double s) { return lane ? lane->arc(s) : arc(s); };
     auto atDistance = [lane](double s) { return lane ? lane->plan(s) : roadAt(s); };
-    for (auto& car : cars) {
+    for (int k = 0; k < count; ++k) {
+        auto& car = cars[k];
         car.arcLength = cycle(car.arcLength + car.shift(period));
         car.speed = std::max(0., car.speed + car.accel * period);
     }
@@ -440,7 +440,7 @@ bool Traffic::deliveries(V eye, double epoch, V walker, V remote) {
         V centre;
         int nx, nz, keep;
     };
-    std::array<Choice, routeLimit> queue{};
+    std::array<Choice, localLimit> queue{};
     int size = 0;
     for (const auto& group : cityPages(eye, 477.)) {
         auto& page = *group;
@@ -489,13 +489,13 @@ bool Traffic::deliveries(V eye, double epoch, V walker, V remote) {
                             break;
                         }
                     double score = std::sqrt(d2) - (old < 0 ? 0. : 68.);
-                    if (size == routeLimit && score >= queue.back().score)
+                    if (size == localLimit && score >= queue.back().score)
                         return;
-                    int k = std::min(size, routeLimit - 1);
+                    int k = std::min(size, localLimit - 1);
                     for (; k && queue[k - 1].score > score; --k)
                         queue[k] = queue[k - 1];
                     queue[k] = {id, score, centre, nx, nz, old};
-                    size = std::min(size + 1, routeLimit);
+                    size = std::min(size + 1, localLimit);
                 };
                 // The outside has to exist even where the inner lanes do not.
                 if ((road[0] & 5) == 5 && (road[1] & 6) == 6 && (road[2] & 9) == 9 && (road[3] & 10) == 10) {
@@ -583,7 +583,7 @@ void Traffic::neighbourhood(double dt, double epoch, V eye, V walker, V remote, 
                         return j;
                 return -1;
             };
-            auto add = [&](int i0, int i1, int j0, int j1, uint32_t id, double phase) {
+            auto add = [&](int i0, int i1, int j0, int j1, uint32_t id, double phase, double mainOffset = 0.) {
                 auto& lane = routes[used++];
                 int before = find(id);
                 if (before >= 0) {
@@ -594,7 +594,8 @@ void Traffic::neighbourhood(double dt, double epoch, V eye, V walker, V remote, 
                 lane.neighbourhood = false;
                 lane.circuit = id;
                 lane.clock = epoch - localStep;
-                double x0 = t.xStreet(i0) + offsetFor(i0, true), x1 = t.xStreet(i1) - offsetFor(i1, true);
+                double x0 = t.xStreet(i0) + (i0 == 0 && mainOffset ? mainOffset : offsetFor(i0, true));
+                double x1 = t.xStreet(i1) - (i1 == 0 && mainOffset ? mainOffset : offsetFor(i1, true));
                 double z0 = t.zStreet(j0) + offsetFor(j0, false), z1 = t.zStreet(j1) - offsetFor(j1, false);
                 lane.p = t.point(x0 + tightRadius, z1 - tightRadius);
                 lane.x = x1 - x0 - 2. * tightRadius;
@@ -603,10 +604,16 @@ void Traffic::neighbourhood(double dt, double epoch, V eye, V walker, V remote, 
                 lane.v = t.v;
                 lane.yaw = t.yaw;
                 lane.phase = phase * lane.lap();
+                // Circuits on the long trunk carry irregular convoys. Keep
+                // ordinary side-street and delivery populations unchanged.
+                double interval = 94. + .58 * ((id * 2029u ^ t.seed) >> 12 & 127u);
+                lane.active = mainOffset ? std::clamp(int(std::round(lane.lap() / interval)), 6, Lane::capacity)
+                                         : Lane::normalCars;
                 lane.intersections = 0;
                 auto stop = [&](int i, int j, double s, bool across) {
                     if ((!i || !j) && t.occupied(i, j) && t.occupied(i - 1, j - 1))
-                        lane.stops[lane.intersections++] = {lane.arc(s - 11.4), across};
+                        lane.stops[lane.intersections++] = {lane.arc(s - 11.4 - t.stopExtension(i, j, across)),
+                                                            across};
                 };
                 for (int n = 0; n < nz; ++n) {
                     stop(i0, j0 + n, z1 - tightRadius - t.zStreet(j0 + n), false);
@@ -642,25 +649,47 @@ void Traffic::neighbourhood(double dt, double epoch, V eye, V walker, V remote, 
                     uint32_t id;
                     double score;
                 };
-                std::array<Candidate, routeLimit> selected{};
+                std::array<Candidate, localLimit> selected{};
                 int n = 0;
                 V q = t.local(eye);
+                // Nested loops use different return streets. As the avenue
+                // narrows the outside lane turns off first. The inside lane
+                // remains free for intercity services and player navigation.
+                const int local = t.avenue.pairs - 1;
+                int stretch = local ? t.avenue.exit(1) : 0;
+                for (int d = 1; d <= local; ++d) {
+                    int number = t.avenue.pairs - d;
+                    int exit = t.avenue.exit(number);
+                    double offset = Avenue::offset(number);
+                    for (int side : {-1, 1}) {
+                        const int west = std::min(0, side * d), east = std::max(0, side * d);
+                        auto id = uint32_t(0x4000 + d * 2 + (side < 0));
+                        const double gap = std::max({t.xStreet(west) - q.x, q.x - t.xStreet(east),
+                                                     t.zStreet(-exit) - q.z, q.z - t.zStreet(exit)});
+                        if (gap > (find(id) >= 0 ? 480. : 390.))
+                            continue;
+                        Random phase{(t.seed ^ 0xf1ac0937u) + id * 0x9e3779b9u};
+                        add(west, east, -exit, exit, id, phase.next(), offset);
+                    }
+                }
                 auto offer = [&](int i, int u, int j, int v) {
+                    if (local && i < local && u > -local && j < stretch && v > -stretch)
+                        return;
                     double dx = std::max({0., t.xStreet(i) - q.x, q.x - t.xStreet(u)});
                     double dz = std::max({0., t.zStreet(j) - q.z, q.z - t.zStreet(v)});
                     if (dx * dx + dz * dz > 464. * 464.)
                         return;
                     uint32_t id = uint32_t((j + Town::limit) * 2 * Town::limit + i + Town::limit);
                     double score = std::sqrt(dx * dx + dz * dz) - (find(id) >= 0 ? 44. : 0.);
-                    if (n == routeLimit && selected.back().score <= score)
+                    if (n == localLimit && selected.back().score <= score)
                         return;
-                    int k = std::min(n, routeLimit - 1);
+                    int k = std::min(n, localLimit - 1);
                     while (k > 0 && score < selected[k - 1].score) {
                         selected[k] = selected[k - 1];
                         --k;
                     }
                     selected[k] = {i, u, j, v, id, score};
-                    if (n < routeLimit)
+                    if (n < localLimit)
                         ++n;
                 };
                 for (int j = -t.nz; j < t.nz; j += 2) {
@@ -686,6 +715,13 @@ void Traffic::neighbourhood(double dt, double epoch, V eye, V walker, V remote, 
                     add(a.west, a.east, a.north, a.south, a.id, phase.next());
                 }
             }
+        }
+        int first = count;
+        for (int i = 0; i < used; ++i) {
+            auto& lane = routes[i];
+            lane.first = first;
+            std::fill_n(membership.begin() + (first - count), lane.active, uint8_t(i));
+            first += lane.active;
         }
     }
     intercity(dt, epoch, eye, walker, remote, velocity, yaw, walkerVel);
@@ -716,10 +752,9 @@ double Traffic::contact(V& p, double yaw, double width, double depth, double hei
     bool port = i >= 0 && j >= 0 && i < columns && j < rows;
     if (port && (p.y > 2.43 || p.y + height < 0.))
         return 0.;
-    static_assert(capacity - count <= 64);
+    static_assert(routeLimit + highwayLimit <= 64);
     uint64_t mask = port ? field[j * columns + i] : 0u;
     if (!port) {
-        constexpr uint32_t laneMask = (1u << Lane::capacity) - 1u;
         constexpr double margin = 6.; // bounding circles of a striking pair
         for (int k = 0; k < used; ++k) {
             auto& l = routes[k];
@@ -730,87 +765,94 @@ double Traffic::contact(V& p, double yaw, double width, double depth, double hei
             double border =
                 std::min({x + tightRadius, l.x + tightRadius - x, z + tightRadius, l.z + tightRadius - z});
             if (border >= -margin && border < margin + tightRadius)
-                mask |= laneMask << (k * Lane::capacity);
+                mask |= uint64_t(1) << k;
         }
         // The cached station may be one 100 ms step behind. Inflate the
         // broad phase by the maximum travel, then use the live oriented box.
         for (int k = 0; k < cruising; ++k)
             if ((p - motors[k].station.pos).GetSquaredLength() < 10. * 10.)
-                mask |= uint64_t(1) << (used * Lane::capacity + k);
+                mask |= uint64_t(1) << (used + k);
     }
     if (!mask)
         return 0.;
     V f = forward(yaw), r = right(yaw);
     double peak = 0.;
-    for (int k = port ? 0 : count; mask; ++k, mask >>= 1) {
+    for (int bit = 0; mask; ++bit, mask >>= 1) {
         if (!(mask & 1u))
             continue;
-        Pilot other = pose(k);
-        V d = p - other.pos;
-        if (d.y + height < 0. || d.y > (identity(k) % 4 == 2 ? 2.327 : 1.889))
-            continue;
-        d.y = 0.;
-        if (d.Dot(d) > 34.)
-            continue;
-        V g = forward(other.yaw), s = right(other.yaw);
-        double penetration = 1.e12;
-        V axis;
-        for (auto a : {g, s, f, r}) {
-            double projection = a.Dot(d);
-            double overlap = width * fabs(r.Dot(a)) + depth * fabs(f.Dot(a)) + 1.028 * fabs(s.Dot(a)) +
-                             2.366 * fabs(g.Dot(a)) - fabs(projection);
-            if (overlap <= 0.) {
-                penetration = 0.;
-                break;
+        bool loop = !port && bit < used;
+        int first = port ? bit : loop ? routes[bit].first : localEnd() + bit - used;
+        int end = first + (loop ? routes[bit].active : 1);
+        for (int k = first; k < end; ++k) {
+            Pilot other = pose(k);
+            V d = p - other.pos;
+            if (d.y + height < 0. || d.y > (identity(k) % 4 == 2 ? 2.327 : 1.889))
+                continue;
+            d.y = 0.;
+            if (d.Dot(d) > 34.)
+                continue;
+            V g = forward(other.yaw), s = right(other.yaw);
+            double penetration = 1.e12;
+            V axis;
+            for (auto a : {g, s, f, r}) {
+                double projection = a.Dot(d);
+                double overlap = width * fabs(r.Dot(a)) + depth * fabs(f.Dot(a)) + 1.028 * fabs(s.Dot(a)) +
+                                 2.366 * fabs(g.Dot(a)) - fabs(projection);
+                if (overlap <= 0.) {
+                    penetration = 0.;
+                    break;
+                }
+                if (overlap < penetration) {
+                    penetration = overlap;
+                    axis = projection < 0. ? -a : a;
+                }
             }
-            if (overlap < penetration) {
-                penetration = overlap;
-                axis = projection < 0. ? -a : a;
+            if (penetration <= 0.)
+                continue;
+            // Traffic keeps its path constraint. Project both momenta on the
+            // active separating axis; friction and spin remain with the player.
+            p += axis * (penetration + .001);
+            double v = speed(k);
+            double closing = v * g.Dot(axis) - velocity.Dot(axis);
+            if (closing <= 0.)
+                continue;
+            peak = std::max(peak, closing);
+            double align = g.Dot(axis);
+            double impulse = closing * 1.041 / (1. / mass + align * align / 1660.);
+            bool through = k >= localEnd();
+            double after = std::clamp(v - align * impulse / 1660., 0., through ? 22.6 : 13.72);
+            auto* district = port || through ? nullptr : &routes[bit];
+            int idx = k - first;
+            double room =
+                through ? 120.
+                : port  ? arc(travel((k + 1) % count) - travel(k)) - 5.04
+                        : district->arc(travel(k - idx + (idx + 1) % district->active) - travel(k)) - 5.04;
+            if (through) {
+                auto& motor = motors[k - localEnd()];
+                for (int m = 0; m < cruising; m++)
+                    if (m != k - localEnd() && motor.path == motors[m].path)
+                        room =
+                            std::min(room, motor.path->cycle(motors[m].distance(roadStep) - travel(k)) - 5.04);
             }
-        }
-        if (penetration <= 0.)
-            continue;
-        // Traffic keeps its path constraint. Project both momenta on the
-        // active separating axis; friction and spin remain with the player.
-        p += axis * (penetration + .001);
-        double v = speed(k);
-        double closing = v * g.Dot(axis) - velocity.Dot(axis);
-        if (closing <= 0.)
-            continue;
-        peak = std::max(peak, closing);
-        double align = g.Dot(axis);
-        double impulse = closing * 1.041 / (1. / mass + align * align / 1660.);
-        bool through = k >= localEnd();
-        double after = std::clamp(v - align * impulse / 1660., 0., through ? 22.6 : 13.72);
-        auto* district = port || through ? nullptr : &routes[(k - count) / Lane::capacity];
-        int idx = port ? 0 : (k - count) % Lane::capacity;
-        double room = through ? 120.
-                      : port  ? arc(travel((k + 1) % count) - travel(k)) - 5.04
-                              : district->arc(travel(k - idx + (idx + 1) % Lane::capacity) - travel(k)) - 5.04;
-        if (through) {
-            auto& motor = motors[k - localEnd()];
-            for (int m = 0; m < cruising; m++)
-                if (m != k - localEnd() && motor.path == motors[m].path)
-                    room = std::min(room, motor.path->cycle(motors[m].distance(roadStep) - travel(k)) - 5.04);
-        }
-        after = std::min(after, std::max(0., (room - .06) / period));
-        double next = after * align - velocity.Dot(axis) + .041 * closing;
-        velocity += axis * std::max(0., next);
-        if (spin) {
-            double arm = std::clamp(d.Dot(f), -depth, depth) * axis.Dot(r) -
-                         std::clamp(d.Dot(r), -width, width) * axis.Dot(f);
-            *spin = std::clamp(*spin - .157 * arm * next, -1.63, 1.63);
-        }
-        if (port)
-            cars[k] = {arc(travel(k) - after * accumulator), after, 0.};
-        else if (through) {
-            auto& car = motors[k - localEnd()];
-            car.motion = {travel(k) - after * roadStep, after, 0.};
-            car.station = car.path->seated(car.motion.arcLength);
-        } else {
-            district->cars[idx] = {district->arc(travel(k) - after * localStep), after, 0.};
-            if (district->neighbourhood)
-                district->seat(idx);
+            after = std::min(after, std::max(0., (room - .06) / period));
+            double next = after * align - velocity.Dot(axis) + .041 * closing;
+            velocity += axis * std::max(0., next);
+            if (spin) {
+                double arm = std::clamp(d.Dot(f), -depth, depth) * axis.Dot(r) -
+                             std::clamp(d.Dot(r), -width, width) * axis.Dot(f);
+                *spin = std::clamp(*spin - .157 * arm * next, -1.63, 1.63);
+            }
+            if (port)
+                cars[k] = {arc(travel(k) - after * accumulator), after, 0.};
+            else if (through) {
+                auto& car = motors[k - localEnd()];
+                car.motion = {travel(k) - after * roadStep, after, 0.};
+                car.station = car.path->seated(car.motion.arcLength);
+            } else {
+                district->cars[idx] = {district->arc(travel(k) - after * localStep), after, 0.};
+                if (district->neighbourhood)
+                    district->seat(idx);
+            }
         }
     }
     return peak;

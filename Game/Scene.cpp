@@ -1660,6 +1660,20 @@ void promenade(Lists& all, std::vector<Plant>& avenue) {
     });
 }
 
+void roadLight(Model& m, double reach) {
+    // A pair of cut-off luminaires share the pavement pole. The longer
+    // cantilever lights the middle lanes without an obstacle in the median.
+    const V grey(.408, .435, .449);
+    m.box({0., .471, 0.}, {.375, .942, .375}, grey);
+    m.rod(Y * .426, Y * 8.14, .113, pewter, Metal, Box);
+    m.rod(Y * 7.551, V(reach, 8.477, 0.), .08, grey, Metal, Box);
+    m.rod(Y * 6.64, V(reach * .47, 7.99, 0.), .051, grey, Metal, Box);
+    for (double arm : {2., reach}) {
+        double h = 7.525 + .926 * arm / reach;
+        m.box({arm, h - .105, 0.}, {1.56, .174, .439}, ink);
+        m.box({arm, h - .21, 0.}, {1.28, .053, .36}, V(.929, .892, .787), StreetLED);
+    }
+}
 void lamp(Model& m) {
     m.rod({}, Y * .66, .19, white);
     m.rod(Y * .15, Y * 5.9, .082, ink);
@@ -3377,7 +3391,7 @@ struct CityBuilder {
                     double tallest = 0.;
                     if (dist < 409.)
                         streetItems(cache, draft, t, plan, i, j, eye, quality);
-                    double major = t.mainWidth() - .12;
+                    double major = t.mainWidth(j) - .12;
                     double left = i == 0 ? major : 3.4, rightEdge = i == -1 ? major : 3.4;
                     double north = j == 0 ? 4.69 : 3.33, south = j == -1 ? 4.69 : 3.33;
                     double w = spanX - left - rightEdge, d = spanZ - north - south;
@@ -3407,29 +3421,59 @@ struct CityBuilder {
                             }
                         }
                     }
+                    // One instanced road surface per main-street block.
+                    // Both carriageways, turn arrows and hatch marks fit
+                    // the existing Box draw, even on a four-lane approach.
+                    if (i == 0 && t.avenue.lanes(j) > 1 && dist < 511.) {
+                        const double length = d - 8.927;
+                        block.box({-.5 * spanX, .002, (north - south) * .5}, {2. * major, .014, length},
+                                  V(.21, .22, .235), AvenuePaint);
+                        const int out = t.avenue.exit(t.avenue.lanes(j) - 1);
+                        unsigned bits = (j == -out ? 1u : 0u) | (j == out - 1 ? 2u : 0u);
+                        draft[Box].back().mat += float(bits) / 32.f;
+                    }
                     // One crossing owner per junction. Streets remain one continuous
                     // height field; markings have no physical thickness in the solver.
                     if (medium && (!i || !j) && t.occupied(i - 1, j - 1)) {
                         Model crossing(draft, t.point(t.xStreet(i), t.zStreet(j)), t.yaw);
+                        const double cross = !i ? t.intersection(j) - .12 : left;
                         for (int s : {-1, 1}) {
-                            crossing.box({0., .012, s * (north + 2.31)}, {left * 1.82, .021, 2.67}, sand,
+                            double approach = !i ? t.mainWidth(s < 0 ? j - 1 : j) - .12 : left;
+                            crossing.box({0., .012, s * (north + 2.31)}, {approach * 1.82, .021, 2.67}, sand,
                                          Crosswalk);
-                            crossing.box({s * (left + 2.31), .012, 0.}, {north * 1.82, .021, 2.67}, sand,
+                            crossing.box({s * (cross + 2.31), .012, 0.}, {north * 1.82, .021, 2.67}, sand,
                                          Crosswalk, Box, pi * .5);
                             V mark(.721, .727, .702);
-                            crossing.box({s * left * .513, .014, s * (north + 4.24)}, {left * .836, .019, .36},
-                                         mark, Paint);
-                            crossing.box({s * (left + 4.24), .014, -s * north * .513},
+                            crossing.box({s * approach * .513, .014, s * (north + 4.24)},
+                                         {approach * .836, .019, .36}, mark, Paint);
+                            crossing.box({s * (cross + 4.24), .014, -s * north * .513},
                                          {.36, .019, north * .836}, mark, Paint);
                             if (near) {
-                                V pole(s * (left + .96), 0., s * (north + .96));
+                                V pole(s * (cross + .96), 0., s * (north + .96));
                                 crossing.rod(pole, pole + Y * 4.46, .093, pewter);
                                 crossing.box(pole + Y * 3.92 + Z * (.19 * s), {.46, 1.27, .267}, ink,
                                              SignalNorth);
                                 crossing.box(pole + Y * 3.92 + X * (.19 * s), {.46, 1.27, .267}, ink,
                                              SignalEast, Box, pi * .5);
                                 crossing.box(pole + Y * 2.91, {1.42, .326, .06}, V(.108, .251, .23), Paint);
-                                crossing.box(pole + Y * 4.597, {.65, .104, .62}, ink);
+                                if (cross <= 6.)
+                                    crossing.box(pole + Y * 4.597, {.65, .104, .62}, ink);
+                                if (cross > 6.) {
+                                    // Pairs of overhead signal heads remain legible
+                                    // from the median lane as well as the kerb.
+                                    auto foot = pole + Y * 6.18;
+                                    double reach = cross - 1.24;
+                                    crossing.rod(pole + Y * 4.42, foot, .082, pewter, Metal, Box);
+                                    crossing.rod(foot, foot - X * (reach * s), .077, pewter, Metal, Box);
+                                    crossing.rod(foot - Y * .91, foot - X * (s * 3.), .048, pewter, Metal, Box);
+                                    for (int k : {0, 1}) {
+                                        double run = k ? reach : 2.87;
+                                        if (!k && reach < 6.5)
+                                            continue;
+                                        crossing.box(foot - X * (s * run) - Y * .648, {.46, 1.27, .267}, ink,
+                                                     SignalNorth);
+                                    }
+                                }
                             }
                         }
                     }
@@ -3577,18 +3621,30 @@ struct CityBuilder {
                                           quality && (u == 0 || (i + j) % 2 == 0) ? 927. : middle);
                             }
                             if (dist < 571.) {
-                                auto streetLight = [&](V point, double azimuth, bool render = true) {
+                                const bool highway =
+                                    t.avenue.lanes(j) > 1 && ((!i && l < 0) || (i == -1 && l > 0));
+                                auto streetLight = [&](V point, double azimuth, bool render = true,
+                                                       bool arterial = false) {
                                     V p = centre + block.axis(point);
                                     Model pole(draft, p, t.yaw + azimuth);
+                                    if (arterial) {
+                                        double reach = 1.95 + major * .584;
+                                        if (dist < 274.)
+                                            roadLight(pole, reach);
+                                        for (double arm : {2., reach})
+                                            cache.lights.push_back(floats(
+                                                p + pole.axis({arm, 7.315 + .926 * arm / reach, 0.}) - shift));
+                                        return;
+                                    }
                                     if (render && dist < 214.)
                                         lamp(pole);
                                     cache.lights.push_back(floats(p + pole.axis({2., 6.37, 0.}) - shift));
                                 };
-                                streetLight(verge + Z * (l * d * .21), l < 0 ? pi : 0.);
+                                streetLight(verge + Z * (l * d * .21), l < 0 ? pi : 0., true, highway);
                                 streetLight(middlePoint + V(-l * w * .23, .113, l * (d * .5 - 1.52)),
                                             l * pi * .5);
                                 if (i == 0 || i == -1)
-                                    streetLight(verge - Z * (l * d * .21), l < 0 ? pi : 0., near);
+                                    streetLight(verge - Z * (l * d * .21), l < 0 ? pi : 0., near, highway);
                             }
                         }
                     }

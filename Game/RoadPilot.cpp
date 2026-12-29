@@ -51,7 +51,7 @@ bool corner(const RoadPlan& route, const RoadPlan::Turn& turn, V rear, double la
 // Roads are shared centre lines. Select the right-hand half of the
 // pavement, including short cropped lanes inside residential blocks.
 double offset(double width) {
-    return std::clamp(.473 * width, 1.288, 2.48);
+    return width > 7. ? Avenue::offset(0) : std::clamp(.473 * width, 1.288, 2.48);
 }
 } // namespace
 const char* RoadPilot::status() const {
@@ -173,7 +173,7 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
                     auto point = city.point(city.xStreet(a), city.zStreet(b));
                     if (flat(point, route.sample(progress + gap)) > 4.6)
                         continue;
-                    double left = gap - 11.93;
+                    double left = gap - 11.93 - city.stopExtension(a, b, alongX);
                     if (left < -2.9 || (clock < 23. && left < .45 * speed + speed * speed / 7.6))
                         continue;
                     restrict(std::min(stopSpeed(left - speed * .38), std::max(0., left * 1.19)), Lights);

@@ -113,6 +113,7 @@ float visibility(float cosine){
 flat in vec3 faceData;
 #include "facade.glsl"
 #include "lettering.glsl"
+#include "avenue.glsl"
 #endif
 uniform vec3 cabinLight,dial,ram;
 uniform float eclipse;
@@ -349,6 +350,10 @@ void main(){
         float rail=lineAA(p.y-.49*faceData.y,.042,fw.y);
         base*=1.04+.23*wear+inset*(1.-rail)*(-.299+blade*(1.-smoothstep(.015,.056,fw.y)));
         spec=.029;shine=19.;
+    }else if(kind==62&&n.y>.68){
+        base=avenueSurface(modelPos.xz,faceData,dist);
+        spec=.041;
+        shine=24.;
     }else if(kind==61&&n.y>.68){
         // Brushed non-slip steel panels. Use the same plate coordinates on
         // both sides of the date line without world-space precision loss.
@@ -1204,7 +1209,7 @@ void main(){
     }
     if(world==0&&kind==15)result*=.935-.103*smoothstep(.73,1.,max(result.r,result.g));
     result+=light+vis*key*spec*pow(max(0.,dot(sun,ref)),shine)*(terra?smoothstep(.0,.18,sun.y):1.);
-    if(footprints>0 && dist<44. && n.y>.48 && (kind==61 || kind==45 || kind==15 || kind==4 || kind==5 || kind==19 || kind==12 || kind==7)){
+    if(footprints>0 && dist<44. && n.y>.48 && (kind==62 || kind==61 || kind==45 || kind==15 || kind==4 || kind==5 || kind==19 || kind==12 || kind==7)){
         float ao=0.;
         for (int k=0;k<footprints;k++) {
             vec4 c=contacts[2*k];

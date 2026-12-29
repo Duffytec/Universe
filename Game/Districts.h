@@ -12,6 +12,20 @@ struct Morphology {
     bool valid() const { return samples >= 3; }
 };
 static_assert(sizeof(Morphology) == 8);
+// Count lanes travelling in one direction. Each outer lane feeds a
+// shorter circuit, peeling off to the right at its own pair of junctions.
+// Inbound lanes start from the intersecting street on the far side.
+struct Avenue {
+    uint8_t pairs = 1, core = 0;
+    static constexpr double pitch = 3.28, median = .78, kerb = .412;
+    static double offset(int lane) { return median + (lane + .5) * pitch; }
+    static double width(int n) { return median + n * pitch + kerb; }
+    int lanes(int row) const {
+        int block = row >= 0 ? row : -row - 1;
+        return std::max(1, int(pairs) - std::max(0, block + 1 - int(core)));
+    }
+    int exit(int lane) const { return int(core) + int(pairs) - 1 - lane; }
+};
 struct Town {
     int i = 0, j = 0, nx = 0, nz = 0, place = -1;
     uint32_t seed = 0;
@@ -23,6 +37,7 @@ struct Town {
     int field = -1;
     bool highDensity = false, cold = false, roadside = false;
     uint8_t lettering = 0;
+    Avenue avenue;
     F chartX{}, chartZ{};
     static constexpr int limit = 16;
     std::array<int16_t, 2 * limit + 1> xLines{}, zLines{};
@@ -41,7 +56,16 @@ struct Town {
         return k + (z >= zStreet(k + 1)) - (z < zStreet(k));
     }
     bool exists() const { return nx != 0; }
+    void fitAvenue();
     double mainWidth() const;
+    double mainWidth(int row) const {
+        int count = avenue.lanes(row);
+        return count == 1 ? mainWidth() : Avenue::width(count);
+    }
+    double intersection(int j) const { return mainWidth(j > 0 ? j - 1 : j); }
+    double stopExtension(int i, int j, bool across) const {
+        return !i && across && avenue.pairs > 1 ? intersection(j) - mainWidth() : 0.;
+    }
     double halfX() const { return sx * nx; }
     double halfZ() const { return sz * nz; }
     V point(double x, double z) const { return p + u * x + v * z; }

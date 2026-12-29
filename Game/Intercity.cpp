@@ -21,6 +21,7 @@ struct Waypoint {
     bool turn = false, local = false;
     int signal = 0;
     bool merge = false;
+    double setback = 0.;
 };
 // Drive a block on the right if available. A coastal indentation may
 // leave only the opposite side, or require a longer approach on Main.
@@ -36,6 +37,7 @@ bool terminal(std::vector<Waypoint>& line, const Town& t, V foot) {
         int i = across ? n : 0, j = across ? 0 : n;
         return t.occupied(i, j) && t.occupied(i - 1, j - 1) ? (along ? 1 : 2) : 0;
     };
+    auto setback = [&](int n, bool alongX) { return t.stopExtension(across ? n : 0, across ? 0 : n, alongX); };
     auto arm = [&](int k) { return (street(k) - street(-sign * span)) * sign; };
     double main = across ? 2.44 : 2.824;
     for (int k = 0; k < span; k++) {
@@ -54,17 +56,17 @@ bool terminal(std::vector<Waypoint>& line, const Town& t, V foot) {
                 int n = sign * (i - span);
                 int s = signal(n, across);
                 if (s)
-                    line.push_back({p(main, arm(n)), false, true, s});
+                    line.push_back({p(main, arm(n)), false, true, s, false, setback(n, across)});
             }
-            line.push_back({p(main, end), true, true, signal(b, across)});
+            line.push_back({p(main, end), true, true, signal(b, across), false, setback(b, across)});
             line.push_back({p(cross, end), true, true, 0});
             line.push_back({p(cross, start), true, true, 0});
-            line.push_back({p(-main, start), true, true, signal(a, !across), true});
+            line.push_back({p(-main, start), true, true, signal(a, !across), true, setback(a, !across)});
             for (int i = k - 1; i > 0; --i) {
                 int n = sign * (i - span);
                 int s = signal(n, across);
                 if (s)
-                    line.push_back({p(-main, arm(n)), false, true, s});
+                    line.push_back({p(-main, arm(n)), false, true, s, false, setback(n, across)});
             }
             line.push_back({p(-main, -13.), false, true});
             return true;
@@ -114,7 +116,7 @@ bool roundTrip(ServiceRoute& route, const std::vector<Waypoint>& line) {
                 if (!k)
                     route.corners.at(corners++) = path.back().s;
                 if (!k && q.signal)
-                    route.stops.push_back({path.back().s - 11.4 + radius, q.signal == 1});
+                    route.stops.push_back({path.back().s - 11.4 - q.setback + radius, q.signal == 1});
                 if (!k && q.merge) {
                     bool left = side(a).Dot(b) < 0.;
                     route.entries.push_back(
@@ -124,7 +126,7 @@ bool roundTrip(ServiceRoute& route, const std::vector<Waypoint>& line) {
         } else {
             push(q.p, q.local);
             if (q.signal)
-                route.stops.push_back({path.back().s - 11.4, q.signal == 1});
+                route.stops.push_back({path.back().s - 11.4 - q.setback, q.signal == 1});
         }
     }
     n = int(path.size());
@@ -296,7 +298,7 @@ struct Ahead {
 };
 Traffic::Vehicle command(const Motor& car, double clock, V walker, V walkerVel, V remote, V velocity,
                          double yaw, const Traffic& traffic,
-                         const std::array<Encounter, Traffic::routeLimit * Traffic::Lane::capacity>& town) {
+                         const std::array<Encounter, Traffic::localCars>& town) {
     auto next = car.motion;
     const auto& path = *car.path;
     double s = next.arcLength, v = next.speed;
@@ -331,7 +333,7 @@ Traffic::Vehicle command(const Motor& car, double clock, V walker, V walkerVel, 
         };
         reserve(remote, velocity, true);
         reserve(walker, walkerVel, true);
-        for (int j = 0; j < traffic.used * Traffic::Lane::capacity; ++j)
+        for (int j = 0; j < traffic.localEnd() - Traffic::count; ++j)
             reserve(town[j].at.pos, town[j].f * town[j].speed, false);
         for (int j = 0; j < traffic.cruising; j++) {
             auto& m = traffic.motors[j];
@@ -403,7 +405,7 @@ Traffic::Vehicle command(const Motor& car, double clock, V walker, V walkerVel, 
         if (!clear)
             sense({p, forward(p.yaw), other.motion.speed}, other.token < car.token);
     }
-    for (int j = 0; j < traffic.used * Traffic::Lane::capacity; ++j)
+    for (int j = 0; j < traffic.localEnd() - Traffic::count; ++j)
         sense(town[j], true);
     // Do not queue across a turn. Wait before the conflict area until
     // both the bend and one car length of the receiving lane are empty.
@@ -597,7 +599,7 @@ void Traffic::intercity(double dt, double epoch, V eye, V walker, V remote, V ve
         }
         if (!cruising)
             continue;
-        std::array<Encounter, routeLimit * Lane::capacity> town;
+        std::array<Encounter, localCars> town;
         for (int i = count; i < localEnd(); ++i) {
             Pilot p = pose(i);
             town[i - count] = {p, forward(p.yaw), speed(i)};

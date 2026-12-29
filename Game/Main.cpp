@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1531;
+constexpr int lastScene = 1578;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -211,6 +211,45 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1564 && n <= 1578) {
+        g = Game{};
+        startExercise(g, Exercise(int(Exercise::AvenueDay) + (n - 1564) % 5));
+        return g;
+    }
+    if (n >= 1532 && n <= 1563) {
+        const char* cities[] = {"Shanghai", "Berlin", "New Delhi", "New York"};
+        int h = (n - 1532) % 8;
+        auto id = matchPlace(cities[(n - 1532) / 8]).at(0);
+        auto p = townSites()[id].pos;
+        Town t = district(int(std::floor(p.x / townPitch + .5)),
+                          int(std::floor((p.z - townOffset) / townPitch + .5)));
+        if (!t.exists() || t.place != id)
+            throw std::runtime_error("No arterial district");
+        auto width = t.intersection(0);
+        auto apron = t.zStreet(t.avenue.core);
+        auto lane = Avenue::offset(std::max(0, int(t.avenue.pairs) - 2));
+        struct View {
+            double x, y, z, dx, dz, hour;
+        };
+        const View v[] = {{lane, 2.614, 62., 0., -14., 14.5},
+                          {18., 52., 68., -6., -8., 14.5},
+                          {0., 88., -1., 0., -2., 14.5},
+                          {width + 2., 1.76, 33., 2., 5., 14.5},
+                          {-lane, 3.6, apron - 35., -6., apron + 2., 10.4},
+                          {-31., 96., apron - 57., 0., apron, 10.4},
+                          {lane, 2.613, 56., 0., -22., 21.35},
+                          {28., 39., 49., 0., 0., 21.35}};
+        auto a = v[h];
+        V eye = t.point(a.x, a.z) + V(0., a.y, 0.);
+        V aim = unit(t.point(a.dx, a.dz) + V(0., 1., 0.) - eye);
+        equipTrial(g);
+        g.mode = Mode::Drone;
+        g.drone = {eye, azimuth(aim), asin(aim.y)};
+        g.car.pos = g.body.pos = t.point(347., 256.);
+        g.earth = g.proper = std::fmod(86400. + (a.hour - 7.5 - geography(t.p).lon * 12. / pi) * 3600., 86400.);
+        g.traffic.neighbourhood(0., g.earth, eye, g.body.pos, g.car.pos, {}, 0., {});
+        return g;
+    }
     if (n >= 1482 && n <= 1491) {
         g = Game{};
         startExercise(g, Exercise(int(Exercise::RangeWalk) + (n - 1482) % 5));
@@ -3188,9 +3227,10 @@ struct Controller {
         if (chosen == int(Exercise::Roam) || chosen == int(Exercise::WorldPorts) ||
             chosen == int(Exercise::Backstreet) || chosen == int(Exercise::Country))
             ++visits;
-        if (previewGoal != V{} && game.roadSeat()) {
+        const bool pick = avenueDrive(Exercise(chosen));
+        if ((previewGoal != V{} || pick) && game.roadSeat()) {
             ui.roadFailed = -100.;
-            roadSearch.submit(game.car.pos, forward(game.car.yaw), previewGoal, false, false);
+            roadSearch.submit(game.car.pos, forward(game.car.yaw), previewGoal, pick, false);
         }
         previewGoal = {};
         preview.reset();
@@ -6256,6 +6296,22 @@ int main(int argc, char** argv) {
                         ui.resetView(g);
                         if (i == 685)
                             ui.incline = 1.1;
+                    }
+                    if (i >= 1564 && i <= 1578) {
+                        ui.title = ui.practiceOpen = i >= 1569 && i <= 1573;
+                        ui.trial = !ui.title;
+                        ui.exercise = int(Exercise::AvenueDay) + (i - 1564) % 5;
+                        ui.keyFocus = true;
+                        ui.map = i >= 1574;
+                        ui.roaming = ui.search = ui.flatMap = ui.alternate = false;
+                        ui.driver = {};
+                        ui.road = {};
+                        if (ui.map) {
+                            ui.resetView(g);
+                            ui.zoom = 2.85;
+                            if (i == 1576)
+                                ui.road = planRoad(g.car.pos, forward(g.car.yaw), {}, true);
+                        }
                     }
                     if (i >= 1482 && i <= 1491) {
                         ui.title = ui.practiceOpen = i >= 1487;

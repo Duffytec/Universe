@@ -123,6 +123,10 @@ void main(){
     trim=painted;
     if(material.w==14.)modelPos=local*2.;
     if(material.w==60.||material.w==61.)modelPos=local*vec3(length(ax),1.,length(az));
+    if(floor(material.w+.5)==62.){
+        faceData=vec3(.5*length(ax),.5*length(az),floor(fract(material.w)*32.+.5));
+        modelPos=local*vec3(2.*faceData.x,1.,2.*faceData.y);
+    }
     if(material.w==20.)modelPos=vec3(P.x-center.x,P.z-center.z,center.y);
     if(material.w==3.||material.w==18.||(material.w>=26.&&material.w<59.)){
         // Local metres on the actual face, even on rotated plots 10000 km from home.

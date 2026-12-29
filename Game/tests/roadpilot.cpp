@@ -94,8 +94,9 @@ int main(int argc, char** argv) {
     bool all = argc > 2 && std::string(argv[2]) == "--all";
     std::cout << std::unitbuf;
     Trials test;
-    for (auto e : {Exercise::Drive, Exercise::Causeway, Exercise::EastBank, Exercise::PortRoad,
-                   Exercise::Country, Exercise::Pass, Exercise::Delta}) {
+    for (auto e :
+         {Exercise::Drive, Exercise::Causeway, Exercise::EastBank, Exercise::PortRoad, Exercise::AvenueDay,
+          Exercise::AvenueWest, Exercise::AvenueNight, Exercise::Country, Exercise::Pass, Exercise::Delta}) {
         if (!all && (e == Exercise::Pass || e == Exercise::Delta))
             continue;
         Game g;

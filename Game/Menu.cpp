@@ -95,7 +95,7 @@ void Hud::drawPractice(const Display& u) {
     shadeEdge(0., height - 212., width, 212., fade(ink, 0.), fade(ink, .97), true);
 
     const char* tabs[exerciseGroups] = {"地表", "航天", "深空", "桥路", "港区", "长途",
-                                        "街巷", "近郊", "地貌", "城市", "远征"};
+                                        "街巷", "近郊", "地貌", "城市", "车流", "远征"};
     bool home = hotspot(left - 12., 37., 138., 42., GLFW_KEY_ESCAPE);
     for (double d : {-1., 1.})
         line(left, 58, left + 6., 58 + 6 * d, 1.5, home ? white : ice);

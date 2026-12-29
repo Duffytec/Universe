@@ -139,7 +139,7 @@ void Patrol::populate(double epoch, V eye, V person, V car) {
                     continue;
                 bool east = (key & 8u) != 0;
                 int line = i + int(east);
-                double walk = (line == 0 ? town.mainWidth() : 3.58) + 2.296;
+                double walk = (line == 0 ? town.mainWidth(j) : 3.58) + 2.296;
                 double x = town.xStreet(line) + (east ? -walk : walk);
                 V a = town.point(x, town.zStreet(j) + 9.88) + V(0., .054, 0.);
                 V b = town.point(x, town.zStreet(j + 1) - 9.88) + V(0., .054, 0.);

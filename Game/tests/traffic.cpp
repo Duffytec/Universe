@@ -189,9 +189,9 @@ int main(int argc, char** argv) {
                           "popping local traffic");
                     ++matched;
                 }
-                if ((j - Traffic::count) % 3 || (i != 0 && i != -town.nx && i != town.nx))
+                if (f.ordinal(j) || (i != 0 && i != -town.nx && i != town.nx))
                     continue;
-                auto& lane = f.routes[(j - Traffic::count) / Traffic::Lane::capacity];
+                auto& lane = f.routes[f.circuit(j)];
                 for (double s = 0.; s < lane.lap(); s += 4.13) {
                     auto p = lane.pose(s).pos;
                     ++samples;

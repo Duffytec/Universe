@@ -304,6 +304,9 @@ int main(int argc, char** argv) {
         case Exercise::Bends:
         case Exercise::FirstLight:
         case Exercise::Boulevard:
+        case Exercise::AvenueDay:
+        case Exercise::AvenueWest:
+        case Exercise::AvenueNight:
         case Exercise::NightStreet: {
             check(g.roadSeat(), "city starter");
             V p = g.car.pos;
@@ -318,6 +321,7 @@ int main(int argc, char** argv) {
         case Exercise::HarbourWalk:
         case Exercise::Verge:
         case Exercise::Roam:
+        case Exercise::ShopWalk:
         case Exercise::Gardens: {
             check(g.mode == Mode::Foot, "street walk");
             c.move = 1.;
@@ -326,6 +330,7 @@ int main(int argc, char** argv) {
             check(g.roadSeat() && flat(g.body.pos, g.car.pos) < 180., "local car");
             break;
         }
+        case Exercise::AvenueFlight:
         case Exercise::Rooftops:
         case Exercise::Prairie:
         case Exercise::Forest:

@@ -660,6 +660,23 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             require(app.ui.trial && !app.ui.title && app.runningExercise == which && !g.autoNav,
                     "launch exercise");
             advance(3);
+            if (avenueDrive(Exercise(which))) {
+                auto& u = app.ui;
+                finishRoad();
+                require(u.road.active() && !u.driver.engaged() && g.velocity == 0. &&
+                        !u.road.cue(g.car.pos, forward(g.car.yaw)).reverse,
+                        "avenue manual start with forward directions");
+                press(GLFW_KEY_M);
+                u.zoom = 2.85;
+                require(u.map && u.layer(g) == 0 && u.globeSpan(g) < 330., "street view from vehicle");
+                clickAction(GLFW_KEY_J);
+                require(!u.map && u.driver.moving(), "avenue drive action");
+                advance(324);
+                Control take;
+                take.strafe = .3;
+                advance(1, take);
+                require(!u.driver.engaged() && u.road.active(), "avenue steering takeover");
+            }
             if (which == int(Exercise::Boulevard)) {
                 auto& u = app.ui;
                 press(GLFW_KEY_N);

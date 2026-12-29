@@ -55,6 +55,11 @@ enum class Exercise {
     Metropolis,
     NightStreet,
     Roam,
+    AvenueDay,
+    AvenueWest,
+    AvenueNight,
+    AvenueFlight,
+    ShopWalk,
     RangeWalk,
     RedTwilight,
     RedRover,
@@ -62,6 +67,9 @@ enum class Exercise {
     EchoStrand,
     Count
 };
+constexpr bool avenueDrive(Exercise e) {
+    return e >= Exercise::AvenueDay && e <= Exercise::AvenueNight;
+}
 constexpr int exerciseCount = int(Exercise::Count), exercisesPerGroup = 5;
 constexpr int exerciseGroups = exerciseCount / exercisesPerGroup;
 struct Activity {

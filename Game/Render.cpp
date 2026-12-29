@@ -47,8 +47,8 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
             s.insert(s.find('\n') + 1, "#define TIDAL_GRID\n");
         for (const std::string include :
              {"stellar.glsl", "optics.glsl", "waves.glsl", "swash.glsl", "ocean.glsl", "air.glsl",
-              "throat.glsl", "lola.glsl", "survey.glsl", "facade.glsl", "lettering.glsl", "skyline.glsl",
-              "lamps.glsl", "depth.glsl", "horizon.glsl", "gantry.glsl"}) {
+              "throat.glsl", "lola.glsl", "survey.glsl", "facade.glsl", "lettering.glsl", "avenue.glsl",
+              "skyline.glsl", "lamps.glsl", "depth.glsl", "horizon.glsl", "gantry.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -1102,7 +1102,7 @@ void Render::shadeTown(const Scene::Urban& cache, V eye) {
                 auto plan = blockPlan(t, i, j);
                 double left = t.xStreet(i), right = t.xStreet(i + 1), north = t.zStreet(j),
                        south = t.zStreet(j + 1);
-                double along = t.mainWidth();
+                double along = t.mainWidth(j);
                 double l = !i ? along : 3.58, r = i == -1 ? along : 3.58;
                 double n = !j ? 4.84 : 3.51, s = j == -1 ? 4.84 : 3.51;
                 // Shared edges end at the same texel. Code 255 is tarmac, 144

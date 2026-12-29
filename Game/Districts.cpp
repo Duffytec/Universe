@@ -641,11 +641,40 @@ void extend(Town& t) {
     }
 }
 } // namespace
+void Town::fitAvenue() {
+    avenue = {};
+    if (place < 0 || nz < 4 || nx < 2 || intensity < .701)
+        return;
+    int request = intensity > .893 || (highDensity && intensity > .85) ? 4 : intensity > .754 ? 3 : 2;
+    // The extra lanes feed successive pairs of side streets. Reserve
+    // only closed circuits on actual dry blocks, inside the four gates.
+    for (int n = request; n > 1; --n) {
+        for (int c = std::min(4, std::min(6, nz - 1) - n + 2); c >= 2; --c) {
+            if (nx < n - 1)
+                break;
+            bool fits = true;
+            for (int d = 1; d < n && fits; ++d) {
+                for (int j = 1 - c - d; j < c + d - 1; ++j) {
+                    if (!occupied(-d, j) || !occupied(d - 1, j)) {
+                        fits = false;
+                        break;
+                    }
+                }
+            }
+            if (fits) {
+                avenue.pairs = uint8_t(n);
+                avenue.core = uint8_t(c);
+                return;
+            }
+        }
+    }
+}
 Town district(int i, int j) {
     auto& slot = seedTown(i, j);
     if (!slot.expanded) {
         extend(slot.t);
         trimShore(slot.t);
+        slot.t.fitAvenue();
         slot.expanded = true;
     }
     return slot.t;
@@ -2118,7 +2147,7 @@ Sample inspect(double x, double z, double level = 1.e6, Sample* upper = nullptr,
                 double dx = q.x - t.xStreet(i + k);
                 double dz = q.z - std::clamp(q.z, t.zStreet(j), t.zStreet(j + 1));
                 V v = t.u * dx + t.v * dz;
-                s.offer(v.x, v.z, t.p.y, i + k == 0 ? t.mainWidth() : 3.58);
+                s.offer(v.x, v.z, t.p.y, i + k == 0 ? t.mainWidth(j) : 3.58);
                 along = std::min(along, std::abs(dx));
             }
             if (filled || t.occupied(i, j + 2 * k - 1)) {
@@ -2863,12 +2892,17 @@ Block blockPlan(const Town& t, int i, int j) {
     double sx = t.xStreet(i + 1) - t.xStreet(i), sz = t.zStreet(j + 1) - t.zStreet(j);
     const int mx = works ? 1 : houses ? (sx > 77. ? 3 : 2) : cbd ? 2 : (sx > 89. ? 3 : 2);
     const int mz = works && sz < 82. ? 1 : 2;
-    double dx = (sx - 16.) / mx, dz = (sz - 16.) / mz;
+    // Preserve the address and random sequence when a block loses
+    // a strip to the avenue. Its shops, trees and bays share this inset.
+    const double reserve = (i == 0 || i == -1) ? (t.avenue.lanes(j) > 1 ? t.mainWidth(j) - 4.54 : 0.) : 0.;
+    const double shift = i == 0 ? reserve : 0.;
+    const double available = sx - reserve;
+    double dx = (available - 16.) / mx, dz = (sz - 16.) / mz;
     int base = 1 + int(rng.next() * 2. + intensity * intensity * 12.);
     const bool estate = !works && !park && !houses && sx >= 65. && sz >= 57. && (code >> 16) % 9 == 0;
     for (int b = 0; b < mz; ++b)
         for (int a = 0; a < mx; ++a) {
-            double u = 8. + (a + .5) * dx, v = 8. + (b + .5) * dz;
+            double u = 8. + shift + (a + .5) * dx, v = 8. + (b + .5) * dz;
             double r = rng.next();
             Use kind = park || r < .077 ? Use::Park
                        : works          ? Use::Works
@@ -2913,7 +2947,7 @@ Block blockPlan(const Town& t, int i, int j) {
             // shop shutters and windows across blocks with a different aspect.
             if (estate && !b) {
                 if (a == 0) {
-                    double width = std::min(62., sx - 19.);
+                    double width = std::min(62., available - 19.);
                     double depth = std::min(dz - 1., 12.46 * width / 54. + 1.);
                     Exterior shell = Exterior::Estate;
                     int floors = 5;
@@ -2932,7 +2966,7 @@ Block blockPlan(const Town& t, int i, int j) {
                         floors = 2;
                         shell = Exterior::School;
                     }
-                    auto pos = t.point(t.xStreet(i) + sx * .5, t.zStreet(j) + 9. + depth * .5);
+                    auto pos = t.point(t.xStreet(i) + shift + available * .5, t.zStreet(j) + 9. + depth * .5);
                     out.lots[out.count++] = {pos, {width, height, depth}, id, Use::Flats, floors, shell, false};
                 }
                 continue;
@@ -3046,7 +3080,9 @@ Streetside furnish(const Town& t, int i, int j, const Block& plan) {
         add(K::Hydrant, base(x + 2.19, verge), face);
     if ((!i || i == -1) && ((code >> 8) % 3 == 0 || j == 0)) {
         int toward = i == 0 ? 1 : -1;
-        double u = (toward > 0 ? west : east) + toward * (t.i == 0 ? 6.75 : 6.39);
+        double u = (toward > 0 ? west : east) + toward * (t.avenue.lanes(j) > 1 ? t.mainWidth(j) + 1.43
+                                                          : t.i == 0            ? 6.75
+                                                                                : 6.39);
         add(K::Cycle, base(u, z - 3.48), 0);
         add(K::Cycle, base(u + .24 * toward, z - 5.8), 2);
         add(K::Hydrant, base(u - .616 * toward, z + 4.10));

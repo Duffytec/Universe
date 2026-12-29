@@ -69,6 +69,11 @@ const Activity& activity(Exercise e) {
         {"上海上空", "上海 · 生成街区", "W / S 俯仰    Q / E 转向    Ctrl 下降    V 返回", ""},
         {"纽约夜行", "纽约 · 生成街区", "W 起步    A / D 转向    Tab 驾驶位    M 地图", ""},
         {"随机城市", "全球 · 随机选址", "C 接管汽车    V 无人机    F6 换一个地点", ""},
+        {"八车道进城", "上海 · 中央大道", "W 起步    J 自动驾驶    Tab 驾驶位    M 地图", ""},
+        {"六车道穿城", "柏林 · 林荫大道", "W 起步    J 自动驾驶    Tab 驾驶位    M 地图", ""},
+        {"夜间车流", "北京 · 八车道", "W 起步    J 自动驾驶    Tab 驾驶位    M 地图", ""},
+        {"分流路口", "上海 · 无人机", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
+        {"霓虹夜市", "上海 · 沿街商铺", "WASD 行走    C 接管汽车    V 无人机    M 地图", ""},
         {"发射场漫步", "文昌 · 海上平台", "M 地图    PgUp PgDn 换场    L 转运    G 手动发射", ""},
         {"追光飞行", "比邻星 b · 晨昏线", "W / S 俯仰    Q / E 偏航    V 返回    M 测绘", ""},
         {"赤原勘探车", "比邻星 b · 向阳面", "W 起步    Tab 驾驶位    C 步行    I 装配", ""},
@@ -284,8 +289,8 @@ bool townWalk(const Town& t, Random& random, StreetStop& stop) {
         if (span < 41.)
             continue;
         double at = t.zStreet(z) + span * random.range(.513, .631);
-        double width = x == 0 ? t.mainWidth() : 3.58;
-        V car = t.point(u + 1.335, at);
+        double width = x == 0 ? t.mainWidth(z) : 3.58;
+        V car = t.point(u + (width > 6. ? Avenue::offset(0) : 1.335), at);
         car.y = earthFloor(car.x, car.z);
         if (car.y < 1.6 || !roadSample(car).paved() || districtObstacle(car, 1.24))
             continue;
@@ -1160,7 +1165,9 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
         double z = e == Exercise::Boulevard ? t.halfZ() + 58. : std::min(.72 * t.halfZ(), 94.);
         g.car = {t.point(2.27, z), t.yaw};
         g.car.pos.y = surfaceHeight(0, g.car.pos.x, g.car.pos.z);
-        g.body = {t.point(4.72, 21.), t.yaw - .48, -.035};
+        const double walk = t.avenue.pairs > 1 ? t.mainWidth(0) + 1.25 : 4.72;
+        g.body = {t.point(walk, 21.), t.yaw - .48, -.035};
+        g.body.pos.y = g.floorAt(g.body.pos);
         if (flight) {
             g.command(Command::Drone);
             g.drone = {t.point(1., 174.) + V(0., 131., 0.), t.yaw - .21, -.491};
@@ -1299,6 +1306,54 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
         look(g.shadowCone().axis);
         g.centreShadow();
         break;
+    case Exercise::AvenueDay:
+    case Exercise::AvenueWest:
+    case Exercise::AvenueNight:
+    case Exercise::AvenueFlight: {
+        const bool evening = e == Exercise::AvenueNight, fly = e == Exercise::AvenueFlight;
+        const auto& ids = matchPlace(evening ? "Beijing" : e == Exercise::AvenueWest ? "Berlin" : "Shanghai");
+        if (ids.empty()) {
+            startExercise(g, fly ? Exercise::Quad : Exercise::Drive);
+            return;
+        }
+        const auto p = townSites()[ids.front()].pos;
+        auto t = district(int(floor(p.x / townPitch + .5)), int(floor((p.z - townOffset) / townPitch + .5)));
+        if (!t.exists() || t.place != ids.front() || t.avenue.pairs < 2) {
+            startExercise(g, fly ? Exercise::Quad : Exercise::Drive);
+            return;
+        }
+        // Row 2 is a full-width block. Start in the through lane, with
+        // the operator on the sidewalk rather than in the next lane.
+        const double z = .622 * t.zStreet(3) + .378 * t.zStreet(2);
+        double hour = evening ? 21.4306 : e == Exercise::AvenueDay ? 14.5062 : (fly ? 10.4 : 10.6573);
+        g.earth = g.proper = std::fmod(86400. + (hour - 7.5 - geography(t.p).lon * 12. / pi) * 3600., 86400.);
+        g.car = {t.point(Avenue::offset(0), z), t.yaw};
+        g.car.pos.y = g.floorAt(g.car.pos);
+        g.body = {t.point(t.mainWidth(2) + 1.25, z + 6.), t.yaw - .49, -.044};
+        g.body.pos.y = g.floorAt(g.body.pos);
+        if (fly) {
+            const double branch = t.zStreet(t.avenue.core);
+            V eye = t.point(-31., branch - 57.) + V(0., 96., 0.);
+            eye.y = std::max(eye.y, g.floorAt(eye) + 57.);
+            V aim = unit(t.point(0., branch) + V(0., 1., 0.) - eye);
+            g.command(Command::Drone);
+            g.drone = {eye, azimuth(aim), asin(aim.y)};
+            g.quad.start(g.drone);
+        } else {
+            g.command(Command::Car);
+            g.thirdPerson = true;
+            g.tiltSurface = -.13;
+            g.distanceFactor = .85;
+        }
+        g.traffic.neighbourhood(0., g.earth, g.active().pos, g.body.pos, g.car.pos, {}, g.car.yaw, {});
+        break;
+    }
+    case Exercise::ShopWalk: {
+        StreetStop s{{32352., 0., -46598.}, 0., 20.87, {32358.33, 0., -46563.95}, {32362.5, 5.74, -46554.01}};
+        streetStart(g, s, true);
+        g.traffic.neighbourhood(0., g.earth, g.active().pos, g.body.pos, g.car.pos, {}, g.car.yaw, {});
+        break;
+    }
     case Exercise::RangeWalk:
         g.expedition(spaceport(1).place);
         g.body.pos = spaceport(1).deck + V(32., 0., 8.5);
