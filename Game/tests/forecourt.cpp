@@ -9,7 +9,7 @@
 using namespace tide;
 namespace {
 size_t doorways = 0, cargo = 0, fronts = 0, dry = 0, streetItems = 0, tiles = 0, pixels = 0, drives = 0,
-       vehicles = 0, lowRise = 0, stations = 0;
+       vehicles = 0, lowRise = 0, infillCars = 0, originalCars = 0, stations = 0;
 size_t failures = 0, walks = 0, terraces = 0, steps = 0;
 void check(bool ok, const char* message, V p = {}) {
     if (!ok && ++failures < 12)
@@ -206,7 +206,13 @@ void real(const CityPage& page, const Quarter& block, int k, YardCover& map, con
             check(block.verge && unit.graded() && std::abs(unit.grade()) <= .087 &&
                       inNewStreetFixture(car.pos + V{0., .42, 0.}, .1),
                   "low-rise parking or save recovery", car.pos);
+        } else if (page.added(block.cell)) {
+            // The whole court was vacant in saves predating the infill.
+            // A high-rise parking space here is new too.
+            ++infillCars;
+            check(inNewStreetFixture(car.pos + V{0., .42, 0.}, .1), "missing new courtyard car", car.pos);
         } else {
+            ++originalCars;
             check(!inNewStreetFixture(car.pos + V{0., .42, 0.}, .1), "unchanged car marked for recovery",
                   car.pos);
         }
@@ -303,9 +309,11 @@ int main(int argc, char** argv) {
               << " direct entrances " << stations << " charging bays " << walks << " rear walks " << terraces
               << " short landings " << steps << " stairways " << dry << " grip and clearance samples " << pixels
               << " texels " << streetItems << " fixtures " << vehicles << " parked cars (" << lowRise
-              << " low-rise) " << drives << " quay samples " << profiles << " grade checks " << maxGrade
-              << " maximum grade " << failures << " failures in "
+              << " low-rise, " << infillCars << " infill and " << originalCars
+              << " pre-existing tall-building cars) " << drives << " quay samples " << profiles
+              << " grade checks " << maxGrade << " maximum grade " << failures << " failures in "
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s\n";
-    return failures || doorways < 100 || !cargo || !stations || !lowRise || !vehicles || !streetItems ||
-           !pixels || fronts < doorways * .97 || fronts + walks + terraces != doorways || !drives;
+    return failures || doorways < 100 || !cargo || !stations || !lowRise || !infillCars || !originalCars ||
+           !vehicles || !streetItems || !pixels || fronts < doorways * .97 ||
+           fronts + walks + terraces != doorways || !drives;
 }

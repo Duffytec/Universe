@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "Forecourt.h"
 #include "StreetSight.h"
 #include "Practice.h"
 #include "PowerWay.h"
@@ -132,6 +133,54 @@ void saveRecovery(V rail, V deck) {
         break;
     }
     require(cars, "no low-rise parking at test site");
+    // Check infill car spaces in two distant projections. A save from
+    // vacant land must move once, a valid spot in the same cell must stay.
+    int recoveries = 0;
+    for (const char* name : {"New York", "Hong Kong"}) {
+        auto site = townSites().at(matchPlace(name).front()).pos;
+        int found = 0;
+        for (auto& page : cityPages(site, 1700.)) {
+            for (size_t j = page->primary(); j < page->blocks.size(); ++j) {
+                const auto& q = page->blocks[j];
+                V base = page->origin(q.cell);
+                for (int i = 0; i < 4; ++i) {
+                    if (q.plots[i].storeys <= 4)
+                        continue;
+                    auto lot = q.lot(base, i);
+                    Forecourt access(q, i, page->edges(q.cell));
+                    Fixture car;
+                    V normal;
+                    if (!access.park(base, lot.id, car, normal))
+                        continue;
+                    V front = car.pos + access.outward * 4.51;
+                    front.y = earthFloor(front.x, front.z);
+                    require(!inNewStreetFixture(front, .32) && !districtObstacle(front, .32),
+                            "unobstructed forecourt");
+                    Game saved, restored, twice;
+                    startExercise(saved, Exercise::Arcades);
+                    saved.body.pos = front;
+                    saved.car.pos = car.pos;
+                    saved.mode = Mode::Car;
+                    saved.velocity = 3.;
+                    saved.streetSpeed = {1., 0., 0.};
+                    reload(saved, restored);
+                    require(flat(car.pos, restored.car.pos) > .5 && flat(car.pos, restored.car.pos) < 13. &&
+                                !cityObstacle(restored.car.pos, 1.15) && restored.velocity == 0. &&
+                                restored.streetSpeed == V{} && length(restored.body.pos - front) < .00001,
+                            "infill car or clear pedestrian");
+                    reload(restored, twice);
+                    require(length(restored.car.pos - twice.car.pos) < .00001 &&
+                                length(twice.body.pos - front) < .00001,
+                            "repeated car recovery");
+                    ++found;
+                }
+            }
+        }
+        require(found > 0, "missing new parking spaces");
+        recoveries += found;
+    }
+    std::cout << "Recovered from " << recoveries
+              << " infill cars, clear foot positions and second loads unchanged\n";
     // A position saved on a vacant site can be inside a courtyard wing
     // after an update. Round-trip an obstructed and a clear position
     // using the same save path that restores regular play.
