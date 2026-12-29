@@ -90,7 +90,7 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
         }
         // Cache normals, not city pages or meshes. Place the largest centres
         // first and keep room for the crosshair, compass and route callouts.
-        if (span < 2250000.) {
+        if (span < 2250000. || (trip.active() && span < 9400000.)) {
             struct Key {
                 int id;
                 F normal;
@@ -129,7 +129,12 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
                 if (d.z > 0.)
                     avoid(d.x, d.y, 13. + measure(trip.destination, 15.) * .5, 37.);
             }
-            int rank = span > 1400000. ? 10 : span > 710000. ? 8 : span > 360000. ? 5 : 0;
+            int rank = span > 3400000.   ? 13
+                       : span > 2250000. ? 12
+                       : span > 1400000. ? 10
+                       : span > 710000.  ? 8
+                       : span > 360000.  ? 5
+                                         : 0;
             for (const auto& mark : marks) {
                 const auto& place = townSites()[mark.id];
                 if (place.rank < rank || count == int(occupied.size()))
@@ -466,9 +471,18 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
             };
             if (trip.bounds.empty())
                 draw(0, int(trip.line.size()) - 1);
-            for (auto& group : trip.bounds)
-                if (group.distance2(origin) < (visible + 18.) * (visible + 18.))
-                    draw(group.a, group.b);
+            const double range2 = (visible + 18.) * (visible + 18.);
+            auto detail = [&](int first, int end) {
+                for (int i = first; i < end; ++i)
+                    if (trip.bounds[i].distance2(origin) < range2)
+                        draw(trip.bounds[i].a, trip.bounds[i].b);
+            };
+            if (trip.sections.empty())
+                detail(0, int(trip.bounds.size()));
+            else
+                for (const auto& section : trip.sections)
+                    if (section.distance2(origin) < range2)
+                        detail(section.a, section.b);
         }
         V dest = project(trip.line.back());
         if (dest.x > 13. && dest.x < pane - 13. && dest.y > 79. && dest.y < height - 70.) {

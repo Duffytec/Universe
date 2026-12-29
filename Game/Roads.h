@@ -36,6 +36,12 @@ struct RoadPlan {
     struct Span {
         int a, b;
         V lo, hi;
+        void include(V p) {
+            lo.x = std::min(lo.x, p.x);
+            lo.z = std::min(lo.z, p.z);
+            hi.x = std::max(hi.x, p.x);
+            hi.z = std::max(hi.z, p.z);
+        }
         double distance2(V p) const {
             double x = std::max({0., lo.x - p.x, p.x - hi.x});
             double z = std::max({0., lo.z - p.z, p.z - hi.z});
@@ -47,7 +53,7 @@ struct RoadPlan {
         float error;
         F globe;
     };
-    std::vector<Span> bounds;
+    std::vector<Span> bounds, sections;
     std::vector<Vertex> outline;
     bool limit = false;
     std::string destination;

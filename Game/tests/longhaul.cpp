@@ -49,6 +49,7 @@ void trace(V start, V face, V end, bool dense, bool port = false) {
         ++probes;
     }
     check(way.bounds.size() == (way.line.size() + 30) / 32, "spatial index");
+    check(way.sections.size() == (way.bounds.size() + 31) / 32, "continental index");
     RoadPlan scan = way;
     scan.bounds.clear();
     Random rng{823951u};
@@ -129,6 +130,15 @@ int main(int argc, char** argv) {
         for (auto& pair : std::vector<std::pair<std::string, std::string>>{
                  {"Nanjing", "Suzhou"}, {"Seoul", "Incheon"}, {"London", "Oxford"}, {"Melbourne", "Geelong"}})
             trace(town(pair.first), {1., 0., 0.}, town(pair.second), true);
+    }
+    trace(town("Bremerton"), {1., 0., 0.}, town("Seattle"), full);
+    trace(town("Tonsberg"), {1., 0., 0.}, town("Moss"), full);
+    from(Exercise::Bends, "Beijing");
+    if (full) {
+        from(Exercise::Esplanade, "Madrid");
+        from(Exercise::Crossroads, "Osaka");
+        from(Exercise::FirstLight, "Los Angeles");
+        from(Exercise::Polders, "Berlin");
     }
     replacement();
     std::cout << trips << " trips " << kilometres << " km " << probes << " pavement samples " << cues

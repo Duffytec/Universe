@@ -3,9 +3,8 @@
 #include "Wharf.h"
 #include "Promenade.h"
 #include "Quarters.h"
+#include "Wayfinding.h"
 #include <queue>
-#include <deque>
-#include <unordered_map>
 
 namespace tide {
 namespace {
@@ -367,19 +366,36 @@ void indexRoute(RoadPlan& route) {
     for (size_t i = 0; i + 1 < line.size(); i += size) {
         size_t end = std::min(i + size, line.size() - 1);
         RoadPlan::Span part{int(i), int(end), line[i], line[i]};
-        for (size_t k = i + 1; k <= end; ++k) {
-            auto p = line[k];
-            part.lo.x = std::min(part.lo.x, p.x);
-            part.hi.x = std::max(part.hi.x, p.x);
-            part.lo.z = std::min(part.lo.z, p.z);
-            part.hi.z = std::max(part.hi.z, p.z);
-        }
+        for (size_t k = i + 1; k <= end; ++k)
+            part.include(line[k]);
         route.bounds.push_back(part);
+    }
+    // Skip entire groups of 1,024 points when the car is far away.
+    // Keep the previous fine index for the last few metres and turns.
+    constexpr size_t group = 32;
+    route.sections.reserve((route.bounds.size() + group - 1) / group);
+    for (size_t i = 0; i < route.bounds.size(); i += group) {
+        size_t end = std::min(i + group, route.bounds.size());
+        auto& first = route.bounds[i];
+        RoadPlan::Span section{int(i), int(end), first.lo, first.hi};
+        for (size_t k = i + 1; k < end; ++k) {
+            section.include(route.bounds[k].lo);
+            section.include(route.bounds[k].hi);
+        }
+        route.sections.push_back(section);
+    }
+    // A zoomed-out map should keep the bends, not a mandatory vertex
+    // at every 32nd sample. Bound recursion depth and globe curvature.
+    for (size_t i = 0; i + 1 < line.size();) {
+        size_t end = std::min(i + 512, line.size() - 1);
+        while (end > i + 1 && route.lengths[end] - route.lengths[i] > 32000.)
+            end = i + (end - i) / 2;
         simplify(simplify, i, end, 1.e8);
         after(end, 1.e8);
+        i = end;
     }
 }
-RoadPlan surveyed(RoadPlan trip) {
+RoadPlan surveyed(RoadPlan trip, const std::atomic_bool* cancel = nullptr) {
     trip.lengths.resize(trip.line.size());
     for (size_t k = 1; k < trip.line.size(); ++k)
         trip.lengths[k] = trip.lengths[k - 1] + flat(trip.line[k], trip.line[k - 1]);
@@ -388,13 +404,30 @@ RoadPlan surveyed(RoadPlan trip) {
     // A pair of close 90-degree bends can have zero net heading change
     // across a 98 m window. Keep sharp junctions at their own chainage.
     // Sample over 3.2 m to ignore the sub-decimetre quantisation of gates.
+    // Every stream advances monotonically along the same ordered line.
+    // A continental trip used to do several binary searches per 6 m.
+    // Keep the exact interpolation used by the cockpit sampler.
+    size_t cursors[7] = {1, 1, 1, 1, 1, 1, 1};
+    auto scan = [&](int stream, double s) {
+        if (s <= 0.)
+            return trip.line.front();
+        if (s >= trip.lengths.back())
+            return trip.line.back();
+        auto& k = cursors[stream];
+        while (trip.lengths[k] <= s)
+            ++k;
+        return mix(trip.line[k - 1], trip.line[k],
+                   (s - trip.lengths[k - 1]) / (trip.lengths[k] - trip.lengths[k - 1]));
+    };
     std::vector<RoadPlan::Turn> corners;
     for (size_t i = 1; i + 1 < trip.line.size(); ++i) {
+        if (!(i & 1023u) && cancel && cancel->load(std::memory_order_relaxed))
+            return {};
         double s = trip.lengths[i];
         if (s < .6 || s > trip.lengths.back() - .6)
             continue;
         V p = trip.line[i];
-        double angle = wrap(azimuth(trip.sample(s + 3.2) - p) - azimuth(p - trip.sample(s - 3.2)));
+        double angle = wrap(azimuth(scan(0, s + 3.2) - p) - azimuth(p - scan(1, s - 3.2)));
         if (std::abs(angle) < pi / 7.)
             continue;
         double radius = std::clamp(10. / std::abs(angle), 8., 20.);
@@ -417,11 +450,13 @@ RoadPlan surveyed(RoadPlan trip) {
         if ((next < corners.size() && corners[next].offset - s < 49.) ||
             (next > 0 && s - corners[next - 1].offset < 49.))
             continue;
-        V p = trip.sample(s), a = p - trip.sample(s - 49.), b = trip.sample(s + 49.) - p;
+        if (cancel && cancel->load(std::memory_order_relaxed))
+            return {};
+        V p = scan(2, s), a = p - scan(3, s - 49.), b = scan(4, s + 49.) - p;
         double angle = wrap(azimuth(b) - azimuth(a));
         if (std::abs(angle) < pi / 7.)
             continue;
-        V c = p - trip.sample(s - 14.), d = trip.sample(s + 14.) - p;
+        V c = p - scan(5, s - 14.), d = scan(6, s + 14.) - p;
         double tight = std::abs(wrap(azimuth(d) - azimuth(c)));
         double radius = std::max(8., std::min(49. / std::abs(angle), 14. / std::max(.05, tight)));
         RoadPlan::Turn turn{s, angle, std::sqrt(2.65 * radius)};
@@ -479,136 +514,66 @@ RoadPlan crossCountry(V pos, V goal, const Feeder& first, const Feeder& last, co
     const auto seeds = stops(pos, first, false);
     if (seeds.empty())
         return {};
-    // Admissible length bound. Use the full road length and the terminal
-    // ramps for costs. The straight-line lower bound only orders the queue.
-    std::vector<double> terminalCost;
-    for (const auto& g : goals)
-        terminalCost.push_back(distanceAlong(g.second));
-    auto estimate = [&](V p) {
-        double h = 1.e20;
-        for (size_t k = 0; k < goals.size(); ++k)
-            h = std::min(h, flat(p, goals[k].first.p) + terminalCost[k]);
-        return h;
+    auto access = [](const auto& stops) {
+        std::vector<drive::Access> options;
+        for (auto& stop : stops)
+            options.emplace_back(stop.first, distanceAlong(stop.second));
+        return options;
     };
-    struct Visit {
-        Town t;
-        int via = -1, from = -1;
-        bool settled = false;
-        double cost = 1.e20;
-    };
-    // Deque keeps references stable while adding neighbours. Stop at a
-    // bounded number of cells if surrounded by sea or mountains.
-    std::deque<Visit> towns;
-    std::unordered_map<uint64_t, int> ids;
-    ids.reserve(512);
-    auto offer = [&](int i, int j) {
-        auto key = (uint64_t(uint32_t(i)) << 32) | uint32_t(j);
-        auto [it, added] = ids.emplace(key, int(towns.size()));
-        if (added)
-            towns.push_back({district(i, j)});
-        return it->second;
-    };
-    using Entry = std::pair<double, int>;
-    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> fringe;
-    for (int k = 0; k < int(seeds.size()); ++k) {
-        auto& a = seeds[k];
-        const int id = offer(a.first.i, a.first.j);
-        auto& root = towns[id];
-        double d = distanceAlong(a.second);
-        if (d >= root.cost)
-            continue;
-        root.cost = d;
-        root.from = k;
-        fringe.push({d + estimate(root.t.p), id});
-    }
-    int target = -1, end = -1;
-    double best = 1.e20;
-    int expanded = 0;
-    constexpr int budget = 2048;
-    while (!fringe.empty()) {
-        if (cancel && cancel->load(std::memory_order_relaxed))
+    auto from = access(seeds), to = access(goals);
+    auto build = [&](const drive::Route& path) -> RoadPlan {
+        if (path.cells.empty())
             return {};
-        auto [bound, i] = fringe.top();
-        fringe.pop();
-        if (bound >= best)
-            break;
-        auto& here = towns[i];
-        if (here.settled)
-            continue;
-        if (++expanded > budget || ids.size() > 12288) {
-            RoadPlan unavailable;
-            unavailable.limit = true;
-            return unavailable;
-        }
-        here.settled = true;
-        for (int k = 0; k < int(goals.size()); ++k) {
-            auto& goal = goals[k];
-            if (here.t.i != goal.first.i || here.t.j != goal.first.j)
-                continue;
-            double d = here.cost + terminalCost[k];
-            if (d >= best)
-                continue;
-            target = i;
-            end = k;
-            best = d;
-        }
-        for (int dz = -2; dz <= 2; ++dz)
-            for (int dx = -2; dx <= 2; ++dx) {
-                if (!dx && !dz)
-                    continue;
-                int id = offer(here.t.i + dx, here.t.j + dz);
-                auto& next = towns[id];
-                if (next.settled || !next.t.exists())
-                    continue;
-                double shortest = here.cost + flat(next.t.p, here.t.p);
-                if (shortest >= next.cost)
-                    continue;
-                double h = estimate(next.t.p);
-                if (shortest + h >= best)
-                    continue;
-                auto seg = throughRoad(here.t, next.t);
-                if (seg.path.size() < 2)
-                    continue;
-                double actual = here.cost + distanceAlong(seg.path) + flat(here.t.p, seg.path.front()) +
-                                flat(next.t.p, seg.path.back());
-                if (actual >= next.cost)
-                    continue;
-                next.via = i;
-                next.cost = actual;
-                next.from = here.from;
-                fringe.push({actual + h, id});
-            }
-    }
-    if (target < 0)
-        return {};
-    RoadPlan route;
-    route.destination =
-        last.dock ? (last.dock->port < 0 ? "西岸货运港" : placeName(townSites()[last.dock->place]) + "港区")
-                  : townLabel(towns[target].t);
-    if (route.destination.empty())
-        route.destination = "街区 " + std::to_string(1000 + towns[target].t.seed % 9000);
-    std::vector<int> steps;
-    for (int v = target; v >= 0; v = towns[v].via)
-        steps.push_back(v);
-    for (V p : seeds[towns[target].from].second)
-        append(route.line, p);
-    append(route.line, towns[steps.back()].t.p);
-    for (size_t k = steps.size() - 1; k > 0; --k) {
-        if (cancel && cancel->load(std::memory_order_relaxed))
-            return {};
-        auto& a = towns[steps[k]].t;
-        auto& b = towns[steps[k - 1]].t;
-        auto link = throughRoad(a, b);
-        if (link.path.empty())
-            return {};
-        for (V p : link.path)
+        const auto& target = goals[path.finish].first;
+        RoadPlan route;
+        route.destination =
+            last.dock ? (last.dock->port < 0 ? "西岸货运港" : placeName(townSites()[last.dock->place]) + "港区")
+                      : townLabel(target);
+        if (route.destination.empty())
+            route.destination = "街区 " + std::to_string(1000 + target.seed % 9000);
+        for (V p : seeds[path.start].second)
             append(route.line, p);
-        append(route.line, b.p);
+        auto a = seeds[path.start].first;
+        append(route.line, a.p);
+        for (size_t k = 1; k < path.cells.size(); ++k) {
+            if (cancel && cancel->load(std::memory_order_relaxed))
+                return {};
+            auto cell = path.cells[k];
+            auto b = district(cell.i, cell.j);
+            // The guide only suggests junctions. Re-fit the exact bends
+            // on the current terrain. Never draw a missing link straight.
+            auto link = throughRoad(a, b);
+            if (link.path.empty())
+                return {};
+            for (V p : link.path)
+                append(route.line, p);
+            append(route.line, b.p);
+            a = b;
+        }
+        auto& tail = goals[path.finish].second;
+        for (auto it = tail.rbegin(); it != tail.rend(); ++it)
+            append(route.line, *it);
+        return surveyed(std::move(route), cancel);
+    };
+    // Prefer the exact local optimum within one region. For a longer
+    // journey try the compressed runs first and only fit the final path.
+    bool distant = flat(pos, goal) > 196000.;
+    if (distant) {
+        auto way = build(drive::itinerary(from, to, cancel));
+        if (way.active())
+            return way;
     }
-    auto& tail = goals[end].second;
-    for (auto it = tail.rbegin(); it != tail.rend(); ++it)
-        append(route.line, *it);
-    return surveyed(std::move(route));
+    auto exact = drive::search(from, to, 2048, cancel);
+    if (!exact.cells.empty())
+        return build(exact);
+    if (exact.limit && !distant) {
+        auto way = build(drive::itinerary(from, to, cancel));
+        if (way.active())
+            return way;
+    }
+    RoadPlan unavailable;
+    unavailable.limit = exact.limit;
+    return unavailable;
 }
 } // namespace
 RoadPlan planRoad(V pos, V facing, V goal, bool autoPick, const std::atomic_bool* cancelled) {
@@ -721,8 +686,9 @@ RoadPlan planRoad(V pos, V facing, V goal, bool autoPick, const std::atomic_bool
                 target = k;
             }
         }
-    if (target < 0 || (!terminal && !autoPick && score > 1780.) || source[target] < 0 ||
-        (!terminal && cost[target] < 30.))
+    if (target < 0 || (!terminal && !autoPick && score > 1780.) || source[target] < 0)
+        return autoPick ? RoadPlan{} : crossCountry(pos, goal, first, last, cancelled);
+    if (!terminal && cost[target] < 30.)
         return {};
     RoadPlan trip;
     const auto& town = net.towns[target];
@@ -793,19 +759,38 @@ RoadCue RoadPlan::cue(V pos, V facing) const {
     else {
         // On a long expressway, start in the closest box. Otherwise
         // approaching the destination would scan every preceding bend.
-        size_t nearest = 0;
+        int nearest = 0;
         double lower = 1.e24;
-        for (size_t i = 0; i < bounds.size(); ++i) {
-            double d = bounds[i].distance2(pos);
-            if (d < lower) {
-                nearest = i;
-                lower = d;
+        auto shortlist = [&](int first, int last) {
+            for (int i = first; i < last; ++i) {
+                double d = bounds[i].distance2(pos);
+                if (d < lower) {
+                    nearest = i;
+                    lower = d;
+                }
             }
+        };
+        if (sections.empty())
+            shortlist(0, int(bounds.size()));
+        else {
+            auto closest =
+                std::min_element(sections.begin(), sections.end(), [&](const Span& a, const Span& b) {
+                    return a.distance2(pos) < b.distance2(pos);
+                });
+            shortlist(closest->a, closest->b);
         }
         sweep(bounds[nearest].a, bounds[nearest].b);
-        for (const auto& area : bounds)
-            if (area.distance2(pos) <= best && area.a != bounds[nearest].a)
-                sweep(area.a, area.b);
+        auto refine = [&](int first, int last) {
+            for (int i = first; i < last; ++i)
+                if (i != nearest && bounds[i].distance2(pos) <= best)
+                    sweep(bounds[i].a, bounds[i].b);
+        };
+        if (sections.empty())
+            refine(0, int(bounds.size()));
+        else
+            for (const auto& section : sections)
+                if (section.distance2(pos) <= best)
+                    refine(section.a, section.b);
     }
     out.off = std::sqrt(best);
     out.distance = out.remaining = lengths.back() - out.progress;

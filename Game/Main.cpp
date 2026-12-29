@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1234;
+constexpr int lastScene = 1240;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -5591,19 +5591,22 @@ int main(int argc, char** argv) {
                                 ui.frameRoute(g);
                         }
                     }
-                    if (i >= 1201 && i <= 1206) {
-                        static constexpr Exercise starts[]{Exercise::Drive,     Exercise::Bends,
-                                                           Exercise::PortRoad,  Exercise::Crossroads,
-                                                           Exercise::Esplanade, Exercise::Drive};
-                        static constexpr const char* towns[]{"Nanjing",  "Suzhou",  "Hangzhou",
-                                                             "Yokohama", "Setubal", "Shanghai"};
+                    if ((i >= 1201 && i <= 1206) || (i >= 1235 && i <= 1240)) {
+                        static constexpr Exercise starts[]{
+                            Exercise::Drive,     Exercise::Bends,      Exercise::PortRoad, Exercise::Crossroads,
+                            Exercise::Esplanade, Exercise::Drive,      Exercise::Bends,    Exercise::Crossroads,
+                            Exercise::Esplanade, Exercise::FirstLight, Exercise::Polders,  Exercise::Lakes};
+                        static constexpr const char* towns[]{"Nanjing", "Suzhou",      "Hangzhou", "Yokohama",
+                                                             "Setubal", "Shanghai",    "Beijing",  "Osaka",
+                                                             "Madrid",  "Los Angeles", "Berlin",   "Guangzhou"};
+                        int pair = i >= 1235 ? i - 1235 + 6 : i - 1201;
                         g = Game{};
-                        startExercise(g, starts[i - 1201]);
+                        startExercise(g, starts[pair]);
                         g.toastTime = 0.;
                         ui.map = ui.trial = true;
-                        ui.exercise = int(starts[i - 1201]);
+                        ui.exercise = int(starts[pair]);
                         ui.resetView(g);
-                        auto found = matchPlace(towns[i - 1201]);
+                        auto found = matchPlace(towns[pair]);
                         if (found.empty())
                             throw std::runtime_error("no city");
                         const auto target = groundPoint(townSites()[found.front()].location);

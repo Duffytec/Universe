@@ -1,5 +1,6 @@
 #include "Geography.h"
 #include "Corridors.h"
+#include "Wayfinding.h"
 #include "Coast.h"
 #include "Wharf.h"
 #include "Quarters.h"
@@ -278,6 +279,7 @@ void loadRelief(const std::filesystem::path& directory, GroundData level) {
         Zones zones;
         zones.load(directory / "climate.bin", "FTKG2020", "Bad Earth climate grid");
         loadPlaces(directory);
+        drive::configure(directory);
         loadCoast(directory);
         loadTerraces(directory);
         if (level != GroundData::RuralSurvey)

@@ -528,6 +528,37 @@ void Display::frameRoute(const Game& g) {
             radius = std::max(radius, flat(roadFocus, p));
         desired = std::max(desired, 2.93 * radius / std::min(1., aspect));
     }
+    if (desired >= 780000. && !road.outline.empty()) {
+        // At continental scale a metre in the harbour projection may
+        // subtend very different angles across the route. Fit the same
+        // orthographic sphere the player will see, including the detours.
+        V centre = geo.normal();
+        for (int pass = 0; pass < 4; ++pass) {
+            double lon = std::atan2(centre.z, centre.x);
+            V east(-std::sin(lon), 0., std::cos(lon)), north = east.Cross(centre);
+            double l = 1., r = -1., b = 1., t = -1.;
+            auto point = [&](V n) {
+                double x = n.Dot(east), y = n.Dot(north);
+                l = std::min(l, x);
+                r = std::max(r, x);
+                b = std::min(b, y);
+                t = std::max(t, y);
+            };
+            point(g.location().normal());
+            for (auto& q : road.outline)
+                if (q.error >= 120.)
+                    point({q.globe.x, q.globe.y, q.globe.z});
+            if (pass < 3)
+                centre = unit(centre + east * (.5 * (r + l)) + north * (.5 * (b + t)));
+            else {
+                angle = lon;
+                incline = std::asin(std::clamp(centre.y, -1., 1.));
+                roadFocus = g.mapPoint({angle, incline});
+                auto extent = std::max(std::max(-l, r) / aspect, std::max(-b, t));
+                desired = std::max(710000., 2.81 * surfaceRadius(g) * extent);
+            }
+        }
+    }
     double a = 1., b = 2.85;
     for (int k = 0; k < 16; ++k) {
         zoom = (a + b) * .5;
@@ -901,7 +932,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                 double tx = p.x + dir * 93;
                 tile(tx - 56, yy - 18, 112, 36, navy);
                 std::string tag = surfaceName;
-                if (!g.site() && groundChart && span < 2250000.) {
+                if (!g.site() && groundChart && (span < 2250000. || u.road.active())) {
                     tag = regionLabel(g.active().pos);
                     if (flat(g.active().pos, initial) < 420.)
                         tag = "昼岸港";
