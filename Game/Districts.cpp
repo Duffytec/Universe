@@ -578,6 +578,13 @@ struct Page {
     std::vector<Cut> paths;
     uint16_t serial = 0, route = 0;
     std::vector<BridgeSpan> spans;
+    struct Crossing {
+        V point, lowDirection, slope;
+        uint16_t upper, lower;
+        double radius, lowerWidth;
+        bool split;
+    };
+    std::vector<Crossing> junctions;
     std::vector<Ref> refs;
     std::array<uint16_t, cells * cells> heads{};
     int cell(double dx) const { return std::clamp(int(dx / step), 0, cells - 1); }
@@ -605,21 +612,76 @@ struct Page {
                 head = uint16_t(refs.size());
             }
     }
+    // Check only overlapping segment bins. Two long links can pass at
+    // entirely different elevations even when both town gates are clear.
+    void intersections(size_t first) {
+        auto cross = [](V a, V b) { return a.x * b.z - a.z * b.x; };
+        for (size_t i = first; i < paths.size(); i++) {
+            auto& a = paths[i];
+            V mid = a.a + a.axis * .5;
+            for (auto k = heads[bucket(mid.x, mid.z)]; k;) {
+                auto ref = refs[k - 1];
+                k = ref.next;
+                if (ref.line <= i)
+                    continue;
+                auto& b = paths[ref.line];
+                if (a.route == b.route || std::abs(a.a.x - b.a.x) > 86. || std::abs(a.a.z - b.a.z) > 86.)
+                    continue;
+                double den = cross(a.axis, b.axis);
+                double angle = std::abs(den) * std::sqrt(a.inv * b.inv);
+                if (angle < .346)
+                    continue;
+                V q = b.a - a.a;
+                double t = cross(q, b.axis) / den, u = cross(q, a.axis) / den;
+                if (t < 0. || t >= 1. || u < 0. || u >= 1.)
+                    continue;
+                V x = a.a + a.axis * t, y = b.a + b.axis * u;
+                double gap = std::abs(x.y - y.y);
+                if (gap < .016)
+                    continue;
+                auto& upper = x.y > y.y ? a : b;
+                auto& lower = x.y > y.y ? b : a;
+                V direction = lower.axis * std::sqrt(lower.inv);
+                // Leave room for a girder and a road vehicle. If the
+                // levels are close, join them on a common graded platform.
+                bool split = gap > 4.58 && angle > .46;
+                double radius = split ? std::min(60., 24. / angle + 25.) : 97.;
+                V slope{(a.axis.y * b.axis.z - b.axis.y * a.axis.z) / den, 0.,
+                        (a.axis.x * b.axis.y - b.axis.x * a.axis.y) / den};
+                slope *= std::min(1., .09 / std::max(.0001, length(slope)));
+                junctions.push_back(
+                    {(x + y) * .5, direction, slope, upper.route, lower.route, radius, lower.width, split});
+            }
+        }
+    }
     // Only actual inter-town links may cross a channel. Generate collars
     // with the whole neighbouring chord visible on either side of a page
     // boundary. The 128 m road halo is wider than two adjacent spans.
     void markSpans(size_t first) {
+        intersections(first);
         for (size_t i = first; i < paths.size(); ++i) {
             auto& c = paths[i];
             V b = c.a + c.axis;
             V mid = c.a + c.axis * .5;
             if (c.inv > 1. / 81. || !near(c.a, b, 64.))
                 continue;
+            const Crossing* over = nullptr;
+            bool ground = false;
+            for (auto& q : junctions) {
+                if (d2(q.point, mid) > square(q.radius))
+                    continue;
+                if (q.split && q.upper == c.route)
+                    over = &q;
+                if (q.lower == c.route || (!q.split && q.upper == c.route))
+                    ground = true;
+            }
+            if (ground)
+                continue;
             double h = naturalElevation(mid.x, mid.z);
             // Retain ordinary fills at the shore and for shallow cuts.
             // Deep, dry ravines can use the same trestle construction.
             double gap = mid.y - h;
-            if (gap < 4.18 || (h > -1.2 && gap < 24.))
+            if (!over && (gap < 4.18 || (h > -1.2 && gap < 24.)))
                 continue;
             // A road inside an already terraced town remains at grade.
             bool city = false;
@@ -636,7 +698,7 @@ struct Page {
                 auto ref = refs[head - 1];
                 head = ref.next;
                 const auto& other = paths[ref.line];
-                if (other.route == c.route)
+                if (other.route == c.route || (over && other.route == over->lower))
                     continue;
                 V q = mid - other.a;
                 double u = saturate((q.x * other.axis.x + q.z * other.axis.z) * other.inv);
@@ -648,6 +710,12 @@ struct Page {
             bool start = i == first || paths[i - 1].route != c.route || paths[i - 1].span < 0 ||
                          d2(paths[i - 1].a + paths[i - 1].axis, c.a) > .01;
             BridgeSpan span{c.a, b, c.width, start, true, c.index};
+            if (over) {
+                span.flyover = true;
+                auto low = over->lowDirection;
+                V delta = b - over->point;
+                span.clearJoint = std::abs(delta.x * low.z - delta.z * low.x) < over->lowerWidth + 9.;
+            }
             if (!start) {
                 auto& prev = spans.back();
                 prev.last = false;
@@ -860,10 +928,15 @@ template <class Output> void connect(Output& out, const Town& a, const Town& b) 
         }
     }
     // Two causal passes enforce endpoint slopes even for an isolated ridge.
+    // Gates can feed several independently fitted valleys. Keep the shared
+    // tangent level until the branches have physically separated. Reserve
+    // enough of the remaining run to reach the other gate at 8.3% grade.
+    const double apron = std::min({62., .68 * ds, std::max(0., .49 * (run - std::abs(q.y - p.y) / .083))});
+    auto rise = [&](int k) { return (ds - ((k == 2 || k == n + 1) ? apron : 0.)) * .083; };
     for (int k = 2; k <= n; ++k)
-        nodes[k].y = std::clamp(nodes[k].y, nodes[k - 1].y - ds * .083, nodes[k - 1].y + ds * .083);
+        nodes[k].y = std::clamp(nodes[k].y, nodes[k - 1].y - rise(k), nodes[k - 1].y + rise(k));
     for (int k = n; k >= 2; --k)
-        nodes[k].y = std::clamp(nodes[k].y, nodes[k + 1].y - ds * .083, nodes[k + 1].y + ds * .083);
+        nodes[k].y = std::clamp(nodes[k].y, nodes[k + 1].y - rise(k + 1), nodes[k + 1].y + rise(k + 1));
     double width = (a.intensity + b.intensity > .72) ? 4.78 : 3.91;
     V last = nodes[0];
     for (int k = 0; k <= n + 1; k++) {
@@ -877,14 +950,24 @@ template <class Output> void connect(Output& out, const Town& a, const Town& b) 
         int count = std::clamp(int(ceil(flat(A, B) / 33.)), 3, 10);
         for (int s = 1; s <= count; ++s) {
             double t = double(s) / count;
-            V p1 = mix(A, B, smooth(t)) + (U * (1. - t) - W * t) * (t * (1. - t));
+            V p1 = (k == 0 || k == n + 1) ? mix(A, B, t)
+                                          : mix(A, B, smooth(t)) + (U * (1. - t) - W * t) * (t * (1. - t));
             // Uniform Hermite time is not uniform road distance, especially
             // near the gates. Limit grade by the actual chord. Keep enough
             // vertical travel left to reach B with the same bound.
             double rise = .083 * flat(last, p1), remaining = .083 * flat(p1, B);
             double low = std::max(last.y - rise, B.y - remaining);
             double high = std::min(last.y + rise, B.y + remaining);
-            p1.y = s == count ? B.y : std::max(low, std::min(high, p1.y));
+            if (k == 1) {
+                double d = .083 * std::max(0., flat(p1, p) - apron);
+                low = std::max(low, p.y - d);
+                high = std::min(high, p.y + d);
+            } else if (k == n) {
+                double d = .083 * std::max(0., flat(p1, q) - apron);
+                low = std::max(low, q.y - d);
+                high = std::min(high, q.y + d);
+            }
+            p1.y = s == count ? B.y : (k == 0 || k == n + 1) ? A.y : std::max(low, std::min(high, p1.y));
             out.segment(last, p1, width);
             last = p1;
         }
@@ -892,6 +975,7 @@ template <class Output> void connect(Output& out, const Town& a, const Town& b) 
 }
 // Secondary housing follows the measured 800 m built-up cells. This step
 // can only inspect completed roads and proposals, never query another Page.
+double earthworks(double, double, double, Pavement*, bool, const Page* fixed = nullptr);
 void fillQuarters(Page& a) {
     static_assert(cells == CityPage::columns && step == CityPage::step);
     if (index.density.empty() || d2(a.corner, {}) < square(25200.))
@@ -921,6 +1005,52 @@ void fillQuarters(Page& a) {
         return;
     auto result = std::make_shared<CityPage>();
     result->corner = a.corner;
+    // Terrain is immutable while a page is laid out. Share corner and
+    // midpoint samples between adjoining lots. Probe the finished cuts,
+    // before building any yards, without recursively loading another page.
+    constexpr int stride = 2 * cells + 1;
+    std::array<float, stride * stride> elevations{};
+    auto ground = [&](double x, double z, double h) { return earthworks(x, z, h, nullptr, true, &a); };
+    auto height = [&](int col, int row) {
+        auto& sample = elevations[row * stride + col];
+        if (sample == 0.f) {
+            double x = a.corner.x + col * step * .5, z = a.corner.z + row * step * .5;
+            double h = naturalElevation(x, z);
+            sample = h < 1.41 ? -1.f : float(ground(x, z, h));
+        }
+        return sample;
+    };
+    auto streets = [&](int bin) {
+        int x = (bin % cells) * 2, z = (bin / cells) * 2;
+        unsigned mask = 0;
+        for (int k = 0; k < 4; ++k) {
+            int i = x + (k == 1 ? 2 : 0), j = z + (k == 3 ? 2 : 0), dx = k >= 2, dz = k < 2;
+            double l = height(i, j), r = height(i + 2 * dx, j + 2 * dz);
+            if (std::min(l, r) < 1.35 || std::abs(l - r) > 13.8)
+                continue;
+            double c = height(i + dx, j + dz);
+            if (c < 1.35 || std::max(std::abs(l - c), std::abs(r - c)) > 7.64)
+                continue;
+            if (a.heads[bin] || std::abs(l - r) > 5.2 || std::abs(l + r - 2. * c) > 2.3) {
+                V mid = a.corner + V((i + dx) * step * .5, 0., (j + dz) * step * .5);
+                bool steep = false;
+                for (int side : {-1, 1}) {
+                    V v = mid + V(side * dx * 24., 0., side * dz * 24.);
+                    double h = naturalElevation(v.x, v.z);
+                    double m = ground(v.x, v.z, h);
+                    if (std::min(h, m) < 1.35 ||
+                        std::max(std::abs(m - c), std::abs(m - (side < 0 ? l : r))) > 4.15) {
+                        steep = true;
+                        break;
+                    }
+                }
+                if (steep)
+                    continue;
+            }
+            mask |= 1u << k;
+        }
+        return mask;
+    };
     for (int bin = 0; bin < cells * cells; ++bin) {
         V p = result->origin(bin);
         V q = p - mid;
@@ -964,6 +1094,9 @@ void fillQuarters(Page& a) {
         bool high = rank >= 12 && intensity > .46 && cap > 13.;
         double border = naturalElevation(p.x, p.z);
         if (border < 1.9 || border > 5330.)
+            continue;
+        unsigned access = streets(bin);
+        if (!access)
             continue;
         double kind = rng.next();
         int pattern = depot ? 0 : kind < .29 ? 1 : kind < .58 ? 2 : kind < .88 ? 3 : 4;
@@ -1025,11 +1158,16 @@ void fillQuarters(Page& a) {
             double h = naturalElevation(pos.x, pos.z);
             if (h < 1.95 || std::abs(h - border) > 4.12)
                 continue;
+            double terrain = ground(pos.x, pos.z, h);
+            if (terrain < 1.9 || std::abs(terrain - h) > 4.5)
+                continue;
+            h = terrain;
             // Do not lay a foundation over a mapped channel or cliff.
             for (int k : {-1, 1})
                 for (int l : {-1, 1}) {
-                    double edge = naturalElevation(pos.x + .5 * k * w, pos.z + .5 * l * d);
-                    if (edge < 1.61 || std::abs(edge - h) > 2.93)
+                    double u = pos.x + .5 * k * w, v = pos.z + .5 * l * d;
+                    double edge = naturalElevation(u, v);
+                    if (edge < 1.61 || std::abs(edge - h) > 5.82 || std::abs(ground(u, v, edge) - h) > 2.93)
                         clear = false;
                 }
             if (!clear)
@@ -1051,12 +1189,14 @@ void fillQuarters(Page& a) {
         }
         if (block.occupied()) {
             result->blocks.push_back(block);
-            result->index[bin] = uint16_t(result->blocks.size());
+            result->index[bin] |= uint16_t(result->blocks.size());
+            result->connect(bin, access);
         }
     }
     if (!result->blocks.empty())
         a.city = result;
 }
+void footings(Page&);
 void prepare(Page& out, int ix, int iz) {
     out.i = ix;
     out.j = iz;
@@ -1090,6 +1230,7 @@ void prepare(Page& out, int ix, int iz) {
         }
     out.markSpans(first);
     fillQuarters(out);
+    footings(out);
 }
 // Fixed-size shared working set. The terrain workers are short lived; they
 // hold a small hot set of immutable pages without locking the sampling loop.
@@ -1146,7 +1287,7 @@ struct Sample {
     Pavement pavement() const {
         // The urban falloff is a terrain blend, not a street exclusion.
         // A service lane can cross it on the way to the main street.
-        if (service.width > 0.f && d > width + 2.35 && !parapet)
+        if (service.width > 0.f && !parapet && (d > width + 2.35 || (d > width && service.paved())))
             return service;
         if (d > 64.)
             return {};
@@ -1156,7 +1297,7 @@ struct Sample {
 double terrace(const Town& t, V p) {
     return std::max(std::abs(p.x) - t.halfX(), std::abs(p.z) - t.halfZ());
 }
-Sample inspect(double x, double z) {
+Sample inspect(double x, double z, double level = 1.e6, Sample* upper = nullptr, const Page* fixed = nullptr) {
     Sample s;
     if (z >= northEnd && z <= southEnd && std::abs(x) < 959.) {
         double u = x - highway(z);
@@ -1165,7 +1306,7 @@ Sample inspect(double x, double z) {
     }
     if (std::abs(x) < 430. && std::abs(z) < 326.)
         return s;
-    const auto& a = page(x, z);
+    const auto& a = fixed ? *fixed : page(x, z);
     V p{x, 0., z};
     for (auto& t : a.towns) {
         V q = t.local(p);
@@ -1236,17 +1377,18 @@ Sample inspect(double x, double z) {
         s.cross = std::min(s.cross, std::max(along, across) - 4.);
     }
     int bin = a.bucket(x, z);
-    if (a.city)
+    if (a.city && a.city->edges(bin)) {
+        V local = p - a.city->origin(bin);
+        s.service = Quarter::road(local, a.city->edges(bin));
         if (auto block = a.city->at(bin)) {
-            V local = p - a.city->origin(bin);
             double y = 0.;
             double amount = block->yard(local, y, s.built);
             if (amount > s.yard) {
                 s.yard = amount;
                 s.platform = y;
             }
-            s.service = block->road(local);
         }
+    }
     for (auto k = a.estates[bin]; k;) {
         auto& ref = a.lots[k - 1];
         k = ref.next;
@@ -1263,6 +1405,15 @@ Sample inspect(double x, double z) {
             s.platform = lot.base.y;
         }
     }
+    // At a crossing, sample the two routes separately. A wheel on the
+    // lower lane must not pick up the upper road at the nearest segment.
+    const Page::Crossing* crossing = nullptr;
+    for (auto& q : a.junctions) {
+        if (d2(q.point, p) <= square(upper && q.split ? 242. : q.radius) &&
+            (!crossing || d2(q.point, p) < d2(crossing->point, p)))
+            crossing = &q;
+    }
+    Sample top;
     uint16_t head = a.heads[bin];
     for (; head;) {
         auto ref = a.refs[head - 1];
@@ -1275,11 +1426,112 @@ Sample inspect(double x, double z) {
         // the short level abutment where the road meets the ground.
         if (lane.span >= 0 && dx * dx + dz * dz < square(lane.width + BridgeSpan::lip + 1.36))
             s.parapet = true;
-        if (dx * dx + dz * dz < square(std::min(shoulder, s.d + 2.)) && s.offer(dx, dz, near.y, lane.width))
+        if (level < 1.e5 && crossing && crossing->split && lane.route == crossing->upper) {
+            if (top.offer(dx, dz, near.y, lane.width))
+                top.opening = lane.span < 0 ? 0. : a.spans[lane.span].opening(t);
+            continue;
+        }
+        if (dx * dx + dz * dz < square(std::min(shoulder, s.d + 2.)) && s.offer(dx, dz, near.y, lane.width)) {
             s.opening = lane.span < 0 ? 0. : a.spans[lane.span].opening(t);
+        }
+    }
+    if (crossing) {
+        if (!crossing->split) {
+            double blend = 1. - smooth((flat(p, crossing->point) - 12.) / (crossing->radius - 12.));
+            s.h += blend * (crossing->point.y + (p - crossing->point).Dot(crossing->slope) - s.h);
+        } else if (upper) {
+            *upper = top;
+        } else if (top.d < top.width + 22.) {
+            if (top.opening < .999 || (level >= top.h - .64 && top.d <= top.width + BridgeSpan::lip)) {
+                s.offer(top.dx, top.dz, top.h, top.width);
+                if (s.d >= top.d - 1.e-6 || level >= top.h - .64) {
+                    s.dx = top.dx;
+                    s.dz = top.dz;
+                    s.h = top.h;
+                    s.width = top.width;
+                    s.d = top.d;
+                    s.opening = top.opening;
+                }
+            }
+        }
     }
     return s;
 }
+// Where two roads cut the same slope, intersect their excavations and
+// unite their fills. A nearest-centreline decision would leave a vertical
+// cliff on the angular bisector. Only the two active corridors need work.
+double earthworks(double x, double z, double natural, Pavement* paint, bool bed, const Page* fixed) {
+    Sample top;
+    auto s = inspect(x, z, bed ? -1.e6 : 1.e6, bed ? &top : nullptr, fixed);
+    double base = natural + s.urban * (s.foundation - natural);
+    bool together = top.d < shoulder;
+    bool upper = together && top.opening < .3 && top.d - top.width < s.d - s.width;
+    if (paint) {
+        *paint = upper ? top.pavement() : bed && s.opening > .3 ? s.service : s.pavement();
+        if (upper && top.d > top.width + 2.35 && s.service.width > 0.f && !s.parapet)
+            *paint = s.service;
+    }
+    auto margin = [](const Sample& line) { return std::max(.0, line.d - line.width - 1.44); };
+    auto bank = [&](const Sample& line, double h) {
+        double d = margin(line);
+        if (d < .01)
+            return h;
+        double k = std::clamp(15. + std::abs(base - h) * 1.18, 19.,
+                              line.width == laneWidth ? 31. : shoulder - line.width - 1.5);
+        if (d >= k)
+            return base;
+        double cut = h + std::clamp(base - h, -d * .61, d * .78) * smooth(d / 12.);
+        return cut + (base - cut) * smooth(d / k);
+    };
+    auto bedOf = [&](const Sample& line) {
+        if (line.d >= shoulder || (bed && line.opening >= 1.))
+            return base;
+        double h = bank(line, line.h);
+        return bed ? h + (base - h) * line.opening : h;
+    };
+    double result = bedOf(s);
+    if (together) {
+        double a = result, b = bank(top, top.h);
+        if (top.opening > 0.) {
+            // Under a bridge the upper road constrains clearance but never
+            // fills the gorge. Continue the upper cutting past both abutments.
+            double cut = std::min(base, bank(top, top.h - 2.76));
+            b += (cut - b) * top.opening;
+        }
+        result = std::min({base, a, b}) + std::max({base, a, b}) - base;
+        // Preserve the designated grade at both hard shoulders even where
+        // the opposite cutting extends beneath a paved embankment.
+        double near = std::clamp(7. + .66 * std::abs(top.h - s.h), 9., 38.);
+        double keepHigh = (1. - top.opening) * (1. - smooth(margin(top) / near));
+        double keepLow = 1. - smooth(margin(s) / near);
+        double f = keepHigh * (1. - keepLow), g = keepLow * (1. - keepHigh);
+        double rest = (1. - keepLow) * (1. - keepHigh);
+        result = (f + g + rest > 1.e-8) ? (b * f + a * g + result * rest) / (f + g + rest) : a;
+        if (top.opening > 0. && margin(s) > 1. && margin(top) < 8.) {
+            double limit = top.h - 2.76 + std::max(.0, margin(top) - 2.5) * .82;
+            result += std::min(.0, limit - result) * top.opening * (1. - smooth((margin(top) - 2.5) / 5.5));
+        }
+    }
+    if (s.yard > 0.) {
+        double edge = upper ? top.d - top.width : s.d - s.width;
+        double amount = s.yard * smooth((edge - .71) / 2.41);
+        result += (s.platform - result) * amount;
+    }
+    return result;
+}
+void footings(Page& a) {
+    for (auto& span : a.spans) {
+        if (!span.pier())
+            continue;
+        for (int side : {-1, 1}) {
+            auto p = span.pile(side);
+            double h = earthworks(p.x, p.z, naturalElevation(p.x, p.z), nullptr, true, &a);
+            span.depth = std::max(span.depth, p.y - h + 3.8);
+        }
+        span.radius = .73 + .911 * smooth((span.depth - 14.) / 51.);
+    }
+}
+
 } // namespace
 // Broad phase uses the existing 96 m road index. Only a moving root that
 // overlaps a pile asks for per-part tests, never the full visual mesh.
@@ -1295,7 +1547,7 @@ int crossingPiles(V p, double radius, std::array<Pier, 8>& result) {
         if (c.span < 0)
             continue;
         auto& s = a.spans[c.span];
-        if (s.last || p.y >= s.b.y + radius - 1.2 || d2(p, s.b) > square(radius + s.width + s.radius))
+        if (!s.pier() || p.y >= s.b.y + radius - 1.2 || d2(p, s.b) > square(radius + s.width + s.radius))
             continue;
         for (int side : {-1, 1}) {
             V pile = s.pile(side);
@@ -1356,8 +1608,14 @@ double Town::mainWidth() const {
 Pavement roadSample(double x, double z) {
     return inspect(x, z).pavement();
 }
+double roadLevel(V p) {
+    auto s = inspect(p.x, p.z, p.y);
+    if (s.d > s.width + .18)
+        return p.y;
+    return s.h + (s.opening > .005 ? BridgeSpan::top : 0.);
+}
 Pavement roadSample(V p) {
-    auto s = inspect(p.x, p.z);
+    auto s = inspect(p.x, p.z, p.y);
     return s.opening > 0. && p.y < s.h - .64 ? s.service : s.pavement();
 }
 bool developed(double x, double z, double margin) {
@@ -1365,30 +1623,7 @@ bool developed(double x, double z, double margin) {
     return s.built || s.d < s.width + margin || s.service.paved(margin);
 }
 double gradeLandscape(double x, double z, double natural, Pavement* paint, bool bed) {
-    auto s = inspect(x, z);
-    if (paint)
-        *paint = bed && s.opening > .3 ? s.service : s.pavement();
-    double base = natural + s.urban * (s.foundation - natural);
-    auto yard = [&](double y) {
-        if (s.yard <= 0.)
-            return y;
-        double amount = s.yard * smooth((s.d - s.width - .71) / 2.41);
-        return y + (s.platform - y) * amount;
-    };
-    if (s.d > shoulder)
-        return yard(base);
-    double dist = std::max(0., s.d - s.width - 1.44);
-    double open = bed ? s.opening : 0.;
-    if (dist < .01)
-        return s.h + (base - s.h) * open;
-    if (open >= 1.)
-        return yard(base);
-    double k = std::clamp(15. + std::abs(base - s.h) * 1.18, 19.,
-                          s.width == laneWidth ? 31. : shoulder - s.width - 1.5);
-    if (dist >= k)
-        return yard(base);
-    double cut = s.h + std::clamp(base - s.h, -dist * .61, dist * .78) * smooth(dist / 12.);
-    return yard(cut + (base - cut) * (open + (1. - open) * smooth(dist / k)));
+    return earthworks(x, z, natural, paint, bed);
 }
 
 RoadNetwork roadNetwork(V eye, double range) {
@@ -1809,7 +2044,7 @@ double probe(V p, double radius, bool landing) {
             V advance{-normal.z, 0., normal.x};
             double along = q.Dot(advance);
             double len = lane.axis.Dot(advance);
-            if (!s.last && p.y < s.b.y - .62 && std::abs(along - len) < s.radius + .251 + radius) {
+            if (s.pier() && p.y < s.b.y - .62 && std::abs(along - len) < s.radius + .251 + radius) {
                 if (!landing && p.y > s.b.y - (s.depth > 26. ? 2.32 : 1.93) - radius &&
                     std::abs(lateral) < s.width * 1.18 + radius)
                     return s.b.y;

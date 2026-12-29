@@ -74,6 +74,8 @@ int main(int argc, char** argv) {
     size_t bridges = 0, sections = 0, streets = 0, elevated = 0, faults = 0, badRail = 0, close = 0, water = 0,
            collisions = 0, joints = 0, towns = 0, dry = 0, seam = 0, shallow = 0;
     double high = 0., worst = 0., run = 0.;
+    int floating = 0;
+    double gap = 0.;
     auto start = std::chrono::steady_clock::now();
     for (auto& city : townSites()) {
         if (city.rank < 11 || ((++towns) % 31 && city.name != "Hong Kong" && city.name != "New York" &&
@@ -87,8 +89,21 @@ int main(int argc, char** argv) {
             if (!s.last) {
                 V a = s.pile(1);
                 auto pile = a - V(0., 3.1, 0.);
-                if (!districtObstacle(pile, .23))
+                if (s.pier() && !districtObstacle(pile, .23))
                     ++close;
+                if (s.pier()) {
+                    for (int side : {-1, 1}) {
+                        V foot = s.pile(side);
+                        double air = foot.y - s.depth - earthFloor(foot.x, foot.z);
+                        if (air > 0.) {
+                            if (floating < 5)
+                                std::cerr << city.name << " pier " << foot.x << " " << foot.z << " gap " << air
+                                          << "\n";
+                            ++floating;
+                            gap = std::max(gap, air);
+                        }
+                    }
+                }
                 // Render pages can meet inside a bridge. Test the analytic
                 // bevels and the two surfaces at both guardrails, not only
                 // along the centreline.
@@ -158,5 +173,6 @@ int main(int argc, char** argv) {
               << streets << " wheel probes, " << faults << " faults, " << collisions << " blocked, peak error "
               << high << " interior " << worst << " m, "
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s\n";
-    return faults || collisions || seam || dry || badRail || close || water < 10 || bridges < 25;
+    std::cout << floating << " unseated piers, maximum air gap " << gap << " m\n";
+    return floating || faults || collisions || seam || dry || badRail || close || water < 10 || bridges < 25;
 }

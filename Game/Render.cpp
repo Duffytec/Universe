@@ -994,11 +994,14 @@ void Render::shadeStreets(const Scene::Urban& cache, V eye) {
             int ix = int(p.x / 8.) + edge / 2, iz = int(p.z / 8.) + edge / 2;
             if (ix < 6 || iz < 6 || ix + 6 > edge || iz + 6 > edge)
                 continue;
+            unsigned routes = page->edges(block.cell);
             uint8_t soil = uint8_t(block.layout == 0 ? 137 : 57 + block.seed % 43u);
             for (int z = -6; z < 6; ++z)
                 for (int x = -6; x < 6; ++x) {
                     auto& cell = bits[(iz + z) * edge + ix + x];
-                    cell[0] = (x == -6 || z == -6 || x == 5 || z == 5) ? 218 : soil;
+                    bool street = (x == -6 && (routes & 1)) || (x == 5 && (routes & 2)) ||
+                                  (z == -6 && (routes & 4)) || (z == 5 && (routes & 8));
+                    cell[0] = street ? 218 : soil;
                 }
             for (auto& b : block.plots) {
                 if (!b.storeys)
@@ -1281,9 +1284,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         };
         if (g.mode == Mode::Car)
             headlights(g.car, g.roadPitch + g.motion.pitch, 1.24, g.brakeLights() ? 1. : .16);
-        if (!g.site() && (flat(v.pos, initial) < 252. || g.traffic.used)) {
-            std::array<std::pair<double, int>, Traffic::count + Traffic::routeLimit * Traffic::Lane::capacity>
-                list;
+        if (!g.site() && (flat(v.pos, initial) < 252. || g.traffic.total() > Traffic::count)) {
+            std::array<std::pair<double, int>, Traffic::capacity> list;
             int n = 0;
             double radius = light.y < .13 ? 62. : 38.;
             for (int i = flat(v.pos, initial) < 252. ? 0 : Traffic::count; i < g.traffic.total(); i++) {
@@ -1298,7 +1300,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 int id = list[j].second;
                 auto car = g.traffic.pose(id);
                 double fade = 1. - smooth((sqrt(list[j].first) / radius - .69) / .31);
-                headlights(car, 0., fade * .92, fade * (g.traffic.braking(id) ? 1.2 : .14));
+                headlights(car, car.pitch, fade * .92, fade * (g.traffic.braking(id) ? 1.2 : .14));
             }
         }
     }
@@ -1835,6 +1837,8 @@ Render::ShoreTest::~ShoreTest() {
         glDeleteQueries(4, handles);
 }
 void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
+    if (cpuTrace)
+        cpuStart = glfwGetTime();
     View v(g, width, height, camera);
     int w = std::max(1, int(width * stats.scale)), h = std::max(1, int(height * stats.scale));
     int dim = stats.quality == 2 ? 2048 : stats.quality ? 1024 : 512;
@@ -1899,13 +1903,17 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     if (ground) {
         auto& s = scenes[g.site()];
         s.update(g, v.exterior);
+        checkpoint(0);
         grove.stands.clear();
         if (g.streaming()) {
             streamLand(v, g.site());
+            checkpoint(1);
             if (!g.site()) {
                 s.streets(v.pos, stats.quality);
+                checkpoint(2);
                 shadeTown(s.urban.district);
                 shadeStreets(s.urban, v.pos);
+                checkpoint(3);
             }
             stats.tiles = int(land.active.size());
             stats.uploaded = land.generated;
@@ -1939,6 +1947,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             stats.total += int(a.size());
         // No sunlight reaches Earth's night side. The matching shader branch
         // does not sample the depth texture until it has been refreshed.
+        checkpoint(4);
         const V shadowTarget = g.padStack() ? g.ship.pos + V(0., 27., 0.) : v.pos;
         if ((!g.system && groundLight.y <= -.151) || (g.onMoon() && v.pos.y > 254.))
             lastSystem = -1;
@@ -1967,6 +1976,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                 geometry(g, v, 2);
             glDisable(GL_POLYGON_OFFSET_FILL);
         }
+        checkpoint(5);
         mark(GpuMarkers::Shadow);
         if (mirrored) {
             int div = stats.quality == 2 ? 2 : 3;
@@ -1977,6 +1987,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             mark(GpuMarkers::Mirror);
         }
     }
+    checkpoint(6);
     primary.bind();
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (ground) {
@@ -1984,6 +1995,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         if (queryWater)
             waterfront.issue(v, w, h, blank, shore, stats);
         mark(GpuMarkers::Canopy);
+        checkpoint(7);
     }
     glDisable(GL_CULL_FACE);
     for (int i = 0; i < 4; ++i)

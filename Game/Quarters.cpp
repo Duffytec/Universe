@@ -32,9 +32,10 @@ double Quarter::yard(V p, double& height, bool& covered) const {
     covered = true;
     return 1. - smooth((best - 1.28) / 3.72);
 }
-Pavement Quarter::road(V p) const {
+Pavement Quarter::road(V p, unsigned mask) {
     double u = p.x - (p.x < 0. ? -48. : 48.), v = p.z - (p.z < 0. ? -48. : 48.);
-    double a = std::abs(u), b = std::abs(v);
+    double a = (mask & (p.x < 0. ? 1 : 2)) ? std::abs(u) : 85.;
+    double b = (mask & (p.z < 0. ? 4 : 8)) ? std::abs(v) : 85.;
     if (std::min(a, b) > 7.5)
         return {};
     return {a < b ? float(u) : 0.f, a < b ? 0.f : float(v), 2.85f, float(std::max(a, b) - 2.85)};

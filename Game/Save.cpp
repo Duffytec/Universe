@@ -448,6 +448,13 @@ bool Game::load(const fs::path& path) {
         if (g.helmPod()->obstructed)
             g.leaveSkiff();
     }
+    if (g.phase == Phase::Ground && !g.site()) {
+        // Town traffic is a bounded, seeded view of the current time and
+        // position. Rebuild it before the first render of a resumed game.
+        const auto& ev = g.work.pilot && g.mode != Mode::Car ? g.roadCar : g.car;
+        V remote = g.work.stripped && !g.work.pilot ? V(1.e6) : ev.pos;
+        g.traffic.neighbourhood(0., g.earth, g.active().pos, g.body.pos, remote, {}, ev.yaw, {});
+    }
     *this = std::move(g);
     say("航行记录已恢复");
     return true;

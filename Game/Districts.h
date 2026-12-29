@@ -86,6 +86,8 @@ struct Pavement {
 };
 Pavement roadSample(double x, double z);
 Pavement roadSample(V position);
+// Support on a known driving lane, with a height hint for flyovers.
+double roadLevel(V position);
 bool developed(double x, double z, double margin);
 double gradeLandscape(double x, double z, double natural, Pavement* paint = nullptr, bool bed = false);
 enum class Use : uint8_t { Terrace, Flats, Business, Works, House, Park };

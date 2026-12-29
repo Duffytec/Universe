@@ -55,7 +55,13 @@ void bridgeModel(Lists& draft, const BridgeSpan& s, double dist, double ground, 
         V a = s.edge(x, 0.), b = s.edge(x, 1.);
         m.put((a + b) * .5 + Y * (top + y), u * dx, Y * dy, b - a, tint, finish, Box);
     };
-    if (!s.last) {
+    if (s.flyover && mid) {
+        for (int side : {-1, 1}) {
+            beam(side * s.width * .59, -.972, .75, .94, steel, Metal);
+            beam(side * s.width * .59, -1.391, 1.13, .094, zinc, Metal);
+        }
+    }
+    if (s.pier()) {
         double h = s.depth;
         auto col = mid ? Tube : Box;
         const double diameter = 2. * s.radius, cap = std::max(1.92, diameter + .418);
@@ -2449,6 +2455,10 @@ void Scene::update(const Game& g, bool exterior) {
                 continue;
             int type = model[g.traffic.identity(k) % std::size(model)];
             Model agent(moving, car.pos, car.yaw);
+            if (car.pitch != 0.) {
+                agent.w = -forward(car.yaw, car.pitch);
+                agent.v = agent.w.Cross(agent.u);
+            }
             courierEV(agent, nullptr, g.traffic.travel(k) / .344, g.traffic.steer(k), coachPaint(type),
                       g.traffic.braking(k), true, type, d);
         }

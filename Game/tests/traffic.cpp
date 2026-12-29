@@ -167,14 +167,14 @@ int main(int argc, char** argv) {
             f.neighbourhood(0., time, eye + town.v * 101., far, far, {}, 0., {});
             check(f.used <= Traffic::routeLimit && f.settlement == town.seed, "district traffic ownership");
             double closest = 1.e5;
-            for (int j = Traffic::count; j < f.total(); ++j) {
+            for (int j = Traffic::count; j < f.localEnd(); ++j) {
                 auto id = f.identity(j);
                 int old = Traffic::count;
-                while (old < before.total() && before.identity(old) != id)
+                while (old < before.localEnd() && before.identity(old) != id)
                     ++old;
                 auto car = f.pose(j);
                 closest = std::min(closest, flat(eye, car.pos));
-                if (old == before.total()) {
+                if (old == before.localEnd()) {
                     ++changes;
                 } else {
                     check(flat(before.pose(old).pos, car.pos) < 1.e-7 && before.speed(old) == f.speed(j),

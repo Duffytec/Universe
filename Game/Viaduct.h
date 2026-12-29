@@ -12,6 +12,8 @@ struct BridgeSpan {
     // Adjacent spans meet on the bisector, including on downhill curves.
     double startSkew = 0., endSkew = 0.;
     double depth = 4.9, radius = .73;
+    bool flyover = false, clearJoint = false;
+    bool pier() const { return !last && !clearJoint; }
     int ties() const { return int((depth - 7.) / 19.); }
     double brace(int i) const { return (depth - 3.) * i / (ties() + 1); }
     static constexpr double lip = 2.14;

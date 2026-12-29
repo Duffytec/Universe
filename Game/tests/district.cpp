@@ -300,6 +300,11 @@ int main(int argc, char** argv) {
                         continue;
                     double leader = vehicle.traffic.speed(m) * std::max(0., cos(other.yaw - car.yaw));
                     cap = std::min(cap, std::sqrt(leader * leader + 6. * std::max(0., d - 10.)));
+                    // Matching speed alone cannot restore a short gap as a
+                    // queue decelerates. Only this pedal fixture regulates
+                    // headway. Players keep direct control of both pedals.
+                    if (d < 14. && leader > .01)
+                        cap = std::min(cap, std::max(0., leader + .77 * (d - 10.7)));
                 }
                 hand.move = cap < .2 ? 0. : std::clamp(.11 + (cap - v) * .5, 0., 1.);
                 hand.brake = cap < .2 ? .65 : std::clamp((v - cap - .38) * .26, 0., .68);
@@ -383,17 +388,17 @@ int main(int argc, char** argv) {
         V remote = t.p + V(0., 0., 140.);
         V stop = t.point(2.824, 27.);
         flow.neighbourhood(0., 0., t.p, stop, remote, {}, 0., {});
-        CHECK(flow.total() == Traffic::count + 12);
+        CHECK(flow.localEnd() == Traffic::count + 12);
         double closest = 1.e8, velocity = 0., gap = 1.e8;
         for (int j = 0; j < 1800; ++j) {
             flow.neighbourhood(.1, j * .1, t.p, stop, remote, {}, 0., {});
-            for (int i = Traffic::count; i < flow.total(); ++i) {
+            for (int i = Traffic::count; i < flow.localEnd(); ++i) {
                 auto car = flow.pose(i);
                 auto r = roadSample(car.pos.x, car.pos.z);
                 CHECK(r.paved() && !districtObstacle(car.pos, 1.18));
                 closest = std::min(closest, flat(car.pos, stop));
                 velocity = std::max(velocity, flow.speed(i));
-                for (int k = i + 1; k < flow.total(); ++k)
+                for (int k = i + 1; k < flow.localEnd(); ++k)
                     gap = std::min(gap, flat(car.pos, flow.pose(k).pos));
             }
         }

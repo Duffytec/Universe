@@ -16,6 +16,7 @@
 #include "Ripples.h"
 #include "Marine.h"
 #include "Snow.h"
+#include <memory>
 
 namespace tide {
 // Metres on the ground, kilometres in local flight, parsecs on the map.
@@ -159,9 +160,15 @@ struct RailLine {
                std::abs(v.x - x) < 29.73 + clearance;
     }
 };
+struct ServiceRoute;
 struct Traffic {
     struct Vehicle {
         double arcLength = 0., speed = 0., accel = 0.;
+        double shift(double dt) const {
+            if (accel < 0. && speed + accel * dt < 0.)
+                dt = -speed / accel;
+            return dt * (speed + .5 * dt * accel);
+        }
     };
     static constexpr int count = 24;
     static constexpr double period = .1;
@@ -197,10 +204,30 @@ struct Traffic {
     uint32_t settlement = 0;
     int used = 0;
     double localStep = 0.;
-    int total() const { return count + used * Lane::capacity; }
+    // A few open-road services cross the boundary of the active district.
+    // Routes are immutable and can be shared by a copied simulation state.
+    static constexpr int highwayLimit = 22;
+    static constexpr int capacity = count + routeLimit * Lane::capacity + highwayLimit;
+    struct Motor {
+        Vehicle motion;
+        std::shared_ptr<const ServiceRoute> path;
+        Pilot station;
+        uint32_t token = 0;
+        double distance(double dt) const { return motion.arcLength + motion.shift(dt); }
+    };
+    std::array<Motor, highwayLimit> motors{};
+    int cruising = 0;
+    std::array<std::shared_ptr<const ServiceRoute>, 2> services{};
+    V serviceCentre{1.e9, 0., 1.e9};
+    int supply = 0;
+    double roadStep = 0.;
+    int localEnd() const { return count + used * Lane::capacity; }
+    int total() const { return localEnd() + cruising; }
     uint32_t identity(int i) const {
         if (i < count)
             return i;
+        if (i >= localEnd())
+            return motors[i - localEnd()].token;
         int k = i - count;
         return routes[k / Lane::capacity].circuit * Lane::capacity + k % Lane::capacity;
     }
@@ -220,6 +247,7 @@ struct Traffic {
     static constexpr int columns = 13, rows = 21;
     std::array<uint32_t, columns * rows> field{};
     void refresh();
+    void intercity(double dt, double epoch, V eye, V walker, V remote, V velocity, double yaw, V walkerVel);
 };
 struct Game {
     Game();

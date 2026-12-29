@@ -17,6 +17,7 @@
 
 using namespace tide;
 namespace {
+constexpr int lastScene = 1054;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1953,6 +1954,47 @@ Game scene(int n) {
         g.earth = g.proper = std::fmod(
             86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
             86400.);
+    }
+    // Grade-separated junctions, paired overhead and lower-road views.
+    if (n >= 1043 && n <= 1054) {
+        g = Game{};
+        startExercise(g, Exercise::Bends);
+        static const Pilot sites[] = {{{923517.180353, 800.343241, -576503.325143}, -2.64656},
+                                      {{4981567.657727, 139.644527, -6202325.781116}, 2.4476},
+                                      {{9583746.035038, 265.496924, -4239056.896075}, -1.81266},
+                                      {{8077772.783589, 714.193236, -5799909.054667}, 2.09901},
+                                      {{9269864.255072, 176.026691, -5225029.210861}, 2.10794},
+                                      {{13798092.047338, 564.719004, 6628153.941168}, 2.49952}};
+        const auto& low = sites[(n - 1043) / 2];
+        auto p = low.pos;
+        auto road = forward(low.yaw), side = right(low.yaw);
+        auto chart = nearbyBridges(p, 28.);
+        if (chart.empty())
+            throw std::runtime_error("Lower road is missing an overpass");
+        double gap = std::max(10., chart.front().a.y - p.y);
+        auto place = geography(p);
+        g.earth = g.proper = std::fmod(86400. + (15.35 - 7.5 - place.lon * (12. / pi)) * 3600., 86400.);
+        V eye, look;
+        if ((n - 1043) % 2) {
+            eye = p - road * 27. + side * 1.69;
+            eye.y = roadLevel(eye) + 1.71;
+            look = p + road * 8. + V(0., std::min(19., gap * .351), 0.);
+        } else {
+            eye = p - road * (119. + gap) - side * (47. + .35 * gap);
+            eye.y = std::max(p.y + gap + 69., g.floorAt(eye) + 46.);
+            look = p + V(0., gap * .46, 0.);
+        }
+        g.body = {p + side * 4., low.yaw};
+        g.body.pos.y = g.floorAt(g.body.pos);
+        g.car = {p + road * 17. + side * 2., low.yaw};
+        g.car.pos.y = g.floorAt(g.car.pos);
+        auto aim = unit(look - eye);
+        g.mode = Mode::Drone;
+        g.thirdPerson = false;
+        g.toastTime = 0.;
+        g.quad.live = false;
+        g.drone = {eye, azimuth(aim), asin(aim.y)};
+        g.traffic.neighbourhood(0., g.earth, eye, g.body.pos, g.car.pos, {}, g.car.yaw, {});
     }
     if (n >= 1033 && n < 1038) {
         g = Game{};
@@ -4225,7 +4267,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         if (!trace)
             throw std::runtime_error("Cannot open frames.csv");
         trace << "scene,frame,wall_ms,cpu_ms,gpu_ms,present_ms,simulation_ms,query_ms,draw_ms,hud_ms,finish_ms,"
-                 "poll_ms,uploaded,visible,calls\n"
+                 "poll_ms,uploaded,visible,calls,objects_ms,land_ms,streets_ms,lightmap_ms,scatter_ms,"
+                 "shadow_ms,mirror_ms,solids_ms,sky_post_ms\n"
               << std::fixed << std::setprecision(5);
     }
     bool measured = false;
@@ -4253,7 +4296,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         cases.insert(cases.end(), {449, 452, 455, 459, 462, 465, 468, 472, 476, 478, 480, 482, 484, 487, 489,
                                    494, 496, 497, 499, 507, 511, 516, 549, 565, 582, 588, 591, 593, 599, 601,
                                    603, 609, 611, 614, 628, 633, 636, 638, 647, 651, 654, 665, 676, 680});
-    if (onlyScene >= 0 && onlyScene <= 1050)
+    if (onlyScene >= 0 && onlyScene <= lastScene)
         cases = {onlyScene};
     for (int n : cases) {
         if ((onlyScene == -2 && n < 93) || (onlyScene == -1 && n >= 93) || (onlyScene >= 0 && n != onlyScene))
@@ -4311,6 +4354,12 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             ui.printer.begin(g);
             ui.printer.select(g, n == 628 ? JetPod : Rover);
         }
+        RoadPlan bridgeTest;
+        if (n == 1033 || n == 1036) {
+            for (const auto& place : townSites())
+                if (place.rank >= 11 && place.name == (n == 1033 ? "Hong Kong" : "New York"))
+                    bridgeTest = planRoad(g.car.pos, forward(g.car.yaw), place.pos, false);
+        }
         std::vector<double> times, cpu, gpu, present, perFrameGpu(frames, -1.);
         // Associate each delayed timer result with its actual measured frame.
         // Incomplete queries can occupy a slot for more than one ring cycle.
@@ -4318,6 +4367,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         struct FrameTimes {
             double sim, query, draw, hud, finish, poll;
             int pages, visible, calls;
+            Render::CpuTrace detail{};
         };
         std::vector<FrameTimes> phases(timings ? frames : 0);
         std::array<int, 8> tag;
@@ -4360,6 +4410,25 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 } else {
                     input.move = .38;
                     g.body.yaw = angle + .46 * sin(unitTime * pi * 2.);
+                }
+                g.step(input);
+                g.step(input);
+            } else if (n >= 1033 && n < 1038) {
+                // Exercise the actual road, water and flight controllers
+                // during measurements. This input never runs during play.
+                Control input;
+                if (bridgeTest.active()) {
+                    auto here = bridgeTest.cue(g.car.pos, forward(g.car.yaw));
+                    double v = std::abs(g.velocity), s = here.progress + 5. + .49 * v;
+                    V point = bridgeTest.sample(s);
+                    double yaw = azimuth(bridgeTest.sample(s + 6.) - bridgeTest.sample(s - 6.));
+                    point += right(yaw) * 2.08;
+                    input.strafe =
+                        std::clamp(wrap(azimuth(point - g.car.pos) - g.car.yaw) * (2.1 + .13 * v), -1., 1.);
+                    input.move = std::clamp(.24 + (13.4 - v) * .3, 0., 1.);
+                } else {
+                    input.move = n == 1034 ? .82 : .21;
+                    input.turn = n == 1034 ? 0. : .12;
                 }
                 g.step(input);
                 g.step(input);
@@ -4469,7 +4538,11 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 }
                 tag[slot] = i;
             }
+            Render::CpuTrace detail{};
+            if (timings)
+                r.cpuTrace = &detail;
             const double queryDone = timings ? glfwGetTime() : 0.;
+            r.cpuStart = queryDone;
             if (!ui.map && !ui.printer.active && !ui.hangar.active && !ui.livePlot(g))
                 r.draw(g, w, h);
             else {
@@ -4481,6 +4554,10 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 r.stats.total = r.stats.visible = 0;
                 r.stats.selectedFaces = r.stats.fullFaces = 0;
                 r.stats.celestialBodies = r.stats.terrainPatches = 0;
+            }
+            if (timings) {
+                r.checkpoint(8);
+                r.cpuTrace = nullptr;
             }
             const double drawDone = timings ? glfwGetTime() : 0.;
             hud.render(g, cat, ui, r.stats, w, h);
@@ -4508,7 +4585,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                                  1000. * (now - beforePoll),
                                  r.stats.uploaded,
                                  r.stats.visible,
-                                 r.stats.calls};
+                                 r.stats.calls,
+                                 detail};
                 present.push_back(1000 * (now - submitted));
                 times.push_back(1000 * (now - last));
                 last = now;
@@ -4546,7 +4624,10 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 auto& phase = phases[i];
                 trace << ',' << present[i] << ',' << phase.sim << ',' << phase.query << ',' << phase.draw << ','
                       << phase.hud << ',' << phase.finish << ',' << phase.poll << ',' << phase.pages << ','
-                      << phase.visible << ',' << phase.calls << '\n';
+                      << phase.visible << ',' << phase.calls;
+                for (double ms : phase.detail)
+                    trace << ',' << ms;
+                trace << '\n';
             }
         }
         checkGL("benchmark");
@@ -4610,7 +4691,7 @@ int main(int argc, char** argv) {
             while (*cur) {
                 char* end = nullptr;
                 long id = std::strtol(cur, &end, 10);
-                if (cur == end || id < 0 || id > 1050 || (*end && *end != ','))
+                if (cur == end || id < 0 || id > lastScene || (*end && *end != ','))
                     return 2;
                 captureList.push_back(int(id));
                 cur = end + int(*end != 0);
@@ -4631,9 +4712,9 @@ int main(int argc, char** argv) {
         if (arg == "--benchmark")
             bench = true;
         if (arg == "--from" && i + 1 < argc)
-            firstShot = std::clamp(atoi(argv[++i]), 0, 1050);
+            firstShot = std::clamp(atoi(argv[++i]), 0, lastScene);
         if (arg == "--to" && i + 1 < argc)
-            lastShot = std::clamp(atoi(argv[++i]), 0, 1050);
+            lastShot = std::clamp(atoi(argv[++i]), 0, lastScene);
         if (arg == "--frames" && i + 1 < argc)
             frames = std::clamp(atoi(argv[++i]), 60, 10000);
         if (arg == "--width" && i + 1 < argc)

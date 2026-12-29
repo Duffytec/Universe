@@ -21,7 +21,7 @@ struct Quarter {
     Parcel lot(V origin, int i) const;
     // The caller has checked the page is loaded and only asks for this cell.
     double yard(V local, double& height, bool& covered) const;
-    Pavement road(V local) const;
+    static Pavement road(V local, unsigned mask);
 };
 static_assert(sizeof(Quarter::Plot) == 8);
 struct CityPage {
@@ -31,8 +31,22 @@ struct CityPage {
     std::array<uint16_t, columns * columns> index{};
     std::vector<Quarter> blocks;
     V origin(int i) const { return corner + V((i % columns + .5) * step, 0., (i / columns + .5) * step); }
+    // Keep the four street edges in the free high bits. Empty neighbours
+    // then draw the outer half of a shared road without a second parcel.
+    unsigned edges(int i) const { return index[i] >> 12; }
+    void connect(int i, unsigned mask) {
+        index[i] |= uint16_t(mask << 12);
+        if (i % columns && (mask & 1))
+            index[i - 1] |= 2u << 12;
+        if (i % columns != columns - 1 && (mask & 2))
+            index[i + 1] |= 1u << 12;
+        if (i >= columns && (mask & 4))
+            index[i - columns] |= 8u << 12;
+        if (i < columns * (columns - 1) && (mask & 8))
+            index[i + columns] |= 4u << 12;
+    }
     const Quarter* at(int i) const {
-        unsigned k = index[i];
+        unsigned k = index[i] & 0x7ffu;
         return k ? &blocks[k - 1] : nullptr;
     }
 };

@@ -222,6 +222,18 @@ struct Render {
     BenchMarks displayPart(const Game&, int subject, Order, const std::vector<Piece>& assembly, double azimuth,
                            double tilt, double magnify, int x, int y, int w, int h,
                            const Loadout* choice = nullptr, int focus = -1, const Flotation* launch = nullptr);
+    // Wall time on the submitting thread. This includes waits inside
+    // the driver. The GPU timestamps below measure the actual device.
+    using CpuTrace = std::array<double, 9>;
+    CpuTrace* cpuTrace = nullptr;
+    double cpuStart = 0.;
+    void checkpoint(size_t stage) {
+        if (!cpuTrace)
+            return;
+        double now = glfwGetTime();
+        (*cpuTrace)[stage] = 1000. * (now - cpuStart);
+        cpuStart = now;
+    }
     // Optional pipelined GPU markers for the offline --passes diagnostic.
     // No objects allocated and no additional GL calls in a normal session.
     struct GpuMarkers {
