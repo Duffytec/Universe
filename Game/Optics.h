@@ -13,7 +13,8 @@ using Sidereal = std::vector<uint8_t>;
 constexpr int cellCount = 1024;
 Sidereal sharpSources(const Catalog& catalog);
 Sidereal loadSidereal(const std::filesystem::path& folder);
-std::vector<uint8_t> celestial(const Catalog& catalog, int side, int w, int h, const Sidereal& field);
+std::vector<uint8_t> celestial(const Catalog& catalog, int side, int w, int h, const Sidereal& field,
+                               Sidereal pixels = {});
 double unobscured(double gap, double light, double screen);
 struct Sunlight {
     V axis;

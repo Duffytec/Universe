@@ -101,19 +101,36 @@ static void diffuse(const Sidereal& field, int w, int h, uint8_t* pixels, bool l
     constexpr int stride = skyWidth / 4;
     auto chroma = reinterpret_cast<const int8_t*>(field.data() + skyWidth * skyHeight);
     auto clip = [](int n) { return uint8_t(std::clamp(n, 0, 255)); };
+    // Full-resolution views share one pair of offsets for each group of
+    // four samples. Other sizes only need one horizontal lookup per column.
+    std::vector<int> column;
+    if (w != skyWidth) {
+        column.resize(w);
+        for (int i = 0; i < w; ++i)
+            column[i] = (2 * i + 1) * skyWidth / (2 * w);
+    }
     for (int y = 0; y < h; ++y) {
         int v = (y * 2 + 1) * skyHeight / (2 * h);
         const uint8_t* line = field.data() + v * skyWidth;
         const int8_t* uv = chroma + (v / 4) * stride * 2;
-        for (int x = 0; x < w; ++x) {
-            int u = w == skyWidth ? x : (x * 2 + 1) * skyWidth / (2 * w);
-            int l = line[u];
-            int r = uv[(u / 4) * 2], b = uv[(u / 4) * 2 + 1];
+        auto sample = [&](int l, int r, int g, int b) {
             *pixels++ = clip(l + r);
-            *pixels++ = clip(l - ((r + b) / 2));
+            *pixels++ = clip(l - g);
             *pixels++ = clip(l + b);
             if (luminance)
                 *pixels++ = uint8_t(l);
+        };
+        if (column.empty()) {
+            for (int i = 0; i < stride; ++i) {
+                int r = uv[i * 2], b = uv[i * 2 + 1], g = (r + b) / 2;
+                for (int k = 0; k < 4; ++k)
+                    sample(line[i * 4 + k], r, g, b);
+            }
+        } else {
+            for (int u : column) {
+                int r = uv[(u / 4) * 2], b = uv[(u / 4) * 2 + 1];
+                sample(line[u], r, (r + b) / 2, b);
+            }
         }
     }
 }
@@ -146,9 +163,10 @@ Sidereal sharpSources(const Catalog& catalog) {
 }
 // Reproject the same catalogue
 // once per observer, including the change in apparent magnitude with distance.
-std::vector<uint8_t> celestial(const Catalog& catalog, int side, int w, int h, const Sidereal& field) {
+std::vector<uint8_t> celestial(const Catalog& catalog, int side, int w, int h, const Sidereal& field,
+                               Sidereal pixels) {
     int channels = side == 0 ? 4 : 3;
-    std::vector<uint8_t> pixels(w * h * channels);
+    pixels.resize(w * h * channels);
     diffuse(field, w, h, pixels.data(), side == 0);
     for (const Star& s : catalog.stars) {
         V p = V(s.x, s.z, s.y) - V(origin[side].x, origin[side].z, origin[side].y);
@@ -163,17 +181,36 @@ std::vector<uint8_t> celestial(const Catalog& catalog, int side, int w, int h, c
         double lum = std::min(3.52, .066 * pow(1.73, 8. - mag));
         V col = mix(V(.61, .77, 1), V(1, .978, .932), saturate((s.ci + .25) / .89));
         col = mix(col, V(1, .54, .268), saturate((s.ci - .64) / 1.52));
-        int extent = mag < 3 ? 7 : 2;
-        for (int i = int(u) - extent; i <= int(u) + extent; ++i)
-            for (int j = int(v) - extent; j <= int(v) + extent; ++j) {
-                if (j < 0 || j >= h)
+        const bool halo = mag < 3;
+        const int extent = halo ? 7 : 2;
+        const double variance = .345 + .149 * lum;
+        // The Gaussian core and the halo are both separable. The catalogue
+        // is composited in its original order, with the same byte precision.
+        double core[15], wing[15];
+        int first = int(u) - extent;
+        for (int i = 0; i <= 2 * extent; ++i) {
+            double x = u - (first + i);
+            core[i] = exp(-x * x / variance);
+            if (halo)
+                wing[i] = exp(-x * x * .122);
+        }
+        for (int j = std::max(0, int(v) - extent); j <= std::min(h - 1, int(v) + extent); ++j) {
+            double y = v - j;
+            double row = exp(-y * y / variance);
+            // Each channel is <= 1. A fractional increment below 1/255
+            // cannot be represented by this additive 8-bit atlas.
+            if (!halo && row * lum < 1. / 255.)
+                continue;
+            double glow = halo ? .061 * exp(-y * y * .122) : 0.;
+            for (int i = 0; i <= 2 * extent; ++i) {
+                double value = lum * (row * core[i] + (halo ? glow * wing[i] : 0.));
+                if (value < 1. / 255.)
                     continue;
-                double r = (u - i) * (u - i) + (v - j) * (v - j);
-                double value = lum * (exp(-r / (.345 + .149 * lum)) + (mag < 3 ? .061 * exp(-r * .122) : 0.));
-                int k = channels * (j * w + (i + w) % w);
+                int k = channels * (j * w + (first + i + w) % w);
                 for (int m = 0; m < 3; m++)
                     pixels[k + m] = uint8_t(std::min(255., pixels[k + m] + value * col[m] * 255));
             }
+        }
     }
     return pixels;
 }
@@ -320,9 +357,10 @@ std::vector<uint8_t> waves(int w) {
             int k = idx(x, y);
             double weight = .49;
             for (int s = 32; s; s /= 2) {
-                int a = x / s, b = y / s;
-                auto at = [&](int i, int j) { return grid[idx(i % (w / s), j % (w / s))]; };
-                double u = smooth((x % s) / double(s)), v = smooth((y % s) / double(s));
+                // The field and octave widths are powers of two.
+                int a = x / s, b = y / s, mask = (w / s) - 1;
+                auto at = [&](int i, int j) { return grid[(i & mask) + w * (j & mask)]; };
+                double u = smooth((x & (s - 1)) / double(s)), v = smooth((y & (s - 1)) / double(s));
                 sum[k] +=
                     weight * lerp(lerp(at(a, b), at(a + 1, b), u), lerp(at(a, b + 1), at(a + 1, b + 1), u), v);
                 weight *= .52;

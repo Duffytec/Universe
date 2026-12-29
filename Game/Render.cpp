@@ -13,6 +13,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <sstream>
+#include <thread>
 
 namespace tide {
 void checkGL(const char* where) {
@@ -534,7 +535,17 @@ void Render::design(int k, const Game& g) {
 }
 void Render::init(const fs::path& assets, const Catalog& catalog, const std::function<void(int)>& progress) {
     fs::path path = assets / "shaders";
-    auto cloudJob = std::async(std::launch::async, cloudCells);
+    // There is at most one CPU worker during loading. The driver may be
+    // compiling shaders too. On small CPUs the same tasks run on demand.
+    const auto policy = std::thread::hardware_concurrency() >= 4 ? std::launch::async | std::launch::deferred
+                                                                 : std::launch::deferred;
+    struct Tables {
+        Sidereal noise, sources, clouds;
+        std::vector<float> rays, bending;
+    };
+    auto tables = std::async(policy, [&catalog] {
+        return Tables{waves(512), sharpSources(catalog), cloudCells(), rayAtlas(), opticalTable()};
+    });
     static constexpr const char* skyMode[] = {"SKY_EARTH", "SKY_NIGHT",      "SKY_RED",
                                               "SKY_ORBIT", "SKY_CRUISE",     "SKY_TUNNEL",
                                               "SKY_GLOSS", "SKY_PORT_PATCH", "SKY_TIDE"};
@@ -558,40 +569,76 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     terrainProgram.submit(path, "world.vert", "world.frag", true);
     terrainShadow.submit(path, "world.vert", "depth.frag", true);
     progress(2);
-    auto data = meshes();
-    Game seed;
-    for (int i = 0; i < 4; i++)
-        scenes[i].build(i);
-    scenes[4].system = 4;
-    skyline = texture(GL_R8, GL_UNSIGNED_BYTE, GL_RED, 512, 512, scenes[0].skyline().data(), false, true);
-    glGenVertexArrays(1, &blank);
-    glGenBuffers(Count, mesh);
-    glGenBuffers(Count, faces);
-    glGenBuffers(Count, instances);
-    glGenVertexArrays(Count, vao);
-    for (int i = 0; i < Count; i++) {
-        batch[i].reserve(i < Sedan ? 2048 : 24);
-        glBindVertexArray(vao[i]);
-        glBindBuffer(GL_ARRAY_BUFFER, mesh[i]);
-        meshCount[i] = int(data[i].size());
-        glBufferData(GL_ARRAY_BUFFER, meshCount[i] * sizeof(Vertex), data[i].data(), GL_STATIC_DRAW);
-        for (int j = 0; j < 2; j++) {
-            glVertexAttribPointer(j, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
-                                  reinterpret_cast<void*>(sizeof(F) * j));
-            glEnableVertexAttribArray(j);
-        }
-        glBindBuffer(GL_ARRAY_BUFFER, instances[i]);
-        for (int j = 0; j < 5; j++) {
-            glVertexAttribPointer(2 + j, j == 4 ? 4 : 3, GL_FLOAT, GL_FALSE, sizeof(Instance),
-                                  reinterpret_cast<void*>(sizeof(F) * j));
-            glEnableVertexAttribArray(j + 2);
-            glVertexAttribDivisor(j + 2, 1);
+    {
+        auto data = meshes();
+        for (int i = 0; i < 4; i++)
+            scenes[i].build(i);
+        scenes[4].system = 4;
+        skyline = texture(GL_R8, GL_UNSIGNED_BYTE, GL_RED, 512, 512, scenes[0].skyline().data(), false, true);
+        glGenVertexArrays(1, &blank);
+        glGenBuffers(Count, mesh);
+        glGenBuffers(Count, faces);
+        glGenBuffers(Count, instances);
+        glGenVertexArrays(Count, vao);
+        for (int i = 0; i < Count; i++) {
+            batch[i].reserve(i < Sedan ? 2048 : 24);
+            glBindVertexArray(vao[i]);
+            glBindBuffer(GL_ARRAY_BUFFER, mesh[i]);
+            meshCount[i] = int(data[i].size());
+            glBufferData(GL_ARRAY_BUFFER, meshCount[i] * sizeof(Vertex), data[i].data(), GL_STATIC_DRAW);
+            for (int j = 0; j < 2; j++) {
+                glVertexAttribPointer(j, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
+                                      reinterpret_cast<void*>(sizeof(F) * j));
+                glEnableVertexAttribArray(j);
+            }
+            glBindBuffer(GL_ARRAY_BUFFER, instances[i]);
+            for (int j = 0; j < 5; j++) {
+                glVertexAttribPointer(2 + j, j == 4 ? 4 : 3, GL_FLOAT, GL_FALSE, sizeof(Instance),
+                                      reinterpret_cast<void*>(sizeof(F) * j));
+                glEnableVertexAttribArray(j + 2);
+                glVertexAttribDivisor(j + 2, 1);
+            }
         }
     }
     loadFleet(assets);
     loadVehicles(assets);
     loadWalls(assets);
     grove.init(assets / "data", useDxt5);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    {
+        const auto maps = tables.get();
+        tex[0] = texture(GL_RGBA8, GL_UNSIGNED_BYTE, GL_RGBA, 512, 512, maps.noise.data(), true, true);
+        tex[6] = texture(GL_RGBA8, GL_UNSIGNED_BYTE, GL_RGBA, cellCount, cellCount / 2, maps.sources.data(),
+                         true, false);
+        nullOrbits = texture(GL_R32F, GL_FLOAT, GL_RED, lensWidth, lensHeight, maps.rays.data(), false, false);
+        tex[3] = texture(GL_R16F, GL_FLOAT, GL_RED, columns, angles + 1, maps.bending.data(), false, false);
+        dome.createVolume(maps.clouds);
+    }
+    // Refill one staging area between terrain and material uploads. The
+    // worker never calls GL. Its future joins before either vector dies,
+    // including when the player closes the window during startup.
+    Sidereal field, pixels;
+    auto prepareSky = [&](int i) {
+        return std::async(policy, [&, i] {
+            if (i == 0)
+                field = loadSidereal(assets / "data");
+            int w = i == 2 ? 2048 : skyWidth;
+            pixels = celestial(catalog, i, w, w / 2, field, std::move(pixels));
+        });
+    };
+    auto skyJob = prepareSky(0);
+    auto uploadSky = [&](int i) {
+        skyJob.get();
+        int w = i == 2 ? 2048 : skyWidth;
+        tex[i == 2 ? 4 : i + 1] = texture(i ? GL_RGB8 : GL_RGBA8, GL_UNSIGNED_BYTE, i ? GL_RGB : GL_RGBA, w,
+                                          w / 2, pixels.data(), true, false);
+        if (i < 2)
+            skyJob = prepareSky(i + 1);
+        else {
+            Sidereal().swap(pixels);
+            Sidereal().swap(field);
+        }
+    };
     // All three local landscapes reuse the same indexed patch for depth and colour.
     struct Sample {
         float height;
@@ -651,7 +698,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     constexpr int page = Landscape::samples * Landscape::rows;
     landAtlas = texture(GL_RGBA32F, GL_FLOAT, GL_RGBA, page, page, nullptr, false, false);
     roadAtlas = texture(GL_RGBA8_SNORM, GL_BYTE, GL_RGBA, page, page, nullptr, false, false);
-    streamLand(View(seed, 1280, 720));
+    streamLand(View(Game{}, 1280, 720));
     glGenVertexArrays(1, &landVao);
     glBindVertexArray(landVao);
     glGenBuffers(1, &landMesh);
@@ -686,8 +733,10 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     localIndices = int(sea.size()) - oceanIndices;
     rippleField = texture(GL_RG16F, GL_FLOAT, GL_RG, Ripples::side, Ripples::side, nullptr, false, false);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sea.size() * sizeof(GLushort), sea.data(), GL_STATIC_DRAW);
+    uploadSky(0);
     progress(3);
     planets.init(assets / "data");
+    uploadSky(1);
     surfaceMaterials(assets);
     snow = packedMap(assets / "data" / "snow.bc7", 1024, 1024, 11, true);
     spectrum = texture(GL_RGBA16F, GL_FLOAT, GL_RGBA, thermalSamples, 1, makeSpectrum().data(), false, false);
@@ -722,21 +771,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     verifyMesh(oceanVAO, oceanIndex, oceanIndices + localIndices);
     glBindVertexArray(blank);
     progress(4);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    tex[0] = texture(GL_RGBA8, GL_UNSIGNED_BYTE, GL_RGBA, 512, 512, waves(512).data(), true, true);
-    {
-        const auto field = loadSidereal(assets / "data");
-        for (int i = 0; i < 3; i++) {
-            int w = i == 2 ? 2048 : skyWidth;
-            tex[i == 2 ? 4 : i + 1] =
-                texture(i ? GL_RGB8 : GL_RGBA8, GL_UNSIGNED_BYTE, i ? GL_RGB : GL_RGBA, w, w / 2,
-                        celestial(catalog, i, w, w / 2, field).data(), true, false);
-        }
-    }
-    tex[6] = texture(GL_RGBA8, GL_UNSIGNED_BYTE, GL_RGBA, cellCount, cellCount / 2,
-                     sharpSources(catalog).data(), true, false);
-    nullOrbits = texture(GL_R32F, GL_FLOAT, GL_RED, lensWidth, lensHeight, rayAtlas().data(), false, false);
-    tex[3] = texture(GL_R16F, GL_FLOAT, GL_RED, columns, angles + 1, opticalTable().data(), false, false);
+    uploadSky(2);
     {
         std::vector<uint8_t> land(2048 * 1024);
         std::ifstream src(assets / "data" / "earth.spans", std::ios::binary);
@@ -846,7 +881,6 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     dome.program.use();
     dome.program.set("noiseMap", 0);
     dome.program.set("sculpture", 1);
-    dome.createVolume(cloudJob.get());
     configure(mist);
     for (auto& shader : background.programs)
         configure(shader);
