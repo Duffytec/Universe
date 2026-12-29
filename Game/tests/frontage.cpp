@@ -38,7 +38,10 @@ Control follow(const Game& g, const RoadPlan& way, const RoadCue& cue) {
     auto at = [&](double d) {
         V q = way.sample(d), dir = way.sample(d + 1.) - way.sample(d - 1.);
         double lane = roadSample(q.x, q.z).width;
-        return q + right(azimuth(dir)) * (lane > 4.4 ? 1.92 : lane >= 3.45 ? 1.57 : .76);
+        return q + right(azimuth(dir)) * (lane > 4.4      ? 1.92
+                                          : lane >= 3.45  ? 1.57
+                                          : lane == 2.85f ? 1.335
+                                                          : .76);
     };
     double dist = cue.angle != 0. ? cue.distance : 100.;
     double look = std::min(8.82, 4.6 + .34 * g.velocity);
@@ -65,7 +68,12 @@ Control follow(const Game& g, const RoadPlan& way, const RoadCue& cue) {
     }
     if (risk && std::abs(tAngle) > .30) {
         double advance = tAngle > 0. ? std::clamp(6.2 + 3.44 * (tAngle - 1.02), 5.1, 10.) : 5.22;
-        aim = way.sample(s + advance) + right(azimuth(outgoing)) * 1.57;
+        if (tAngle > 0. && roadSample(way.sample(s)).width == 2.85f) {
+            double d = s + 7.1;
+            auto dir = way.sample(d + 2.) - way.sample(d - 2.);
+            aim = way.sample(d) + right(azimuth(dir)) * 1.32;
+        } else
+            aim = way.sample(s + advance) + right(azimuth(outgoing)) * 1.57;
     }
     // Account for lock-to-lock steering time when entering an acute right turn.
     double hold = 100.;
@@ -89,6 +97,12 @@ Control follow(const Game& g, const RoadPlan& way, const RoadCue& cue) {
             continue;
         auto ahead = forward(car.yaw), side = right(car.yaw);
         double z = delta.Dot(ahead), x = std::abs(delta.Dot(side));
+        // The nose still points across the opposite lane when leaving a right turn.
+        // Judge an oncoming car on the *outgoing* lane before braking to a standstill.
+        if (tAngle > 1.45 && tAngle < 1.65 && roadSample(way.sample(s)).width == 2.85f &&
+            cos(agent.yaw - azimuth(outgoing)) < -.94 && flat(car.pos, agent.pos) > 6.9 &&
+            (agent.pos - after).Dot(right(azimuth(outgoing))) < -1.12)
+            continue;
         if (z <= 0. || z > 60. || x > 2.46)
             continue;
         double rate = g.traffic.speed(k) * std::max(0., cos(agent.yaw - car.yaw));

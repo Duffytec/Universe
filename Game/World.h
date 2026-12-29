@@ -195,7 +195,15 @@ struct Traffic {
         double lap() const;
         double arc(double d) const;
         double nextTurn(double d) const;
+        bool neighbourhood = false;
+        struct Bed {
+            double level, pitch;
+        };
+        std::array<Bed, capacity> bed{};
+        Pilot plan(double d) const;
         Pilot pose(double d) const;
+        Pilot frame(int car, double dt) const;
+        void seat(int car);
     };
     static constexpr int routeLimit = 8;
     static_assert(routeLimit * Lane::capacity < 32);
@@ -247,6 +255,7 @@ struct Traffic {
     static constexpr int columns = 13, rows = 21;
     std::array<uint32_t, columns * rows> field{};
     void refresh();
+    bool deliveries(V eye, double epoch, V walker, V remote);
     void intercity(double dt, double epoch, V eye, V walker, V remote, V velocity, double yaw, V walkerVel);
 };
 struct Game {

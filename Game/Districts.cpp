@@ -1103,7 +1103,13 @@ void fillQuarters(Page& a) {
         bool skip = false;
         for (auto& t : a.towns) {
             V d = t.local(p);
-            if (std::abs(d.x) < t.halfX() + 79. && std::abs(d.z) < t.halfZ() + 79.) {
+            // A rotated 96 m cell can reach 68 m beyond its centre.
+            // Do not assign through traffic where the edge of the terrace
+            // (or the mouth of a spur) still changes the camber.
+            double margin = std::max(std::abs(d.x) - t.halfX(), std::abs(d.z) - t.halfZ());
+            if (margin < (t.field >= 0 ? 153. : pad + 68.))
+                block.apron = true;
+            if (margin < 79.) {
                 skip = true;
                 break;
             }
@@ -1683,19 +1689,22 @@ Sample inspect(double x, double z, double level = 1.e6, Sample* upper = nullptr,
             if (edge > 83.)
                 continue;
             if (!filled) {
-                double gap = 84.;
+                // Measure to the nearest occupied footprint, including the
+                // rounded corners of the terrace. The rectangular distance
+                // left diagonal creases across peripheral streets.
+                double gap2 = 84. * 84.;
                 for (int row = std::max(j - 2, -t.nz); row <= std::min(j + 2, t.nz - 1); ++row) {
                     double dz = std::max({0., t.zStreet(row) - q.z, q.z - t.zStreet(row + 1)});
-                    if (dz >= gap)
+                    if (dz * dz >= gap2)
                         continue;
                     for (int col = std::max(i - 2, -t.nx); col <= std::min(i + 2, t.nx - 1); ++col) {
                         if (!t.occupied(col, row))
                             continue;
                         double dx = std::max({0., t.xStreet(col) - q.x, q.x - t.xStreet(col + 1)});
-                        gap = std::min(gap, std::max(dx, dz));
+                        gap2 = std::min(gap2, dx * dx + dz * dz);
                     }
                 }
-                edge = std::max(edge, gap);
+                edge = std::max(edge, std::sqrt(gap2));
             }
         }
         double factor = 1. - smooth((edge - 14.) / (reach - 14.));

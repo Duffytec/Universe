@@ -23,11 +23,12 @@ struct Quarter {
     uint16_t cell : 10;
     uint16_t courts : 4;
     uint16_t verge : 1;
+    uint16_t apron : 1; // near the slope connecting a town terrace to natural ground
     uint8_t layout : 3;
     uint8_t climate : 2;
     uint8_t finish : 3;
     uint8_t gates = 0;
-    Quarter() : cell(0), courts(0), verge(0), layout(0), climate(0), finish(0) {}
+    Quarter() : cell(0), courts(0), verge(0), apron(0), layout(0), climate(0), finish(0) {}
     enum Zone { Temperate, Dry, Cold, Humid };
     unsigned approach(int i) const { return (gates >> (i * 2)) & 3u; }
     uint32_t seed = 0;

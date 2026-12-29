@@ -1,5 +1,7 @@
 #include "World.h"
 #include "Districts.h"
+#include "Quarters.h"
+#include "Landscape.h"
 #include "Intercity.h"
 #include <istream>
 #include <ostream>
@@ -111,7 +113,7 @@ double Traffic::steer(int i) const {
         return motors[i - localEnd()].path->wheel(s);
     if (i >= count) {
         auto& lane = routes[(i - count) / Lane::capacity];
-        return atan(2.79 * wrap(lane.pose(s + 1.56).yaw - lane.pose(s - 1.56).yaw) / 3.12);
+        return atan(2.79 * wrap(lane.plan(s + 1.56).yaw - lane.plan(s - 1.56).yaw) / 3.12);
     }
     return atan(2.79 * wrap(roadAt(s + 1.56).yaw - roadAt(s - 1.56).yaw) / 3.12);
 }
@@ -129,7 +131,7 @@ Pilot Traffic::pose(int i) const {
         return now;
     }
     if (i >= count)
-        return routes[(i - count) / Lane::capacity].pose(travel(i));
+        return routes[(i - count) / Lane::capacity].frame((i - count) % Lane::capacity, localStep);
     return roadAt(travel(i));
 }
 void Traffic::refresh() {
@@ -145,6 +147,7 @@ void Traffic::refresh() {
 }
 
 namespace {
+constexpr double streetOffset = 1.335;
 constexpr double tightRadius = 4.43, tightArc = tightRadius * pi * .5;
 double offsetFor(int street, bool vertical) {
     return street == 0 ? (vertical ? 2.824 : 2.44) : 1.671;
@@ -182,7 +185,7 @@ double Traffic::Lane::nextTurn(double s) const {
         return 0.;
     return std::max(0., z + x + tightArc - d);
 }
-Pilot Traffic::Lane::pose(double s) const {
+Pilot Traffic::Lane::plan(double s) const {
     double d = arc(s);
     bool reverse = d >= lap() * .5;
     if (reverse)
@@ -213,14 +216,38 @@ Pilot Traffic::Lane::pose(double s) const {
     }
     return {p + u * a + v * b, wrap(yaw + theta), 0.};
 }
+Pilot Traffic::Lane::pose(double s) const {
+    auto at = plan(s);
+    if (neighbourhood) {
+        V p = at.pos, axle = forward(at.yaw) * 1.395;
+        double front = earthFloor(p.x + axle.x, p.z + axle.z);
+        double rear = earthFloor(p.x - axle.x, p.z - axle.z);
+        at.pos.y = (front + rear) * .5;
+        at.pitch = std::atan2(front - rear, 2.79);
+    }
+    return at;
+}
+void Traffic::Lane::seat(int i) {
+    auto at = pose(cars[i].arcLength);
+    bed[i] = {at.pos.y, at.pitch};
+}
+Pilot Traffic::Lane::frame(int i, double dt) const {
+    double shift = cars[i].shift(dt);
+    auto at = plan(cars[i].arcLength + shift);
+    if (neighbourhood) {
+        at.pitch = bed[i].pitch;
+        at.pos.y = bed[i].level + shift * std::tan(at.pitch);
+    }
+    return at;
+}
 namespace {
 template <size_t N>
-void follow(std::array<Traffic::Vehicle, N>& cars, const Traffic::Lane* lane, V walker, V remote, V remoteVel,
+void follow(std::array<Traffic::Vehicle, N>& cars, Traffic::Lane* lane, V walker, V remote, V remoteVel,
             double yaw, V walkerVel, const Traffic* highway = nullptr) {
     constexpr int count = N;
     constexpr double period = Traffic::period;
     auto cycle = [lane](double s) { return lane ? lane->arc(s) : arc(s); };
-    auto atDistance = [lane](double s) { return lane ? lane->pose(s) : roadAt(s); };
+    auto atDistance = [lane](double s) { return lane ? lane->plan(s) : roadAt(s); };
     for (auto& car : cars) {
         car.arcLength = cycle(car.arcLength + car.shift(period));
         car.speed = std::max(0., car.speed + car.accel * period);
@@ -239,6 +266,45 @@ void follow(std::array<Traffic::Vehicle, N>& cars, const Traffic::Lane* lane, V 
             }
         }
         auto here = atDistance(s);
+        if (lane && lane->neighbourhood) {
+            lane->seat(i);
+            here.pos.y = lane->bed[i].level;
+        }
+        // Give the player priority *before* the bend, not halfway around it.
+        // A car turning into the street can foul both lanes with its nose even
+        // though its centre has not yet reached the perpendicular centreline.
+        // The middle of a two-block straight is another potential crossing.
+        if (lane && lane->neighbourhood) {
+            double cross = lane->nextTurn(s) + tightRadius + streetOffset;
+            if (cross > CityPage::step)
+                cross -= CityPage::step;
+            if (cross > 9.8 + v * v / 9. && cross < 39.) {
+                V f = forward(here.yaw), r = right(here.yaw);
+                V junction = here.pos + f * cross - r * streetOffset;
+                auto yields = [&](V p, V dp, bool pedestrian) {
+                    V delta = p - junction;
+                    if (std::abs(delta.y) > 6. || delta.GetSquaredLength() > 59. * 59.)
+                        return false;
+                    // Allow a queued vehicle behind us to follow. Reserve
+                    // space until the tail of a crossing vehicle has cleared.
+                    if ((p - here.pos).Dot(f) < -3.5 && std::abs(delta.Dot(r)) < 4.)
+                        return false;
+                    V radial{delta.x, 0., delta.z};
+                    double d2 = radial.GetSquaredLength();
+                    double rate = radial.Dot(dp);
+                    if (d2 < (pedestrian ? 25. : 81.))
+                        return true;
+                    if (rate >= -.1)
+                        return false;
+                    double t = -rate / std::max(.25, dp.x * dp.x + dp.z * dp.z);
+                    return t < 5.9 && d2 + rate * t < (pedestrian ? 14. : 45.);
+                };
+                if (yields(remote, remoteVel, false) || yields(walker, walkerVel, true)) {
+                    gap = std::min(gap, cross - 13.44);
+                    front = 0.;
+                }
+            }
+        }
         auto detect = [&](V point, V velocity, double width, double length, double heading) {
             V delta = point - here.pos;
             if (delta.y > 2.32 || delta.y < -2. || delta.Dot(delta) > 42. * 42. || gap < 0.)
@@ -309,6 +375,134 @@ void follow(std::array<Traffic::Vehicle, N>& cars, const Traffic::Lane* lane, V 
     cars = next;
 }
 } // namespace
+// No secondary street graph to save. A two-by-two patch can supply a
+// complete perimeter, two shorter loops, or isolated single blocks. Never
+// cross a removed street or overlap circuits travelling in the same lane.
+bool Traffic::deliveries(V eye, double epoch, V walker, V remote) {
+    const int previous = used && routes[0].neighbourhood ? used : 0;
+    struct Choice {
+        uint32_t id;
+        double score;
+        V centre;
+        int nx, nz, keep;
+    };
+    std::array<Choice, routeLimit> queue{};
+    int size = 0;
+    for (const auto& group : cityPages(eye, 477.)) {
+        auto& page = *group;
+        V diff = eye - page.corner;
+        constexpr int stride = CityPage::columns;
+        auto pair = [](double x) {
+            return 2 * std::clamp(int(std::floor(x / (CityPage::step * 2))), 0, CityPage::columns / 2 - 1);
+        };
+        int west = pair(diff.x - 486.), east = pair(diff.x + 486.);
+        int north = pair(diff.z - 486.), south = pair(diff.z + 486.);
+        for (int j = north; j <= south; j += 2)
+            for (int i = west; i <= east; i += 2) {
+                int cell = j * stride + i;
+                unsigned road[4] = {};
+                unsigned valid = 0;
+                for (int k = 0; k < 4; ++k) {
+                    int index = cell + (k & 1) + (k >> 1) * stride;
+                    auto q = page.at(index);
+                    if (!q || !q->verge || q->apron)
+                        continue;
+                    bool near = false;
+                    for (auto& plot : q->plots)
+                        if (plot.storeys && std::abs(eye.y - plot.altitude * .25) < 181.)
+                            near = true;
+                    if (!near)
+                        continue;
+                    valid |= 1u << k;
+                    road[k] = page.edges(index);
+                }
+                if (!valid)
+                    continue;
+                auto add = [&](int offset, int nx, int nz) {
+                    int index = cell + (offset & 1) + (offset >> 1) * stride;
+                    V centre = page.origin(index) + V((nx - 1) * 48., 0., (nz - 1) * 48.);
+                    auto block = page.at(index);
+                    uint32_t id = (block->seed ^ (0x27d4eb2du * (nx + 3 * nz))) | 0x80000000u;
+                    double x = std::max(0., std::abs(centre.x - eye.x) - 48. * nx);
+                    double z = std::max(0., std::abs(centre.z - eye.z) - 48. * nz);
+                    double d2 = x * x + z * z;
+                    if (d2 > 365. * 365.)
+                        return;
+                    int old = -1;
+                    for (int k = 0; k < previous; ++k)
+                        if (routes[k].circuit == id) {
+                            old = k;
+                            break;
+                        }
+                    double score = std::sqrt(d2) - (old < 0 ? 0. : 68.);
+                    if (size == routeLimit && score >= queue.back().score)
+                        return;
+                    int k = std::min(size, routeLimit - 1);
+                    for (; k && queue[k - 1].score > score; --k)
+                        queue[k] = queue[k - 1];
+                    queue[k] = {id, score, centre, nx, nz, old};
+                    size = std::min(size + 1, routeLimit);
+                };
+                // The outside has to exist even where the inner lanes do not.
+                if ((road[0] & 5) == 5 && (road[1] & 6) == 6 && (road[2] & 9) == 9 && (road[3] & 10) == 10) {
+                    add(0, 2, 2);
+                    continue;
+                }
+                for (int k : {0, 2})
+                    if ((road[k] & 13) == 13 && (road[k + 1] & 14) == 14) {
+                        add(k, 2, 1);
+                        road[k] = road[k + 1] = 0;
+                    }
+                for (int k : {0, 1})
+                    if ((road[k] & 7) == 7 && (road[k + 2] & 11) == 11) {
+                        add(k, 1, 2);
+                        road[k] = road[k + 2] = 0;
+                    }
+                for (int k = 0; k < 4; ++k)
+                    if (road[k] == 15)
+                        add(k, 1, 1);
+            }
+    }
+    if (!size)
+        return false;
+    const auto old = routes;
+    if (!previous)
+        localStep = 0.;
+    settlement = 0;
+    used = size;
+    for (int j = 0; j < size; ++j) {
+        const auto& choice = queue[j];
+        auto& lane = routes[j];
+        if (choice.keep >= 0) {
+            lane = old[choice.keep];
+            continue;
+        }
+        constexpr double inset = streetOffset + tightRadius;
+        lane = {};
+        lane.neighbourhood = true;
+        lane.circuit = choice.id;
+        lane.u = {1., 0., 0.};
+        lane.v = {0., 0., 1.};
+        lane.x = 96. * choice.nx - 2. * inset;
+        lane.z = 96. * choice.nz - 2. * inset;
+        lane.p = choice.centre + V(-.5 * lane.x, 0., .5 * lane.z);
+        lane.clock = epoch - localStep;
+        Random r{choice.id ^ 0x8bf47a2du};
+        lane.phase = r.next() * lane.lap();
+        for (int k = 0; k < Lane::capacity; ++k) {
+            double s = lane.arc(lane.phase + lane.clock * 6.1 + lane.lap() * k / Lane::capacity);
+            for (int n = 0; n < 9; ++n) {
+                auto q = lane.plan(s).pos;
+                if (flat(q, walker) > 16. && flat(q, remote) > 24.)
+                    break;
+                s = lane.arc(s - 11.3);
+            }
+            lane.cars[k] = {s, std::min(8.1, sqrt(13.54 + lane.nextTurn(s) * 3.21)), 0.};
+            lane.seat(k);
+        }
+    }
+    return true;
+}
 void Traffic::neighbourhood(double dt, double epoch, V eye, V walker, V remote, V velocity, double yaw,
                             V walkerVel) {
     if (std::abs(eye.x - seen.x) > 71. || std::abs(eye.z - seen.z) > 71. || std::abs(eye.y - seen.y) > 49.) {
@@ -323,15 +517,16 @@ void Traffic::neighbourhood(double dt, double epoch, V eye, V walker, V remote, 
                 best = d;
             }
         }
-        if (!closest.exists()) {
+        bool outer = (!closest.exists() || best > 227.) && deliveries(eye, epoch, walker, remote);
+        if (!outer && !closest.exists()) {
             used = 0;
             intercity(dt, epoch, eye, walker, remote, velocity, yaw, walkerVel);
             return;
         }
         const auto& t = closest;
-        const bool same = used && settlement == t.seed;
+        const bool same = used && !routes[0].neighbourhood && settlement == t.seed;
         const bool metro = (t.place >= 0 || t.city.valid()) && (t.nx > 2 || t.nz > 2);
-        if (metro || !same) {
+        if (!outer && (metro || !same)) {
             const auto old = routes;
             const int previous = same ? used : 0;
             settlement = t.seed;
@@ -352,6 +547,7 @@ void Traffic::neighbourhood(double dt, double epoch, V eye, V walker, V remote, 
                     return;
                 }
                 int nx = i1 - i0, nz = j1 - j0;
+                lane.neighbourhood = false;
                 lane.circuit = id;
                 lane.clock = epoch - localStep;
                 double x0 = t.xStreet(i0) + offsetFor(i0, true), x1 = t.xStreet(i1) - offsetFor(i1, true);
@@ -493,7 +689,7 @@ double Traffic::contact(V& p, double yaw, double width, double depth, double hei
         for (int k = 0; k < used; ++k) {
             auto& l = routes[k];
             V d = p - l.p;
-            if (d.y > 2.43 || d.y + height < 0.)
+            if (!l.neighbourhood && (d.y > 2.43 || d.y + height < 0.))
                 continue;
             double x = d.Dot(l.u), z = -d.Dot(l.v);
             double border =
@@ -576,8 +772,11 @@ double Traffic::contact(V& p, double yaw, double width, double depth, double hei
             auto& car = motors[k - localEnd()];
             car.motion = {travel(k) - after * roadStep, after, 0.};
             car.station = car.path->seated(car.motion.arcLength);
-        } else
+        } else {
             district->cars[idx] = {district->arc(travel(k) - after * localStep), after, 0.};
+            if (district->neighbourhood)
+                district->seat(idx);
+        }
     }
     return peak;
 }
