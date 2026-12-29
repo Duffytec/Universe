@@ -74,7 +74,7 @@ int main(int argc, char** argv) {
     size_t disk = 0, logical = 0, peak = 0, count = 0;
     auto start = std::chrono::steady_clock::now();
     for (auto asset : {"arcades.bin", "fleet.bin", "glyphs.bin", "grove.bin", "milky.bin", "night.bin",
-                       "planets.bin", "vehicles.bin", "walls.bin"}) {
+                       "planets.bin", "roofing.bin", "vehicles.bin", "walls.bin"}) {
         ArtInput input(root / asset);
         std::ifstream reference;
         if (argc > 2) {

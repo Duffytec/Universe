@@ -258,6 +258,31 @@ vec3 shopInterior(vec2 q,vec2 size,vec3 view,int trade,float id,vec2 fw,float da
     return c*mix(tint,vec3(1.),.405*day)*level;
 }
 
+// A BC4 layer contains the subpixel flashes and the joints at every mip.
+// Surface streaks cross the tile boundary and vary by parcel.
+void serviceRoof(inout vec3 base, inout float spec, inout float shine, vec2 q, vec2 width,
+                 float dust,float grain,float rain,int code){
+    int type = code & 3;
+    const float period[4]=float[4](8.48,10.8,8.54,6.24);
+    vec2 r=min(q,faceData.xy-q);
+    float edge=min(r.x,r.y);
+    float fw=max(width.x,width.y);
+    vec2 uv=((code&4)!=0?q.yx:q)/period[type]+vec2(float(code)*.143,faceData.z);
+    float layer=float(textureSize(wallGlass,0).z-4+type);
+    float wear=texture(wallGlass,vec3(uv,layer)).r;
+    vec2 pos=q+vec2(1.37*float(code),7.1*faceData.z);
+    float stain=texture(noiseMap,pos*vec2(.063,.031)).g;
+    float lip=1.-smoothstep(.28,1.22,edge);
+    float wet=smoothstep(.46,.893,.49*stain+.272*dust+.364*grain+.139*lip);
+    float fade=1.-smoothstep(.176,1.41,fw);
+    float speckle=fade*(.247*dust+.174*grain-.21);
+    base*=.316+1.292*wear+.161*(stain-.5)+speckle-.266*wet;
+    base*=1.-lip*(.471+.213*stain);
+    base=mix(base,vec3(.446,.441,.422)*(.812+.261*dust),lineAA(edge,.217,fw));
+    spec=.031+.139*wet+.031*rain+(type==3?.077:0.);
+    shine=32.+51.*wet;
+}
+
 void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float shine,
                   vec3 n,vec3 ray,vec3 ref,float dist,float fres,float day,float warm,int kind){
     vec2 q=modelPos.xy;
@@ -380,6 +405,11 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
             }
             return;
         }else if(kind==34 && n.y>.983){
+            int code=int(fract(paintedSurface.w)*512.+.5);
+            if(code>=4){
+                serviceRoof(base,spec,shine,q,filterM,dust,grain,rain,code);
+                return;
+            }
             vec2 s=min(q,faceData.xy-q);
             float rim=min(s.x,s.y), fw=max(filterM.x,filterM.y);
             float edge=lineAA(rim,.237,fw);

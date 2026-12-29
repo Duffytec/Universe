@@ -1,6 +1,6 @@
 #include "Scene.h"
 #include "Forecourt.h"
-#include "RoofDock.h"
+#include "RoofPlant.h"
 #include "Streetfront.h"
 #include "Greenway.h"
 #include "Verge.h"
@@ -601,21 +601,23 @@ void chargeRoof(Model& m, const Parcel& lot, const RoofDock& dock, bool close, i
     }
 }
 void worksRoof(Model& home, const Parcel& lot, bool detailed, int quality) {
-    auto size = lot.size;
+    RoofPlant::Factory plant(lot.size);
     V cap(.514, .551, .563);
-    int count = std::clamp(int(size.x / 10.), 1, detailed ? 5 : 2);
-    double run = std::min(size.z * .638, 21.);
-    for (int i = 0; i < count; ++i) {
-        V p{size.x * .808 * ((i + .5) / count - .5), size.y + .231, -size.z * .08};
+    double run = plant.run;
+    for (int i = 0; i < plant.strips; ++i) {
+        V p = plant.light(i);
         home.box(p, {2.614, .487, run}, cap, Weatherboard);
         home.box(p + Y * .255, {2.34, .078, run - .268}, V(.246, .324, .376), RoofPanel);
     }
-    if (!quality)
-        return;
     for (int s : {-1, 1}) {
         Model fan = home;
-        fan.p += home.axis({size.x * s * .251, size.y + .014, size.z * .356});
-        fan.stockPart(s < 0 ? RoofCooling : RoofVents);
+        fan.p += home.axis(plant.fan(s));
+        if (quality || detailed)
+            fan.stockPart(s < 0 ? RoofCooling : RoofVents);
+        else {
+            auto size = RoofPlant::extent(s < 0 ? RoofPlant::Cooler : RoofPlant::Flue);
+            fan.box(Y * (size.y * .5), size, cap, Weatherboard);
+        }
     }
 }
 // Elements on a street elevation. Local -Z points out onto the pavement.
@@ -943,11 +945,108 @@ void ledges(Model& m, double w, double h, double d, int layer, V frame, int qual
         }
     }
 }
+// Put the finish in the fractional material field of the existing cap.
+// The cover, joints and repair marks stay with the building as the camera
+// moves. Small parapets are only instantiated within the service detail.
+void roofCover(Model& m, const Parcel& lot, V size, V cap, V frame, bool parapet, bool inspect) {
+    unsigned key = lot.id * 0x7ca41u;
+    key ^= key >> 17;
+    bool factory = lot.use == Use::Works;
+    bool office = lot.use == Use::Business;
+    unsigned type = factory                                 ? 3u
+                    : (key % 11 < (office ? 4u : 2u))       ? 2u
+                    : (key % 5 == 0 || (office && key % 2)) ? 1u
+                                                            : 0u;
+    if (type == 0u)
+        cap = mix(cap, (key & 4) ? V(.227, .243, .246) : V(.309, .291, .278), .42);
+    if (type == 1u)
+        cap = mix(cap, (key & 32) ? V(.649, .633, .586) : V(.609, .633, .655), .77);
+    if (type == 2u)
+        cap = mix(cap, (key & 32) ? V(.433, .419, .391) : V(.344, .367, .374), .52);
+    if (type == 3u)
+        cap = mix(cap, (key & 16) ? V(.452, .512, .539) : V(.276, .365, .429), .38);
+    m.box(Y * (size.y - .123), {size.x + .316, .251, size.z + .316}, cap, GravelRoof);
+    unsigned pattern = 4u + type + ((key >> 3) & 124u);
+    m.list[Box].back().mat += float(pattern) / 512.f;
+    if (!parapet)
+        return;
+    double h = RoofPlant::coping(lot), w = RoofPlant::kerb;
+    V curb = mix(frame, cap, .51) * .903;
+    for (int sign : {-1, 1}) {
+        V a{sign * (size.x - w) * .5, size.y + h * .5, 0.};
+        V b{0., size.y + h * .5, sign * (size.z - w) * .5};
+        m.box(a, {w, h, size.z}, curb, Weatherboard);
+        m.box(b, {size.x - 2. * w, h, w}, curb, Weatherboard);
+        if (inspect) {
+            V metal = mix(pewter, cap, .36) * .824;
+            m.box(a + Y * (h * .5 - .024), {w + .093, .056, size.z + .074}, metal);
+            m.box(b + Y * (h * .5 - .024), {size.x - 2. * w - .093, .056, w + .093}, metal);
+        }
+    }
+}
+void liftDetails(Model& home, const Mass& stairs, double x, V frame, bool close) {
+    V trim = mix(frame, pewter, .52);
+    // Screen the ventilation duct on the long sides. Both front and
+    // back are visible to a drone flying around a small stair enclosure.
+    for (int s : {-1, 1}) {
+        V p = stairs.base + V(0., stairs.size.y * .643, s * (stairs.size.z * .5 + .03));
+        V span{std::min(stairs.size.x * .636, 3.627), stairs.size.y * .277, .078};
+        home.box(p, span, trim * .696, Louvre);
+        if (close)
+            home.box(p + Y * (span.y * .5 + .037), {span.x + .103, .082, .214}, trim);
+    }
+    if (!close)
+        return;
+    double facing = x < 0. ? -1. : 1.;
+    V door = stairs.base + X * x;
+    home.box(door + V(.046 * facing, 1.062, 0.), {.054, 2.105, 1.067}, V(.304, .374, .364), Weatherboard);
+    home.box(door + V(.101 * facing, 1.045, .374), {.084, .048, .202}, pewter);
+    home.box(door + V(.218 * facing, 2.326, 0.), {.526, .092, 1.661}, trim);
+    home.box(door + V(.092 * facing, 2.248, 0.), {.151, .082, .429}, V(.979, .813, .592), StreetLED);
+    // Rainwater leader returns through the wall at roof level.
+    V drain = door + V(.087 * facing, 0., -.5 * stairs.size.z + .346);
+    home.rod(drain, drain + Y * (stairs.size.y - .12), .075, pewter, Metal, Box);
+    for (double y : {.315, 2.13})
+        home.box(drain + Y * y, {.203, .056, .22}, trim * .524);
+}
+// One low utility tray from the machinery bank to the lift / riser.
+// Follow the wall normal at both turns. A charging roof has its own runs.
+void roofServices(Model& home, const Structure& shape, const RoofPlant& plant, V frame) {
+    if (!shape.lift || !plant.count)
+        return;
+    const auto& top = shape.masses[shape.walls - 1];
+    const auto& stairs = shape.masses[shape.walls];
+    double s = top.base.x < 0. ? 1. : -1.;
+    V at = stairs.base + V(s * stairs.size.x * .5, .059, -stairs.size.z * .5 + .45);
+    V end = plant.bank + V(-s * (plant.size.x * .5 + .181), .059, 0.);
+    V elbow{end.x, at.y, at.z};
+    V tone = mix(frame, pewter, .61);
+    auto run = [&](V a, V b) {
+        if (flat(a, b) < .12)
+            return;
+        V d = b - a;
+        home.box((a + b) * .5, {std::abs(d.x) + .146, .115, std::abs(d.z) + .146}, tone, Weatherboard);
+    };
+    run(at, elbow);
+    double dz = (plant.count - 1) * .5 * plant.pitch;
+    run({end.x, end.y, std::min(end.z - dz, elbow.z)}, {end.x, end.y, std::max(end.z + dz, elbow.z)});
+    for (int i = 0; i < plant.count; ++i) {
+        V p = plant.anchor(i);
+        run({end.x, end.y, p.z}, {end.x + .49 * s, end.y, p.z});
+    }
+}
+// Streets can be re-used for 62 m of flight. Include the nearby roofs
+// a climbing drone can reach before its next cache swap. Distance is to
+// the centre of a 96 m square and includes up to 68 m of cell margin.
+bool reachableRoof(double distance, double aboveEye) {
+    return distance < 145. && aboveEye < 74.;
+}
 // The silhouette and stepped roofline are independent of quality and distance.
 // Furnish the roofs and balconies only where those pieces can be resolved.
 void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame, double distance, double eye,
                bool near, bool medium, int quality, std::vector<V>* docks = nullptr, unsigned facade = 0) {
     const bool district = docks != nullptr;
+    bool climbing = district && reachableRoof(distance, lot.size.y - eye);
     auto shape = structure(lot);
     bool office = lot.use == Use::Business, house = lot.use == Use::House, factory = lot.use == Use::Works;
     for (int k = 0; k < shape.walls; ++k) {
@@ -970,8 +1069,10 @@ void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame
                 ledges(m, size.x, h, size.z, cladding, frame, quality);
             return;
         }
-        if (distance < 739.)
-            m.box(Y * (h - .123), {size.x + .316, .251, size.z + .316}, cap, GravelRoof);
+        if (distance < 739.) {
+            bool visible = district && medium && k + 1 == shape.walls && (climbing || eye > lot.size.y - 12.);
+            roofCover(m, lot, size, cap, frame, visible && RoofPlant::flatRoof(lot), near && quality > 0);
+        }
         if (!factory && medium && (near || office) && !(district && cladding < 2))
             ledges(m, size.x, h, size.z, cladding, frame, near && quality > 0);
         if (near && k + 1 < shape.walls && quality > 0) {
@@ -992,6 +1093,8 @@ void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame
                      {stairs.size.x + .281, .142, stairs.size.z + .291}, cap * .786, GravelRoof);
             double x = stairs.base.x < 0. ? stairs.size.x * .5 : -stairs.size.x * .5;
             home.box(stairs.base + V(x, 1.099, 0.), {.091, 2.219, 1.24}, ink, Panel);
+            if (eye > lot.size.y - 9. && quality)
+                liftDetails(home, stairs, x, frame, near);
         }
     }
     if (district && medium && RoofDock::candidate(lot)) {
@@ -1003,37 +1106,46 @@ void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame
             return;
         }
     }
-    if (!medium || factory || eye < lot.size.y - 15. || lot.floors < 3)
+    if (!medium || factory || (!climbing && eye < lot.size.y - 15.) || lot.floors < 3)
         return;
     const auto& top = shape.masses[shape.walls - 1];
     V area = top.size;
     double sign = top.base.x < 0. ? 1. : -1.;
-    V bank = top.base + V(sign * area.x * .283, area.y, 0.);
+    RoofPlant plant(lot, top);
+    if (!plant.count)
+        return;
+    V bank = plant.bank;
+    if (near && quality > 0)
+        roofServices(home, shape, plant, frame);
     V power(.103, .178, .221);
-    if (quality && (lot.id >> 9) % 3 == 0 && area.x > 13.6 && area.z > 8.7) {
-        static const Shape kits[] = {RoofCooling, RoofTanks, RoofHandler, RoofDish, RoofVents};
-        Shape k = kits[(lot.id >> 13) % 5];
-        Model rooftop = home;
-        rooftop.p += home.axis(bank);
-        rooftop.stockPart(k);
+    if (plant.kind < RoofPlant::Solar) {
+        static constexpr Shape kits[] = {RoofTanks, RoofDish, RoofCooling, RoofHandler, RoofVents};
+        for (int i = 0; i < plant.count; ++i) {
+            Model rooftop = home;
+            rooftop.p += home.axis(plant.anchor(i));
+            if (quality || near)
+                rooftop.stockPart(kits[plant.kind]);
+            else
+                rooftop.box(Y * (.5 * plant.size.y), plant.size, V(.494, .522, .528), Weatherboard);
+        }
         return;
     }
-    if ((lot.id >> 3) % 5 <= 1 && quality > 0) {
+    if (plant.kind == RoofPlant::Solar) {
         // Three rows of tilted collectors on the opposite side from the lift.
         double depth = std::min(2.07, area.z * .192);
-        for (int i = -1; i <= 1; ++i) {
-            V p = bank + Z * (i * depth * 1.251) + Y * (.124 + .109 * depth);
-            home.put(p, X * (area.x * .289), {0., .117, .025}, {0., -.208 * depth, .978 * depth}, power,
-                     RoofPanel, Box);
+        for (int i = 0; i < plant.count; ++i) {
+            V p = plant.anchor(i) + Y * (.124 + .109 * depth);
+            home.put(p, X * plant.size.x, {0., .117, .025}, {0., -.208 * depth, .978 * depth}, power, RoofPanel,
+                     Box);
             if (near)
-                home.box(p - Y * .137, {area.x * .231, .235, depth * .45}, pewter);
+                home.box(p - Y * .137, {plant.size.x * .8, .235, depth * .45}, pewter);
         }
     } else {
-        int count = 1 + int((lot.id >> 10) % 3);
-        double width = std::min(2.32, area.x * .255);
-        double pitch = std::min(2.79, area.z * .266);
+        int count = plant.count;
+        double width = plant.size.x;
+        double pitch = plant.pitch;
         for (int k = 0; k < count; ++k) {
-            V p = bank + Z * ((k - (count - 1) * .5) * pitch) + Y * .436;
+            V p = plant.anchor(k) + Y * .436;
             home.box(p, {width, .872, pitch * .83}, frame * .914, Weatherboard);
             home.rod(p + Y * .439, p + Y * .517, std::min(width, pitch * .83) * .392, ink, Panel);
         }
@@ -2819,7 +2931,7 @@ std::vector<uint8_t> Scene::skyline() const {
         for (int index = chunk.first; index < chunk.first + chunk.count; ++index) {
             const auto& a = staticObjects[index];
             if (!shell && a.mat != float(Windows) && a.mat != float(Lobby) &&
-                (a.mat < float(Masonry) || a.mat > float(GravelRoof)))
+                (a.mat < float(Masonry) || a.mat >= float(GravelRoof) + .5f))
                 continue;
             double x = a.center.x, z = a.center.z;
             int h = int(std::round(a.center.y + .5 * a.y.y));
@@ -3545,7 +3657,8 @@ struct CityBuilder {
                             if (b.graded() && std::abs(b.grade()) >= .169)
                                 flightOfSteps(entry, EntrySteps(block, k), close);
                             if (plan.cargo && lot.roof.form == RoofSpec::Level &&
-                                eye.y >= lot.base.y + height - 3.) {
+                                (eye.y >= lot.base.y + height - 3. ||
+                                 reachableRoof(dist, lot.base.y + height - eye.y))) {
                                 worksRoof(house, lot, close, quality);
                             }
                             Fixture f;

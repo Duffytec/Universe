@@ -4,7 +4,7 @@
 #include "Viaduct.h"
 #include "Quarters.h"
 #include "Forecourt.h"
-#include "RoofDock.h"
+#include "RoofPlant.h"
 #include "FittingContact.h"
 #include "Greenway.h"
 #include "Verge.h"
@@ -3243,13 +3243,11 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
                 if (outside > radius)
                     continue;
                 auto group = structure(lot);
-                if (q.y >= lot.size.y - .55 && RoofDock::candidate(lot)) {
-                    RoofDock dock(lot, group);
-                    if (dock.panel(q, radius)) {
-                        double h = lot.base.y + dock.bank.y + dock.height;
-                        if (landing ? h <= p.y + .46 : h > p.y)
-                            best = std::max(best, h);
-                    }
+                if (q.y >= lot.size.y - .55 && RoofPlant::flatRoof(lot)) {
+                    double above = RoofPlant::obstacle(lot, group, q, radius);
+                    double h = lot.base.y + lot.size.y + above;
+                    if (above > 0. && (landing ? h <= p.y + .46 : h > p.y))
+                        best = std::max(best, h);
                 }
                 for (int j = 0; j < group.count(); ++j) {
                     auto& m = group.masses[j];
@@ -3461,15 +3459,17 @@ bool inNewStreetFixture(V p, double radius) {
         auto& plot = block->plots[n];
         if (!plot.storeys)
             continue;
-        if (plot.storeys >= 2 && p.y > plot.altitude * .25 + 6.) {
+        if ((plot.storeys >= 2 || plot.layer == 2 || plot.layer == 3) && p.y > plot.altitude * .25 + 4.) {
             auto roof = block->lot(origin, n);
             V delta = p - roof.base;
             if (plot.highOffice() && delta.y <= roof.size.y + 5.14 &&
                 FittingContact::outside(delta, plot) <= 0. && districtObstacle(p + V{0., .005, 0.}, 0.))
                 return true;
-            if (delta.y >= roof.size.y - .01 && delta.y < roof.size.y + RoofDock::height &&
-                RoofDock::candidate(roof) && RoofDock(roof, structure(roof)).panel(delta, radius))
-                return true;
+            if (delta.y >= roof.size.y - .01 && delta.y < roof.size.y + 5. && RoofPlant::flatRoof(roof)) {
+                double above = RoofPlant::obstacle(roof, structure(roof), delta, radius);
+                if (above > 0. && delta.y + .001 < roof.size.y + above)
+                    return true;
+            }
         }
         if (plot.storeys > 4)
             continue;

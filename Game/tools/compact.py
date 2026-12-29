@@ -13,7 +13,7 @@ from struct import pack, unpack_from
 
 import imagecodecs as codec
 
-NAMES = ["arcades", "fleet", "glyphs", "grove", "milky", "night", "planets", "vehicles", "walls"]
+NAMES = ["arcades", "fleet", "glyphs", "grove", "milky", "night", "planets", "roofing", "vehicles", "walls"]
 ROOT = Path(__file__).resolve().parents[1] / "data"
 TAG = b"FTLZ4B01"
 STEP = 65536

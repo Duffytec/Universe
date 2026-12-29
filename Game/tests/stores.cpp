@@ -72,6 +72,36 @@ void checkWalls(const std::filesystem::path& root) {
     require(kit.peek() == EOF && added < 1100000, "tower kit extent");
     std::cout << layers - original << " tower elevations, BC1 and BC4 " << added << " GPU bytes\n";
 }
+void checkRoofs(const std::filesystem::path& root) {
+    ArtInput kit(root / "roofing.bin");
+    char magic[8];
+    require(kit.read(magic, 8) && std::string(magic, 8) == "FTRFBC41", "roof kit header");
+    std::vector<uint8_t> data;
+    size_t size = 0;
+    for (unsigned side = 256; side; side >>= 1) {
+        size_t w = std::max(4u, side), slice = w * w / 2;
+        data.resize(4 * slice);
+        require(bool(kit.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size()))),
+                "short roof texture");
+        size += data.size();
+        for (int i = 0; i < 4; ++i) {
+            const auto* mask = data.data() + i * slice;
+            if (side >= 32)
+                for (int j = 0; j < i; ++j)
+                    require(std::memcmp(mask, data.data() + j * slice, slice) != 0, "duplicate roofing");
+            if (side == 256) {
+                int seams = 0;
+                for (size_t j = 0; j < slice; j += 8)
+                    seams += mask[j] - mask[j + 1] > 25;
+                require(seams > 380 && (i == 3) == (seams > 1000), "roof seam density or layer order");
+            }
+            if (side == 1)
+                require(mask[0] == mask[1] && mask[0] >= 135 && mask[0] <= 145, "roof mip brightness");
+        }
+    }
+    require(kit.peek() == EOF && size == 174816, "roof kit extent");
+    std::cout << "4 roof materials, BC4 " << size << " GPU bytes\n";
+}
 void checkStock(const std::filesystem::path& root) {
     ArtInput shops(root / "arcades.bin");
     char magic[8];
@@ -144,6 +174,7 @@ int main(int argc, char** argv) {
     loadRelief(root);
     checkStock(root);
     checkWalls(root);
+    checkRoofs(root);
     std::ifstream input(root / "shops.bin", std::ios::binary);
     auto count = Signs::header(input);
     require(count == townSites().size(), "lettering order");

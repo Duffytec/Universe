@@ -1,5 +1,6 @@
 #include "Scene.h"
 #include "Forecourt.h"
+#include "RoofPlant.h"
 #include "StreetSight.h"
 #include "Practice.h"
 #include "PowerWay.h"
@@ -102,15 +103,16 @@ void verify(const Scene& s) {
     for (size_t k = 0; k < 8; ++k)
         require(std::abs(a.yard[k] - b.yard[k]) < .00086, "quay light drift");
 }
-void saveRecovery(V rail, V deck) {
+void reload(const Game& before, Game& after) {
     const auto file =
         std::filesystem::temp_directory_path() /
         ("tide-reload-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp");
-    auto reload = [&](const Game& before, Game& after) {
-        bool ok = before.save(file) && after.load(file);
-        std::filesystem::remove(file);
-        require(ok, "city fixture round trip");
-    };
+
+    bool ok = before.save(file) && after.load(file);
+    std::filesystem::remove(file);
+    require(ok, "city fixture round trip");
+}
+void saveRecovery(V rail, V deck) {
     Scene street;
     visit(street, {33987.63, 5.984, -46248.797}, 1, false);
     int cars = 0;
@@ -398,6 +400,141 @@ void checkDistribution() {
     }
     require(total > 28 && posts > 10 && flights == 9, "wire trials incomplete");
     std::cout << posts << " masts, " << total << " wire transforms, " << flights << " rotor contacts\n";
+}
+void checkPlant() {
+    // Existing flat roofs from the world survey. Cover the five compact
+    // meshes as well as both instanced banks. No test-only buildings.
+    const struct Roof {
+        V centre;
+        uint32_t id;
+        RoofPlant::Kind kind;
+    } roofs[] = {{{34585., 57., -46762.}, 2150495320u, RoofPlant::Tank},
+                 {{341503., 30., 1694439.}, 2451855853u, RoofPlant::Dish},
+                 {{5144007., 52., -6654485.}, 3226345419u, RoofPlant::Cooler},
+                 {{8500352., 83., -3800364.}, 4180562426u, RoofPlant::AirHandler},
+                 {{34235., 36., -46758.}, 2765818796u, RoofPlant::Flue},
+                 {{8500063., 105., -3800161.}, 3445720765u, RoofPlant::Solar},
+                 {{34701., 86., -46655.}, 186375787u, RoofPlant::Fans}};
+    Scene s;
+    unsigned matches = 0, contacts = 0;
+    for (auto& entry : roofs) {
+        Parcel lot{};
+        for (auto& page : cityPages(entry.centre, 64.))
+            for (auto& block : page->blocks)
+                for (int k = 0; k < 4; ++k)
+                    if (block.plots[k].storeys && block.address(k) == entry.id)
+                        lot = block.lot(page->origin(block.cell), k);
+        require(lot.id == entry.id, "missing rooftop");
+        auto group = structure(lot);
+        auto& top = group.masses[group.walls - 1];
+        RoofPlant plant(lot, top);
+        require(plant.kind == entry.kind && plant.count > 0, "missing plant");
+        if (entry.kind < RoofPlant::Solar) {
+            auto span = stock(Shape(RoofTanks + int(plant.kind))).span;
+            auto d = plant.size - span;
+            require(std::min({d.x, d.y, d.z}) >= -.00001 && std::max({d.x, d.y, d.z}) < .0101,
+                    "mesh clearance");
+        }
+        V edge = lot.base + top.base + V(.5 * top.size.x - .125, top.size.y + .122, .15);
+        require(cityObstacle(edge, .012) && std::abs(citySupport(edge + V(0., 1., 0.)) - lot.base.y -
+                                                     lot.size.y - RoofPlant::coping(lot)) < .001,
+                "missing parapet");
+        for (int i = 0; i < plant.count; ++i) {
+            V p = lot.base + plant.anchor(i);
+            V inside = p + V(0., plant.size.y * .71, 0.);
+            V clear = p + V(0., plant.size.y + .093, 0.);
+            require(cityObstacle(inside, .041) && inNewStreetFixture(inside, .041), "missed plant");
+            require(std::abs(citySupport(clear) - p.y - plant.size.y) < .003 && !cityObstacle(clear, .041) &&
+                        !inNewStreetFixture(clear, .041),
+                    "roof blocked above plant");
+            Game saved, restored, again;
+            startExercise(saved, Exercise::Arcades);
+            saved.drone.pos = inside;
+            saved.quad.start(saved.drone);
+            saved.mode = Mode::Drone;
+            reload(saved, restored);
+            double deck = p.y + plant.size.y + saved.quad.spec().skids;
+            require(flat(inside, restored.drone.pos) < .00001 && std::abs(restored.drone.pos.y - deck) < .002 &&
+                        !cityObstacle(restored.drone.pos, restored.quad.spec().clearance) &&
+                        restored.quad.altitude == restored.drone.pos.y && saved.earth == restored.earth,
+                    "drone embedded after equipment recovery");
+            reload(restored, again);
+            require(length(again.drone.pos - restored.drone.pos) < .00001, "roof recovery applied twice");
+            ++contacts;
+        }
+        for (int quality : {0, 1, 2}) {
+            // Start the low-detail cache before the aircraft climbs.
+            auto focus = entry.centre + V{2., 8., 6.};
+            if (!quality)
+                focus = lot.base + V{0., lot.size.y - 55., top.size.z * .5 + 6.};
+            visit(s, focus, quality, false);
+            auto& cache = s.urban;
+            int count = 0;
+            for (auto& section : cache.blocks) {
+                bool shared = plant.kind < RoofPlant::Solar;
+                if (section.shape != (shared ? Shape(RoofTanks + int(plant.kind)) : Box))
+                    continue;
+                for (int i = 0; i < section.count; ++i) {
+                    auto& p = cache.parts[section.first + i];
+                    if (!shared && p.mat != (plant.kind == RoofPlant::Solar ? RoofPanel : Weatherboard))
+                        continue;
+                    V centre = cache.origin + V{p.center.x, p.center.y, p.center.z};
+                    for (int j = 0; j < plant.count; ++j) {
+                        V anchor = lot.base + plant.anchor(j);
+                        if (flat(centre, anchor) < .001 &&
+                            std::abs(centre.y - anchor.y - plant.size.y * .5) < .051)
+                            ++count;
+                    }
+                }
+            }
+            require(count == plant.count, "plant/physics disagreement");
+            matches += unsigned(count);
+        }
+    }
+    // The centre panels on a factory used to jump sideways when the
+    // renderer reduced five skylights to two. Check both ranges.
+    V at{8500265., 63.65, -3800650.};
+    Parcel shed{};
+    for (auto& page : cityPages(at, 64.))
+        for (auto& block : page->blocks)
+            for (int k = 0; k < 4; ++k)
+                if (block.plots[k].storeys && block.address(k) == 3194000804u)
+                    shed = block.lot(page->origin(block.cell), k);
+    require(shed.id && shed.use == Use::Works && RoofPlant::flatRoof(shed), "missing hall");
+    RoofPlant::Factory plant(shed.size);
+    int recovered = 0;
+    for (int quality : {0, 1, 2})
+        for (double distance : {1., 184.}) {
+            visit(s, at + V{distance, distance < 2. ? -12. : 12., 0.}, quality, false);
+            auto& cache = s.urban;
+            int found = 0;
+            for (auto& group : cache.blocks)
+                if (group.shape == Box)
+                    for (int i = 0; i < group.count; ++i) {
+                        auto& part = cache.parts[group.first + i];
+                        if (part.mat != RoofPanel)
+                            continue;
+                        V centre = cache.origin + V{part.center.x, part.center.y, part.center.z};
+                        for (int j = 0; j < plant.strips; ++j) {
+                            V panel = shed.base + plant.light(j) + V(0., .255, 0.);
+                            if (length(panel - centre) > .001)
+                                continue;
+                            require(cityObstacle(centre, .03) &&
+                                        std::abs(citySupport(centre) - centre.y - .039) < .001,
+                                    "light without contact");
+                            ++found;
+                        }
+                    }
+            require(found == plant.strips, "skylights moved with LOD");
+            recovered += found;
+            for (int sign : {-1, 1}) {
+                V p = shed.base + plant.fan(sign) + V(0., .352, 0.);
+                require(cityObstacle(p, .01) && inNewStreetFixture(p, .01), "missing roof fan");
+            }
+        }
+    std::cout << recovered << " skylight transforms\n";
+    std::cout << matches << " plant transforms, " << contacts << " clearance checks and " << std::size(roofs)
+              << " parapets\n";
 }
 void checkDocks() {
     auto wide = [](F p) { return V{p.x, p.y, p.z}; };
@@ -707,6 +844,7 @@ int main(int argc, char** argv) {
     checkParks();
     checkDistribution();
     checkDocks();
+    checkPlant();
     checkFittings();
     const V sh{32592., 15., -47120.}, bk{-1243536., 25., -2634704.}, x{1., 0., 0.}, z{0., 0., 1.};
     for (V p : {sh, bk, V{.0, 2., .0}, V{339792., 24., 1690960.}}) {

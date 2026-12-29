@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1352;
+constexpr int lastScene = 1361;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -2084,6 +2084,34 @@ Game scene(int n) {
             g.drone = {eye, azimuth(dir), asin(dir.y)};
             g.quad.start(g.drone);
         }
+    }
+    // Low drone passes over service roofs, including a working recharge pad.
+    if (n >= 1353 && n <= 1361) {
+        struct Deck {
+            V centre, offset;
+            double hour;
+        };
+        const Deck decks[] = {{{34585.299, 57.69, -46761.84}, {13.5, 10.8, 17.5}, 14.85},
+                              {{5144007., 51.7, -6654484.72}, {17.7, 9., 18.8}, 8.62},
+                              {{8500351.78, 83., -3800363.81}, {12., 11.9, -18.75}, 15.32},
+                              {{8500062.94, 105.14, -3800161.14}, {-13., 12., 18.1}, 10.4},
+                              {{34235.25, 36.07, -46757.69}, {-9.5, 8.7, -17.1}, 13.85},
+                              {{341503., 30.29, 1694439.}, {-15., 8.2, 18.1}, 9.8},
+                              {{34701., 85.63, -46655.}, {-29., 12.4, 23.}, 14.35},
+                              {{8500265., 63.65, -3800650.}, {23., 17.4, 24.}, 10.72},
+                              {{8500535., 109.94, -3800357.}, {14.5, 13., 14.5}, 14.35}};
+        auto s = decks[n - 1353];
+        V eye = s.centre + s.offset;
+        V aim = unit(-s.offset + V(0., 1., 0.));
+        g = Game{};
+        startExercise(g, Exercise::Bends);
+        g.mode = Mode::Drone;
+        g.thirdPerson = false;
+        g.toastTime = 0.;
+        g.quad.live = false;
+        g.drone = {eye, azimuth(aim), asin(aim.y)};
+        g.earth = g.proper = std::fmod(86400. + (s.hour - 7.5 - geography(eye).lon * 12. / pi) * 3600., 86400.);
+        g.traffic.neighbourhood(0., g.earth, eye, g.body.pos, g.car.pos, {}, g.car.yaw, {});
     }
     // Raised utility runs over residential streets in different climates.
     if (n >= 1271 && n < 1279) {

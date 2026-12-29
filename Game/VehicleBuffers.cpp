@@ -22,6 +22,12 @@ void Render::loadWalls(const fs::path& assets) {
     ArtInput shops(assets / "data" / "arcades.bin");
     if (!shops.read(tag, 8) || std::string(tag, 8) != "FTDELI01")
         throw std::runtime_error("Missing or invalid arcades.bin");
+    // Share the BC4 sampler with glass and lettering. Colour layers and
+    // original lettering indices stay in place.
+    ArtInput roofs(assets / "data" / "roofing.bin");
+    if (!roofs.read(tag, 8) || std::string(tag, 8) != "FTRFBC41")
+        throw std::runtime_error("Missing or invalid roofing.bin");
+    constexpr unsigned finishes = 4;
     const auto places = Signs::header(board);
     board.seekg(places, std::ios_base::cur);
     constexpr GLenum array = GL_TEXTURE_2D_ARRAY;
@@ -46,11 +52,14 @@ void Render::loadWalls(const fs::path& assets) {
                 Signs::expand(shops, blocks.data() + walls, shopBytes);
             else if (!shops.read(reinterpret_cast<char*>(blocks.data() + walls), std::streamsize(shopBytes)))
                 throw std::runtime_error("Short shop elevation mip");
-            const auto depth = layers + (channel ? int(Signs::sheets) : 0);
+            const auto depth = layers + (channel ? int(Signs::sheets + finishes) : 0);
             if (channel) {
                 const size_t offset = blocks.size(), extra = size_t(width) * width * Signs::sheets / 2;
-                blocks.resize(offset + extra);
+                blocks.resize(offset + extra + slice * finishes);
                 Signs::expand(board, blocks.data() + offset, extra);
+                if (!roofs.read(reinterpret_cast<char*>(blocks.data() + offset + extra),
+                                std::streamsize(slice * finishes)))
+                    throw std::runtime_error("Short roof material mip");
             }
             if (channel || useDxt1)
                 glCompressedTexImage3D(array, mip,
@@ -71,6 +80,8 @@ void Render::loadWalls(const fs::path& assets) {
         throw std::runtime_error("Unexpected bytes in walls.bin");
     if (shops.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Unexpected bytes in arcades.bin");
+    if (roofs.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("Unexpected roof material data");
     if (board.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Unexpected lettering data");
     glActiveTexture(GL_TEXTURE0);
