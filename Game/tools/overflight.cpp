@@ -9,11 +9,15 @@ static uint8_t byte(double d) {
     return uint8_t(std::clamp(std::round(d * 255.), 0., 255.));
 }
 int main(int argc, char** argv) {
-    if (argc != 2)
+    if (argc != 3) {
+        std::cerr << "usage: overflight Game/data output.rgba\n";
         return 1;
+    }
     std::filesystem::path data(argv[1]);
     loadRelief(data);
-    std::ofstream f(data / "overflight.bin", std::ios::binary);
+    std::ofstream f(argv[2], std::ios::binary);
+    if (!f)
+        return 1;
     Scene town;
     town.build(0);
     for (double step : {2., 8., 32., 128.}) {
@@ -135,6 +139,7 @@ int main(int argc, char** argv) {
                 f.write(reinterpret_cast<const char*>(pixel), 4);
             }
     }
-    std::cout << "overflight.bin " << f.tellp() << "\n";
+    std::cout << argv[2] << ' ' << f.tellp() << "\n";
+    f.close();
     return f ? 0 : 1;
 }

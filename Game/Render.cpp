@@ -692,21 +692,8 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         if (!f.read(reinterpret_cast<char*>(table.data()), table.size() * 2) || f.peek() != EOF)
             throw std::runtime_error("Incomplete air column table");
         airTable = texture(GL_RGBA16F, GL_HALF_FLOAT, GL_RGBA, 320, 160, table.data(), false, false);
-        std::ifstream cache(assets / "data" / "overflight.bin", std::ios::binary);
-        std::vector<uint8_t> groundImages(512 * 512 * 4 * 4);
-        if (!cache.read(reinterpret_cast<char*>(groundImages.data()), groundImages.size()) ||
-            cache.peek() != EOF)
-            throw std::runtime_error("Invalid overflight cache");
-        glGenTextures(1, &overflight);
         glActiveTexture(GL_TEXTURE15);
-        glBindTexture(GL_TEXTURE_2D_ARRAY, overflight);
-        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 512, 512, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                     groundImages.data());
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+        overflight = packedMap(assets / "data" / "overflight.bin", 512, 512, 10, false, 4);
         glActiveTexture(GL_TEXTURE0);
         lunarTiles.path = assets / "data" / "selene.bin";
     }

@@ -263,7 +263,7 @@ struct Render {
     void loadFleet(const fs::path&);
     void loadVehicles(const fs::path&);
     bool useBptc = true, useDxt1 = false, useDxt5 = false;
-    GLuint packedMap(const fs::path&, int, int, int, bool);
+    GLuint packedMap(const fs::path&, int, int, int, bool, int layers = 1);
     void loadWalls(const fs::path&);
     void design(int index, const Game&);
     struct BenchMarks {

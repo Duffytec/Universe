@@ -158,7 +158,15 @@ The night-light intensity in `night.bin` is from the [2016 Black Marble grayscal
 
 `air.bin` is our integral table from `python Game/tools/air.py`, with exponential Rayleigh and aerosol profiles, a triangular ozone distribution and a spherical 100 km shell. The split at the horizon follows the principle of separate ground and sky paths discussed in [Bruneton's atmospheric model](https://github.com/ebruneton/precomputed_atmospheric_scattering/blob/master/atmosphere/model.h). We use a centroid approximation for solar illumination, not a full multiple-scattering solver.
 
-`overflight.bin` is generated from the playable harbour terrain and the bounding volumes of its actual city meshes. Build the optional `overflight` target and run `overflight Game/data` from the repository root to regenerate the four levels after changing the terrain or the buildings.
+`overflight.bin` covers four nested views of the launch harbour at 2, 8, 32 and 128 m per texel. The source includes terrain, roads, the footprints of surrounding towns and the bounding volumes of the port meshes. Rebuild after changing them. Each of ten mip levels contains four separately filtered BC7 images. The offline packer verifies that compression preserves the ocean, land and roof classification of every full-resolution pixel. Colour and partial coverage are lossy. On older GPUs the same CPU fallback as the Earth map handles one layer at a time.
+
+From the repository root, using the [vehicle tools environment](../tools/vehicles/README.md) for Python and adjusting the executable path for the build configuration, run
+
+```sh
+cmake --build build --target overflight
+build/Game/overflight Game/data build/harbour.rgba
+python Game/tools/overflight.py build/harbour.rgba
+```
 
 ### Low lunar orbit
 

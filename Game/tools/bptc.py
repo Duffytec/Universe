@@ -16,7 +16,7 @@ from PIL import Image
 
 
 def preserve_silhouette(data, blocks):
-    """Restrict blocks crossing a binary ridge line to separate alpha indices."""
+    """Preserve sharp coverage changes with independent alpha indices."""
     rows, cols = data.shape[0] // 4, data.shape[1] // 4
     tile = (
         data.reshape(rows, 4, cols, 4, 4).transpose(0, 2, 1, 3, 4).reshape(-1, 4, 4, 4)
@@ -46,7 +46,7 @@ def preserve_silhouette(data, blocks):
         Image.frombytes("RGBA", (cols * 4, rows * 4), output, "bcn", 7)
     )
     if np.any((decoded[:, :, 3] > 127) != (data[:, :, 3] > 127)):
-        raise ValueError("Mountain silhouette changed")
+        raise ValueError("Coverage silhouette changed")
     return output
 
 

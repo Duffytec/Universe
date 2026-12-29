@@ -5270,7 +5270,8 @@ int main(int argc, char** argv) {
             log << "Ground, walls and vehicle skins " << (r.useDxt1 ? "BC1" : "expanded RGB") << ", plants "
                 << (r.useDxt5 ? "BC3" : "expanded RGBA") << "\n";
             r.useBptc = !unpackMaps && (GLEW_VERSION_4_2 || GLEW_ARB_texture_compression_bptc);
-            log << "Earth, snow and mountain storage " << (r.useBptc ? "BC7" : "expanded RGBA") << "\n";
+            log << "Earth, harbour, snow and mountain storage " << (r.useBptc ? "BC7" : "expanded RGBA")
+                << "\n";
             r.adaptiveMeshes = !fullMeshes;
             r.waterfront.enabled = !fullMirrors;
             r.streamStreets = !syncStreets && !shots && !selftest && !recordFlight;
