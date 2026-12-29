@@ -478,7 +478,7 @@ BuildingDensity buildingDensity(int id, V p) {
     t.p = p;
     locate(t, id);
     auto q = massAt(t, 0., 0.);
-    return {q.coverage, q.weight};
+    return {q.coverage, q.weight, q.height};
 }
 
 void loadTerraces(const std::filesystem::path& directory) {

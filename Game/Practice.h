@@ -82,7 +82,9 @@ struct StreetTour {
         double yaw = 0., pitch = 0.;
         bool changed = false;
     };
-    std::array<Aim, 3> views{};
+    bool overhead = false;
+    std::array<Aim, 4> views{};
+    unsigned camera() const { return ride == Fly && overhead ? 3u : unsigned(ride); }
     void turn(Game&, double yaw, double pitch);
     // A negative place samples the globe. Failed searches retain the previous view.
     bool select(int requested, unsigned seed);

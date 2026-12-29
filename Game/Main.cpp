@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1336;
+constexpr int lastScene = 1352;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -83,10 +83,11 @@ constexpr struct {
     StreetTour::Ride mode;
     int light;
     double yaw = 0., pitch = 0.;
+    bool overhead = false;
 } tourScenes[] = {{"Shanghai", 27, StreetTour::Walk, 0},
                   {"Shanghai", 27, StreetTour::Drive, 0},
-                  {"Shanghai", 27, StreetTour::Fly, 0},
-                  {"Shanghai", 27, StreetTour::Fly, 4},
+                  {"Shanghai", 27, StreetTour::Fly, 0, 0., 0., true},
+                  {"Shanghai", 27, StreetTour::Fly, 4, 0., 0., true},
                   {"Paris", 66, StreetTour::Walk, 0},
                   {"Lima", 393, StreetTour::Fly, 2},
                   {"Nairobi", 245, StreetTour::Drive, 0},
@@ -122,7 +123,23 @@ constexpr struct {
                   {"Hong Kong", 19, StreetTour::Walk, 0, -.18, .213},
                   {"New York", 1, StreetTour::Walk, 0, -.48, .13},
                   {"New York", 45, StreetTour::Walk, 3, -.21, .241},
-                  {"Paris", 69, StreetTour::Walk, 0, .35, .158}};
+                  {"Paris", 69, StreetTour::Walk, 0, .35, .158},
+                  {"Shanghai", 27, StreetTour::Fly, 0},
+                  {"Shanghai", 27, StreetTour::Fly, 4},
+                  {"New York", 354, StreetTour::Fly, 2},
+                  {"Chongqing", 224, StreetTour::Fly, 2},
+                  {"Tokyo", 55, StreetTour::Fly, 2},
+                  {"Paris", 66, StreetTour::Fly, 2},
+                  {"Cairo", 151, StreetTour::Fly, 0},
+                  {"Hong Kong", 54, StreetTour::Fly, 0},
+                  {"Chicago", 38, StreetTour::Fly, 1},
+                  {"London", 331, StreetTour::Fly, 0},
+                  {"Shanghai", 25, StreetTour::Fly, 0},
+                  {"Suzhou", 159, StreetTour::Fly, 1},
+                  {"Bangkok", 101, StreetTour::Fly, 0},
+                  {"Lisbon", 668, StreetTour::Fly, 0},
+                  {"Shanghai", 28, StreetTour::Fly, 0},
+                  {"Hong Kong", 19, StreetTour::Fly, 0}};
 constexpr int endTour = firstTour + int(std::size(tourScenes));
 static_assert(endTour <= lastScene + 1);
 void tourScene(Display& ui, Game& g, int n) {
@@ -136,6 +153,8 @@ void tourScene(Display& ui, Game& g, int n) {
         throw std::runtime_error("No tour destination");
     ui.tour.ride = scene.mode;
     ui.tour.light = scene.light;
+    // Earlier capture directions are offsets from the intersection view.
+    ui.tour.overhead = scene.mode == StreetTour::Fly && (scene.pitch != 0. || scene.overhead);
     ui.tour.start(g);
     if (scene.yaw != 0. || scene.pitch != 0.)
         ui.tour.turn(g, scene.yaw, scene.pitch);
@@ -3398,7 +3417,7 @@ struct Controller {
                 return;
             }
             if (k == GLFW_KEY_HOME) {
-                ui.tour.views[ui.tour.ride] = {};
+                ui.tour.views[ui.tour.camera()] = {};
                 invalidateView();
                 return;
             }
@@ -3428,6 +3447,8 @@ struct Controller {
                 auto& t = ui.tour;
                 if (k == GLFW_KEY_T)
                     t.light = (t.light + 1) % 5;
+                else if (k == GLFW_KEY_3 && t.ride == StreetTour::Fly)
+                    t.overhead = !t.overhead;
                 else if (k >= GLFW_KEY_1 && k <= GLFW_KEY_3)
                     t.ride = StreetTour::Ride(k - GLFW_KEY_1);
                 else if (k == GLFW_KEY_LEFT || k == GLFW_KEY_RIGHT)

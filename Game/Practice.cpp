@@ -349,6 +349,119 @@ bool tryStreet(int id, unsigned seed, Random& r, StreetStop& target) {
     }
     return centre();
 }
+// Find a horizon without loading any new street pages. Read the same
+// coarse building and surface surveys as the world generator. Favour an
+// oblique view with buildings nearby, water along one side or a ridge
+// behind the rooftops. Do this only when opening the aerial preview.
+Pilot panorama(V eye, int place, const StreetStop& stop) {
+    constexpr int count = 20;
+    struct Sector {
+        double city = 0., water = 0., ridge = 0., penalty = 0., foreground = 0., block = 0.;
+    };
+    std::array<Sector, count> note{};
+    const auto& sites = townSites();
+    const bool named = place >= 0 && place < int(sites.size());
+    V bearing = named ? sites[place].pos - eye : V{};
+    bearing.y = 0.;
+    if (length(bearing) > 45.)
+        bearing = unit(bearing);
+    else
+        bearing = forward(stop.yaw);
+    auto geo = geography(stop.centre);
+    double time = std::fmod(86400. + (stop.hour - 7.5 - geo.lon * (12. / pi)) * 3600., 86400.);
+    auto sun = earthFrame(time, geo, gridNorth(stop.centre)).local(unit(-positionOf(3, time)));
+    auto yaw = [&](int i) { return wrap(stop.yaw + (i + .5) * (2. * pi / count)); };
+    for (int i = 0; i < count; ++i) {
+        auto& s = note[i];
+        auto f = forward(yaw(i));
+        for (double d : {258., 648., 1450., 3340.}) {
+            auto q = eye + f * d;
+            double h = naturalElevation(q.x, q.z);
+            if (d < 1500. && named && sites[place].field >= 0) {
+                auto mass = buildingDensity(place, q);
+                s.city += saturate(mass.coverage * 3.) * (.5 + saturate(mass.height / 33.)) *
+                          (d < 400.   ? .54
+                           : d < 900. ? .32
+                                      : .23);
+            }
+            if (h < -.6)
+                s.water += d < 400. ? .43 : .19;
+            if (d <= 648.)
+                s.penalty += saturate((h - eye.y + 40.) / 89.);
+            s.ridge = std::max(s.ridge, saturate((h - eye.y) / (d * .314)));
+        }
+        // Avoid pointing straight at a low sun or exactly down a grid axis.
+        s.penalty += .65 * saturate((f.Dot(sun) - .678) / .28);
+        s.penalty += .19 * std::abs(std::cos(2. * (yaw(i) - stop.yaw)));
+    }
+    // Coverage is measured in large cells. The town plan already under
+    // the aircraft resolves a vacant yard or a tower cutting the view.
+    auto foreground = [&](const Parcel& p) {
+        V delta = p.base - eye;
+        delta.y = 0.;
+        const double d = length(delta);
+        if (d < 8. || d > 374. || p.use == Use::Park)
+            return;
+        const double spread = (.5 * std::max(p.size.x, p.size.z) + 8.) / d;
+        const double angle = azimuth(delta);
+        const double intrusion = p.base.y + p.size.y - eye.y + .277 * d;
+        for (int i = 0; i < count; ++i) {
+            double off = std::abs(wrap(yaw(i) - angle));
+            if (off > spread + .61)
+                continue;
+            double weight = saturate((spread + .61 - off) / .56);
+            auto& s = note[i];
+            if (d < 138.)
+                s.block = std::max(s.block,
+                                   saturate((intrusion + 18.) / 41.) * weight * (1. - smooth((d - 63.) / 75.)));
+            if (d > 81.)
+                s.foreground += weight * (.28 + saturate(p.size.y / 48.)) * (1. - smooth((d - 164.) / 210.));
+        }
+    };
+    for (auto& page : cityPages(eye, 0.)) {
+        int x = int((eye.x - page->corner.x) / CityPage::step);
+        int z = int((eye.z - page->corner.z) / CityPage::step);
+        for (int row = std::max(0, z - 4); row <= std::min(CityPage::columns - 1, z + 4); ++row)
+            for (int col = std::max(0, x - 4); col <= std::min(CityPage::columns - 1, x + 4); ++col) {
+                auto k = row * CityPage::columns + col;
+                if (const auto* b = page->at(k))
+                    for (int n = 0; n < 4; ++n)
+                        if (b->plots[n].storeys)
+                            foreground(b->lot(page->origin(k), n));
+            }
+    }
+    auto town = district(int(floor(eye.x / townPitch + .5)), int(floor((eye.z - townOffset) / townPitch + .5)));
+    if (town.exists()) {
+        auto p = town.local(eye);
+        int x = town.xBlock(p.x), z = town.zBlock(p.z);
+        for (int row = std::max(-town.nz, z - 6); row < std::min(town.nz, z + 7); ++row)
+            for (int col = std::max(-town.nx, x - 6); col < std::min(town.nx, x + 7); ++col) {
+                auto block = blockPlan(town, col, row);
+                for (int j = 0; j < block.count; ++j)
+                    foreground(block.lots[j]);
+            }
+    }
+    double best = -1.e6;
+    int pick = 0;
+    for (int i = 0; i < count; ++i) {
+        auto& s = note[i];
+        auto& a = note[(i + count - 2) % count];
+        auto& b = note[(i + 2) % count];
+        double shore = std::abs(a.water - b.water) + .4 * std::abs(s.water - (a.water + b.water) * .5);
+        double skyline = s.city + .36 * (a.city + b.city);
+        double hills = s.ridge + .28 * (a.ridge + b.ridge);
+        double score = skyline + shore * .83 + hills * .63 - s.water * .55 - s.penalty +
+                       .347 * bearing.Dot(forward(yaw(i)));
+        score += .825 * s.foreground / (s.foreground + 7.) - 1.97 * s.block - .38 * (a.block + b.block);
+        if (score > best) {
+            pick = i;
+            best = score;
+        }
+    }
+    auto& face = note[pick];
+    return {eye, yaw(pick), -.341 + .085 * saturate(face.city) + .062 * face.ridge};
+}
+
 void streetStart(Game& g, const StreetStop& entry, bool random) {
     auto p = entry.centre;
     auto f = forward(entry.yaw), r = right(entry.yaw);
@@ -384,6 +497,7 @@ bool StreetTour::select(int requested, unsigned seed) {
         if (tryStreet(id, seed, r, next)) {
             stop = next;
             views = {};
+            overhead = false;
             place = id;
             return true;
         }
@@ -403,7 +517,7 @@ void StreetTour::turn(Game& g, double yaw, double pitch) {
         g.drone.yaw = g.quad.heading;
         g.quad.start(g.drone);
     }
-    auto& a = views[ride];
+    auto& a = views[camera()];
     a = ride == Drive ? Aim{g.panSurface, g.tiltSurface, true} : Aim{g.active().yaw, g.active().pitch, true};
 }
 void StreetTour::start(Game& g) const {
@@ -419,20 +533,19 @@ void StreetTour::start(Game& g) const {
     } else if (ride == Fly) {
         g.command(Command::Drone);
         V eye = g.car.pos + V{0., 111., 0.};
-        V dir = forward(here.yaw);
-        V sight = unit(g.car.pos + dir * 83. + V{0., 11., 0.} - eye);
-        g.drone = {eye, azimuth(sight), asin(sight.y)};
+        if (auto a = views[camera()]; a.changed)
+            g.drone = {eye, a.yaw, a.pitch};
+        else if (overhead)
+            g.drone = {eye, wrap(here.yaw), -atan2(100., 83.)};
+        else
+            g.drone = panorama(eye, place, stop);
         g.quad.start(g.drone);
     }
-    if (auto a = views[ride]; a.changed) {
+    if (auto a = views[camera()]; a.changed) {
         if (ride == Drive) {
             g.panSurface = a.yaw;
             g.tiltSurface = a.pitch;
-        } else if (ride == Fly) {
-            g.drone.yaw = a.yaw;
-            g.drone.pitch = a.pitch;
-            g.quad.start(g.drone);
-        } else {
+        } else if (ride == Walk) {
             g.body.yaw = a.yaw;
             g.body.pitch = a.pitch;
         }

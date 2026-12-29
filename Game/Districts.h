@@ -64,7 +64,7 @@ std::string regionLabel(V p);
 std::string placeName(const TownSite&);
 const std::vector<int>& matchPlace(const std::string& query);
 struct BuildingDensity {
-    double coverage, weight;
+    double coverage, weight, height;
 };
 BuildingDensity buildingDensity(int id, V p);
 void loadPlaces(const std::filesystem::path& directory);

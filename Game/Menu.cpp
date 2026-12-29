@@ -186,7 +186,10 @@ void Hud::drawTour(const Display& u) {
     line(x, y - 27., edge, y - 27., 1., rule);
     action(x, y + 5., 109., GLFW_KEY_R, "换城市", "R");
     action(x + 122., y + 5., 143., GLFW_KEY_SPACE, "换街区", "Space");
-    const char* modes[] = {"步行", "驾车", "航拍"};
+    const char* modes[] = {"步行", "驾车",
+                           tour.ride != StreetTour::Fly ? "航拍"
+                           : tour.overhead              ? "远眺"
+                                                        : "俯瞰"};
     for (int j = 0; j < 3; ++j) {
         const double a = width * .5 + (j - 1) * 116.;
         bool active = j == int(tour.ride);
@@ -203,7 +206,8 @@ void Hud::drawTour(const Display& u) {
     if (u.uiTime - u.tourFail < 3.)
         text("未找到可通行的街道", width * .5, y - 70., 16., amber, .5);
     else if (!u.search && after + measure(coords, 14.) < width * .5 - 134.) {
-        text(tour.views[tour.ride].changed ? "Home 复位" : "拖动环视", width * .5 - 99., y - 53., 14., muted);
+        text(tour.views[tour.camera()].changed ? "Home 复位" : "拖动环视", width * .5 - 99., y - 53., 14.,
+             muted);
         action(width * .5 + 18., y - 54., 114., GLFW_KEY_F2, "隐藏", "F2");
     }
     if (!u.search)

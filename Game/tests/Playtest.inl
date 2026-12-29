@@ -467,6 +467,17 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                 "lost car angle");
         press(GLFW_KEY_RIGHT);
         auto flight = dragPreview();
+        clickAction(GLFW_KEY_3);
+        require(app.ui.tour.overhead && app.preview->drone.pitch < -.8 && app.preview->drone.pos == flight.pos,
+                "intersection view");
+        auto lower = dragPreview();
+        press(GLFW_KEY_3);
+        require(!app.ui.tour.overhead && app.preview->drone.yaw == flight.yaw &&
+                    app.preview->drone.pitch == flight.pitch, "lost horizon");
+        press(GLFW_KEY_3);
+        require(app.preview->drone.yaw == lower.yaw && app.preview->drone.pitch == lower.pitch,
+                "lost street view");
+        press(GLFW_KEY_3);
         clickAction(GLFW_KEY_T);
         require(app.preview->drone.yaw == flight.yaw && app.preview->drone.pitch == flight.pitch &&
                     app.preview->quad.heading == flight.yaw && app.preview->quad.velocity == V{},

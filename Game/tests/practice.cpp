@@ -67,7 +67,8 @@ void tourVisits(bool all) {
         Game fly;
         t.start(fly);
         check(fly.mode == Mode::Drone && fly.drone.pos.y > q.y + 100. && fly.body.pos == p &&
-                  fly.car.pos == q && fly.earth == walk.earth && !fly.autoNav,
+                  fly.car.pos == q && fly.earth == walk.earth && !fly.autoNav && fly.drone.pitch >= -.35 &&
+                  fly.drone.pitch < -.18 && fly.drone.yaw == fly.quad.heading,
               "aerial preview offset");
         fly.step({});
         check(fly.quad.impact < .1, "drone collision on entry");
