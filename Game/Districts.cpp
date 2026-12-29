@@ -1096,6 +1096,41 @@ template <class Output> void connect(Output& out, const Town& a, const Town& b) 
 // Secondary housing follows the measured 800 m built-up cells. This step
 // can only inspect completed roads and proposals, never query another Page.
 double earthworks(double, double, double, Pavement*, bool, const Page* fixed = nullptr);
+struct CourtyardLot {
+    int x, z, w, d;
+};
+// Lay out a single ensemble around an open garden. The longest wing
+// stands on the street opposite the open end. Keep pedestrian passages
+// between separate buildings, including where roof eaves protrude.
+int courtyard(std::array<CourtyardLot, 4>& lots, unsigned roads, uint32_t seed, bool depot, bool dense) {
+    int back = int((seed >> 19) & 3u);
+    for (int k = 0; k < 4; ++k)
+        if (!(roads & (1u << k)))
+            back = k;
+    bool closed = roads == 15 && dense && (seed & 3u) && !depot;
+    int n = 0;
+    auto wing = [&](int x, int z, int width, int depth) {
+        if (!(back & 1))
+            z = -z;
+        lots[n++] = back < 2 ? CourtyardLot{z, x, depth, width} : CourtyardLot{x, z, width, depth};
+    };
+    int north = 35 + int((seed >> 21) & 3u), depth = depot ? 22 : 14 + 2 * int((seed >> 3) & 3u);
+    int span = 56 + 4 * int((seed >> 6) & 3u);
+    wing(int((seed >> 29) & 3u) - 1, -north + depth / 2, span, depth);
+    int start = -north + depth + 8;
+    int end = closed ? 11 : 31 + int((seed >> 25) & 7u);
+    for (int side : {-1, 1}) {
+        auto code = seed >> (side < 0 ? 8 : 13);
+        int across = depot ? 24 : 14 + 2 * int(code & 3u);
+        int length = end - start - int((code >> 2) & 3u);
+        length = std::max(12, length - length % 2);
+        int edge = 34 + int((code >> 3) & 3u);
+        wing(side * (edge - across / 2), start + length / 2, across, length);
+    }
+    if (closed)
+        wing(int((seed >> 23) & 3u) - 2, 28, 36 + 6 * int((seed >> 16) & 3u), 16);
+    return n;
+}
 void fillQuarters(Page& a) {
     static_assert(cells == CityPage::columns && step == CityPage::step);
     if (index.density.empty() || d2(a.corner, {}) < square(25200.))
@@ -1202,7 +1237,20 @@ void fillQuarters(Page& a) {
         }
         return mask;
     };
-    for (int bin = 0; bin < cells * cells; ++bin) {
+    // Reconsider skipped cells after neighbouring roads are known. No
+    // new road, junction, coastal cut or duplicate survey is required.
+    constexpr int slots = cells * cells;
+    std::array<uint16_t, slots> vacant;
+    int count = 0;
+    for (int phase = 0; phase < slots + count; ++phase) {
+        bool extra = phase >= slots;
+        int bin = extra ? vacant[phase - slots] : phase;
+        if (extra) {
+            const unsigned edges = result->edges(bin);
+            if ((edges != 15 && edges != 7 && edges != 11 && edges != 13 && edges != 14) || a.heads[bin] ||
+                a.estates[bin])
+                continue;
+        }
         V p = result->origin(bin);
         V q = p - mid;
         Built local{};
@@ -1222,8 +1270,18 @@ void fillQuarters(Page& a) {
         block.seed = seedFor(col, row);
         Random rng{block.seed};
         double intensity = saturate((local.coverage - .051) * 2.17);
-        if (rng.next() > .39 + intensity * .568)
+        if (rng.next() > .39 + intensity * .568 && !extra) {
+            if (local.coverage >= .146)
+                vacant[count++] = uint16_t(bin);
             continue;
+        }
+        if (extra) {
+            // The fourth frontage is a stronger signal than a T junction.
+            // Retain breaks in the housing fabric, especially at low density.
+            double rate = (result->edges(bin) == 15 ? .51 : .196) + .514 * intensity;
+            if (rng.next() > std::min(.907, rate))
+                continue;
+        }
         bool skip = false;
         for (auto& t : a.towns) {
             V d = t.local(p);
@@ -1238,7 +1296,7 @@ void fillQuarters(Page& a) {
                 break;
             }
         }
-        if (skip || a.estates[bin])
+        if (skip || a.estates[bin] || (extra && block.apron))
             continue;
         // Roads run between the blocks. Subdivide the interior independently:
         // strips, deep yards, slab pairs, and four-sided courtyards. Only the
@@ -1252,26 +1310,26 @@ void fillQuarters(Page& a) {
         double border = naturalElevation(p.x, p.z);
         if (border < 1.9 || border > 5330.)
             continue;
-        unsigned access = streets(bin);
+        unsigned access = extra ? result->edges(bin) : streets(bin);
         if (!access)
             continue;
         double kind = rng.next();
         int pattern = depot ? 0 : kind < .29 ? 1 : kind < .58 ? 2 : kind < .88 ? 3 : 4;
         bool turn = (ward.next() > .49) != (rng.next() < .17);
         int splitX = int(rng.range(-8., 9.)), splitZ = int(rng.range(-10., 11.));
-        struct Lot {
-            int x, z, w, d;
-        };
-        std::array<Lot, 4> layout{};
+        std::array<CourtyardLot, 4> layout{};
         int number = 0;
         auto plots = [&](int l, int t, int r, int b, double lo, double hi) {
             int w = std::min(r - l, int(rng.range(lo, hi)));
             int d = std::min(b - t, int(rng.range((hi >= 47. ? 19. : 13.), hi >= 47. ? 36. : 32.)));
             int x = int(std::round(rng.range(l + .5 * w, r - .5 * w)));
             int z = int(std::round(rng.range(t + .5 * d, b - .5 * d)));
-            layout[number++] = turn ? Lot{z, x, d, w} : Lot{x, z, w, d};
+            layout[number++] = turn ? CourtyardLot{z, x, d, w} : CourtyardLot{x, z, w, d};
         };
-        if (pattern == 0) {
+        if (extra) {
+            pattern = depot ? 0 : 4;
+            number = courtyard(layout, access, mixBits(block.seed ^ 0xa82d5631u), depot, intensity > .57);
+        } else if (pattern == 0) {
             plots(-39, -39, 39, splitZ - 4, 44., 75.);
             plots(-39, splitZ + 4, 39, 39, 34., 73.);
         } else if (pattern == 1) {
@@ -1295,7 +1353,7 @@ void fillQuarters(Page& a) {
         block.climate = uint8_t(climateBand);
         block.finish = uint8_t((districtSeed >> 11) & 7u);
         for (int n = 0; n < number; ++n) {
-            if (n > 0 && rng.next() > .69 + .27 * intensity)
+            if (!extra && n > 0 && rng.next() > .69 + .27 * intensity)
                 continue;
             auto [x, z, w, d] = layout[n];
             V pos = p + V(x, 0., z);
@@ -1334,6 +1392,10 @@ void fillQuarters(Page& a) {
             double rise = pattern == 1 ? rng.range(.72, .946) : rng.range(.51, 1.38);
             if (n == 0 && high && (block.seed % 13u) == 0)
                 rise = 2.;
+            // A common storey line and a lower cross wing distinguish
+            // the court from unrelated towers in neighbouring blocks.
+            if (extra)
+                rise = n == 0 ? .87 + rise * .21 : n == 3 ? .49 : .57 + rise * .19;
             int stories = std::clamp(int(cap * rise / 3.23), 2, high ? 28 : 12);
             int wall = depot ? 2 : stories <= 3 ? 0 : high && rng.next() < .325 ? 6 : 4;
             if (depot)
@@ -1347,9 +1409,18 @@ void fillQuarters(Page& a) {
                               uint8_t(wall + (rng.next() < .5))};
         }
         if (block.occupied()) {
+            if (extra) {
+                bool complete = true;
+                for (int j = 0; j < number; ++j)
+                    complete = complete && block.plots[j].storeys && Forecourt(block, j, access).through;
+                if (!complete)
+                    continue;
+                ++result->infill;
+            }
             result->blocks.push_back(block);
             result->index[bin] |= uint16_t(result->blocks.size());
-            result->connect(bin, access);
+            if (!extra)
+                result->connect(bin, access);
         }
     }
     if (!result->blocks.empty())
@@ -1563,7 +1634,7 @@ void openCourts(Page& a) {
     for (auto& b : page.blocks) {
         int i = b.cell;
         if (!i || i < cells || i >= cells * (cells - 1) || i % cells == 0 || i % cells == cells - 1 ||
-            a.heads[i] || a.estates[i] || page.edges(i) != 15u) {
+            a.heads[i] || a.estates[i] || page.edges(i) != 15u || page.added(i)) {
             reserved[i] = 15;
             continue;
         }
@@ -1767,7 +1838,7 @@ void prepare(Page& out, int ix, int iz) {
                     clear = false;
             }
             block.verge = clear;
-            if (clear)
+            if (clear && !out.city->added(i))
                 makeSquare(out, block);
         }
     }
@@ -3318,6 +3389,11 @@ bool inNewStreetFixture(V p, double radius) {
     if (!block)
         return false;
     auto origin = area.city->origin(bin);
+    // Check the actual solid, not just the outline of a newly occupied
+    // lot. Pavements, courtyards and landings on the roof remain valid.
+    if (area.city->added(bin) &&
+        (districtObstacle(p + V{0., .005, 0.}, 0.) || p.y + .32 < earthFloor(p.x, p.z)))
+        return true;
     if (area.city->garden(bin)) {
         const Pocket square(*area.city, *block);
         if (square.probe(p, radius, false, -1.e6) > p.y ||

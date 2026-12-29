@@ -265,6 +265,8 @@ The fourteen building meshes and thirteen street or roof accessories are [tevy](
 
 ### Urban relief and service districts
 
+The optional courtyard pass uses existing density samples and completed street edges. It revisits empty plots bounded by at least three streets and excludes through roads, existing estates, unsupported grades and protected approaches. Its generated buildings and 384 × 384 single-channel night light field add no new geographic downloads. Night lighting is a projected approximation outside the range of individual lamps.
+
 [Copernicus DEM GLO-90](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) from the [public AWS mirror](https://registry.opendata.aws/copernicus-dem/), retrieved 2026-12-28. Attribution for the modified data in `uplands.bin`
 
 > produced using Copernicus WorldDEM-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved

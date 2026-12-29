@@ -136,7 +136,7 @@ void unstickStreets(Game& g) {
     auto& d = g.quad;
     V& fly = g.drone.pos;
     if (d.live && embedded(fly, d.spec().clearance)) {
-        const double ceiling = std::max(232., fly.y + 32.);
+        const double ceiling = std::max(232., fly.y + 164.);
         double highest = std::max(earthFloor(fly.x, fly.z), citySupport({fly.x, ceiling, fly.z}));
         // The skids and rotor envelope need clearance from the edge of
         // a lift house even if the centre itself is on a lower roof.

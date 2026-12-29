@@ -136,19 +136,19 @@ bool parkWalk(const CityPage& page, Random& r, unsigned visit, StreetStop& entry
 // This is a one-off search when entering a trial. Rank a short walk on
 // the page already in memory, then do floor and collision probes only
 // for the shortlist. The choices never feed back into town generation.
-bool streetWalk(const CityPage& page, size_t first, Random& random, StreetStop& result) {
+bool streetWalk(const CityPage& page, size_t first, Random& random, StreetStop& result, bool court = false) {
     struct Candidate {
         double score;
         const Quarter* block;
         int plot, side;
     };
     std::array<Candidate, 6> choices{};
-    size_t count = page.blocks.size();
+    size_t start = court ? page.primary() : 0, count = court ? page.infill : page.primary();
     bool across = random.next() < .225;
     bool forecourt = !across && random.next() < .43;
     bool housing = random.next() < .1875;
     for (size_t j = 0; j < std::min(size_t(120), count); ++j) {
-        const auto& b = page.blocks[(first + j) % count];
+        const auto& b = page.blocks[start + (first + j) % count];
         if (!b.verge || b.apron)
             continue;
         auto roads = page.edges(b.cell);
@@ -335,9 +335,12 @@ bool tryStreet(int id, unsigned seed, Random& r, StreetStop& target) {
             for (auto& page : cityPages(focus, 0.)) {
                 if (page->blocks.empty() || (page->place >= 0 && page->place != id))
                     continue;
-                auto first = size_t(r.next() * page->blocks.size());
+                // Offer a court as a separate choice. Established practice
+                // positions continue to use the original block sequence.
+                bool court = page->infill && (seed & 7u) == 5u;
+                auto first = size_t(r.next() * (court ? page->infill : page->primary()));
                 if (((seed & 7u) == 2 && parkWalk(*page, r, seed, target)) ||
-                    streetWalk(*page, first, r, target)) {
+                    streetWalk(*page, first, r, target, court)) {
                     if (flat(target.foot, p) < 4890. && viableStreet(target))
                         return true;
                 }
@@ -706,7 +709,7 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
                 double angle = r.range(0., 2. * pi);
                 auto pages = cityPages(city.pos + forward(angle) * r.range(1400., 2490.), 30.);
                 for (auto& page : pages) {
-                    auto count = page->blocks.size();
+                    auto count = page->primary();
                     auto first = size_t(r.next() * count);
                     if (((visit & 7u) == 2u && parkWalk(*page, r, visit, entry)) ||
                         ((visit & 7u) != 7u && streetWalk(*page, first, r, entry))) {

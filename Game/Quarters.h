@@ -55,6 +55,10 @@ struct CityPage {
     bool garden(int i) const { return (index[i] & 0x800u) != 0; }
     int place = -1;
     uint8_t lettering = 0;
+    // The second pass only adds plots, after the original street index.
+    uint16_t infill = 0;
+    size_t primary() const { return blocks.size() - infill; }
+    bool added(int i) const { return (index[i] & 0x7ffu) > primary(); }
     void frontages(std::vector<Link>& out) const;
     V origin(int i) const { return corner + V((i % columns + .5) * step, 0., (i / columns + .5) * step); }
     // Keep the four street edges in the free high bits. Empty neighbours

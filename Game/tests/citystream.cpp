@@ -105,6 +105,46 @@ void saveRecovery(V rail, V deck) {
         break;
     }
     require(cars, "no low-rise parking at test site");
+    // A position saved on a vacant site can be inside a courtyard wing
+    // after an update. Round-trip an obstructed and a clear position
+    // using the same save path that restores regular play.
+    int restoredBlocks = 0;
+    for (const char* name : {"Shanghai", "Quito"}) {
+        auto p = townSites().at(matchPlace(name).front()).pos;
+        for (auto& page : cityPages(p, 2260.)) {
+            if (!page->infill)
+                continue;
+            const auto& block = page->blocks[page->primary()];
+            require(page->added(block.cell), "courtyard identity");
+            auto lot = block.lot(page->origin(block.cell), 0);
+            Game saved, recovered, clean;
+            startExercise(saved, Exercise::Arcades);
+            saved.body.pos = saved.car.pos = lot.base;
+            saved.drone.pos = lot.base + V{0., 1.9, 0.};
+            saved.quad.start(saved.drone);
+            saved.mode = Mode::Drone;
+            double clock = saved.earth;
+            require(inNewStreetFixture(lot.base, 0.), "missing infill contact");
+            reload(saved, recovered);
+            require(!cityObstacle(recovered.car.pos, 1.15) && !cityObstacle(recovered.body.pos, .32) &&
+                        flat(lot.base, recovered.car.pos) <= 32.001 &&
+                        flat(lot.base, recovered.body.pos) <= 32.001 &&
+                        recovered.drone.pos.y >= lot.base.y + lot.size.y &&
+                        flat(recovered.drone.pos, saved.drone.pos) < .001 &&
+                        !cityObstacle(recovered.drone.pos, recovered.quad.spec().clearance) &&
+                        recovered.earth == clock,
+                    "restore from new wing");
+            reload(recovered, clean);
+            require(length(clean.body.pos - recovered.body.pos) < .00001 &&
+                        length(clean.car.pos - recovered.car.pos) < .00001 &&
+                        length(clean.drone.pos - recovered.drone.pos) < .00001,
+                    "courtyard recovery applied twice");
+            ++restoredBlocks;
+            break;
+        }
+    }
+    require(restoredBlocks == 2, "urban and hillside restore coverage");
+
     Game g, safe, again;
     startExercise(g, Exercise::Arcades);
     g.mode = Mode::Drone;

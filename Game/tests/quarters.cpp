@@ -13,6 +13,7 @@ int main(int argc, char** argv) {
     size_t total = 0, overlap = 0, high = 0, bad = 0, blocked = 0, drives = 0, water = 0, isolated = 0,
            streets = 0;
     int towns = 0, active = 0;
+    size_t open = 0, enclosed = 0;
     double worst = 0.;
     std::array<int, 5> kinds{};
     std::array<int, 4> roofCounts{}, climates{};
@@ -32,6 +33,16 @@ int main(int argc, char** argv) {
                 if (!q.occupied() || page->at(q.cell) != &q || q.layout >= kinds.size())
                     return 2;
                 ++kinds[q.layout];
+                if (page->added(q.cell)) {
+                    auto mask = page->edges(q.cell);
+                    auto n = std::count_if(q.plots.begin(), q.plots.end(),
+                                           [](auto& plot) { return plot.storeys > 0; });
+                    bool corner = mask == 7 || mask == 11 || mask == 13 || mask == 14;
+                    if ((!corner && mask != 15) || q.apron || q.courts || page->garden(q.cell) ||
+                        (corner && n != 3) || (n != 3 && n != 4))
+                        return 12;
+                    (n == 3 ? open : enclosed)++;
+                }
                 V p = page->origin(q.cell);
                 for (int i = 0; i < 4; ++i) {
                     if (!q.plots[i].storeys)
@@ -191,6 +202,9 @@ int main(int argc, char** argv) {
     std::cout << ", " << crossSections << " roof cross-section checks\n";
     std::cout << rows << " terraces, " << dwellings << " houses, " << valleys
               << " valley contacts, profile mask " << rowProfiles << "\n";
+    std::cout << open << " open and " << enclosed << " enclosed court groups on pre-existing lanes\n";
+    if (!open || !enclosed)
+        return 12;
     if (!rows || rowProfiles != 255 || valleys < 50)
         return 11;
     if (*std::min_element(roofCounts.begin(), roofCounts.end()) <= 0 ||
