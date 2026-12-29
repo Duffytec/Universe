@@ -402,6 +402,22 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
 
         V charge;
         int bay = g.site() ? -1 : roofCharger(g.drone.pos, charge);
+        if (bay < 0 && stats.visibleDock.y > 0. && !g.site()) {
+            double u, h;
+            if (v.project(stats.visibleDock, u, h)) {
+                double x0 = x * (1. + u), y0 = y * (1. - h) - 15.;
+                double range = length(stats.visibleDock - g.drone.pos);
+                auto c = fade(ink, .76);
+                circle(x0, y0, 9., c, 11.);
+                circle(x0, y0, 10.2, aqua, 1.36);
+                line(x0 + 1.6, y0 - 5.5, x0 - 3.2, y0 + .54, 1.87, white);
+                line(x0 - 3.2, y0 + .54, x0 + 3.1, y0 - .54, 1.87, white);
+                line(x0 + 3.1, y0 - .54, x0 - 1.3, y0 + 5.6, 1.87, white);
+                line(x0, y0 + 10.3, x0, y0 + 15., 1.42, aqua);
+                tile(x0 + 14., y0 - 9., 51., 18., c);
+                text(fmt("%.0f m", range), x0 + 39., y0, 12.2, aqua, .5);
+            }
+        }
         if (bay >= 0) {
             double dx = width - 109., dy = height * .5;
             V e = charge - g.drone.pos;

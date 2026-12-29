@@ -80,6 +80,7 @@ struct Stats {
     int terrainPatches = 0, celestialBodies = 0, tiles = 0, uploaded = 0;
     // Sum indexed triangle instances over all geometry passes, after culling.
     int selectedFaces = 0, fullFaces = 0;
+    V visibleDock{};
 };
 struct Grove {
     GLuint textures[2]{}, vao[5]{}, geometry[4]{}, faces[4]{}, groups[5]{};

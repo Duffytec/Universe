@@ -47,7 +47,7 @@ const Activity& activity(Exercise e) {
         {"沿街商铺", "开罗 · 清晨", "WASD 步行    C 接管汽车    V 无人机    M 地图", ""},
         {"街口起步", "东京 · 傍晚", "W 加速    A / D 转向    空格 制动    Tab 驾驶位", ""},
         {"街区散步", "里斯本 · 面包房", "WASD 步行    C 接管汽车    V 无人机    M 地图", ""},
-        {"屋顶航拍", "曼谷 · 河岸街区", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
+        {"屋顶航拍", "曼谷 · 河岸街区", "W / S 俯仰    Q / E 偏航    Ctrl 下降    G 停桨补电", ""},
         {"随机街巷", "全球 · 随机街区", "C 接管汽车    V 无人机    F6 返回后再选可换地点", ""},
         {"海湾航拍", "香港 · 生成海岸", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
         {"弯道进城", "上海 · 近郊", "W 起步    A / D 转向    N 导航    M 地图", ""},
@@ -575,9 +575,12 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
             g.distanceFactor = .801;
         } else if (e == Exercise::Rooftops) {
             g.command(Command::Drone);
-            V eye = p + V(61., 0., -43.);
-            eye.y = std::max(earthFloor(eye.x, eye.z) + 53., g.floorAt(eye) + 12.);
-            V target = p + V(-44., earthFloor(p.x, p.z) + 4., 28.);
+            g.droneCharge = 65.;
+            // Bangkok. The approach looks over the river ward toward pad 51.
+            V target = p + V{24., 10.54, -21.};
+            V eye = target + V{39., 80., -26.};
+            eye.y = std::max(target.y, g.floorAt(eye)) + 54.;
+            target.y += 7.8;
             auto sight = unit(target - eye);
             g.drone = {eye, azimuth(sight), asin(sight.y)};
             g.quad.start(g.drone);

@@ -1,6 +1,7 @@
 #include "Forecourt.h"
 #include "Landscape.h"
 #include "Wharf.h"
+#include "RoofDock.h"
 #include "World.h"
 #include <iostream>
 #include <set>
@@ -8,7 +9,7 @@
 using namespace tide;
 namespace {
 size_t doorways = 0, cargo = 0, fronts = 0, dry = 0, streetItems = 0, tiles = 0, pixels = 0, drives = 0,
-       vehicles = 0, lowRise = 0;
+       vehicles = 0, lowRise = 0, stations = 0;
 size_t failures = 0, walks = 0, terraces = 0, steps = 0;
 void check(bool ok, const char* message, V p = {}) {
     if (!ok && ++failures < 12)
@@ -97,12 +98,39 @@ void fixture() {
         check(image.pixels[i][0] == 255 && image.pixels[i + 6][0] == 0, "floating origin");
     }
 }
+void station(const Parcel& lot) {
+    if (!RoofDock::candidate(lot))
+        return;
+    RoofDock dock(lot, structure(lot));
+    if (dock.id < 0)
+        return;
+    ++stations;
+    V deck = lot.base + dock.deck;
+    V aim;
+    check(roofCharger(deck + V{0., 6., 0.}, aim) == dock.id && flat(deck, aim) < .001 &&
+              std::abs(aim.y - deck.y) < .001,
+          "dock lookup", deck);
+    for (int x : {-1, 1})
+        for (int z : {-1, 1}) {
+            V p = deck + V{x * dock.half, 6., z * dock.half};
+            check(std::abs(districtSupport(p) - deck.y) < .002, "dock edge outside roof", p);
+        }
+    for (int sign : {-1, 0, 1}) {
+        V panel = lot.base + dock.bank + V{0., .35, dock.spacing * sign};
+        check(std::abs(districtSupport(panel + V{0., 1., 0.}) - deck.y - dock.height) < .002 &&
+                  inNewStreetFixture(panel, .04),
+              "panel has no roof contact", panel);
+    }
+    V gap = lot.base + dock.bank + V{0., 1., dock.spacing * .5};
+    check(std::abs(districtSupport(gap) - deck.y) < .002, "gap between panels", gap);
+}
 void real(const CityPage& page, const Quarter& block, int k, YardCover& map, const Game& player) {
     V p = page.origin(block.cell);
     auto lot = block.lot(p, k);
     unsigned roads = page.edges(block.cell);
     Forecourt f(block, k, roads);
     ++doorways;
+    station(lot);
     cargo += f.cargo;
     V wall = p + f.door;
     wall.y = lot.base.y;
@@ -272,12 +300,12 @@ int main(int argc, char** argv) {
         }
     }
     std::cout << tiles << " pages " << doorways << " buildings " << cargo << " industrial " << fronts
-              << " direct entrances " << walks << " rear walks " << terraces << " short landings " << steps
-              << " stairways " << dry << " grip and clearance samples " << pixels << " texels " << streetItems
-              << " fixtures " << vehicles << " parked cars (" << lowRise << " low-rise) " << drives
-              << " quay samples " << profiles << " grade checks " << maxGrade << " maximum grade " << failures
-              << " failures in "
+              << " direct entrances " << stations << " charging bays " << walks << " rear walks " << terraces
+              << " short landings " << steps << " stairways " << dry << " grip and clearance samples " << pixels
+              << " texels " << streetItems << " fixtures " << vehicles << " parked cars (" << lowRise
+              << " low-rise) " << drives << " quay samples " << profiles << " grade checks " << maxGrade
+              << " maximum grade " << failures << " failures in "
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s\n";
-    return failures || doorways < 100 || !cargo || !lowRise || !vehicles || !streetItems || !pixels ||
-           fronts < doorways * .97 || fronts + walks + terraces != doorways || !drives;
+    return failures || doorways < 100 || !cargo || !stations || !lowRise || !vehicles || !streetItems ||
+           !pixels || fronts < doorways * .97 || fronts + walks + terraces != doorways || !drives;
 }

@@ -32,8 +32,8 @@ void verify(const Scene& s) {
     auto& b = reference.urban;
     require(b.blocks.size() == a.blocks.size() && a.parts.size() == b.parts.size() &&
                 a.canopy.size() == b.canopy.size() && a.lights.size() == b.lights.size() &&
-                a.parking.size() == b.parking.size() && a.pages.size() == b.pages.size() &&
-                a.district.p == b.district.p,
+                a.parking.size() == b.parking.size() && a.roofDocks == b.roofDocks &&
+                a.pages.size() == b.pages.size() && a.district.p == b.district.p,
             "different set");
     ++views;
     instances += a.parts.size();
@@ -117,6 +117,82 @@ void saveRecovery(V rail, V deck) {
     require(length(g.drone.pos - again.drone.pos) < .00001 && length(g.body.pos - again.body.pos) < .00001 &&
                 length(g.car.pos - again.car.pos) < .00001,
             "unobstructed save changed");
+}
+void checkDocks() {
+    auto wide = [](F p) { return V{p.x, p.y, p.z}; };
+    Scene s;
+    int stations = 0, panels = 0, landed = 0;
+    for (V city : {V{32474., 34., -47126.}, V{-1243368., 21., -2634869.}, V{336542., 76., 1691802.}}) {
+        for (int quality : {0, 1, 2}) {
+            visit(s, city, quality, false);
+            auto& cache = s.urban;
+            int local = 0;
+            for (auto& block : cache.blocks)
+                if (block.shape == Box || block.shape == Helio) {
+                    for (int i = 0; i < block.count; ++i) {
+                        auto& part = cache.parts[block.first + i];
+                        V c = wide(part.center) + cache.origin;
+                        if (block.shape == Helio) {
+                            require(quality > 0 && cityObstacle(c, .13), "absent PV contact");
+                            require(std::abs(citySupport(c + V{0., 1., 0.}) - c.y - .5 * part.y.y) < .002,
+                                    "PV support altitude");
+                            ++panels;
+                            continue;
+                        }
+                        if (part.mat != Dock)
+                            continue;
+                        V pad;
+                        int slot = roofCharger(c, pad);
+                        require(slot >= 12 && slot < 99 && flat(pad, c) < .001 && std::abs(pad.y - c.y) < .002,
+                                "district dock transform");
+                        if (flat(pad, city) < 120.)
+                            require(std::find(cache.roofDocks.begin(), cache.roofDocks.end(), pad) !=
+                                        cache.roofDocks.end(),
+                                    "missing approach beacon");
+                        require(std::abs(citySupport(c + V{0., 3., 0.}) - pad.y) < .002, "dock support");
+                        ++stations;
+                        ++local;
+                        if (landed >= 3 || landed != quality)
+                            continue;
+                        Game g;
+                        startExercise(g, Exercise::Rooftops);
+                        g.drone.pos = pad + V{.402, 1.1, -.177};
+                        g.quad.type = Quad::Platform(landed);
+                        g.quad.start(g.drone);
+                        g.quad.select(Quad::Rates, g.drone);
+                        Control descend;
+                        descend.collective = .08;
+                        for (int k = 0; k < 243; ++k)
+                            g.flyQuad(descend, tick);
+                        require(g.quadTouchdown() && !g.chargingQuad(), "district touchdown before disarm");
+                        g.droneCharge = 27.;
+                        g.switchMotors();
+                        for (int k = 0; k < 289; ++k)
+                            g.flyQuad({}, tick);
+                        require(g.chargingQuad() && g.droneCharge > 39., "roof supply");
+                        const auto file =
+                            std::filesystem::temp_directory_path() /
+                            ("tide-roof-" +
+                             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+                             ".tmp");
+                        Game other;
+                        bool ok = g.save(file) && other.load(file);
+                        std::filesystem::remove(file);
+                        require(ok && other.chargingQuad() && flat(g.drone.pos, other.drone.pos) < .002,
+                                "save on live dock");
+                        g.drone.pos.x = pad.x + 1.15;
+                        require(!g.chargingQuad(), "recharge outside bullseye");
+                        g.switchMotors();
+                        require(!g.quad.stopped, "motor restart on deck");
+                        ++landed;
+                    }
+                }
+            require(local != 0, "docks missing on low or high preset");
+        }
+    }
+    require(stations > 12 && panels >= 3 && panels % 3 == 0 && landed == 3, "incomplete dock trials");
+    std::cout << stations << " rooftop rings, " << panels << " panel contacts and " << landed
+              << " charging flights\n";
 }
 void checkFittings() {
     // Start at the rendered transform, not at the procedural collision
@@ -217,6 +293,7 @@ void await(Scene& s) {
 } // namespace
 int main(int argc, char** argv) {
     loadRelief(argc > 1 ? argv[1] : "Game/data");
+    checkDocks();
     checkFittings();
     const V sh{32592., 15., -47120.}, bk{-1243536., 25., -2634704.}, x{1., 0., 0.}, z{0., 0., 1.};
     for (V p : {sh, bk, V{.0, 2., .0}, V{339792., 24., 1690960.}}) {

@@ -4,6 +4,7 @@
 #include "Viaduct.h"
 #include "Quarters.h"
 #include "Forecourt.h"
+#include "RoofDock.h"
 #include "FittingContact.h"
 #include "Greenway.h"
 #include "Verge.h"
@@ -2958,6 +2959,14 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
                 if (outside > radius)
                     continue;
                 auto group = structure(lot);
+                if (q.y >= lot.size.y - .55 && RoofDock::candidate(lot)) {
+                    RoofDock dock(lot, group);
+                    if (dock.panel(q, radius)) {
+                        double h = lot.base.y + dock.bank.y + dock.height;
+                        if (landing ? h <= p.y + .46 : h > p.y)
+                            best = std::max(best, h);
+                    }
+                }
                 for (int j = 0; j < group.count(); ++j) {
                     auto& m = group.masses[j];
                     if (std::abs(q.x - m.base.x) > m.size.x * .5 + radius ||
@@ -3048,6 +3057,40 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
 // A restored position may predate the window fittings or the small car
 // parks. Never move a player simply for being on installed terrain, a
 // flight deck, or a street that has not gained either kind of object.
+int districtCharger(V p, V& centre) {
+    if (p.y < 7.0)
+        return -1;
+    auto& area = page(p.x, p.z);
+    if (!area.city)
+        return -1;
+    int bin = area.bucket(p.x, p.z);
+    auto b = area.city->at(bin);
+    if (!b)
+        return -1;
+    V origin = area.city->origin(bin);
+    double nearest = 10.6 * 10.6;
+    int id = -1;
+    for (int n = 0; n < 4; ++n) {
+        auto& plot = b->plots[n];
+        if (plot.storeys < 2 || p.y < plot.altitude * .25 + 6.)
+            continue;
+        auto lot = b->lot(origin, n);
+        double dz = p.y - lot.base.y - lot.size.y;
+        if (dz < -.25 || dz > 19. || !RoofDock::candidate(lot))
+            continue;
+        RoofDock dock(lot, structure(lot));
+        if (dock.id < 0)
+            continue;
+        V point = lot.base + dock.deck;
+        double range = d2(p, point);
+        if (range > nearest)
+            continue;
+        nearest = range;
+        id = dock.id;
+        centre = point;
+    }
+    return id;
+}
 bool inNewStreetFixture(V p, double radius) {
     auto& area = page(p.x, p.z);
     if (!area.city)
@@ -3060,7 +3103,16 @@ bool inNewStreetFixture(V p, double radius) {
     double best = -1.e6;
     for (int n = 0; n < 4; ++n) {
         auto& plot = block->plots[n];
-        if (!plot.storeys || plot.storeys > 4)
+        if (!plot.storeys)
+            continue;
+        if (plot.storeys >= 2 && p.y > plot.altitude * .25 + 6.) {
+            auto roof = block->lot(origin, n);
+            V delta = p - roof.base;
+            if (delta.y >= roof.size.y - .01 && delta.y < roof.size.y + RoofDock::height &&
+                RoofDock::candidate(roof) && RoofDock(roof, structure(roof)).panel(delta, radius))
+                return true;
+        }
+        if (plot.storeys > 4)
             continue;
         parkedContact(best, *area.city, *block, n, origin, p, radius, false);
         if (best > p.y)

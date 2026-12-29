@@ -13,6 +13,38 @@ static void check(bool ok, const char* what) {
     if (!ok)
         throw std::runtime_error(what);
 }
+void rooftopApproach() {
+    // Start in the actual Bangkok trial, with the initial heading and
+    // attitude. No position, acceleration or attitude edits after spawn.
+    Game g;
+    startExercise(g, Exercise::Rooftops);
+    Control keys;
+    double peak = 0., touch = 1.e6;
+    for (int i = 0; i < 2350; ++i) {
+        keys.move = i < 730;
+        keys.lift = i > 220 && i < 2190 ? -1. : 0.;
+        g.step(keys);
+        peak = std::max(peak, g.quad.impact);
+        if (g.quadTouchdown())
+            touch = std::min(touch, i * tick);
+    }
+    V centre;
+    check(peak < .17 && touch < 18. && g.quadTouchdown() && !g.quad.stopped, "height control landing");
+    check(roofCharger(g.drone.pos, centre) == 50 && flat(g.drone.pos, centre) < .45, "Bangkok pad alignment");
+    auto battery = g.droneCharge;
+    check(battery < 80. && !g.chargingQuad(), "rotors must stop before charging");
+    g.switchMotors();
+    for (int i = 0; i < 168; ++i)
+        g.step({});
+    check(g.chargingQuad() && g.droneCharge > battery + 7., "stopped after flare");
+    std::cout << "Bangkok 51, contact " << touch << " s at offset " << flat(g.drone.pos, centre)
+              << " m, battery " << battery << " to " << g.droneCharge << "\n";
+    g.switchMotors();
+    keys.lift = 1.;
+    for (int i = 0; i < 162; ++i)
+        g.step(keys);
+    check(!g.chargingQuad() && g.drone.pos.y > centre.y + 5., "manual liftoff from district roof");
+}
 void streetVisits(int count) {
     std::set<std::pair<int, int>> stops;
     int roads = 0, walks = 0;
@@ -293,6 +325,7 @@ int main(int argc, char** argv) {
         std::cout << "ok\n";
     }
     bool all = argc > 2 && std::string(argv[2]) == "--all";
+    rooftopApproach();
     streetVisits(all ? 512 : 16);
     countryVisits(all ? 768 : 12);
 }

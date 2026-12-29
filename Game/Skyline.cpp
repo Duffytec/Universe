@@ -1,4 +1,5 @@
 #include "Landscape.h"
+#include "RoofDock.h"
 #include "Workshop.h"
 #include "Viaduct.h"
 #include "Promenade.h"
@@ -190,6 +191,8 @@ bool cityObstacle(V p, double radius) {
 // A service bay sits flush on each stepped roof. Resolve its lot by
 // lattice coordinate without projecting or searching every roof.
 int roofCharger(V p, V& centre) {
+    if (!inCity(p, 0.))
+        return districtCharger(p, centre);
     if (p.x < 24. || p.x > 104. || p.z < -88. || p.z > 63. || p.y < 14. || p.y > 84.)
         return -1;
     int id = int(std::lround((p.x - 35.) / 29.)) + 3 * int(std::lround((p.z + 77.) / 43.));

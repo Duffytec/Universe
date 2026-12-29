@@ -143,7 +143,8 @@ bool Game::chargingQuad() const {
     if (site() || !quad.stopped || quad.rpm() > 320.)
         return false;
     V centre;
-    return roofCharger(drone.pos, centre) >= 0 && flat(drone.pos, centre) <= .862 && quadTouchdown();
+    return roofCharger(drone.pos, centre) >= 0 && flat(drone.pos, centre) <= .862 &&
+           std::abs(drone.pos.y - centre.y - quad.spec().skids) < .042 && quadTouchdown();
 }
 void Game::switchMotors() {
     if (mode != Mode::Drone)
@@ -159,7 +160,7 @@ void Game::switchMotors() {
     } else
         say("落地停稳后按 G 停桨");
 }
-void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, double power) {
+void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, double power, double clearance) {
     if (stopped) {
         collective = 0.;
         plant({}, dt, now);
@@ -200,12 +201,23 @@ void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, d
     double maximum = 4. * craft.thrust(craft.maxSpeed * supply);
     if (mode == Height) {
         double vz = in.lift * (in.lift > 0. ? craft.climb : craft.descend);
+        // The local altimeter can soften a commanded descent. It never
+        // selects a target, steers laterally, or retards the other modes.
+        if (vz < 0. && clearance < 12.)
+            vz = std::max(vz, -.36 - .648 * std::max(0., clearance));
         if (std::abs(vz) > .001)
             altitude = drone.pos.y;
         else
             vz = limit((altitude - drone.pos.y) * 1.7, 5.1);
         double az = std::clamp((vz - velocity.y) * 3.21, -7.32, 15.9);
-        double force = craft.mass * (g0 + az + .013 * velocity.y * std::abs(velocity.y));
+        // Reject the mean ground-effect thrust, leaving the moments of
+        // the four unequal rotor cushions to the attitude controller.
+        // Reduce thrust on a settled skid until the pilot requests climb.
+        if (clearance < std::min(.012, craft.skids * .21) && in.lift <= 0. && std::abs(velocity.y) < .69 &&
+            length(stick) < .035 && top().y > .977 && altitude <= drone.pos.y + .05)
+            az = std::min(az, -2.48);
+        double cushion = 1. + .25 * (boost[0] + boost[1] + boost[2] + boost[3]);
+        double force = craft.mass * (g0 + az + .013 * velocity.y * std::abs(velocity.y)) / cushion;
         collective = saturate(force / (maximum * std::max(.375, top().y)));
     } else if (in.collective >= 0.)
         collective = saturate(in.collective);
@@ -390,7 +402,8 @@ void Game::flyQuad(const Control& in, double dt) {
             d.ground(clearance);
         } else
             d.boost = {};
-        d.servo(in, drone, h, proper - dt + (k + 1) * h, droneCharge);
+        d.servo(in, drone, h, proper - dt + (k + 1) * h, droneCharge,
+                surface >= wave ? range - craft.skids : 1.e6);
         V travel = (previous + d.velocity) * (.5 * h);
         drone.pos.y += travel.y;
         moveSurface(drone.pos, travel, Mode::Drone);

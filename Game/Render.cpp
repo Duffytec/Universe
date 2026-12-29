@@ -1330,8 +1330,13 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             stamp(g.body.pos, g.body.yaw, .55, .47, .62);
         if (g.stage >= 3 && g.site() != 3)
             stamp(g.pad(), 0., 3.62, 3.48, .68);
+        if (g.mode == Mode::Drone && g.quad.live && v.exterior) {
+            const auto& quad = g.quad.spec();
+            stamp(g.drone.pos - V{0., quad.skids, 0.}, g.drone.yaw, quad.clearance * 1.09,
+                  quad.clearance * 1.26, .742);
+        }
         for (const auto& part : g.work.pieces) {
-            if (footprints == 4)
+            if (footprints >= 4)
                 break;
             if (part.site == g.site() && part.root() && part.radius() > .16)
                 stamp(part.p - V(0., .5 * part.size.y, 0.), part.yaw, .62 * part.size.x + .09,
@@ -2044,6 +2049,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                                                           : 0;
     stats.tiles = stats.uploaded = 0;
     stats.calls = stats.visible = stats.total = stats.terrainPatches = 0;
+    stats.visibleDock = {};
     stats.selectedFaces = stats.fullFaces = 0;
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -2101,6 +2107,21 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             checkpoint(1);
             if (!g.site()) {
                 s.streets(v.pos, stats.quality, streamStreets);
+                if (g.mode == Mode::Drone && g.quad.live) {
+                    // Only advertise one pad in the camera cone. This uses
+                    // the published street batch, never a second town query.
+                    double range = 132. * 132.;
+                    for (V p : s.urban.roofDocks) {
+                        double r = (p - v.pos).GetSquaredLength();
+                        if (r >= range || v.pos.y <= p.y + .5)
+                            continue;
+                        double u, h;
+                        if (!v.project(p, u, h) || std::abs(u) > .792 || std::abs(h) > .571)
+                            continue;
+                        range = r;
+                        stats.visibleDock = p;
+                    }
+                }
                 checkpoint(2);
                 shadeTown(s.urban.district);
                 shadeStreets(s.urban, v.pos);

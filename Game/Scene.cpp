@@ -1,5 +1,6 @@
 #include "Scene.h"
 #include "Forecourt.h"
+#include "RoofDock.h"
 #include "Streetfront.h"
 #include "Greenway.h"
 #include "Verge.h"
@@ -561,6 +562,39 @@ void pitchedRoof(Model& home, const Parcel& lot, V cap, V frame, double eye, boo
                           Box);
         }
 }
+void chargeRoof(Model& m, const Parcel& lot, const RoofDock& dock, bool close, int quality) {
+    // The marking is paint on the existing roof. Even at low detail,
+    // a pilot can still locate the landing ring and all three modules.
+    m.box(dock.deck + Y * .001, {2. * dock.half, .019, 2. * dock.half}, V(.429, .451, .428), Dock);
+    double turn = std::cos(gridNorth(lot.base)) * geography(lot.base).lat >= 0. ? pi : 0.;
+    for (int k = -1; k <= 1; ++k) {
+        V p = dock.bank + Z * (k * dock.spacing);
+        if (close && quality > 0) {
+            m.box(p + Y * (.5 * dock.height), {dock.width, dock.height, dock.depth}, V(.94, .971, 1.),
+                  Photovoltaic, Helio, turn);
+        } else {
+            V u = right(turn), v = -forward(turn);
+            m.put(p + Y * .485, u * dock.width, (Y * .893 - v * .45) * .091, (v * .893 + Y * .45) * 1.211,
+                  V(.107, .173, .227), RoofPanel, Box);
+            if (close)
+                m.box(p + Y * .199, {1.62, .391, .734}, pewter, Weatherboard);
+        }
+    }
+    if (!close)
+        return;
+    const V slate(.243, .266, .278);
+    double sign = dock.bank.x > dock.deck.x ? 1. : -1.;
+    V feed = dock.bank - X * (sign * 1.213) + Y * .022;
+    m.box(feed, {.092, .042, 5.12}, slate, Weatherboard);
+    double strip = std::abs(feed.x - dock.deck.x) - dock.half;
+    m.box(feed - X * (sign * .5 * strip), {strip, .042, .092}, slate, Weatherboard);
+    for (int i : {-1, 1}) {
+        V edge = dock.deck + X * (i * (dock.half - .08)) + Y * .014;
+        m.box(edge, {.133, .016, dock.half * 2.}, slate, Weatherboard);
+        for (int j : {-1, 1})
+            m.box(edge + Z * (j * 2.27) + Y * .022, {.126, .04, .298}, mint, StreetLED);
+    }
+}
 void worksRoof(Model& home, const Parcel& lot, bool detailed, int quality) {
     auto size = lot.size;
     V cap(.514, .551, .563);
@@ -847,7 +881,8 @@ void ledges(Model& m, double w, double h, double d, int layer, V frame, int qual
 // The silhouette and stepped roofline are independent of quality and distance.
 // Furnish the roofs and balconies only where those pieces can be resolved.
 void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame, double distance, double eye,
-               bool near, bool medium, int quality, bool district = false, unsigned facade = 0) {
+               bool near, bool medium, int quality, std::vector<V>* docks = nullptr, unsigned facade = 0) {
+    const bool district = docks != nullptr;
     auto shape = structure(lot);
     bool office = lot.use == Use::Business, house = lot.use == Use::House, factory = lot.use == Use::Works;
     for (int k = 0; k < shape.walls; ++k) {
@@ -892,6 +927,15 @@ void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame
                      {stairs.size.x + .281, .142, stairs.size.z + .291}, cap * .786, GravelRoof);
             double x = stairs.base.x < 0. ? stairs.size.x * .5 : -stairs.size.x * .5;
             home.box(stairs.base + V(x, 1.099, 0.), {.091, 2.219, 1.24}, ink, Panel);
+        }
+    }
+    if (district && medium && RoofDock::candidate(lot)) {
+        RoofDock dock(lot, shape);
+        if (dock.id >= 0) {
+            chargeRoof(home, lot, dock, near && eye > lot.size.y - 7., quality);
+            if (distance < 226.)
+                docks->push_back(lot.base + dock.deck);
+            return;
         }
     }
     if (!medium || factory || eye < lot.size.y - 15. || lot.floors < 3)
@@ -2687,6 +2731,7 @@ struct CityBuilder {
         cache.canopy.clear();
         cache.lights.clear();
         cache.parking.clear();
+        cache.roofDocks.clear();
         cache.yard = {};
         double litRange = 509.;
         Lists draft;
@@ -3239,7 +3284,7 @@ struct CityBuilder {
                     unsigned dressed =
                         elevation.dress(profile, b, area->edges(block.cell), eye - lot.base, quality);
                     apartment(house, lot, b.layer, paint, cap, frame, dist, eye.y - lot.base.y, dist < detailed,
-                              dist < middle, quality, true, dressed);
+                              dist < middle, quality, &cache.roofDocks, dressed);
                     if (dist < 710.) {
                         auto size = lot.size;
                         house.box(Y * (-.173), {size.x + 3.25, .447, size.z + 3.25}, V(.438, .44, .429),
@@ -3348,6 +3393,7 @@ struct CityBuilder {
                 save(Gable);
                 save(Hip);
                 if (dist < middle) {
+                    save(Helio);
                     save(Tube);
                     save(Bevel);
                     for (int k = RoofTanks; k <= RoofVents; ++k)

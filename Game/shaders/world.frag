@@ -826,22 +826,16 @@ void main(){
                     float value=code.g/code.r;
                     // Distinct values mark the axis of a parking row. The
                     // 8/3 m pitch divides a 96 m cell and the 4096 m rebase.
-                    float rowX=1.-smoothstep(.114,.298,value);
-                    float rowZ=smoothstep(.659,.914,value);
                     float closeYard=1.-smoothstep(44.,96.,dist);
-                    vec2 lanes=P.xz-streetGrid.xy;
-                    lanes=abs(lanes-96.*floor(lanes/96.+.5));
-                    // Interpolating two paving codes must not invent a third
-                    // surface between them. Restore the centre sample at
-                    // short range, leaving the outer verge softly filtered.
-                    if(closeYard>.001&&min(lanes.x,lanes.y)<13.){
+                    // Fetch the unfiltered centre only in the transition
+                    // between a row (9 or 244) and ordinary paving (82..162).
+                    // An interior parking sample already carries the right code.
+                    if(dist<96. && ((value>.038 && value<.32)||(value>.637&&value<.955))){
                         vec2 exact=texelFetch(pavingMap,ivec2(floor(pixel))+ivec2(1,963),0).rg;
-                        float restore=exact.r*closeYard;
-                        value=mix(value,exact.g,restore);
-                        rowX=mix(rowX,1.-step(.07,exact.g),restore);
-                        rowZ=mix(rowZ,step(.93,exact.g),restore);
+                        value=mix(value,exact.g,exact.r*closeYard);
                     }
-                    float row=max(rowX,rowZ);
+                    float row=max(1.-smoothstep(.114,.298,value),smoothstep(.659,.914,value));
+                    bool alongX=value<.5;
                     value=mix(value,.32157,row);
                     float cement=smoothstep(.279,.621,value);
                     vec2 pitch=abs(fract((P.xz+vec2(3.149,1.97))*.25)-.5)*4.;
@@ -870,10 +864,10 @@ void main(){
                         traffic=mix(traffic,tile,.48+.52*near);
                     }
                     if(row>.001){
-                        float t=rowX>rowZ?P.x:P.z;
+                        float t=alongX?P.x:P.z;
                         float pitch=abs(fract(t*.375+.5)-.5)/.375;
-                        float outwards=rowX>rowZ?lanes.y:lanes.x;
-                        float depth=abs(outwards-7.27);
+                        float roadAxis=alongX?P.z-streetGrid.y:P.x-streetGrid.x;
+                        float depth=abs(abs(roadAxis-96.*floor(roadAxis/96.+.5))-7.27);
                         float end=abs(depth-2.428);
                         float stripe=min(pitch,max(end,pitch-.404));
                         float mark=(1.-smoothstep(.031,.062+ds,stripe))*min(1.,.081/ds);
@@ -1120,22 +1114,22 @@ void main(){
     if(footprints>0 && dist<44. && n.y>.48 && (kind==45 || kind==15 || kind==4 || kind==5 || kind==19 || kind==12 || kind==7)){
         float ao=0.;
         for (int k=0;k<footprints;k++) {
-            vec4 c=contacts[2*k],axes=contacts[2*k+1];
+            vec4 c=contacts[2*k];
             vec2 d=P.xz-c.xy;
+            float lift=abs(P.y-c.z);
+            if(lift>.66 || (c.w<0. && dot(d,d)>10.))continue;
+            vec4 axes=contacts[2*k+1];
             vec2 q=vec2(dot(d,axes.xy),dot(d,axes.zw));
             if(c.w<0.) {
-                if(dot(d,d)>10.)continue;
                 // A soft floor pan with four darker contact patches directly
                 // below the 1.678 m track and 2.79 m wheelbase.
                 vec2 a=abs(q);
-                vec2 footprint=1.-smoothstep(vec2(.354,.378),vec2(1.013,.97),a);
+                float footprint=1.-smoothstep(.36,.995,max(a.x,a.y));
                 vec2 tyre=(a-vec2(.631,.5))*vec2(3.91,5.78);
                 float contact=1.-smoothstep(.054,1.,dot(tyre,tyre));
-                float lift=1.-smoothstep(.141,.581,abs(P.y-c.z));
-                ao=max(ao,lift*max(-c.w*footprint.x*footprint.y,.926*contact));
+                ao=max(ao,(1.-smoothstep(.141,.581,lift))*max(-c.w*footprint,.926*contact));
             } else {
-                float lift=clamp(1.-abs(P.y-c.z)*1.52,0.,1.);
-                ao=max(ao,c.w*lift*(1.-smoothstep(.06,1.30,dot(q,q))));
+                ao=max(ao,c.w*max(1.-lift*1.52,0.)*(1.-smoothstep(.06,1.30,dot(q,q))));
             }
         }
         result*=1.-ao*(1.-smoothstep(29.,42.,dist));
@@ -1204,7 +1198,8 @@ void main(){
         vec2 a=abs(p), q=abs(fract(p*.5)-.5);
         float grid=smoothstep(.494-aa*.25,.5,max(q.x,q.y));
         result*=.788-.266*grid*near;
-        float worn=.58+.42*texture(noiseMap,p*2.9).b;
+        vec3 grit=texture(noiseMap,p*2.9).rgb;
+        float worn=.58+.42*grit.b;
         float ring=1.-smoothstep(.058-aa,.058+aa,abs(r-1.796));
         float h=1.-smoothstep(-aa,aa,min(max(abs(a.x-.371)-.092,a.y-.724),max(a.y-.087,a.x-.339)));
         float bar=1.-smoothstep(-aa,aa,max(min(a.x,a.y)-.073,abs(max(a.x,a.y)-2.259)-.243));
@@ -1212,6 +1207,35 @@ void main(){
         result=mix(result,chalk,clamp(worn*max(h,ring),0.,1.));
         result+=vec3(.906,.574,.116)*bar*(.47+.54*(1.-day));
         result+=vec3(.28,.81,.636)*(1.-day)*exp(-abs(r-1.766)*5.)*.288;
+        if(dist<41.) {
+            // Four short arcs mark the 862 mm charging tolerance and leave
+            // the landing letter legible. The seams are in physical metres.
+            float arc=(1.-smoothstep(.019-aa,.019+aa,abs(r-.862)))*smoothstep(.264,.296,min(a.x,a.y));
+            result=mix(result,vec3(.42,.805,.712)*(.51+.448*vis),arc*worn*.855);
+            vec2 tile=fract(p*.5);
+            vec2 d=.5-abs(tile-.5);
+            float bolt=1.-smoothstep(.006,.011+aa,length(d-.032));
+            float seam=1.-smoothstep(.001,.004+aa,min(d.x,d.y));
+            float band=max(a.x,a.y);
+            float trim=1.-smoothstep(.083,.096+aa,abs(band-2.434));
+            float paint=mod(floor((p.x+p.y)*5.6),2.);
+            trim*=smoothstep(.47,.76,min(a.x,a.y));
+            result=mix(result,mix(vec3(.11,.133,.126),vec3(.936,.669,.219),paint)*(.215+.692*day)*(.53+.47*vis),
+                       trim*worn*(1.-smoothstep(.04,.14,aa)));
+            vec3 mineral=texture(noiseMap,p*.28).rgb;
+            float dust=smoothstep(.438,.882,mineral.r*.76+grit.g*.38);
+            float speckle=texture(noiseMap,p*8.3).g;
+            result*=.819+.136*mineral.b+.174*grit.r+.119*speckle-.138*dust-.324*seam-.46*bolt;
+            float shade=0.;
+            for(int k=0;k<footprints;++k) {
+                vec4 c=contacts[2*k],axes=contacts[2*k+1];
+                vec2 rel=P.xz-c.xy;
+                float fade=1.-smoothstep(.018,.56,abs(P.y-c.z));
+                vec2 q=vec2(dot(rel,axes.xy),dot(rel,axes.zw));
+                shade=max(shade,fade*max(c.w,0.)*exp(-dot(q,q)*2.54));
+            }
+            result*=1.-shade;
+        }
     }
 #endif
     if(world==0 && ascending==0) {

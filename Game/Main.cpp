@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1248;
+constexpr int lastScene = 1254;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1974,6 +1974,31 @@ Game scene(int n) {
             g.drone = {eye, azimuth(dir), asin(dir.y)};
             g.quad.start(g.drone);
         }
+    }
+    if (n >= 1249 && n <= 1254) {
+        g = Game{};
+        startExercise(g, Exercise::Rooftops);
+        // Replay actual forward and descend commands. Only the viewing
+        // angle and follow distance change between the instruments and
+        // the close views. No positional correction during touchdown.
+        int frames = n == 1249 ? 808 : n == 1250 ? 1083 : n == 1251 ? 1280 : 2484;
+        Control input;
+        for (int i = 0; i < frames; ++i) {
+            input.move = i < 730;
+            input.lift = i > 220 && i < 2190 ? -1. : 0.;
+            if (i == 2350)
+                g.switchMotors();
+            g.step(input);
+        }
+        if (n == 1249 || n == 1250)
+            g.drone.pitch = -1.482;
+        if (n >= 1251) {
+            g.thirdPerson = true;
+            g.distanceFactor = n == 1253 ? 1.48 : n == 1254 ? 3.9 : 2.41;
+            g.panSurface = n == 1251 ? -.59 : n == 1252 ? -.89 : n == 1253 ? 1.59 : .22;
+            g.tiltSurface = n == 1254 ? .487 : n == 1253 ? .552 : .125;
+        }
+        g.toastTime = 0.;
     }
     // Go through the live visit selector, without placing a separate camera.
     if (n >= 1241 && n < 1249) {
@@ -5622,10 +5647,10 @@ int main(int argc, char** argv) {
                             throw std::runtime_error("no route");
                         ui.frameRoute(g);
                     }
-                    if (i >= 1241 && i <= 1248) {
+                    if (i >= 1241 && i <= 1254) {
                         ui.title = ui.practiceOpen = ui.map = false;
                         ui.keyFocus = ui.trial = true;
-                        ui.exercise = int(Exercise::Backstreet);
+                        ui.exercise = int(i >= 1249 ? Exercise::Rooftops : Exercise::Backstreet);
                         ui.resetView(g);
                     }
                     if (i >= 1186 && i <= 1200) {

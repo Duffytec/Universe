@@ -196,6 +196,7 @@ struct Scene {
             double yaw;
         };
         std::vector<Parked> parking;
+        std::vector<V> roofDocks;
         std::array<float, 8> yard{};
         Town district;
         V centre{1.e9, 1.e9, 1.e9}, origin{};
