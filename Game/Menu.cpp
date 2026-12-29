@@ -186,6 +186,8 @@ void Hud::drawTour(const Display& u) {
     line(x, y - 27., edge, y - 27., 1., rule);
     action(x, y + 5., 109., GLFW_KEY_R, "换城市", "R");
     action(x + 122., y + 5., 143., GLFW_KEY_SPACE, "换街区", "Space");
+    if (city.field >= 0)
+        action(edge - 277., y + 5., 99., GLFW_KEY_P, tour.park == V{} ? "公园" : "换公园", "P");
     const char* modes[] = {"步行", "驾车",
                            tour.ride != StreetTour::Fly ? "航拍"
                            : tour.overhead              ? "远眺"
@@ -204,7 +206,7 @@ void Hud::drawTour(const Display& u) {
     text("进入", edge - 134., y + 5., 19., night);
     text("Enter", edge - 28., y + 5., 15., night, 1.);
     if (u.uiTime - u.tourFail < 3.)
-        text("未找到可通行的街道", width * .5, y - 70., 16., amber, .5);
+        text(u.parkMiss ? "附近没有可进入的新公园" : "未找到可通行的街道", width * .5, y - 70., 16., amber, .5);
     else if (!u.search && after + measure(coords, 14.) < width * .5 - 134.) {
         text(tour.views[tour.camera()].changed ? "Home 复位" : "拖动环视", width * .5 - 99., y - 53., 14.,
              muted);

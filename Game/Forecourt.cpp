@@ -1,5 +1,6 @@
 #include "Forecourt.h"
 #include "Pocket.h"
+#include "Parkland.h"
 #include "Streetfront.h"
 #include "Greenway.h"
 #include "Wharf.h"
@@ -265,6 +266,34 @@ void YardCover::paint(const CityPage& page) {
     for (int row = t; row <= b && row < CityPage::columns; ++row)
         for (int col = l; col <= r && col < CityPage::columns; ++col) {
             int i = row * CityPage::columns + col;
+            if (page.park(i)) {
+                Parkland park(page, i);
+                V p = park.origin - origin;
+                int x0 = std::max(0, int(p.x) - 46), x1 = std::min(width, int(p.x) + 46);
+                int z0 = std::max(0, int(p.z) - 46), z1 = std::min(height, int(p.z) + 46);
+                unsigned surface = uint8_t(park.kind == Parkland::Wood ? Finish::Paver : Finish::Concrete);
+                for (int z = z0; z < z1; ++z)
+                    for (int x = x0; x < x1; ++x) {
+                        double fraction = saturate(.5 - park.gap({x + .5 - p.x, 0., z + .5 - p.z}));
+                        if (fraction > .002)
+                            pixels[z * width + x] = {uint8_t(255. * fraction + .5),
+                                                     uint8_t(surface * fraction + .5)};
+                    }
+                for (int face = 0; face < 4; ++face) {
+                    Parkland::Rest a;
+                    if (!park.rest(face, a))
+                        continue;
+                    V local = a.p - origin;
+                    for (int z = std::max(z0, int(local.z) - 4); z < std::min(z1, int(local.z) + 4); ++z)
+                        for (int x = std::max(x0, int(local.x) - 4); x < std::min(x1, int(local.x) + 4); ++x) {
+                            double coverage = saturate(.5 - a.gap(origin + V{x + .5, 0., z + .5}));
+                            auto& pixel = pixels[z * width + x];
+                            if (coverage * 255. > pixel[0])
+                                pixel = {uint8_t(255. * coverage + .5), uint8_t(surface * coverage + .5)};
+                        }
+                }
+                continue;
+            }
             auto* block = page.at(i);
             if (!block)
                 continue;

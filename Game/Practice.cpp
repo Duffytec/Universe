@@ -10,6 +10,7 @@
 #include "Forecourt.h"
 #include "PowerWay.h"
 #include "Pocket.h"
+#include "Parkland.h"
 #include "Corridors.h"
 #include "Roads.h"
 
@@ -502,12 +503,64 @@ bool StreetTour::select(int requested, unsigned seed) {
             continue;
         if (tryStreet(id, seed, r, next)) {
             stop = next;
+            park = {};
             views = {};
             overhead = false;
             place = id;
             return true;
         }
     }
+    return false;
+}
+// Sample the current street page first. The first passing entrance offers
+// a walk through the trees, a car facing down a real lane and a drone
+// looking at the same park. No global index or off-screen actors.
+bool StreetTour::selectPark(unsigned seed) {
+    if (place < 0 || place >= int(townSites().size()) || townSites()[place].field < 0)
+        return false;
+    Random r{0x8f32be9du + seed * 0x9e3779b9u};
+    V city = townSites()[place].pos;
+    auto visitPage = [&](const CityPage& page) {
+        if (!page.parks || (page.place >= 0 && page.place != place))
+            return false;
+        unsigned first = unsigned(r.next() * 1024.);
+        unsigned stride = unsigned(r.next() * 512.) * 2 + 1;
+        for (unsigned j = 0; j < 1024; ++j) {
+            int i = int((first + j * stride) & 1023u);
+            if (!page.park(i))
+                continue;
+            Parkland stand(page, i);
+            if (flat(stand.origin, city) > 4830. || flat(stand.origin, stop.foot) < 60.)
+                continue;
+            unsigned start = unsigned(r.next() * 4.);
+            for (unsigned k = 0; k < 4; ++k) {
+                int face = int((start + k) & 3u);
+                if (!(stand.roads & (1u << face)))
+                    continue;
+                V out = Pocket::outward(face), f{-out.z, 0., out.x};
+                V mid = stand.path(face, 1.) + out * (48. - Parkland::gate) + f * 15.;
+                V foot = stand.path(face, .86), aim = stand.path(face, .51);
+                foot.y = earthFloor(foot.x, foot.z);
+                aim.y = earthFloor(aim.x, aim.z) + 1.076;
+                StreetStop candidate{mid, azimuth(f), r.range(8.17, 16.48), foot, aim};
+                if (!viableStreet(candidate))
+                    continue;
+                stop = candidate;
+                views = {};
+                overhead = true;
+                park = stand.origin;
+                park.y = earthFloor(park.x, park.z);
+                return true;
+            }
+        }
+        return false;
+    };
+    for (auto& page : cityPages(stop.foot, 0.))
+        if (visitPage(*page))
+            return true;
+    for (auto& page : cityPages(city, 2250.))
+        if (visitPage(*page))
+            return true;
     return false;
 }
 double StreetTour::hour() const {
@@ -541,6 +594,8 @@ void StreetTour::start(Game& g) const {
         V eye = g.car.pos + V{0., 111., 0.};
         if (auto a = views[camera()]; a.changed)
             g.drone = {eye, a.yaw, a.pitch};
+        else if (overhead && park != V{})
+            g.drone = {eye, azimuth(park - eye), asin(unit(park - eye).y)};
         else if (overhead)
             g.drone = {eye, wrap(here.yaw), -atan2(100., 83.)};
         else

@@ -2,6 +2,7 @@
 #include "Suburbs.h"
 #include "Quarters.h"
 #include "Pocket.h"
+#include "Parkland.h"
 #include "Verge.h"
 #include "Forecourt.h"
 #include "RoofDock.h"
@@ -310,6 +311,56 @@ bool Hud::neighbourhoodPlan(V origin, double span, double cx, double cy, double 
                 int bin = x + z * CityPage::columns;
                 if (auto b = page->at(bin))
                     plan(*page, *b, page->origin(bin));
+                else if (page->park(bin)) {
+                    Parkland grove(*page, bin);
+                    fill(grove.origin, 44., 44., ink({.186f, .427f, .318f, 1.f}, .728));
+                    if (blockDetail > .02)
+                        for (int face = 0; face < 4; ++face)
+                            if (grove.roads & (1u << face)) {
+                                int steps = grove.kind == Parkland::Avenue ? 1 : near > .012 ? 11 : 4;
+                                V a = project(grove.path(face, 0.));
+                                for (int n = 1; n <= steps; ++n) {
+                                    V b = project(grove.path(face, double(n) / steps));
+                                    // Width is measured across the grid axis in
+                                    // the paving atlas. Share the two cross-section
+                                    // vertices at each bend to avoid wedge gaps.
+                                    double thickness = std::max(1., 2. * px * grove.width);
+                                    double h = .5 * (thickness + 1. / scale);
+                                    if (fits(a, h) && fits(b, h)) {
+                                        double u = face < 2 ? 0. : h, v = face < 2 ? h : 0.;
+                                        float tag = -.99f + float(std::min(20., h * scale)) * .001f;
+                                        Point l{float(a.x + u), float(a.y + v), tag, 1, path};
+                                        Point r{float(a.x - u), float(a.y - v), tag, -1, path};
+                                        Point s{float(b.x - u), float(b.y - v), tag, -1, path};
+                                        Point t{float(b.x + u), float(b.y + v), tag, 1, path};
+                                        points.insert(points.end(), {l, r, s, s, t, l});
+                                    } else
+                                        mapStroke(a, b, thickness, path, pane);
+                                    a = b;
+                                }
+                                if (near > .11) {
+                                    Parkland::Rest seat;
+                                    if (grove.rest(face, seat)) {
+                                        mapStroke(project(seat.p - seat.u * .92),
+                                                  project(seat.p + seat.u * .92), std::max(1., px * .713), dark,
+                                                  pane);
+                                    }
+                                }
+                            }
+                    if (near > .01) {
+                        V q = project(grove.origin + grove.square);
+                        double r = px * grove.radius + 1.;
+                        if (fits(q, r))
+                            tile(q.x - r, q.y - r, 2 * r, 2 * r, path, -.9f, -.985f, .8f, .95f);
+                    }
+                    if (near > .012)
+                        for (int j = 0; j < Parkland::count; ++j)
+                            for (int i = 0; i < Parkland::count; ++i) {
+                                Parkland::Tree t;
+                                if (grove.tree(i, j, t) && t.ground())
+                                    crown(t.p, t.h, t.tone, t.type);
+                            }
+                }
             }
     }
     if (blockDetail <= .002)

@@ -8,6 +8,7 @@
 #include "Landscape.h"
 #include "Quarters.h"
 #include "RoofDock.h"
+#include "Forecourt.h"
 #include "Roads.h"
 using namespace tide;
 static void check(bool ok, const char* what) {
@@ -46,6 +47,51 @@ void rooftopApproach() {
     for (int i = 0; i < 162; ++i)
         g.step(keys);
     check(!g.chargingQuad() && g.drone.pos.y > centre.y + 5., "manual liftoff from district roof");
+}
+void parkVisits(bool all) {
+    unsigned towns = 0, parks = 0;
+    for (int id = 0; id < int(townSites().size()); ++id) {
+        auto& city = townSites()[id];
+        if (city.field < 0 ||
+            (!all && city.name != "Shanghai" && city.name != "Chongqing" && city.name != "London"))
+            continue;
+        ++towns;
+        StreetTour t;
+        check(t.select(id, 27), "no starting street");
+        V old = t.stop.foot;
+        if (!t.selectPark(23 + id)) {
+            check(t.stop.foot == old && t.park == V{}, "failed park move changed street");
+            continue;
+        }
+        ++parks;
+        auto p = t.stop.foot;
+        check(t.place == id && t.overhead && flat(p, t.park) < 50. && !cityObstacle(p, .55) &&
+                  !fieldObstacle(p, .55) && hardstanding(p, .23),
+              "unsafe park");
+        Game g;
+        t.ride = StreetTour::Drive;
+        t.start(g);
+        check(g.roadSeat() && g.body.pos == p && g.car.pos.y > 1. && roadSample(g.car.pos).paved() &&
+                  streetExit(g.car.pos, 3.88).connected(),
+              "park approach");
+        V car = g.car.pos;
+        if (!all || (parks & 7u) == 0) {
+            Control c;
+            c.move = 1.;
+            for (int k = 0; k < 290; ++k)
+                g.step(c);
+            check(flat(car, g.car.pos) > 5. && !g.water.contacts && roadSample(g.car.pos).paved(),
+                  "park departure");
+        }
+        Game h;
+        t.ride = StreetTour::Fly;
+        t.start(h);
+        check(h.mode == Mode::Drone && h.body.pos == p && h.car.pos == car &&
+                  forward(h.drone.yaw, h.drone.pitch).Dot(unit(t.park - h.drone.pos)) > .99999,
+              "park overhead");
+    }
+    check(parks >= 3 && (!all || parks > 650), "few parks");
+    std::cout << parks << " of " << towns << " cities with reachable park entries\n";
 }
 void checkPasses() {
     int drives = 0;
@@ -418,6 +464,7 @@ int main(int argc, char** argv) {
     bool all = argc > 2 && std::string(argv[2]) == "--all";
     tourVisits(all);
     checkPasses();
+    parkVisits(all);
     rooftopApproach();
     streetVisits(all ? 512 : 16);
     countryVisits(all ? 768 : 12);

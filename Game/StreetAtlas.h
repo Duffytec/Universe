@@ -1,5 +1,6 @@
 #pragma once
 #include "Forecourt.h"
+#include "Parkland.h"
 #include "Wharf.h"
 
 namespace tide {
@@ -47,6 +48,31 @@ struct StreetAtlas {
                 std::fill_n(dst + stride * z + x, width, roof);
         }
     }
+    // In an open park the second byte represents the canopy. The same
+    // two filtered shade taps used for the buildings give a soft shadow
+    // beyond the dynamic map, without drawing distant trees again.
+    static void paintPark(Pixel* dst, int stride, const Parkland& park) {
+        for (int z = 0; z < tile; ++z) {
+            Pixel* row = dst + stride * z;
+            bool lane = (z == 0 && (park.roads & 4)) || (z == tile - 1 && (park.roads & 8));
+            for (int x = 0; x < tile; ++x) {
+                V p{(x + .5) * metres - 48., 0., (z + .5) * metres - 48.};
+                bool road = lane || (x == 0 && (park.roads & 1)) || (x == tile - 1 && (park.roads & 2));
+                double walk = saturate(.68 - park.gap(p) * .147);
+                row[x] = {uint8_t(road ? 218 : 57 + int(52. * walk)), 0};
+            }
+        }
+        for (int j = 0; j < Parkland::count; ++j)
+            for (int i = 0; i < Parkland::count; ++i) {
+                Parkland::Tree t;
+                if (!park.tree(i, j, t))
+                    continue;
+                auto d = t.p - park.origin;
+                int x = int((d.x + 48.) / metres), z = int((d.z + 48.) / metres);
+                auto& shadow = dst[stride * z + x][1];
+                shadow = std::max(shadow, uint8_t(t.h * 1.54));
+            }
+    }
     // Visitors receive consecutive rows. At the vertical seam duplicate
     // one row on each side for bilinear filtering. The texture repeats
     // horizontally. No CPU mirror of the 1.76 MiB texture is retained.
@@ -57,21 +83,21 @@ struct StreetAtlas {
         startX = int(std::lround(centre.x / CityPage::step)) - cells / 2;
         startZ = int(std::lround((centre.z - townOffset) / CityPage::step)) - cells / 2;
         const int firstX = wrap(startX), firstZ = wrap(startZ);
-        std::array<const Quarter*, cells * cells> lots{};
-        std::array<uint8_t, cells * cells> links;
+        std::array<const CityPage*, cells * cells> lots{};
+        std::array<uint16_t, cells * cells> address;
+        constexpr int cols = CityPage::columns;
         for (auto& page : pages) {
             int x0 = int(std::lround(page->corner.x / CityPage::step)) - startX;
             int z0 = int(std::lround((page->corner.z - townOffset) / CityPage::step)) - startZ;
-            if (x0 >= cells || z0 >= cells || x0 <= -CityPage::columns || z0 <= -CityPage::columns)
-                continue;
-            for (auto& b : page->blocks) {
-                int x = x0 + b.cell % CityPage::columns, z = z0 + b.cell / CityPage::columns;
-                if (x < 0 || z < 0 || x >= cells || z >= cells)
-                    continue;
-                int i = ((firstZ + z) % cells) * cells + (firstX + x) % cells;
-                lots[i] = &b;
-                links[i] = uint8_t(page->edges(b.cell));
-            }
+            for (int row = std::max(-z0, 0); row < std::min(cols, cells - z0); ++row)
+                for (int col = std::max(-x0, 0); col < std::min(cols, cells - x0); ++col) {
+                    int n = row * cols + col;
+                    if (!(page->index[n] & 0xfffu))
+                        continue;
+                    int i = ((firstZ + z0 + row) % cells) * cells + (firstX + x0 + col) % cells;
+                    lots[i] = page.get();
+                    address[i] = uint16_t(n);
+                }
         }
         std::array<Pixel, tile * edge> pixels;
         for (int z = 0; z < cells; ++z) {
@@ -96,9 +122,13 @@ struct StreetAtlas {
                 int width = (x - left) * tile;
                 for (int k = left; k < x; ++k) {
                     auto dst = pixels.data() + tile * (k - left);
-                    if (auto lot = lots[row + k])
-                        paint(dst, width, *lot, links[row + k]);
-                    else
+                    if (auto page = lots[row + k]) {
+                        auto n = address[row + k];
+                        if (auto lot = page->at(n))
+                            paint(dst, width, *lot, page->edges(n));
+                        else
+                            paintPark(dst, width, Parkland(*page, n));
+                    } else
                         for (int t = 0; t < tile; ++t)
                             std::fill_n(dst + t * width, tile, Pixel{});
                 }

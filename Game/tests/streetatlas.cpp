@@ -12,6 +12,32 @@ void require(bool ok, const char* why) {
 }
 // A flat, full-image reference independent of the rolling layout.
 void paint(std::vector<Pixel>& dst, V centre, const CityPage& page) {
+    for (int bin = 0; bin < 1024; ++bin) {
+        if (!page.park(bin))
+            continue;
+        Parkland park(page, bin);
+        auto pos = park.origin - centre;
+        int start = int(pos.x / 8.) + edge / 2 - 6, top = int(pos.z / 8.) + edge / 2 - 6;
+        if (start < 0 || top < 0 || start + 12 > edge || top + 12 > edge)
+            continue;
+        auto at = [&](int i, int j) -> Pixel& { return dst[start + i + (top + j) * edge]; };
+        for (int z = 0; z < 12; ++z)
+            for (int x = 0; x < 12; ++x) {
+                V p{8. * x - 44., 0., 8. * z - 44.};
+                bool lane = (x == 0 && (park.roads & 1)) || (x == 11 && (park.roads & 2)) ||
+                            (z == 0 && (park.roads & 4)) || (z == 11 && (park.roads & 8));
+                at(x, z)[0] = uint8_t(lane ? 218 : 57 + int(52. * saturate(.68 - .147 * park.gap(p))));
+            }
+        for (int j = 0; j < 9; ++j)
+            for (int i = 0; i < 9; ++i) {
+                Parkland::Tree t;
+                if (!park.tree(i, j, t))
+                    continue;
+                auto p = t.p - park.origin;
+                auto& q = at(int(std::floor(p.x / 8.)) + 6, int(std::floor(p.z / 8.)) + 6);
+                q[1] = std::max(q[1], uint8_t(t.h * 1.54));
+            }
+    }
     for (auto& b : page.blocks) {
         auto loc = page.origin(b.cell) - centre;
         int col = int(loc.x / 8.) + edge / 2, row = int(loc.z / 8.) + edge / 2;

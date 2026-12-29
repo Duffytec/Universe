@@ -1,6 +1,7 @@
 #include "Scene.h"
 #include "Forecourt.h"
 #include "RoofPlant.h"
+#include "Parkland.h"
 #include "StreetSight.h"
 #include "Practice.h"
 #include "PowerWay.h"
@@ -400,6 +401,67 @@ void checkDistribution() {
     }
     require(total > 28 && posts > 10 && flights == 9, "wire trials incomplete");
     std::cout << posts << " masts, " << total << " wire transforms, " << flights << " rotor contacts\n";
+}
+void checkParkland() {
+    V site{33552., 0., -46448.};
+    Scene s;
+    int found = 0;
+    for (auto& page : cityPages(site, 1.))
+        for (int i = 0; i < 1024; ++i) {
+            if (!page->park(i) || page->origin(i) != site)
+                continue;
+            Parkland park(*page, i);
+            Parkland::Rest a;
+            require(park.kind == Parkland::Avenue && park.rest(1, a) && a.waste, "missing avenue");
+            Game g, restored, again;
+            startExercise(g, Exercise::Arcades);
+            g.body.pos = a.p;
+            g.mode = Mode::Foot;
+            reload(g, restored);
+            require(!cityObstacle(restored.body.pos, .32) && flat(restored.body.pos, a.p) < 2.,
+                    "park seat recovery");
+            reload(restored, again);
+            require(length(restored.body.pos - again.body.pos) < .0001, "seat recovery applied twice");
+            for (int quality : {0, 1, 2}) {
+                visit(s, park.path(1, .76) + V(0., 1.71, 0.), quality, false);
+                auto& cache = s.urban;
+                auto world = [&](F p) { return cache.origin + V{p.x, p.y, p.z}; };
+                int bench = 0, bin = 0, lamp = 0, light = 0;
+                for (auto& group : cache.blocks)
+                    for (int j = 0; j < group.count; ++j) {
+                        auto& inst = cache.parts[group.first + j];
+                        V p = world(inst.center);
+                        if (group.shape == StreetBench && length(p - a.p - stock(StreetBench).centre) < .001)
+                            ++bench;
+                        if (group.shape == StreetBin && length(p - a.bin - stock(StreetBin).centre) < .001)
+                            ++bin;
+                        if (group.shape == Box && inst.mat == float(StreetLED) &&
+                            length(p - a.post - V{0., 3.147, 0.}) < .001)
+                            ++lamp;
+                    }
+                for (auto p : cache.lights)
+                    if (length(world(p) - a.post - V{0., 3.112, 0.}) < .001)
+                        ++light;
+                require(bench == 1 && bin == 1 && lamp == 1 && light == 1, "park models or lights");
+                int stems = 0;
+                for (int j = 0; j < Parkland::count; ++j)
+                    for (int k = 0; k < Parkland::count; ++k) {
+                        Parkland::Tree t;
+                        if (!park.tree(k, j, t) || !t.ground())
+                            continue;
+                        V root = t.p - V(0., t.h * .031, 0.);
+                        int matches = 0;
+                        for (auto& item : cache.canopy)
+                            if (length(world(item.base) - root) < .001 && std::abs(item.h - t.h) < .0001)
+                                ++matches;
+                        require(matches == 1, "trunk/mesh disagreement");
+                        ++stems;
+                    }
+                require(stems >= 15, "empty park");
+                ++found;
+            }
+        }
+    require(found == 3, "avenue address");
 }
 void checkPlant() {
     // Existing flat roofs from the world survey. Cover the five compact
@@ -845,6 +907,7 @@ int main(int argc, char** argv) {
     checkDistribution();
     checkDocks();
     checkPlant();
+    checkParkland();
     checkFittings();
     const V sh{32592., 15., -47120.}, bk{-1243536., 25., -2634704.}, x{1., 0., 0.}, z{0., 0., 1.};
     for (V p : {sh, bk, V{.0, 2., .0}, V{339792., 24., 1690960.}}) {

@@ -545,6 +545,23 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         press(GLFW_KEY_ENTER);
         require(!app.ui.search && app.ui.tour.place == matchPlace("Shanghai").at(0), "tour search");
         clickAction(GLFW_KEY_1);
+        clickAction(GLFW_KEY_P);
+        auto park = app.ui.tour.park;
+        const auto gate = app.preview->body.pos;
+        require(park != V{} && flat(park, gate) < 50. && !cityObstacle(gate, .51), "no path at park entry");
+        press(GLFW_KEY_3);
+        require(app.ui.tour.overhead && app.preview->drone.pitch < -.9 &&
+                    unit(park - app.preview->drone.pos).Dot(forward(app.preview->drone.yaw, app.preview->drone.pitch)) > .99999,
+                "aerial park view");
+        press(GLFW_KEY_1);
+        clickAction(GLFW_KEY_ENTER);
+        require(g.mode == Mode::Foot && g.body.pos == gate, "park placement");
+        press(GLFW_KEY_F6);
+        require(app.preview->body.pos == gate, "park return");
+        press(GLFW_KEY_P);
+        require(app.ui.tour.park != V{} && app.ui.tour.park != park, "repeated park");
+        press(GLFW_KEY_SPACE);
+        require(app.ui.tour.park == V{}, "park camera retained on street");
         clickAction(GLFW_KEY_ESCAPE);
         require(!app.ui.roaming && !app.preview && app.ui.title && app.ui.titleItem == 3, "tour exit");
         log << "City tour, name search, drag on 3 platforms, idle, handover and return OK\n";

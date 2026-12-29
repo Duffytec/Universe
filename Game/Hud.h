@@ -167,6 +167,7 @@ struct Display {
     StreetTour tour;
     int tourChoice = 0;
     double tourFail = -100.;
+    bool parkMiss = false;
     int exercise = 0;
     int group() const { return exercise / exercisesPerGroup; }
     int choice() const { return exercise % exercisesPerGroup; }

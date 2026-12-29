@@ -10,6 +10,7 @@
 #include "Verge.h"
 #include "PowerWay.h"
 #include "Pocket.h"
+#include "Parkland.h"
 #include "Suburbs.h"
 #include "Coast.h"
 #include "Wharf.h"
@@ -1179,6 +1180,8 @@ void highOffice(Quarter& block, int n, double peak, double height, int col, int 
     if (b.levels() <= original)
         b.storeys = original;
 }
+bool allowParks = false;
+std::vector<uint64_t> steepParks;
 void fillQuarters(Page& a) {
     static_assert(cells == CityPage::columns && step == CityPage::step);
     if (index.density.empty() || d2(a.corner, {}) < square(25200.))
@@ -1475,8 +1478,66 @@ void fillQuarters(Page& a) {
                 result->connect(bin, access);
         }
     }
-    if (!result->blocks.empty())
+    if (result->blocks.empty())
+        return;
+    if (!allowParks) {
         a.city = result;
+        return;
+    }
+    // Complete vacant interior cells using the shared ground samples.
+    // The reservation cannot affect any terrain, road or building profile.
+    result->climate = uint8_t(climateBand);
+    auto freeBlock = [&](int bin) {
+        V p = result->origin(bin);
+        for (auto& t : a.towns) {
+            auto d = t.local(p);
+            if (std::max(std::abs(d.x) - t.halfX(), std::abs(d.z) - t.halfZ()) < 79.)
+                return false;
+        }
+        for (auto k = a.heads[bin]; k;) {
+            auto& ref = a.refs[k - 1];
+            auto& path = a.paths[ref.line];
+            auto d = p - path.a;
+            double along = saturate((d.x * path.axis.x + d.z * path.axis.z) * path.inv);
+            if (d2(p, path.a + path.axis * along) < square(70. + path.width))
+                return false;
+            k = ref.next;
+        }
+        int col = (bin % cells) * 2, row = (bin / cells) * 2;
+        double centre = height(col + 1, row + 1);
+        if (centre < 1.57 || centre > 3480.)
+            return false;
+        for (int z = 0; z <= 2; ++z)
+            for (int x = 0; x <= 2; ++x) {
+                if (x == 1 && z == 1)
+                    continue;
+                double y = height(col + x, row + z);
+                if (y < 1.27 || std::abs(y - centre) > (x == 1 || z == 1 ? 7.5 : 10.5))
+                    return false;
+            }
+        return true;
+    };
+    for (int bin = 0; bin < slots; ++bin) {
+        auto access = result->edges(bin);
+        if (result->at(bin) || !(access & (access - 1)) || a.estates[bin])
+            continue;
+        if (freeBlock(bin)) {
+            result->index[bin] |= 0x800u;
+            ++result->parks;
+        }
+    }
+    a.city = result;
+    if (result->parks && !steepParks.empty()) {
+        auto first = courtPageKey(a.corner);
+        for (auto it = std::lower_bound(steepParks.begin(), steepParks.end(), first);
+             it != steepParks.end() && *it < first + slots; ++it) {
+            int i = int(*it - first);
+            if (result->park(i)) {
+                result->index[i] &= uint16_t(~0x800u);
+                --result->parks;
+            }
+        }
+    }
 }
 
 // Sparse frontage completions are keyed by the same signed page address
@@ -1873,6 +1934,21 @@ void prepare(Page& out, int ix, int iz) {
     gradeEntrances(out);
     if (out.city) {
         reopenLinks(*out.city);
+        // The port survey runs before the approach lanes are attached.
+        // Keep its working area clear, including narrow causeways.
+        if (out.city->parks && !out.docks.empty())
+            for (int i = 0; i < cells * cells; ++i)
+                if (out.city->park(i)) {
+                    V p = out.city->origin(i);
+                    for (auto b : out.docks) {
+                        auto lane = b->approach(p.x, p.z);
+                        if (b->nearby(p.x, p.z, 193.) || lane.x * lane.x + lane.z * lane.z < square(92.)) {
+                            out.city->index[i] &= uint16_t(~0x800u);
+                            --out.city->parks;
+                            break;
+                        }
+                    }
+                }
         // Keep the approach to a bridge, dock or regional arterial
         // unobstructed. The last flag fits in the cell address word.
         for (auto& block : out.city->blocks) {
@@ -2081,7 +2157,8 @@ Sample inspect(double x, double z, double level = 1.e6, Sample* upper = nullptr,
                 s.yard = amount;
                 s.platform = y;
             }
-        }
+        } else if (a.city->park(bin))
+            s.built = true;
     }
     for (auto k = a.estates[bin]; k;) {
         auto& ref = a.lots[k - 1];
@@ -2260,21 +2337,20 @@ void footings(Page& a) {
 // Broad phase uses the existing 96 m road index. Only a moving root that
 // overlaps a pile asks for per-part tests, never the full visual mesh.
 
-void loadCourts(const std::filesystem::path& root, bool surveying) {
-    allowCourts = surveying;
-    steepLinks.clear();
-    if (surveying)
-        return;
-    std::ifstream f(root / "bypass.bin", std::ios::binary | std::ios::ate);
+namespace {
+// Both surveys store sorted 48-bit addresses. The high words identify
+// the page. The low word holds a cell or a directed street edge.
+bool loadExceptions(const std::filesystem::path& path, const char* tag, std::vector<uint64_t>& records,
+                    bool edges) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f)
-        return;
+        return false;
     auto size = std::streamoff(f.tellg());
     char title[8];
     f.seekg(0);
-    if (size < 8 || size > 1024 * 1024 || (size - 8) % 6 || !f.read(title, 8) ||
-        std::string(title, 8) != "FTBYP001")
+    if (size < 8 || size > 1024 * 1024 || (size - 8) % 6 || !f.read(title, 8) || std::string(title, 8) != tag)
         throw std::runtime_error("Invalid street survey");
-    steepLinks.reserve(size_t((size - 8) / 6));
+    records.reserve(size_t((size - 8) / 6));
     for (auto i = 8; i < size; i += 6) {
         unsigned char data[6];
         if (!f.read(reinterpret_cast<char*>(data), 6))
@@ -2283,12 +2359,23 @@ void loadCourts(const std::filesystem::path& root, bool surveying) {
         for (auto b : data)
             addr = (addr << 8) | b;
         int segment = addr & 65535u, block = segment / 2;
-        if (segment >= 2048 || (segment & 1 ? block >= cells * (cells - 1) : block % cells == cells - 1) ||
-            (!steepLinks.empty() && addr <= steepLinks.back()))
+        bool bad = edges ? (segment >= 2048 ||
+                            (segment & 1 ? block >= cells * (cells - 1) : block % cells == cells - 1))
+                         : segment >= cells * cells;
+        if (bad || (!records.empty() && addr <= records.back()))
             throw std::runtime_error("Invalid street survey index");
-        steepLinks.push_back(addr);
+        records.push_back(addr);
     }
-    allowCourts = true;
+    return true;
+}
+} // namespace
+void loadCourts(const std::filesystem::path& root, bool surveying) {
+    steepLinks.clear();
+    allowCourts = surveying || loadExceptions(root / "bypass.bin", "FTBYP001", steepLinks, true);
+}
+void loadParkland(const std::filesystem::path& root, bool surveying) {
+    steepParks.clear();
+    allowParks = surveying || loadExceptions(root / "trails.bin", "FTWALK01", steepParks, false);
 }
 void loadFrontages(const std::filesystem::path& root) {
     std::ifstream in(root / "lanes.bin", std::ios::binary);
@@ -2495,7 +2582,7 @@ bool YardCover::cropBlock(int x, int z, int span) {
         return false;
     int i = a.bucket(centre.x, centre.z);
     auto* block = a.city->at(i);
-    if (!block || !a.city->edges(i))
+    if ((!block && !a.city->park(i)) || !a.city->edges(i))
         return false;
     V offset = centre - a.city->origin(i);
     if (std::max(std::abs(offset.x), std::abs(offset.z)) + span * .5 > .5 * CityPage::step)
@@ -2524,9 +2611,10 @@ bool hardstanding(V p, double margin) {
         return false;
     int i = a.bucket(p.x, p.z);
     auto block = a.city->at(i);
-    if (!block)
-        return false;
     V q = p - a.city->origin(i);
+    if (!block)
+        return a.city->park(i) && (Quarter::road(q, a.city->edges(i)).paved(2.1 + margin) ||
+                                   Parkland(*a.city, i).paved(p, margin));
     if (a.city->garden(i) && Pocket(*a.city, *block).covers(p, margin))
         return true;
     if (Quarter::road(q, a.city->edges(i)).paved(2.1 + margin))
@@ -3154,6 +3242,8 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
         }
         return best;
     }
+    if (a.city && a.city->park(bin))
+        best = Parkland(*a.city, bin).probe(p, radius, landing, best);
     if (a.city)
         if (auto quarter = a.city->at(bin)) {
             if (a.city->garden(bin))
@@ -3439,7 +3529,7 @@ bool inNewStreetFixture(V p, double radius) {
     int bin = area.bucket(p.x, p.z);
     auto block = area.city->at(bin);
     if (!block)
-        return false;
+        return area.city->park(bin) && Parkland(*area.city, bin).probe(p, radius, false, -1.e6) > p.y;
     auto origin = area.city->origin(bin);
     // Check the actual solid, not just the outline of a newly occupied
     // lot. Pavements, courtyards and landings on the roof remain valid.

@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1361;
+constexpr int lastScene = 1377;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -65,7 +65,7 @@ static constexpr struct {
 constexpr int endStreetMap = firstStreetMap + int(std::size(planViews));
 static_assert(endStreetMap <= lastScene + 1);
 constexpr bool isStreetMap(int n) {
-    return n >= firstStreetMap && n < endStreetMap;
+    return (n >= firstStreetMap && n < endStreetMap) || n == 1370 || n == 1371;
 }
 void streetMapView(Display& ui, const Game& g, int n) {
     ui.title = ui.practiceOpen = false;
@@ -74,7 +74,7 @@ void streetMapView(Display& ui, const Game& g, int n) {
     ui.resetView(g);
     ui.alternate = true;
     ui.flatMap = false;
-    ui.zoom = planViews[n - firstStreetMap].zoom;
+    ui.zoom = n == 1370 ? 1.55 : n == 1371 ? 3.5 : planViews[n - firstStreetMap].zoom;
 }
 constexpr int firstTour = endStreetMap;
 constexpr struct {
@@ -143,6 +143,20 @@ constexpr struct {
 constexpr int endTour = firstTour + int(std::size(tourScenes));
 static_assert(endTour <= lastScene + 1);
 void tourScene(Display& ui, Game& g, int n) {
+    if (n >= 1372 && n <= 1377) {
+        int id = n - 1372;
+        g = Game{};
+        ui.title = ui.roaming = ui.keyFocus = true;
+        ui.trial = ui.practiceOpen = ui.map = false;
+        ui.tour = {};
+        if (!ui.tour.select(matchPlace(id < 4 ? "Shanghai" : "Chongqing").at(0), 27) ||
+            !ui.tour.selectPark(id < 4 ? 112u : 55u))
+            throw std::runtime_error("No park destination");
+        ui.tour.ride = id == 1 ? StreetTour::Drive : id == 2 || id == 5 ? StreetTour::Fly : StreetTour::Walk;
+        ui.tour.light = id == 3 ? 4 : 0;
+        ui.tour.start(g);
+        return;
+    }
     if (n < firstTour || n >= endTour)
         return;
     const auto& scene = tourScenes[n - firstTour];
@@ -165,7 +179,7 @@ void tourScene(Display& ui, Game& g, int n) {
 }
 Game scene(int n) {
     if (isStreetMap(n))
-        n = planViews[n - firstStreetMap].view;
+        n = n >= 1370 ? 1362 : planViews[n - firstStreetMap].view;
     Game g;
     g.proper = 23;
     g.earth = 23;
@@ -2085,6 +2099,32 @@ Game scene(int n) {
             g.quad.start(g.drone);
         }
     }
+    // Street-height and aerial views of the same three park layouts.
+    if (n >= 1362 && n <= 1369) {
+        struct Walk {
+            double x, z, u, v, clock;
+        };
+        const Walk lanes[] = {{34642.2, -46536.31, 34609.25, -46541.92, 14.28},
+                              {34545.46, -46938.97, 34510.17, -46931.23, 8.84},
+                              {33585.9, -46448., 33552., -46448., 15.34},
+                              {5143821.18, -6654669.36, 5143824.74, -6654700.89, 11.27}};
+        auto s = lanes[(n - 1362) % 4];
+        V eye(s.x, earthFloor(s.x, s.z) + 1.71, s.z);
+        V aim(s.u, earthFloor(s.u, s.v) + 1.7, s.v);
+        if (n >= 1366)
+            eye = aim + unit(eye - aim) * 58. + V(18., 62., 22.);
+        auto d = unit(aim - eye);
+        g = Game{};
+        startExercise(g, Exercise::Bends);
+        g.mode = Mode::Drone;
+        g.thirdPerson = false;
+        g.toastTime = 0.;
+        g.quad.live = false;
+        g.drone = {eye, azimuth(d), asin(d.y)};
+        g.earth = g.proper =
+            std::fmod(86400. + (s.clock - 7.5 - geography(eye).lon * 12. / pi) * 3600., 86400.);
+        g.traffic.neighbourhood(0., g.earth, eye, g.body.pos, g.car.pos, {}, g.car.yaw, {});
+    }
     // Low drone passes over service roofs, including a working recharge pad.
     if (n >= 1353 && n <= 1361) {
         struct Deck {
@@ -2944,8 +2984,9 @@ struct Controller {
         preview.reset();
         prepared = -1;
     }
-    void visitStreet(int id) {
-        if (!ui.tour.select(id, visits++)) {
+    void visitStreet(int id, bool park = false) {
+        if (!(park ? ui.tour.selectPark(visits++) : ui.tour.select(id, visits++))) {
+            ui.parkMiss = park;
             ui.tourFail = ui.uiTime;
             return;
         }
@@ -3465,8 +3506,8 @@ struct Controller {
                 ui.actions.clear();
                 return;
             }
-            if (k == GLFW_KEY_R || k == GLFW_KEY_SPACE) {
-                visitStreet(k == GLFW_KEY_R ? -1 : ui.tour.place);
+            if (k == GLFW_KEY_R || k == GLFW_KEY_SPACE || k == GLFW_KEY_P) {
+                visitStreet(k == GLFW_KEY_R ? -1 : ui.tour.place, k == GLFW_KEY_P);
                 return;
             }
             if (k == GLFW_KEY_ENTER)

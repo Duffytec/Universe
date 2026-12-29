@@ -6,6 +6,7 @@
 #include "Verge.h"
 #include "PowerWay.h"
 #include "Pocket.h"
+#include "Parkland.h"
 #include "Wharf.h"
 #include "Promenade.h"
 #include "Suburbs.h"
@@ -3578,6 +3579,95 @@ struct CityBuilder {
         // lot more than a kilometre away has just its exterior envelope.
         double horizon = quality == 2 ? 4420. : quality == 1 ? 3470. : 2660.;
         cache.pages = cityPages(eye, horizon + 87.);
+        // Full block parks have no building record. Walk only the clipped
+        // city grid, and thin out individual crowns at different distances.
+        const double trees = quality == 2 ? 1270. : quality ? 935. : 673.;
+        for (const auto& area : cache.pages) {
+            if (!area->parks)
+                continue;
+            auto lo = [&](double a) { return std::max(0, int(std::floor((a - trees) / CityPage::step))); };
+            auto hi = [&](double a) {
+                return std::min(CityPage::columns - 1, int(std::floor((a + trees) / CityPage::step)));
+            };
+            V local = eye - area->corner;
+            for (int row = lo(local.z); row <= hi(local.z); ++row)
+                for (int col = lo(local.x); col <= hi(local.x); ++col) {
+                    int index = row * CityPage::columns + col;
+                    if (!area->park(index))
+                        continue;
+                    V centre = area->origin(index);
+                    double dx = eye.x - centre.x, dz = eye.z - centre.z;
+                    if (dx * dx + dz * dz > trees * trees)
+                        continue;
+                    Parkland stand(*area, index);
+                    double distance2 = dx * dx + dz * dz;
+                    if (distance2 < 257. * 257.) {
+                        // One draw range per stock shape in a park. The
+                        // shadow and main passes use the same instances.
+                        double level = 0.;
+                        int number = 0;
+                        for (int face = 0; face < 4; ++face) {
+                            Parkland::Rest a;
+                            if (!stand.rest(face, a))
+                                continue;
+                            level += a.p.y;
+                            ++number;
+                            double yaw = azimuth(-a.w);
+                            bool close = distance2 < 174. * 174.;
+                            if (close) {
+                                Model seat(draft, a.p, yaw);
+                                seat.stockPart(StreetBench);
+                                if (a.waste)
+                                    Model(draft, a.bin, yaw).stockPart(StreetBin);
+                            }
+                            Model post(draft, a.post, yaw);
+                            const V metal(.184, .208, .194);
+                            post.box({0., 1.495, 0.}, {.116, 3.136, .116}, metal);
+                            post.box({0., 3.147, 0.}, {.246, .231, .246}, V(.902, .801, .624), StreetLED);
+                            post.box({0., 3.292, 0.}, {.359, .076, .359}, metal);
+                            cache.lights.push_back(floats(a.post + Y * 3.112 - shift));
+                            if (close && quality) {
+                                post.box({0., .194, 0.}, {.303, .474, .303}, metal);
+                                post.box({0., .422, 0.}, {.344, .044, .344}, pewter);
+                                post.box({0., 3.011, 0.}, {.281, .06, .281}, metal);
+                            }
+                        }
+                        if (number > 0) {
+                            V c = stand.origin + Y * (level / number + 1.47);
+                            for (int shape : {int(Box), int(StreetBench), int(StreetBin)}) {
+                                auto& parts = draft[shape];
+                                if (parts.empty())
+                                    continue;
+                                cache.blocks.push_back(
+                                    {c, 56., int(cache.parts.size()), int(parts.size()), Shape(shape)});
+                                cache.parts.insert(cache.parts.end(), parts.begin(), parts.end());
+                                parts.clear();
+                            }
+                        }
+                    }
+                    for (int j = 0; j < Parkland::count; ++j)
+                        for (int i = 0; i < Parkland::count; ++i) {
+                            Parkland::Tree t;
+                            if (!stand.tree(i, j, t))
+                                continue;
+                            double reach = trees * (.539 + .369 * t.yaw / (2. * pi) + .078 * t.tone);
+                            V d = t.p - eye;
+                            if (d.x * d.x + d.z * d.z > reach * reach || !t.ground())
+                                continue;
+                            plant(t.p - Y * (.031 * t.h), t.h, t.yaw, t.tone, t.type);
+                            if (quality && distance2 < 218. * 218. && stand.kind != Parkland::Avenue &&
+                                stand.gap(t.p - stand.origin) > 8.1 && t.tone > .413) {
+                                int cluster = stand.climate == Quarter::Dry ? 1 : quality + 1;
+                                for (int k = 0; k < cluster; ++k) {
+                                    V pos = t.p + right(t.yaw + k * .67) * (1.392 + .313 * k);
+                                    pos.y = earthFloor(pos.x, pos.z);
+                                    if (pos.y > 1.)
+                                        plant(pos, .762 + .773 * t.tone + .183 * k, t.yaw - k, 1. - t.tone, 2);
+                                }
+                            }
+                        }
+                }
+        }
         for (auto& area : cache.pages)
             for (const auto& block : area->blocks) {
                 V p = area->origin(block.cell);

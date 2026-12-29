@@ -66,11 +66,14 @@ struct CityPage {
     // Bit 11 is free between the 1-based block number and road mask.
     // The sorted list has one 32-bit entry per landscaped corner.
     std::vector<uint32_t> squares;
-    bool garden(int i) const { return (index[i] & 0x800u) != 0; }
+    // Occupied cells address a pocket garden. Empty cells need no
+    // additional address and reuse the bit for a full-sized park.
+    bool garden(int i) const { return (index[i] & 0x800u) && (index[i] & 0x7ffu); }
+    bool park(int i) const { return (index[i] & 0xfffu) == 0x800u; }
     int place = -1;
-    uint8_t lettering = 0;
+    uint8_t lettering = 0, climate = 0;
     // The second pass only adds plots, after the original street index.
-    uint16_t infill = 0;
+    uint16_t infill = 0, parks = 0;
     size_t primary() const { return blocks.size() - infill; }
     bool added(int i) const { return (index[i] & 0x7ffu) > primary(); }
     void frontages(std::vector<Link>& out) const;
@@ -95,6 +98,7 @@ struct CityPage {
     }
 };
 void loadFrontages(const std::filesystem::path& root);
+void loadParkland(const std::filesystem::path& root, bool surveying);
 void loadCourts(const std::filesystem::path& root, bool surveying);
 inline uint64_t courtPageKey(V corner) {
     int x = int(std::lround(corner.x / townPitch + .5));

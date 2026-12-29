@@ -286,7 +286,9 @@ void loadRelief(const std::filesystem::path& directory, GroundData level) {
             loadRoadside(directory);
         if (level != GroundData::Terrain && level != GroundData::RuralSurvey)
             loadFrontages(directory);
-        if (level == GroundData::Full || level == GroundData::CourtSurvey) {
+        if (level == GroundData::Full || level == GroundData::ParkSurvey)
+            loadParkland(directory, level == GroundData::ParkSurvey);
+        if (level == GroundData::Full || level == GroundData::CourtSurvey || level == GroundData::ParkSurvey) {
             loadBerths(directory);
             loadCourts(directory, level == GroundData::CourtSurvey);
         }

@@ -76,6 +76,7 @@ struct StreetStop {
 struct StreetTour {
     enum Ride { Walk, Drive, Fly };
     StreetStop stop;
+    V park{};
     int place = -1, light = 0;
     Ride ride = Walk;
     struct Aim {
@@ -88,6 +89,7 @@ struct StreetTour {
     void turn(Game&, double yaw, double pitch);
     // A negative place samples the globe. Failed searches retain the previous view.
     bool select(int requested, unsigned seed);
+    bool selectPark(unsigned seed);
     double hour() const;
     void start(Game& fresh) const;
 };
