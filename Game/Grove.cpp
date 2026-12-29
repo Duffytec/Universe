@@ -193,13 +193,37 @@ void Grove::draw(const View& view, const Scene& scene, int pass, Stats& stats, c
             if (!view.visible(c, p.h * .87))
                 continue;
         }
+        if (species < 3) {
+            float fade = p.lost(d2);
+            if (fade >= 1.f)
+                continue;
+            p.kind = float(species) + .875f * fade;
+        }
         double near = (pass == 0   ? (stats.quality == 2 ? 4.15
                                       : stats.quality    ? 2.45
                                                          : 1.18)
                        : pass == 2 ? 1.85
                                    : 1.2);
         double threshold = std::clamp(near * p.h * (.91 + .18 * p.tone), 3., 43.);
-        int group = (species != 3 && d2 > threshold * threshold) ? 4 : species;
+        double limit2 = threshold * threshold;
+        if (pass == 0 && species < 3) {
+            // Bit 3 marks a transient blend, the fractional part the fraction
+            // of pixels assigned to the cutout. Keep both instances at 32 B.
+            double lo = stats.quality ? .585 : .705;
+            double hi = stats.quality ? 1.17 : 1.46;
+            if (d2 >= hi * limit2) {
+                visible[4].push_back(p);
+                continue;
+            }
+            if (d2 > lo * limit2) {
+                float blend = float(smooth((d2 / limit2 - lo) / (hi - lo)));
+                p.kind = float(8 + species) + .875f * blend;
+                visible[4].push_back(p);
+            }
+            visible[species].push_back(p);
+            continue;
+        }
+        int group = (species != 3 && d2 > limit2) ? 4 : species;
         visible[group].push_back(p);
     }
     if (!pass)

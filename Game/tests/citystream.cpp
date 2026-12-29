@@ -8,6 +8,7 @@
 #include "NightStreets.h"
 #include <cstring>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 using namespace tide;
 namespace {
@@ -893,6 +894,45 @@ void checkStreetGlow() {
     std::cout << "Night lamps " << batch.lights.size() << ", " << remote << " lit samples beyond 186 m, "
               << probes << " kernel probes, max flux error " << error << "\n";
 }
+void checkCanopy() {
+    int kept = 0, thinning = 0;
+    Scene s;
+    for (int q : {0, 1, 2}) {
+        StreetTour tour;
+        tour.select(matchPlace("Shanghai").front(), 27);
+        Game g;
+        tour.ride = StreetTour::Drive;
+        tour.start(g);
+        V start = g.car.pos;
+        std::map<std::pair<float, float>, Plant> previous;
+        for (int i = -2; i < 4; i++) {
+            V eye = start + forward(g.car.yaw) * (i * 36.);
+            s.moving.origin = start;
+            s.plants.clear();
+            s.streets(eye, q, false);
+            std::map<std::pair<float, float>, Plant> present;
+            for (auto& tree : s.plants)
+                if (tree.kind < 2.f)
+                    present[{tree.base.x, tree.base.z}] = tree;
+            for (auto& [pos, a] : previous) {
+                double d2 = (start + V(a.base.x, a.base.y + .5 * a.h, a.base.z) - eye).GetSquaredLength();
+                auto fade = a.lost(d2);
+                require(a.lost(0.) == 0.f && a.lost(2000. * 2000.) == 1.f && a.lost(d2 + .02) >= fade,
+                        "canopy range");
+                if (fade >= .999f)
+                    continue;
+                auto t = present.find(pos);
+                require(t != present.end() && !std::memcmp(&t->second, &a, sizeof(a)),
+                        "tree changed inside fade range");
+                ++kept;
+                thinning += fade > 0.f;
+            }
+            previous.swap(present);
+        }
+    }
+    require(kept > 500 && thinning > 20, "canopy transitions not covered");
+    std::cout << kept << " stable trees, " << thinning << " in last range\n";
+}
 void await(Scene& s) {
     require(s.cityJob.valid() && s.cityJob.wait_for(std::chrono::seconds(8)) == std::future_status::ready,
             "worker did not finish");
@@ -901,6 +941,7 @@ void await(Scene& s) {
 int main(int argc, char** argv) {
     loadLunarStates(argc > 1 ? argv[1] : "Game/data");
     loadRelief(argc > 1 ? argv[1] : "Game/data");
+    checkCanopy();
     checkSight();
     checkStreetGlow();
     checkParks();

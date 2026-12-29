@@ -190,6 +190,18 @@ struct Lists : std::array<std::vector<Instance>, Count> {
 struct Plant {
     F base;
     float h, cs, sn, tone, kind;
+    // The city stream can lag by one block. Encode the last guaranteed
+    // range in the spare fraction of a species ID before it reaches the
+    // renderer. Grass already has its own dryness, and no range.
+    void limit(double metres) { kind = float(int(kind)) + float(metres) * (1.f / 8192.f); }
+    float lost(double distance2) const {
+        double r = (kind - float(int(kind))) * 8192.f;
+        if (r <= 0. || distance2 <= r * r * .625)
+            return 0.f;
+        if (distance2 >= r * r)
+            return 1.f;
+        return float(smooth((distance2 / (r * r) - .625) / .375));
+    }
 };
 static_assert(sizeof(Plant) == 32);
 struct Scene {

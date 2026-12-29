@@ -4,6 +4,9 @@ uniform sampler2D noiseMap;
 in vec3 P,leafUV,N,shadowPos;
 in float ao,obscured;
 flat in vec2 variety;
+flat in vec4 shift;
+in vec4 zenith;
+flat in vec2 parallax;
 uniform sampler2DArray leaf,crown;
 uniform sampler2DShadow shadow;
 uniform vec3 eye,sun;
@@ -13,9 +16,34 @@ out vec4 pixel;
 void main(){
     bool bark=sliced==0&&leafUV.z>3.5;
     // The broadleaf bark reuses the unused half of its sprig sheet.
-    vec4 sampleColor=sliced!=0?texture(crown,leafUV):leafUV.z>4.5?texture(leaf,vec3(leafUV.xy,1.)):
-                     bark?vec4(.316,.256,.197,1.):texture(leaf,leafUV);
-    if(!bark&&sampleColor.a<(sliced!=0?.286:.39))discard;
+    vec2 px=floor(gl_FragCoord.xy);
+    float mask=fract(52.982*fract(dot(px.yx,vec2(.06711056,.00583715))));
+    vec4 sampleColor;
+    if(sliced!=0){
+        vec3 uv=leafUV;
+        float t=clamp((uv.y-.184)*5.,0.,1.);
+        vec2 lean=mix(vec2(6.1*t,-6.5*t*t),vec2(4.,-17.),smoothstep(.377,.489,uv.y));
+        float dx=dot(parallax,lean);
+        uv.x-=dx*shift.y;
+        sampleColor=texture(crown,uv);
+        if(shift.z>0.)sampleColor=mix(sampleColor,texture(crown,uv+vec3(0,0,4)),shift.z);
+        if(shift.y>0.){
+            uv+=vec3(dx,0.,shift.x);
+            vec4 other=texture(crown,uv);
+            if(shift.z>0.)other=mix(other,texture(crown,uv+vec3(0,0,4)),shift.z);
+            sampleColor=mix(sampleColor,other,shift.y);
+        }
+        if(zenith.w>0.)sampleColor=mix(sampleColor,texture(crown,zenith.xyz),zenith.w);
+        float seam=max(shift.y*(1.-shift.y),max(shift.z*(1.-shift.z),zenith.w*(1.-zenith.w)));
+        float edge=.286+seam*(.459+.472*fract(dot(px,vec2(.754877666,.569840296))));
+        if(sampleColor.a<edge)discard;
+        sampleColor.rgb*=1.+seam*2.3*(1.-sampleColor.a);
+    }else{
+        sampleColor=leafUV.z>4.5?texture(leaf,vec3(leafUV.xy,1.)):
+                    bark?vec4(.316,.256,.197,1.):texture(leaf,leafUV);
+        if(!bark&&sampleColor.a<.39)discard;
+    }
+    if((mask<shift.w)!=(sliced!=0))discard;
     if(pass==2)return;
     vec3 e=eye;
     if(pass==1)e.y=2.*seaLevel-e.y;

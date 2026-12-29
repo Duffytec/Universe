@@ -1636,7 +1636,7 @@ void vergeModel(Lists& draft, Scene::Urban& cache, PlantFn& plant, const Quarter
                 int kind;
                 V pos = v.tree(k, h, tone, turn, kind);
                 if (Verge::ground(pos))
-                    plant(pos, h, turn, tone, kind);
+                    plant(pos, h, turn, tone, kind, quality == 2 ? 571. : quality ? 440. : 313.);
             }
             if (dist >= mid) {
                 // The distant footprint needs the arm tip, not another
@@ -2968,6 +2968,7 @@ void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
             float type = item.type == Prop::Pine ? 0.f : item.type == Prop::Aspen ? 1.f : 2.f;
             plants.push_back(
                 {floats(p - moving.origin - Y * (.032 * h)), float(h), item.cs, item.sn, item.tone, type});
+            plants.back().limit(limit);
         }
     }
     if (!quality || tile.grass.empty())
@@ -3064,15 +3065,21 @@ struct CityBuilder {
         const double detailed = quality == 2 ? 157. : quality == 1 ? 112. : 79.;
         const double middle = quality == 2 ? 431. : quality == 1 ? 342. : 231.;
         const double radius = quality == 2 ? 1910. : quality == 1 ? 1460. : 1160.;
-        auto plant = [&](V p, double h, double angle, double tone, int kind) {
+        const double vergeRange = quality == 2 ? 571. : quality ? 440. : 313.;
+        const double courtsRange = quality == 2 ? 697. : quality ? 537. : 383.;
+        auto plant = [&](V p, double h, double angle, double tone, int kind, double radius = 0.) {
             cache.canopy.push_back(
                 {floats(p - shift), float(h), float(cos(angle)), float(sin(angle)), float(tone), float(kind)});
+            // Keep headroom for the district worker and the offset of the
+            // trunk from the centre used for the street visibility test.
+            double end = radius > 0. ? radius : kind == 2 ? detailed : middle;
+            cache.canopy.back().limit(std::max(56., end - (kind == 2 ? 46. : 100.)) * (.927 + .073 * tone));
         };
         // Keep the sequence stable across GCC, Clang and MSVC. The tree
         // height also decides when a mesh turns into a distant silhouette.
-        auto seededPlant = [&](V p, Random& r, double lo, double hi, double arc, int kind) {
+        auto seededPlant = [&](V p, Random& r, double lo, double hi, double arc, int kind, double radius = 0.) {
             double h = r.range(lo, hi), turn = r.range(0., arc);
-            plant(p, h, turn, r.next(), kind);
+            plant(p, h, turn, r.next(), kind, radius);
         };
         auto quay = [&](const Berth& b) {
             if (!b.nearby(eye.x, eye.z, radius + 225.))
@@ -3256,7 +3263,7 @@ struct CityBuilder {
                                     V base = home.p + home.axis({r.range(-.39, .39) * size.x, .123,
                                                                  r.range(-.39, .39) * size.z});
                                     seededPlant(base, r, l < 4 ? 5. : .67, l < 4 ? 10. : 1.4, 6.28,
-                                                l < 4 ? 1 : 2);
+                                                l < 4 ? 1 : 2, 584.);
                                 }
                             }
                             continue;
@@ -3372,7 +3379,8 @@ struct CityBuilder {
                             for (int u = -1; u <= 1; u++) {
                                 V p = centre + block.axis(verge + Z * (u * d * .345));
                                 if ((medium || u == 0 || (i + j) % 2 == 0) && (t.aridity < .74 || u == 0))
-                                    plant(p, height + u * .461, i + j * 3.11 + u, .44 + .146 * u, 1);
+                                    plant(p, height + u * .461, i + j * 3.11 + u, .44 + .146 * u, 1,
+                                          quality && (u == 0 || (i + j) % 2 == 0) ? 927. : middle);
                             }
                             if (dist < 571.) {
                                 auto streetLight = [&](V point, double azimuth, bool render = true) {
@@ -3548,7 +3556,7 @@ struct CityBuilder {
                                     continue;
                                 V elm = p + home.axis({lateral, .03, -offset});
                                 plant(elm, 5.76 + (lot.id >> 6) % 7 * .61, double(lot.id % 74) * .085,
-                                      .027 * (lot.id % 37), 1);
+                                      .027 * (lot.id % 37), 1, middle + 295.);
                             }
                         }
                         V mid = (low + high) * .5 + origin + Y * 3.6;
@@ -3654,7 +3662,8 @@ struct CityBuilder {
                             V d = t.p - eye;
                             if (d.x * d.x + d.z * d.z > reach * reach || !t.ground())
                                 continue;
-                            plant(t.p - Y * (.031 * t.h), t.h, t.yaw, t.tone, t.type);
+                            plant(t.p - Y * (.031 * t.h), t.h, t.yaw, t.tone, t.type,
+                                  std::min(trees, reach + 38.));
                             if (quality && distance2 < 218. * 218. && stand.kind != Parkland::Avenue &&
                                 stand.gap(t.p - stand.origin) > 8.1 && t.tone > .413) {
                                 int cluster = stand.climate == Quarter::Dry ? 1 : quality + 1;
@@ -3773,7 +3782,7 @@ struct CityBuilder {
                                     continue;
                                 V pos =
                                     front + plan.outward * 1.39 + plan.side * (s * plan.front * .45) + Y * .068;
-                                seededPlant(pos, r, 4.49, 9.56, 6.28, 1);
+                                seededPlant(pos, r, 4.49, 9.56, 6.28, 1, 710.);
                             }
                         }
                     }
@@ -3781,9 +3790,9 @@ struct CityBuilder {
                 if (dist < middle && area->garden(block.cell))
                     pocketGarden(draft, plant, Pocket(*area, block), dist, dist < std::max(119., detailed),
                                  quality);
-                if (block.verge && dist < (quality == 2 ? 571. : quality == 1 ? 440. : 313.))
+                if (block.verge && dist < vergeRange)
                     vergeModel(draft, cache, plant, block, p, eye, *area, dist, middle, quality, detailed);
-                if (block.courts && dist < (quality == 2 ? 697. : quality == 1 ? 537. : 383.)) {
+                if (block.courts && dist < courtsRange) {
                     for (int face : {1, 3})
                         if (block.courts & (1u << face)) {
                             Greenway way(*area, block.cell, face);
@@ -3796,7 +3805,7 @@ struct CityBuilder {
                                 v.y = earthFloor(v.x, v.z);
                                 if (v.y < .2)
                                     continue;
-                                plant(v, h, turn, tone, kind);
+                                plant(v, h, turn, tone, kind, courtsRange);
                                 if (quality && dist < detailed && !way.freight &&
                                     ((way.seed >> (i + 3)) & 1u)) {
                                     auto side = v + way.tangent * 1.39;
@@ -4111,8 +4120,10 @@ void Scene::update(const Game& g, bool exterior) {
         }
     if (!system && flat(eye, initial) < 600.) {
         for (const auto& p : avenue)
-            if (std::abs(eye.x - p.base.x) < 329. && std::abs(eye.z - p.base.z) < 329.)
+            if (std::abs(eye.x - p.base.x) < 329. && std::abs(eye.z - p.base.z) < 329.) {
                 plants.push_back(p);
+                plants.back().limit(321.);
+            }
         for (int i = 0; i < int(nodes.size()); i++)
             if (!(g.taken >> i & 1)) {
                 Model donor(moving, nodes[i].pos + Y * nodes[i].base, nodes[i].yaw);
