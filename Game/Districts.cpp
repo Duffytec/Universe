@@ -1131,6 +1131,52 @@ int courtyard(std::array<CourtyardLot, 4>& lots, unsigned roads, uint32_t seed, 
         wing(int((seed >> 23) & 3u) - 2, 28, 36 + 6 * int((seed >> 16) & 3u), 16);
     return n;
 }
+// A few hundred metres of taller offices around local centres. Use
+// absolute street coordinates, so neighbouring pages share the same
+// catchments. The density and height surveys can veto an entire cluster.
+double commercialCentre(int column, int row, double odds) {
+    constexpr double span = 17.;
+    int x = int(floor(column / span)), z = int(floor(row / span));
+    int sx = column - x * span < span * .5 ? -1 : 1;
+    int sz = row - z * span < span * .5 ? -1 : 1;
+    double best = 0.;
+    // Centres are inset by four cells, radii never exceed eight.
+    for (int i : {x, x + sx})
+        for (int j : {z, z + sz}) {
+            uint32_t key = mixBits(seedFor(i, j) ^ 0x9275adb5u);
+            if ((key >> 24) >= 256. * odds)
+                continue;
+            double u = column - i * span - 4. - (key & 255u) * (9. / 256.);
+            double v = row - j * span - 4. - ((key >> 8) & 255u) * (9. / 256.);
+            double r = 4.45 + ((key >> 16) & 255u) * (3.54 / 256.);
+            double t = (u * u + v * v) / (r * r);
+            if (t < 1.)
+                best = std::max(best, 1. - smooth(std::sqrt(t)));
+        }
+    return best;
+}
+// Keep every original curb, lot boundary and rooftop charging station.
+// A separate address hash leaves the plot and frontage sequences intact.
+void highOffice(Quarter& block, int n, double peak, double height, int col, int row) {
+    auto& b = block.plots[n];
+    if (b.storeys < 5 || std::min(b.width, b.depth) < 18 || peak < 31. || height < 14.)
+        return;
+    double growth = smooth((height - 13.) / 21.);
+    double odds = smooth((peak - 30.) / 18.);
+    double pull = commercialCentre(col, row, odds);
+    if (pull <= .017)
+        return;
+    uint32_t code = mixBits(block.address(n) ^ 0x5795b09du);
+    if ((code & 65535u) >= 65536. * (.09 + .45 * growth + .62 * pull) || RoofDock::candidate(block.lot({}, n)))
+        return;
+    // The highest class requires a broad base. Between clusters, leave
+    // an occasional group of mid-rise buildings instead of lone needles.
+    double reach = pull * (.67 + .42 * growth) + .47 * ((code >> 16) / 65536. - .5) + .17 * growth;
+    auto original = b.storeys;
+    b.storeys = reach > 1.021 && std::min(b.width, b.depth) >= 22 ? 31 : reach > .675 ? 30 : 29;
+    if (b.levels() <= original)
+        b.storeys = original;
+}
 void fillQuarters(Page& a) {
     static_assert(cells == CityPage::columns && step == CityPage::step);
     if (index.density.empty() || d2(a.corner, {}) < square(25200.))
@@ -1255,11 +1301,13 @@ void fillQuarters(Page& a) {
         V q = p - mid;
         Built local{};
         int rank = 0;
+        double peak = 0.;
         for (auto& site : charts) {
             auto mass = massAt(site, q.x, q.z);
             if (mass.coverage > local.coverage) {
                 local = mass;
                 rank = index.places[site.place].rank;
+                peak = .5 * site.city.peak;
             }
         }
         if (local.weight < .34 || local.coverage < .062)
@@ -1407,6 +1455,8 @@ void fillQuarters(Page& a) {
                               uint8_t(d),
                               uint8_t(stories),
                               uint8_t(wall + (rng.next() < .5))};
+            if (!extra && wall == 6)
+                highOffice(block, n, peak, local.height, col, row);
         }
         if (block.occupied()) {
             if (extra) {
@@ -3410,6 +3460,9 @@ bool inNewStreetFixture(V p, double radius) {
         if (plot.storeys >= 2 && p.y > plot.altitude * .25 + 6.) {
             auto roof = block->lot(origin, n);
             V delta = p - roof.base;
+            if (plot.highOffice() && delta.y <= roof.size.y + 5.14 &&
+                FittingContact::outside(delta, plot) <= 0. && districtObstacle(p + V{0., .005, 0.}, 0.))
+                return true;
             if (delta.y >= roof.size.y - .01 && delta.y < roof.size.y + RoofDock::height &&
                 RoofDock::candidate(roof) && RoofDock(roof, structure(roof)).panel(delta, radius))
                 return true;

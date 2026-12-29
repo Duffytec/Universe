@@ -9,12 +9,11 @@ Parcel Quarter::lot(V p, int i) const {
                 : b.layer >= 4 ? Use::Flats
                 : b.layer >= 2 ? Use::Works
                                : Use::Terrace;
-    double floor = type == Use::Works ? 4.59 : type == Use::Business ? 3.72 : 3.16;
     Parcel parcel{p + V(b.x, b.altitude * .25, b.z),
-                  {double(b.width), b.storeys * floor + .72, double(b.depth)},
+                  {double(b.width), b.height(), double(b.depth)},
                   address(i),
                   type,
-                  b.storeys};
+                  b.levels()};
     if (type == Use::Flats || type == Use::Business)
         return parcel;
     // The climate and finish agree within a neighbourhood, not everywhere.

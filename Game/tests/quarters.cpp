@@ -1,4 +1,5 @@
 #include "Quarters.h"
+#include "RoofDock.h"
 #include "Streetfront.h"
 #include "Landscape.h"
 #include "World.h"
@@ -21,6 +22,8 @@ int main(int argc, char** argv) {
     unsigned rowProfiles = 0;
     std::array<size_t, 5> towers{};
     size_t ordinaryOffices = 0;
+    int maxLevel = 0;
+    std::array<int, 3> offices{};
     std::set<std::pair<int, int>> seen;
     for (auto& place : townSites()) {
         if (place.rank < 11 || ((++towns) % 13 && place.rank < 13 && argc <= 2))
@@ -55,6 +58,33 @@ int main(int argc, char** argv) {
                     high += a.floors >= 8;
                     Streetfront elevation(q, a.id);
                     const auto& plot = q.plots[i];
+                    if (plot.highOffice()) {
+                        const int tier = int(plot.storeys) - 29;
+                        ++offices[tier];
+                        maxLevel = std::max(maxLevel, a.floors);
+                        if (a.use != Use::Business || page->added(q.cell) || a.floors < 17 || a.floors > 60 ||
+                            (tier == 2 && std::min(a.size.x, a.size.z) < 22) || RoofDock::candidate(a) ||
+                            std::abs(a.size.y - a.floors * 3.72 - .72) > 1.e-6)
+                            return 16;
+                        auto form = structure(a);
+                        if (form.walls < 1 || form.count() > 4 ||
+                            std::abs(form.masses[form.walls - 1].roof() - a.size.y) > 1.e-6)
+                            return 17;
+                        for (int k = 1; k < form.count(); ++k) {
+                            auto& m = form.masses[k];
+                            auto& low = form.masses[k - 1];
+                            V d = m.base - low.base;
+                            if (std::abs(d.y - low.size.y) > 1.e-6 || m.size.y < 1. ||
+                                2. * std::abs(d.x) + m.size.x > low.size.x + .001 ||
+                                2. * std::abs(d.z) + m.size.z > low.size.z + .001)
+                                return 18;
+                        }
+                        V top = pos + V{0., a.size.y, 0.};
+                        if (!districtObstacle(top - V{0., .12, 0.}, 0.) ||
+                            districtObstacle(top + V{0., .12, 0.}, 0.) ||
+                            !inNewStreetFixture(top - V{0., 1.5, 0.}, 0.) || inNewStreetFixture(top, .31))
+                            return 19;
+                    }
                     auto film = elevation.facade(plot, page->lettering);
                     if (film >= Streetfront::Ribbon) {
                         if (film > 31 || ((film < Streetfront::Bays) != (a.use == Use::Business)) ||
@@ -224,6 +254,10 @@ int main(int argc, char** argv) {
     for (auto n : towers)
         std::cout << " " << n;
     std::cout << "\n";
+    std::cout << "Stepped offices " << offices[0] << "/" << offices[1] << "/" << offices[2]
+              << ", highest floor " << maxLevel << "\n";
+    if (*std::min_element(offices.begin(), offices.end()) <= 0 || maxLevel < 55)
+        return 20;
     if (!ordinaryOffices || *std::min_element(towers.begin(), towers.end()) < 20)
         return 15;
     if (!open || !enclosed)

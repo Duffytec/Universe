@@ -10,7 +10,8 @@ struct Quarter {
         int16_t altitude = 0; // quarter metres
         int8_t x = 0, z = 0;
         uint8_t width = 0, depth = 0;
-        // 0..28 floors and eight finishes share a byte on active pages.
+        // Values 1..28 are literal. The three previously unused codes
+        // encode high offices in the same byte as the eight finishes.
         // Zero retains natural ground. 255 is a short hillside landing.
         // All other values hold signed grade at 1/250.
         static constexpr uint8_t terrace = 255;
@@ -18,6 +19,19 @@ struct Quarter {
         uint8_t layer : 3;
         uint8_t ramp = 0;
         bool graded() const { return ramp && ramp != terrace; }
+        bool highOffice() const { return storeys >= 29; }
+        int levels() const {
+            if (!highOffice())
+                return storeys;
+            // Vary adjacent tops within each band without another byte.
+            unsigned offset = (uint8_t(x) * 23u + uint8_t(z) * 37u + width * 59u + depth * 43u);
+            if (storeys == 29)
+                return 17 + int(offset % 13);
+            return storeys == 30 ? 30 + int(offset % 14) : 44 + int(offset % 17);
+        }
+        double height() const {
+            return levels() * (layer >= 6 ? 3.72 : layer >= 2 && layer < 4 ? 4.59 : 3.16) + .72;
+        }
         double grade() const { return graded() ? (int(ramp) - 128) * .004 : 0.; }
     };
     uint16_t cell : 10;

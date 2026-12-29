@@ -31,7 +31,7 @@ void paint(std::vector<Pixel>& dst, V centre, const CityPage& page) {
             if (!plot.storeys)
                 continue;
             auto lot = b.lot({}, i);
-            Pixel value{149, uint8_t(std::round(lot.size.y * 2.))};
+            Pixel value{149, uint8_t(std::min(255., std::round(lot.size.y * 2.)))};
             for (int z = int(std::floor((lot.base.z - lot.size.z * .5) / 8.));
                  z < (lot.base.z + lot.size.z * .5) / 8.; ++z)
                 for (int x = int(std::floor((lot.base.x - lot.size.x * .5) / 8.));

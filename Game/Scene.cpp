@@ -953,7 +953,7 @@ void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame
     for (int k = 0; k < shape.walls; ++k) {
         const auto& seg = shape.masses[k];
         V size = seg.size;
-        double extend = k ? .0 : .32;
+        double extend = k ? .0 : district && distance > 1230. ? (distance > 1920. ? 8. : 2.2) : .32;
         size.y -= ridge(lot);
         Model m = home;
         m.p += m.axis(seg.base);
@@ -3492,7 +3492,9 @@ struct CityBuilder {
                         paint = mix(paint, V(1.286, 1.271, 1.25), .31);
                     Model house(draft, lot.base);
                     double height = lot.size.y;
-                    if (dist > 1230.) {
+                    // Preserve the sparse office silhouettes to the skyline.
+                    // Ordinary distant parcels become a single box.
+                    if (dist > 1230. && !b.highOffice()) {
                         double skirt = dist < 1920. ? 2.2 : 8.;
                         house.box(Y * ((height - skirt) * .5), {lot.size.x, height + skirt, lot.size.z}, paint,
                                   wallFinish(b.layer));

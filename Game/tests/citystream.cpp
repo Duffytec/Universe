@@ -221,6 +221,39 @@ void saveRecovery(V rail, V deck) {
     }
     require(restoredBlocks == 2, "urban and hillside restore coverage");
 
+    // A drone saved on a former office roof must reach the new one.
+    // Test all five-bit extension codes including the highest level.
+    unsigned bands = 0;
+    V highSite = townSites().at(matchPlace("Shanghai").front()).pos;
+    for (auto& page : cityPages(highSite, 3900.)) {
+        for (auto& q : page->blocks)
+            for (int n = 0; n < 4; ++n) {
+                auto plot = q.plots[n];
+                if (!plot.highOffice())
+                    continue;
+                unsigned bit = 1u << (plot.storeys - 29);
+                if (bands & bit || (bit == 4 && plot.levels() < 55))
+                    continue;
+                auto lot = q.lot(page->origin(q.cell), n);
+                Game saved, restored, twice;
+                startExercise(saved, Exercise::Arcades);
+                saved.drone.pos = lot.base + V{0., 33., 0.};
+                saved.quad.start(saved.drone);
+                saved.mode = Mode::Drone;
+                reload(saved, restored);
+                V now = restored.drone.pos;
+                require(flat(now, saved.drone.pos) < .001 && now.y >= lot.base.y + lot.size.y &&
+                            !districtObstacle(now, restored.quad.spec().clearance) &&
+                            length(restored.body.pos - saved.body.pos) < .00001 &&
+                            restored.earth == saved.earth,
+                        "higher office recovery");
+                reload(restored, twice);
+                require(length(twice.drone.pos - now) < .00001, "higher office recovered twice");
+                bands |= bit;
+            }
+    }
+    require(bands == 7, "test city missing tall office bands");
+
     Game g, safe, again;
     startExercise(g, Exercise::Arcades);
     g.mode = Mode::Drone;

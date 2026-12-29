@@ -31,11 +31,9 @@ struct StreetAtlas {
         for (const auto& b : block.plots) {
             if (!b.storeys)
                 continue;
-            double top = b.storeys * (b.layer < 2   ? 3.16
-                                      : b.layer < 4 ? 4.59
-                                      : b.layer < 6 ? 3.16
-                                                    : 3.72) +
-                         .72;
+            // This lane tests two short shadow rays. Heights beyond
+            // 127.5 m fully cover both. Saturate instead of wrapping.
+            double top = std::min(127.5, b.height());
             auto left = [](int mid, int size) {
                 return tile / 2 + int(std::floor((mid - size * .5) / metres));
             };
