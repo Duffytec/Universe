@@ -47,6 +47,32 @@ void rooftopApproach() {
         g.step(keys);
     check(!g.chargingQuad() && g.drone.pos.y > centre.y + 5., "manual liftoff from district roof");
 }
+void checkPasses() {
+    int drives = 0;
+    for (auto towns : std::vector<std::pair<std::string, std::string>>{{"Stans", "Altdorf"},
+                                                                       {"Bozeman", "Cody"},
+                                                                       {"Urzhar", "Ayakoz"},
+                                                                       {"Turpan", "Korla"},
+                                                                       {"Bam", "Zahedan"},
+                                                                       {"Santiago Ixcuintla", "Tepic"}}) {
+        auto from = matchPlace(towns.first).at(0);
+        auto to = matchPlace(towns.second).at(0);
+        StreetTour tour;
+        check(tour.select(from, 27), "pass departure");
+        tour.ride = StreetTour::Drive;
+        Game drive;
+        tour.start(drive);
+        auto end = groundPoint(townSites()[to].location);
+        auto way = planRoad(drive.car.pos, forward(drive.car.yaw), end, false);
+        check(way.active() && way.lengths.back() < 2. * flat(drive.car.pos, end), "tour detour");
+        for (double s = 0; s < way.lengths.back(); s += 11.2) {
+            auto at = way.sample(s);
+            check(roadSample(at).paved() && !districtObstacle(at, 1.07), "obstructed regional route");
+        }
+        ++drives;
+    }
+    std::cout << drives << " route checks from street tour vehicles\n";
+}
 void tourVisits(bool all) {
     const auto& sites = townSites();
     check(sites.size() >= 7300, "place index");
@@ -61,6 +87,7 @@ void tourVisits(bool all) {
                   roadSample(q).paved() && roadSample(q + forward(walk.car.yaw) * 9.).paved() &&
                   !cityObstacle(q, 1.15) && !fieldObstacle(q, 1.15),
               "foot and car placement");
+        check(roadSample(q).width != 2.85f || streetExit(q, 3.88).connected(), "isolated departure street");
         if (!drive)
             return;
         t.ride = StreetTour::Fly;
@@ -390,6 +417,7 @@ int main(int argc, char** argv) {
     }
     bool all = argc > 2 && std::string(argv[2]) == "--all";
     tourVisits(all);
+    checkPasses();
     rooftopApproach();
     streetVisits(all ? 512 : 16);
     countryVisits(all ? 768 : 12);

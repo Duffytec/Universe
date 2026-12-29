@@ -306,13 +306,19 @@ bool viableStreet(const StreetStop& stop) {
     if (stop.foot == V{} || stop.look == V{} || flat(stop.foot, car) < 3.6 || fieldObstacle(stop.foot, .73) ||
         cityObstacle(stop.foot, .73))
         return false;
+    bool secondary = false;
     for (double d : {-1.5, 0., 2., 6., 12.}) {
         V pos = car + f * d;
         pos.y = earthFloor(pos.x, pos.z);
-        if (pos.y < 1.5 || !roadSample(pos).paved() || cityObstacle(pos, 1.18) || fieldObstacle(pos, 1.18))
+        auto street = roadSample(pos);
+        if (d == 0.)
+            secondary = street.width == 2.85f;
+        if (pos.y < 1.5 || !street.paved() || cityObstacle(pos, 1.18) || fieldObstacle(pos, 1.18))
             return false;
     }
-    return true;
+    // A clear launch lane can still belong to an isolated group of
+    // blocks. Reuse the map's exit search before offering this departure.
+    return !secondary || streetExit(car, 3.88).connected();
 }
 
 bool tryStreet(int id, unsigned seed, Random& r, StreetStop& target) {
