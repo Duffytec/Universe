@@ -21,7 +21,8 @@ float hair(vec2 p){
     return 1.-smoothstep(.1,.98,min(a.x,a.y));
 }
 float bar(vec2 p,vec2 b){vec2 k=abs(p)-b;return 1.-smoothstep(-.55,.55,max(k.x,k.y));}
-uniform sampler2D earthDEM;
+uniform sampler2D earthDEM,lotMap;
+uniform vec3 lotGrid;
 uniform sampler2DArray regionalLand;
 // xy is the offset between chart centre and page centre, z is sample
 // spacing in metres, w is coverage. CPU pages are read-only between uploads.
@@ -163,6 +164,13 @@ vec3 streets(vec2 p,out float coverage){
             }else col=ice*rim;
             col+=.081*contour;
         }else if(span<18000.){
+        if(lotGrid.z>0. && span>1700. && span<9950.){
+            vec2 grid=(delta-lotGrid.xy)*lotGrid.z;
+            float reach=1.-smoothstep(.407,.5,max(abs(grid.x),abs(grid.y)));
+            float footprint=textureLod(lotMap,grid+.5,0.).r;
+            float weight=smoothstep(1700.,3270.,span)*(1.-smoothstep(4570.,9950.,span));
+            col=mix(col,vec3(.446,.559,.602),weight*reach*footprint*.763);
+        }
         x+=walkOrigin.x;
         z+=walkOrigin.y;
         vec2 absolute=vec2(x,z);

@@ -5,6 +5,41 @@
 #include <cstdio>
 
 namespace tide {
+// Premultiply the actual projected plot rectangles by pixel coverage.
+// At district scale a single cached byte per texel replaces tens of
+// thousands of tiny quads every frame. Rebuild only with the chart.
+void Hud::DistrictChart::bakeLots() {
+    if (blocks.empty() || range < 1200.)
+        return;
+    const double span = std::min(12800., std::max(4096., 2. * range));
+    inverse = 1. / span;
+    lots.resize(edge * edge);
+    const double scale = edge * inverse;
+    for (auto& page : blocks) {
+        for (auto& block : page->blocks) {
+            V q = page->origin(block.cell) - centre;
+            if (std::max(std::abs(q.x), std::abs(q.z)) > span * .5 + 64.)
+                continue;
+            for (auto& b : block.plots) {
+                if (!b.storeys)
+                    continue;
+                double x = edge * .5 + (q.x + b.x) * scale, z = edge * .5 + (q.z + b.z) * scale;
+                double l = x - b.width * scale * .5, r = x + b.width * scale * .5, t = z - b.depth * scale * .5,
+                       d = z + b.depth * scale * .5;
+                int col = std::max(0, int(std::floor(l))), end = std::min(edge, int(std::ceil(r)));
+                double tone = std::min(248., 152. + b.storeys * 9.);
+                for (int j = std::max(0, int(std::floor(t))); j < std::min(edge, int(std::ceil(d))); ++j) {
+                    double h = std::min(d, j + 1.) - std::max(t, double(j));
+                    auto ptr = lots.data() + j * edge;
+                    for (int k = col; k < end; ++k) {
+                        double w = std::min(r, k + 1.) - std::max(l, double(k));
+                        ptr[k] = uint8_t(std::min(255., ptr[k] + tone * h * w + .5));
+                    }
+                }
+            }
+        }
+    }
+}
 void Hud::roadChart(V origin, double span, double cx, double cy, double pane, const Display& ui,
                     const Game& g) {
     const auto& trip = ui.road;
@@ -17,7 +52,7 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
     if (chartJob.valid() &&
         (synchronous || chartJob.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready))
         streets = chartJob.get();
-    if (!chartJob.valid() && ((span < 3360. && !streets.detailed) || streets.range < cover + 28. ||
+    if (!chartJob.valid() && ((span < 9950. && !streets.detailed) || streets.range < cover + 28. ||
                               streets.range > range * 1.89 || streets.error * pixel > .53 ||
                               flat(streets.centre, origin) > std::max(39., streets.range - cover - 7.))) {
         // Keep the previous roads registered to the terrain as the player
@@ -29,11 +64,12 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
             next.range = range;
             next.error = error;
             next.roads = mapLines(net, origin, range + 20., error);
-            if (span < 3510.) {
+            if (span < 10200.) {
                 next.detailed = true;
                 next.blocks = cityPages(origin, range + 82.);
                 for (auto& page : next.blocks)
                     page->frontages(next.local);
+                next.bakeLots();
             }
             for (auto& t : net.towns)
                 if (flat(origin, t.p) < range + maxTownRadius + fringeWidth)
@@ -44,6 +80,22 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
             streets = prepare();
         else
             chartJob = std::async(std::launch::async, prepare);
+    }
+    if (streets.inverse > 0. && span > 1650. && span < 9950.) {
+        constexpr int n = DistrictChart::edge;
+        glActiveTexture(GL_TEXTURE15);
+        if (!streets.lots.empty()) {
+            if (!lotMap)
+                lotMap = texture(GL_R8, GL_UNSIGNED_BYTE, GL_RED, n, n, streets.lots.data(), false, false);
+            else {
+                glBindTexture(GL_TEXTURE_2D, lotMap);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, n, n, GL_RED, GL_UNSIGNED_BYTE, streets.lots.data());
+            }
+            std::vector<uint8_t>().swap(streets.lots);
+        } else
+            glBindTexture(GL_TEXTURE_2D, lotMap);
+        V shift = streets.centre - origin;
+        chart.set("lotGrid", V{shift.x, shift.z, streets.inverse});
     }
     auto project = [&](V p) { return V(cx + (p.x - origin.x) * pixel, cy + (p.z - origin.z) * pixel, 0.); };
     const double opacity = 1. - smooth((span - 12400.) / 5400.);
@@ -74,16 +126,17 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
         V p = mix(a, b, lo), q = mix(a, b, hi);
         line(p.x, p.y, q.x, q.y, thick, color);
     };
-    if (span < 3360.) {
-        auto lane = tint(Color{.631f, .786f, .795f, 1.f}, .625 * (1. - smooth((span - 2100.) / 1260.)));
-        auto residential = tint(Color{.456f, .601f, .637f, 1.f}, .656 * (1. - smooth((span - 1050.) / 790.)));
-        auto workshop = tint(Color{.724f, .582f, .445f, 1.f}, .591 * (1. - smooth((span - 1050.) / 790.)));
-        for (auto& page : streets.blocks) {
-            if (span < 1840.)
+    if (span < 9950.) {
+        double close = 1. - smooth((span - 1700.) / 1570.);
+        double broad = 1. - smooth((span - 4570.) / 5380.);
+        auto lane = tint(Color{.631f, .786f, .795f, 1.f}, (.329 + .296 * close) * broad);
+        auto residential = tint(Color{.456f, .601f, .637f, 1.f}, .656 * close);
+        auto workshop = tint(Color{.724f, .582f, .445f, 1.f}, .591 * close);
+        if (close > .002)
+            for (auto& page : streets.blocks) {
                 for (auto& block : page->blocks) {
                     V centre = page->origin(block.cell);
-                    if (std::abs(centre.x - origin.x) > visible + 71. ||
-                        std::abs(centre.z - origin.z) > visible + 71.)
+                    if (std::max(std::abs(centre.x - origin.x), std::abs(centre.z - origin.z)) > visible + 71.)
                         continue;
                     for (auto& plot : block.plots) {
                         if (!plot.storeys)
@@ -93,9 +146,19 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
                                plot.layer >= 2 && plot.layer < 4 ? workshop : residential);
                     }
                 }
+            }
+        for (auto& e : streets.local) {
+            V mid = (e.a + e.b) * .5 - origin;
+            auto weight = 1. - smooth((std::max(std::abs(mid.x), std::abs(mid.z)) - 4780.) / 1530.);
+            double length = std::abs(e.a.x - e.b.x) + std::abs(e.a.z - e.b.z);
+            if (span > 3760. && length < 191.)
+                weight *= 1. - smooth((span - 3760.) / 2840.);
+            if (weight < .015)
+                continue;
+            auto tint = lane;
+            tint.a *= float(weight);
+            stroke(e.a, e.b, std::max(.84, 2. * pixel * e.width), tint);
         }
-        for (auto& e : streets.local)
-            stroke(e.a, e.b, std::max(.82, 2. * pixel * e.width), lane);
     }
     auto terminal = [&](const Berth& b) {
         if (!b.nearby(origin.x, origin.z, visible + 560.))
@@ -125,11 +188,28 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
                     }
             }
         }
-        if (span > 1430.) {
-            V p = project(b.edge);
+        if (span > 1430. || b.port >= 0) {
+            V p = project(b.port >= 0 ? b.point(0., 32.) : b.edge);
             if (p.x < 16. || p.x > pane - 16. || p.y < 81. || p.y > height - 72.)
                 return;
-            dot(p.x, p.y, 8.3, palette::panel);
+            bool hot = false;
+            bool close = span < 1430.;
+            if (b.port >= 0 && opacity > .18 && ui.roadMode(g) && !ui.search) {
+                hot = hotspot(p.x - 17., p.y - 17., 34., 34., townPin + int(ui.roadPins.size()));
+                ui.roadPins.push_back(b.start);
+            }
+            if (hot) {
+                auto label = placeName(townSites()[b.place]) + "港区";
+                auto w = measure(label, 14.);
+                double x = std::clamp(p.x, 10. + w * .5, std::max(10. + w * .5, pane - 10. - w * .5));
+                double y = p.y < 111. ? p.y + 26. : p.y - 26.;
+                tile(x - w * .5 - 6., y - 11., w + 12., 22., palette::selected);
+                text(label, x, y, 14., palette::ice, .5);
+                hull = palette::ice;
+            }
+            dot(p.x, p.y, hot ? 13. : close ? 10.8 : 8.3, palette::panel);
+            if (hot || close)
+                circle(p.x, p.y, hot ? 11.7 : 9.5, hull, hot ? 1.65 : 1.1, 24);
             circle(p.x, p.y - 3.1, 1.47, hull, 1.36, 10);
             line(p.x, p.y - 1.8, p.x, p.y + 4.58, 1.4, hull);
             line(p.x - 2.78, p.y - .37, p.x + 2.78, p.y - .37, 1.44, hull);

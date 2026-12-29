@@ -35,11 +35,18 @@ For port placement use the same elevation, land cover, coastal, city and terrace
 
 ```sh
 python Game/tools/ports.py build/ne_10m_ports.zip build/ports.tsv
-cmake --build build --target berth_pack harbour_test
-build/Game/berth_pack Game/data build/ports.tsv build/ports.bin
+cmake --build build --target lane_pack berth_pack harbour_test frontage_test
+mkdir -p build/placement
+cp Game/data/{relief,landcover,tidal,uplands,places,heights,built,terraces}.bin build/placement/
+build/Game/lane_pack build/placement build/placement/lanes.bin
+build/Game/berth_pack build/placement build/ports.tsv build/placement/ports.bin
+build/Game/harbour_test build/placement --all
+build/Game/frontage_test build/placement --all
 ```
 
-Compare the log and the new binary before replacing `Game/data/ports.bin`. Run `build/Game/harbour_test Game/data --all` afterwards. The placement tool deliberately skips the packaged berths when it loads the world. Each 24-byte record stores two int32 ground coordinates, the angle in 1/65536 turns, port and settlement indices, a gate offset in metres, a street join in quarter metres from the quay, its elevation in centimetres and a reserved field. `FTDOCK02` and the little-endian uint32 count precede the records.
+The first pass joins isolated street components across vacant, dry sites. It reads only the terrain and initial street generator. Each page of `FTROAD01` has signed 16-bit coordinates and a 16-bit count. Each record contains a 10-bit cell index in its low bits and a four-bit street mask in its high bits. The first twelve bytes are the eight-byte magic and a little-endian unsigned page count. `--sample` limits the generator to a few cities for development.
+
+The second pass uses the first pass output. Compare both logs and both binary tables before replacing `Game/data/lanes.bin` and `Game/data/ports.bin` together. The placement tool deliberately skips the packaged berths when it loads the world. Each 24-byte record stores two int32 ground coordinates, the angle in 1/65536 turns, port and settlement indices, a gate offset in metres, a street join in quarter metres from the quay, its elevation in centimetres and a reserved field. `FTDOCK02` and the little-endian uint32 count precede the records.
 
 ## Runtime format
 

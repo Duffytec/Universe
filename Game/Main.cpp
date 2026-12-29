@@ -1,4 +1,5 @@
 #include "Hud.h"
+#include "RoadRequest.h"
 #include "Coast.h"
 #include "Wharf.h"
 #include "Viaduct.h"
@@ -6,6 +7,7 @@
 #include "Sound.h"
 #include "Blueprint.h"
 #include <chrono>
+#include <thread>
 #include <cstdlib>
 #ifdef _WIN32
 #include <windows.h>
@@ -18,7 +20,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1087;
+constexpr int lastScene = 1093;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -2422,26 +2424,44 @@ struct Controller {
     Game game;
     std::unique_ptr<Game> suspended, preview;
     RoadPlan suspendedRoad;
+    RoadRequest roadSearch;
     void selectRoad(bool onMap, int pin = -1) {
         if (!ui.roadMode(game))
             return;
         const auto& pilot = game.active();
         V cursor = pin >= 0 ? ui.roadPins[pin] : onMap ? game.mapPoint(ui.destination(game)) : pilot.pos;
-        bool pick = flat(pilot.pos, cursor) < 260.;
+        bool pick = pin < 0 && flat(pilot.pos, cursor) < 260.;
+        if (pick && onMap && ui.pointAway)
+            for (const auto& b : berths())
+                if (flat(b.start, cursor) < 3.) {
+                    pick = false;
+                    break;
+                }
         ui.roadFailed = -100.;
-        if (pin < 0 && ui.cancelRoad(cursor, pilot.pos)) {
+        if (pin < 0 && (ui.cancelRoad(cursor, pilot.pos) || (pick && roadSearch.busy()))) {
+            roadSearch.cancel();
             ui.road = {};
             game.say("已结束公路导航");
             return;
         }
-        auto plan = planRoad(pilot.pos, forward(pilot.yaw), cursor, pick);
+        roadSearch.submit(pilot.pos, forward(pilot.yaw), cursor, pick, onMap);
+    }
+    void pollRoad() {
+        RoadPlan plan;
+        V origin;
+        bool onMap = false;
+        if (!roadSearch.poll(plan, origin, onMap))
+            return;
+        const auto& pilot = game.active();
+        if (ui.title || !ui.roadMode(game) || flat(origin, pilot.pos) > 82.)
+            return;
         if (!plan.active()) {
             ui.roadFailed = ui.uiTime;
             game.say("附近没有连通的公路    M    移动准星选择城镇");
             return;
         }
         ui.road = std::move(plan);
-        if (onMap && ui.layer(game) == 0) {
+        if (onMap && ui.map && ui.layer(game) == 0) {
             ui.pointAway = true;
             ui.roadFocus = (pilot.pos + ui.road.line.back()) * .5;
             auto geo = game.mapGeo(ui.roadFocus);
@@ -2969,6 +2989,7 @@ struct Controller {
         }
         if (chosen >= 0 || k == GLFW_KEY_F6 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 ||
             (ui.title && !ui.paused && (k == GLFW_KEY_F7 || k == GLFW_KEY_E || k == GLFW_KEY_L))) {
+            roadSearch.cancel();
             ui.printer = Printer{};
             ui.actions.clear();
             ui.guided = false;
@@ -3230,6 +3251,7 @@ struct Controller {
             if (k == GLFW_KEY_L && !game.system && !game.orbit() && game.mode == Mode::Foot &&
                 game.stage >= 2) {
                 if (game.expedition(ui.destination(game))) {
+                    roadSearch.cancel();
                     ui.road = {};
                     closeMap();
                 } else
@@ -3408,6 +3430,7 @@ struct Controller {
                         }
                     }
                     game = Game();
+                    roadSearch.cancel();
                     ui.road = {};
                     ui.title = ui.hasSave = false;
                     readOnly = false;
@@ -4240,6 +4263,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         else
             glfwPollEvents();
         app.pollDesign();
+        app.pollRoad();
         int width, height;
         glfwGetFramebufferSize(w, &width, &height);
         double t = glfwGetTime(), dt = std::min(.1, t - last);
@@ -5260,6 +5284,50 @@ int main(int argc, char** argv) {
                             g.car.pos += right(g.car.yaw) * (i == 942 ? 30. : 2.);
                             g.car.pos.y = g.floorAt(g.car.pos);
                             g.velocity = 14.;
+                        }
+                    }
+                    if (i >= 1088 && i <= 1093) {
+                        g = Game{};
+                        startExercise(g, Exercise::PortRoad);
+                        g.toastTime = 0.;
+                        ui.title = ui.practiceOpen = false;
+                        ui.exercise = int(Exercise::PortRoad);
+                        ui.trial = true;
+                        const int ports[] = {952, 952, 972, 523, 1051, 952};
+                        auto b = std::find_if(berths().begin(), berths().end(),
+                                              [&](const Berth& x) { return x.port == ports[i - 1088]; });
+                        if (b == berths().end())
+                            throw std::runtime_error("Missing harbour route");
+                        V start = b->start;
+                        auto way = planRoad(start, unit(b->along), {}, true);
+                        if (!way.active())
+                            throw std::runtime_error("No town access");
+                        bool inbound = i == 1091 || i == 1089;
+                        double d = std::min(
+                            i == 1093 ? way.turns.empty() ? 36. : std::max(.0, way.turns.front().offset - 43.)
+                            : inbound ? 678.
+                                      : 4.,
+                            way.lengths.back() - 10.);
+                        V p = way.sample(d);
+                        double yaw = azimuth(way.sample(d + 4.) - p) + (inbound ? pi : 0.);
+                        g.car = {p + right(yaw) * 1.36, yaw};
+                        g.car.pos.y = g.floorAt(g.car.pos);
+                        g.body = g.car;
+                        g.traffic = Traffic{};
+                        g.traffic.neighbourhood(0., g.earth, g.active().pos, g.body.pos, g.car.pos, {},
+                                                g.car.yaw, {});
+                        ui.map = i != 1093;
+                        ui.resetView(g);
+                        ui.road = inbound ? planRoad(g.car.pos, forward(yaw), b->start, false) : way;
+                        if (!ui.road.active())
+                            throw std::runtime_error("Missing terminal");
+                        if (ui.map) {
+                            V mid = way.sample(i == 1088 ? 1827. : inbound ? 305. : 85.);
+                            ui.pointAway = true;
+                            auto geo = g.mapGeo(mid);
+                            ui.angle = geo.lon;
+                            ui.incline = geo.lat;
+                            ui.zoom = i == 1088 ? 2.22 : i == 1092 ? 2.74 : 2.52;
                         }
                     }
                     if (i >= 1073 && i <= 1087) {

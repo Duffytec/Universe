@@ -396,10 +396,16 @@ struct Hud {
         std::vector<Link> roads, local;
         std::vector<std::shared_ptr<const CityPage>> blocks;
         bool detailed = false;
+        static constexpr int edge = 768;
+        double inverse = 0.;
+        std::vector<uint8_t> lots;
+        void bakeLots();
     } streets;
+    GLuint lotMap = 0;
     std::future<DistrictChart> chartJob;
     void roadChart(V origin, double span, double cx, double cy, double pane, const Display& ui, const Game& g);
     void roadCue(const Game& g, const RoadPlan& trip);
+    void headingMarker(V centre, double yaw);
     void drawTerrainMap(const Game&, const Display&, double, double, double);
     GLuint vao = 0, buffer = 0, atlas = 0;
     double width = 0, height = 0, scale = 1;

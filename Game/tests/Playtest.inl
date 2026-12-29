@@ -12,6 +12,14 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         if (!ok)
             throw std::runtime_error(what);
     };
+    auto finishRoad = [&] {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (app.roadSearch.busy()) {
+            app.pollRoad();
+            require(std::chrono::steady_clock::now() < deadline, "road worker timeout");
+            std::this_thread::yield();
+        }
+    };
     {
         // Read back the actual GLSL wave envelope on the render GPU.
         // The same local h field is uploaded once and sampled by both
@@ -255,6 +263,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             if (which == int(Exercise::Boulevard)) {
                 auto& u = app.ui;
                 press(GLFW_KEY_N);
+                finishRoad();
                 require(u.road.active() && !g.autoNav && g.velocity == 0., "manual directions to next town");
                 auto earlier = u.road.line.back();
                 press(GLFW_KEY_M);
@@ -278,6 +287,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                         << hud.streets.areas.size() << "\n";
                 require(pick >= 0, "linked town pin");
                 clickAction(townPin + pick);
+                finishRoad();
                 require(u.road.active() && u.road.lengths.back() > 4900. &&
                             flat(earlier, u.road.line.back()) > 300.,
                         "choose another town");
@@ -286,9 +296,31 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                 require(!u.road.active(), "clear route on map");
                 press(GLFW_KEY_HOME);
                 press(GLFW_KEY_N);
+                finishRoad();
                 require(u.road.active(), "restart on road map");
                 press(GLFW_KEY_M);
                 require(!u.map && u.road.active() && !g.autoNav, "live route with driver in control");
+            }
+            if (which == int(Exercise::PortRoad)) {
+                auto& u = app.ui;
+                auto dock =
+                    std::find_if(berths().begin(), berths().end(), [](auto& b) { return b.port == 952; });
+                require(dock != berths().end(), "Shanghai terminal");
+                press(GLFW_KEY_M);
+                u.zoom = 2.66;
+                paint();
+                int pick = -1;
+                for (int k = 0; k < int(u.roadPins.size()); ++k)
+                    if (flat(u.roadPins[k], dock->start) < .08)
+                        pick = k;
+                require(pick >= 0, "harbour pin");
+                clickAction(townPin + pick);
+                finishRoad();
+                require(u.road.active() && flat(u.road.line.back(), dock->start) < .2 &&
+                            u.road.lengths.back() < 150.,
+                        "short driveway rather than a town detour");
+                press(GLFW_KEY_M);
+                require(!u.map && !g.autoNav && g.velocity == 0., "player owns port steering");
             }
             if (which == int(Exercise::Drive)) {
                 int previous = g.coach;

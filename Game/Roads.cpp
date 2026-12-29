@@ -1,5 +1,7 @@
 #include "Roads.h"
 #include "Suburbs.h"
+#include "Wharf.h"
+#include "Quarters.h"
 #include <queue>
 
 namespace tide {
@@ -65,6 +67,7 @@ namespace {
 struct Seed {
     int node = -1;
     std::vector<V> points;
+    bool acute = false;
 };
 struct Step {
     int node = -1, edge = -1;
@@ -176,28 +179,57 @@ Seed gridStart(const RoadNetwork& map, V vehicle, double& best) {
     }
     return s;
 }
-} // namespace
-RoadPlan planRoad(V pos, V facing, V goal, bool autoPick) {
-    if (!autoPick && flat(goal, pos) > 27000.)
-        return {};
-    const V centre = autoPick ? pos : (pos + goal) * .5;
-    double range = autoPick ? 8500. : std::min(22000., 6900. + flat(pos, goal) * .5);
-    auto net = roadNetwork(centre, range);
-    const int count = int(net.towns.size());
-    std::vector<std::vector<Step>> graph(count);
+
+// Attach only the two ends of a trip to the local grid. The macro graph
+// remains one vertex per town even at the centre of a dense metropolis.
+struct Feeder {
+    std::vector<V> path;
+    const Berth* dock = nullptr;
+    bool valid = true;
+};
+Feeder frontage(V pos, bool target) {
+    Feeder f;
+    for (const auto& b : berths()) {
+        if (!b.nearby(pos.x, pos.z, 657.))
+            continue;
+        V q = b.local(pos), lane = b.approach(pos.x, pos.z);
+        bool apron = !target && std::abs(q.x) < 108. && q.z >= 0. && q.z <= 75.;
+        if (target ? flat(pos, b.start) > 3. : (!apron && lane.x * lane.x + lane.z * lane.z > 21.))
+            continue;
+        f.dock = &b;
+        if (apron && q.z < 67.) {
+            // The clear aisles run east-west between the rails and behind
+            // the stacks. Use an end of the container yard to change rows.
+            double side = q.x >= 0. ? 96.4 : -96.4;
+            if (q.z < 45.) {
+                append(f.path, b.point(q.x, 25.8));
+                append(f.path, b.point(side, 25.8));
+            }
+            append(f.path, b.point(side, 72.));
+        }
+        if (apron || target)
+            append(f.path, b.start);
+        else
+            append(f.path, mix(b.start, b.end, lane.y));
+        append(f.path, b.end);
+        pos = b.end;
+        break;
+    }
+    if (!f.dock && (target || roadSample(pos).width != 2.85f))
+        return f;
+    auto grid = streetExit(pos, f.dock ? .32 : 3.88, f.dock ? f.dock->along : V{});
+    f.valid = grid.connected();
+    for (auto p : grid.points)
+        append(f.path, p);
+    return f;
+}
+std::vector<Seed> approaches(const RoadNetwork& net, V pos, const Feeder& feeder) {
     std::vector<Seed> seeds;
-    double best = 1000. * 1000.;
+    double best = feeder.path.empty() ? 1000. * 1000. : 2.1 * 2.1;
     int edge = -1, seg = -1;
     V snap{};
     for (int j = 0; j < int(net.routes.size()); ++j) {
-        auto& a = net.routes[j];
-        if (distance2(net.towns[a.a].p, a.path.front()) > .01)
-            a.path.insert(a.path.begin(), net.towns[a.a].p);
-        if (distance2(net.towns[a.b].p, a.path.back()) > .01)
-            a.path.push_back(net.towns[a.b].p);
-        double cost = distanceAlong(a.path);
-        graph[a.a].push_back({a.b, j, cost});
-        graph[a.b].push_back({a.a, j, cost});
+        const auto& a = net.routes[j];
         for (int k = 1; k < int(a.path.size()); ++k) {
             V p = a.path[k - 1], q = a.path[k];
             V mark = mix(p, q, fraction(pos, p, q));
@@ -211,9 +243,9 @@ RoadPlan planRoad(V pos, V facing, V goal, bool autoPick) {
         }
     }
     Seed urban = gridStart(net, pos, best);
-    if (urban.node >= 0) {
+    if (urban.node >= 0)
         seeds.push_back(std::move(urban));
-    } else if (edge >= 0) {
+    else if (edge >= 0) {
         const auto& a = net.routes[edge];
         Seed head{a.a, {snap}}, tail{a.b, {snap}};
         for (int k = seg - 1; k >= 0; --k)
@@ -222,8 +254,61 @@ RoadPlan planRoad(V pos, V facing, V goal, bool autoPick) {
             append(tail.points, a.path[k]);
         seeds.push_back(std::move(head));
         seeds.push_back(std::move(tail));
-    } else
+    }
+    if (!feeder.path.empty()) {
+        for (auto& entry : seeds) {
+            auto points = feeder.path;
+            // A free-drive suggestion can take either direction at a T.
+            // Avoid a lock-to-lock turn into the other side of the road.
+            V in{}, out{};
+            for (auto it = points.rbegin(); it != points.rend(); ++it)
+                if (flat(*it, pos) > 3.) {
+                    in = unit(pos - *it);
+                    break;
+                }
+            for (auto p : entry.points)
+                if (flat(p, pos) > 3.) {
+                    out = unit(p - pos);
+                    break;
+                }
+            entry.acute = planar(in, out) < -.39;
+            for (auto p : entry.points)
+                append(points, p);
+            entry.points = std::move(points);
+        }
+    }
+    return seeds;
+}
+} // namespace
+RoadPlan planRoad(V pos, V facing, V goal, bool autoPick) {
+    if (!autoPick && flat(goal, pos) > 27000.)
         return {};
+    Feeder first = frontage(pos, false), last = autoPick ? Feeder{} : frontage(goal, true);
+    if (!first.valid || !last.valid)
+        return {};
+    if (!first.path.empty())
+        pos = first.path.back();
+    if (!last.path.empty())
+        goal = last.path.back();
+    const V centre = autoPick ? pos : (pos + goal) * .5;
+    double range = autoPick ? 8500. : std::min(22000., 6900. + flat(pos, goal) * .5);
+    auto net = roadNetwork(centre, range);
+    const int count = int(net.towns.size());
+    std::vector<std::vector<Step>> graph(count);
+    for (int j = 0; j < int(net.routes.size()); ++j) {
+        auto& a = net.routes[j];
+        if (distance2(net.towns[a.a].p, a.path.front()) > .01)
+            a.path.insert(a.path.begin(), net.towns[a.a].p);
+        if (distance2(net.towns[a.b].p, a.path.back()) > .01)
+            a.path.push_back(net.towns[a.b].p);
+        double cost = distanceAlong(a.path);
+        graph[a.a].push_back({a.b, j, cost});
+        graph[a.b].push_back({a.a, j, cost});
+    }
+    auto seeds = approaches(net, pos, first);
+    if (seeds.empty())
+        return {};
+    auto goals = last.dock ? approaches(net, goal, last) : std::vector<Seed>{};
     using Item = std::pair<double, int>;
     std::priority_queue<Item, std::vector<Item>, std::greater<Item>> queue;
     std::vector<double> cost(count, 1.e12);
@@ -251,25 +336,42 @@ RoadPlan planRoad(V pos, V facing, V goal, bool autoPick) {
     }
     int target = -1;
     double score = 1.e15;
-    for (int k = 0; k < count; ++k) {
-        const auto& town = net.towns[k];
-        double d = flat(town.p, goal);
-        if (autoPick) {
-            if (cost[k] < 1600. || cost[k] > 10400. || source[k] < 0)
+    const Seed* terminal = nullptr;
+    const double reach = std::max(10400., distanceAlong(first.path) + 8000.);
+    if (last.dock) {
+        for (auto& choice : goals) {
+            if (source[choice.node] < 0)
                 continue;
-            d = std::abs(cost[k] - 4400.) + (1. - planar(unit(town.p - pos), facing)) * 4210. -
-                (town.place >= 0 ? 377. : 0.);
+            double d = cost[choice.node] + distanceAlong(choice.points);
+            if (d < score) {
+                score = d;
+                target = choice.node;
+                terminal = &choice;
+            }
         }
-        if (d < score) {
-            score = d;
-            target = k;
+    } else
+        for (int k = 0; k < count; ++k) {
+            const auto& town = net.towns[k];
+            double d = flat(town.p, goal);
+            if (autoPick) {
+                if (cost[k] < 1600. || cost[k] > reach || source[k] < 0)
+                    continue;
+                d = std::abs(cost[k] - 4400.) + (1. - planar(unit(town.p - pos), facing)) * 4210. -
+                    (town.place >= 0 ? 377. : 0.);
+            }
+            if (autoPick && seeds[source[k]].acute)
+                d += 16000.;
+            if (d < score) {
+                score = d;
+                target = k;
+            }
         }
-    }
-    if (target < 0 || (!autoPick && score > 1780.) || source[target] < 0 || cost[target] < 30.)
+    if (target < 0 || (!terminal && !autoPick && score > 1780.) || source[target] < 0 ||
+        (!terminal && cost[target] < 30.))
         return {};
     RoadPlan trip;
     const auto& town = net.towns[target];
-    trip.destination = townLabel(town);
+    trip.destination = terminal ? placeName(townSites()[last.dock->place]) + "港区" : townLabel(town);
     if (trip.destination.empty())
         trip.destination = "街区 " + std::to_string(1000 + town.seed % 9000);
     if (trip.destination.size() > 28)
@@ -295,14 +397,46 @@ RoadPlan planRoad(V pos, V facing, V goal, bool autoPick) {
             u = a.a;
         }
     }
+    if (terminal)
+        for (auto it = terminal->points.rbegin(); it != terminal->points.rend(); ++it)
+            append(trip.line, *it);
     trip.lengths.resize(trip.line.size());
     for (size_t k = 1; k < trip.line.size(); ++k)
         trip.lengths[k] = trip.lengths[k - 1] + flat(trip.line[k], trip.line[k - 1]);
     if (!trip.active() || trip.lengths.back() < 30.)
         return {};
-    // Measure actual change of heading from the sampled road. Merge nearby
-    // peaks on long bends and estimate speed for 2.65 m/s^2 lateral acceleration.
+    // A pair of close 90-degree bends can have zero net heading change
+    // across a 98 m window. Keep sharp junctions at their own chainage.
+    // Sample over 3.2 m to ignore the sub-decimetre quantisation of gates.
+    std::vector<RoadPlan::Turn> corners;
+    for (size_t i = 1; i + 1 < trip.line.size(); ++i) {
+        double s = trip.lengths[i];
+        if (s < .6 || s > trip.lengths.back() - .6)
+            continue;
+        V p = trip.line[i];
+        double angle = wrap(azimuth(trip.sample(s + 3.2) - p) - azimuth(p - trip.sample(s - 3.2)));
+        if (std::abs(angle) < pi / 7.)
+            continue;
+        double radius = std::clamp(10. / std::abs(angle), 8., 20.);
+        RoadPlan::Turn t{s, angle, std::sqrt(2.65 * radius)};
+        if (!corners.empty() && s - corners.back().offset < 3.45) {
+            if (std::abs(angle) > std::abs(corners.back().angle))
+                corners.back() = t;
+        } else
+            corners.push_back(t);
+    }
+    // Broader turns can be made of many short segments. Merge only the
+    // peaks of the same bend. Use 2.65 m/s^2 for the advised speed.
+    size_t next = 0;
+    bool sharp = false;
     for (double s = 6.; s < trip.lengths.back() - 6.; s += 6.) {
+        while (next < corners.size() && corners[next].offset <= s) {
+            trip.turns.push_back(corners[next++]);
+            sharp = true;
+        }
+        if ((next < corners.size() && corners[next].offset - s < 49.) ||
+            (next > 0 && s - corners[next - 1].offset < 49.))
+            continue;
         V p = trip.sample(s), a = p - trip.sample(s - 49.), b = trip.sample(s + 49.) - p;
         double angle = wrap(azimuth(b) - azimuth(a));
         if (std::abs(angle) < pi / 7.)
@@ -311,11 +445,14 @@ RoadPlan planRoad(V pos, V facing, V goal, bool autoPick) {
         double tight = std::abs(wrap(azimuth(d) - azimuth(c)));
         double radius = std::max(8., std::min(49. / std::abs(angle), 14. / std::max(.05, tight)));
         RoadPlan::Turn turn{s, angle, std::sqrt(2.65 * radius)};
-        if (trip.turns.empty() || s - trip.turns.back().offset > 92. || angle * trip.turns.back().angle < 0.)
+        if (sharp || trip.turns.empty() || s - trip.turns.back().offset > 92. ||
+            angle * trip.turns.back().angle < 0.)
             trip.turns.push_back(turn);
         else if (std::abs(angle) > std::abs(trip.turns.back().angle))
             trip.turns.back() = turn;
+        sharp = false;
     }
+    trip.turns.insert(trip.turns.end(), corners.begin() + next, corners.end());
     return trip;
 }
 V RoadPlan::sample(double s) const {

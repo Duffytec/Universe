@@ -1,6 +1,7 @@
 #include "Geography.h"
 #include "Coast.h"
 #include "Wharf.h"
+#include "Quarters.h"
 #include "Districts.h"
 #include "World.h"
 #include <fstream>
@@ -252,7 +253,7 @@ double flightDistance(Geo a, Geo b) {
     V p = a.normal(), q = b.normal();
     return sphereM * atan2(length(p.Cross(q)), p.Dot(q));
 }
-void loadRelief(const std::filesystem::path& directory, bool includePorts) {
+void loadRelief(const std::filesystem::path& directory, GroundData level) {
     static std::once_flag once;
     std::call_once(once, [&] {
         auto data = unpackRelief(directory / "relief.bin");
@@ -261,7 +262,9 @@ void loadRelief(const std::filesystem::path& directory, bool includePorts) {
         loadPlaces(directory);
         loadCoast(directory);
         loadTerraces(directory);
-        if (includePorts)
+        if (level != GroundData::Terrain)
+            loadFrontages(directory);
+        if (level == GroundData::Full)
             loadBerths(directory);
         surface = std::move(cover);
         raster = std::move(data);

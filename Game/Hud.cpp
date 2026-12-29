@@ -91,12 +91,14 @@ void Hud::linkChart() {
     chart.set("elevation", 7);
     chart.set("regionalLand", 9);
     chart.set("earthDEM", 4);
+    chart.set("lotMap", 15);
     chart.set("earthRaster", 8);
     chart.set("hole", blackHole);
     PlanetMaps::assign(chart);
 }
 Hud::~Hud() {
     glDeleteTextures(1, &atlas);
+    glDeleteTextures(1, &lotMap);
     glDeleteBuffers(1, &buffer);
     glDeleteVertexArrays(1, &vao);
 }

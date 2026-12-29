@@ -1,4 +1,6 @@
 #include "Quarters.h"
+#include "Landscape.h"
+#include <queue>
 
 namespace tide {
 Parcel Quarter::lot(V p, int i) const {
@@ -63,5 +65,195 @@ void CityPage::frontages(std::vector<Link>& out) const {
                 }
             }
         }
+}
+
+namespace {
+// Validate just a proposed path on the same triangulation as the wheels.
+// 96 metres is an integer multiple of the ground grid. A coarse height
+// estimate at either end would miss the cut or fill beside a major road.
+bool passable(V a, V b) {
+    double d = flat(a, b);
+    if (d < .03)
+        return true;
+    int count = int(std::ceil(d / 2.));
+    V along = (b - a) / d;
+    V side{along.z, 0., -along.x};
+    for (double shift : {0., -1.42, 1.42}) {
+        V start = a + side * shift;
+        double last = earthFloor(start.x, start.z);
+        for (int n = 1; n <= count; ++n) {
+            V p = start + along * (d * n / count);
+            double h = earthFloor(p.x, p.z);
+            if (h < -.12 || std::abs(h - last) > .173 * d / count)
+                return false;
+            last = h;
+        }
+    }
+    return true;
+}
+} // namespace
+
+// On-demand route search from a residential lane to a street
+// owned by the intercity planner. Never used by a traffic tick or tile job.
+AccessPath streetExit(V p, double margin, V incoming) {
+    constexpr double s = CityPage::step;
+    V origin{std::floor(p.x / s) * s, 0., std::floor((p.z - townOffset) / s) * s + townOffset};
+    V east{s, 0., 0.}, south{0., 0., s};
+    V near{};
+    int a = -1, b = -1;
+    double best = margin * margin;
+    constexpr int radius = 48, width = 2 * radius + 1, count = width * width, centre = count / 2;
+    auto point = [&](int j) { return origin + east * (j % width - radius) + south * (j / width - radius); };
+    AccessPath path;
+    for (int i = 0; i < 4; ++i) {
+        int l = centre + (i >= 2 ? (i & 1 ? 1 : width) : 0), r = l + (i & 1 ? width : 1);
+        V q = point(l), dir = point(r) - q;
+        double t = saturate((p - q).Dot(dir) / (s * s));
+        V mid = q + dir * t;
+        double d = (mid.x - p.x) * (mid.x - p.x) + (mid.z - p.z) * (mid.z - p.z);
+        if (d >= best)
+            continue;
+        auto edge = streetEdge(q, q + dir);
+        if (!edge.lane)
+            continue;
+        path.required = true;
+        if (edge.bridge)
+            continue;
+        best = d;
+        a = t > .5 ? r : l;
+        b = t > .5 ? l : r;
+        near = mid;
+    }
+    if (a < 0)
+        return path;
+    auto start = streetEdge(point(a), point(b));
+    if (start.connected && passable(near, start.landing)) {
+        path.points = {near, start.landing};
+        return path;
+    }
+    // Track both arrival axes at a corner. Equal-distance staircases
+    // should lose to through streets. Each turn costs about 7 s of
+    // braking and acceleration at neighbourhood speeds.
+    static_assert(count * 2 < 32768);
+    std::array<uint16_t, count * 2> distance;
+    std::array<int16_t, count * 2> parent;
+    // For each canonical edge: blocked, validated, through street.
+    std::array<uint8_t, count> mask{};
+    auto bit = [](int x, int y) { return std::abs(x - y) == 1 ? 1 : 2; };
+    mask[std::min(a, b)] |= bit(a, b);
+    int vertical = std::abs(a - b) > 1;
+    const bool fromA = passable(near, point(a)), fromB = passable(near, point(b));
+    using Item = std::pair<uint16_t, int16_t>;
+    for (int retry = 0; retry < 8 && (fromA || fromB); ++retry) {
+        distance.fill(65535);
+        std::priority_queue<Item, std::vector<Item>, std::greater<Item>> queue;
+        auto visit = [&](int key, int from, int weight) {
+            if (weight >= distance[key])
+                return;
+            distance[key] = uint16_t(weight);
+            parent[key] = int16_t(from);
+            queue.emplace(uint16_t(weight), int16_t(key));
+        };
+        auto seed = [&](int x) {
+            int key = x * 2 + vertical;
+            V dir = point(x) - near;
+            double d = length(dir);
+            double arc = 0.;
+            if (d > 3. && (incoming.x != 0. || incoming.z != 0.)) {
+                double cosine = dir.Dot(incoming) / (d * std::max(1.e-4, length(incoming)));
+                arc = 38. * (1. - cosine) + std::max(0., -cosine - .22) * 810.;
+            }
+            visit(key, key, int(std::round(d + arc)));
+        };
+        if (fromA)
+            seed(a);
+        if (fromB)
+            seed(b);
+        int exit = -1, other = -1, score = 65535;
+        V landing{};
+        while (!queue.empty()) {
+            auto [cost, key] = queue.top();
+            queue.pop();
+            if (cost >= score)
+                break;
+            if (cost != distance[key])
+                continue;
+            int x = key / 2;
+            if (x < width || x >= count - width || x % width == 0 || x % width == width - 1)
+                continue;
+            for (int y : {x - 1, x + 1, x - width, x + width}) {
+                if (parent[key] / 2 == y)
+                    continue;
+                int flag = bit(x, y);
+                auto& known = mask[std::min(x, y)];
+                if (known & flag)
+                    continue;
+                int axis = flag - 1;
+                int step = cost + ((key & 1) != axis ? 63 : 0);
+                if (step >= score)
+                    continue;
+                if (!(known & (flag << 4))) {
+                    auto edge = streetEdge(point(x), point(y));
+                    if (!edge.lane || edge.bridge) {
+                        known |= uint8_t(flag);
+                        continue;
+                    }
+                    if (edge.connected) {
+                        int total = step + int(std::round(flat(point(x), edge.landing)));
+                        if (total < score) {
+                            score = total;
+                            exit = key;
+                            other = y;
+                            landing = edge.landing;
+                        }
+                        continue;
+                    }
+                    known |= uint8_t(flag << 4);
+                }
+                visit(2 * y + axis, key, step + int(s));
+            }
+        }
+        if (exit < 0)
+            break;
+        auto& route = path.points;
+        route.clear();
+        route.push_back(landing);
+        int key = exit, y = other;
+        for (;;) {
+            int x = key / 2;
+            V pivot = point(x);
+            auto& m = mask[std::min(x, y)];
+            int flag = bit(x, y);
+            if (!(m & (flag << 2)) && !passable(pivot, route.back())) {
+                m |= uint8_t(flag);
+                route.clear();
+                break;
+            }
+            m |= uint8_t(flag << 2);
+            if (flat(route.back(), pivot) > .016)
+                route.push_back(pivot);
+            if (parent[key] == key)
+                break;
+            y = x;
+            key = parent[key];
+        }
+        if (route.empty())
+            continue;
+        if (flat(route.back(), near) > .016)
+            route.push_back(near);
+        std::reverse(route.begin(), route.end());
+        size_t n = 0;
+        for (auto q : route) {
+            if (n >= 2) {
+                V u = route[n - 1] - route[n - 2], v = q - route[n - 1];
+                if (std::abs(u.x * v.z - u.z * v.x) < 1.e-7 && u.Dot(v) >= 0.)
+                    --n;
+            }
+            route[n++] = q;
+        }
+        route.resize(n);
+        return path;
+    }
+    return path;
 }
 } // namespace tide

@@ -372,6 +372,17 @@ void Hud::drawStars(const Game& g, const Catalog& cat, const Display& u, double 
     }
     text("HYG 4.1   ·   David Nash   ·   CC BY-SA 4.0", x0, height - 41, 12.2, muted);
 }
+void Hud::headingMarker(V a, double yaw) {
+    V tip{std::sin(yaw), -std::cos(yaw), 0.}, wing{-tip.y, tip.x, 0.};
+    circle(a.x, a.y, 16., alpha(mint, .7), 1.45);
+    dot(a.x, a.y, 12.4, navy);
+    V front = a + tip * 9.8, base = a - tip * 3.46;
+    for (double k : {-1., 1.}) {
+        V p = a - tip * 6.74 + wing * (6.09 * k);
+        line(front.x, front.y, p.x, p.y, 2.74, mint);
+        line(p.x, p.y, base.x, base.y, 1.9, mint);
+    }
+}
 void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, double pane) {
     V origin = mapOrigin(g, u);
     double scale = mapScale(g, u.zoom, height);
@@ -409,7 +420,7 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
         symbol({-27., 0., ShuttleBoat::dockZ}, "渡口", mint, false);
         symbol(fabricator, "制造台", paper);
         symbol(g.pad(), g.stage == 5 ? "飞船" : "船坞", paper);
-        if (g.stage >= 1 && !g.work.stripped)
+        if (g.stage >= 1 && !g.work.stripped && (g.mode != Mode::Car || g.work.pilot))
             symbol(g.work.pilot ? g.roadCar.pos : g.car.pos, "07", gold, false);
     } else if (g.alpine) {
         symbol({0., 0., 0.}, "山脚站", paper);
@@ -455,16 +466,8 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
              mark.x, mark.y, 13., paper, .5);
         line(mark.x, mark.y + 16., mark.x + towards.x * 13., mark.y + 16. + towards.y * 13., 2., mint);
     }
-    if (valid(a)) {
-        V d = forward(g.active().yaw), side = right(g.active().yaw);
-        circle(a.x, a.y, 19, alpha(mint, .51), 1.5);
-        dot(a.x, a.y, 10, navy);
-        for (double k : {-1., 1.}) {
-            V p = a - d * 6 + side * 6 * k;
-            line(a.x + d.x * 10, a.y + d.z * 10, p.x, p.y, 3.2, mint);
-            line(p.x, p.y, a.x - d.x * 3, a.y - d.z * 3, 2., mint);
-        }
-    }
+    if (valid(a))
+        headingMarker(a, g.active().yaw);
     double metres = scale > 35. ? 2. : scale > 14. ? 5. : scale > 7. ? 10. : scale > 2.8 ? 25. : 50.;
     double x = 35, y = height - 90;
     tile(x - 10, y - 33, metres * scale + 26., 47, navy);
@@ -693,6 +696,9 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     sample(6, engine->tex[5]);
     sample(7, engine->elevation[0]);
     sample(8, engine->atlas);
+    chart.set("lotGrid", V{});
+    if (!g.site() && g.streaming() && (layer == 0 || layer == 1))
+        roadChart(origin, span, cx, cy, pane, u, g);
     if (layer == 3)
         drawStars(g, cat, u, cx, cy, pane);
     glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -799,8 +805,6 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     }
 
     if (layer == 0 || layer == 1 || layer == 5 || layer == 6) {
-        if (!g.site() && g.streaming() && (layer == 0 || layer == 1))
-            roadChart(origin, span, cx, cy, pane, u, g);
         if (layer == 1)
             drawTerrainMap(g, u, cx, cy, pane);
         if ((layer == 0 || layer == 5) && span <= localSpan(g) * 2.4 && !g.orbit()) {
@@ -818,6 +822,13 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
             double lon = here.lon, lat = here.lat;
             V landingSite(cos(lon) * cos(lat), sin(lat), sin(lon) * cos(lat));
             V p(cx + globeRadius * landingSite.Dot(gridEast), cy - globeRadius * landingSite.Dot(gridUp), 0.);
+            // Cross-fade the marker with the same ground projection as
+            // the terrain. Away from the home coast a tangent to the
+            // sphere and the projected road grid diverge even over 200 m.
+            if (regionalDetail && morph > 0.) {
+                V local = g.mapPoint(here) - origin;
+                p = mix(p, {cx + local.x * height / span, cy + local.z * height / span, 0.}, morph);
+            }
             if (layer == 6) {
                 auto geographic = [&](double x, double y) {
                     return V(cx + flatWidth * wrap(x - u.angle) / (2. * pi),
@@ -840,7 +851,10 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                     text(z.name, q.x, q.y, 16.5, paper, .5);
                 }
             }
-            if ((layer == 6 || landingSite.Dot(front) > 0.) && inBounds(p)) {
+            if (layer == 0 && !g.site() && groundChart && span < 22000. && inBounds(p)) {
+                headingMarker(p, g.active().yaw);
+                hotspot(p.x - 18., p.y - 18., 36., 36., switchB);
+            } else if ((layer == 6 || landingSite.Dot(front) > 0.) && inBounds(p)) {
                 circle(p.x, p.y, 13, alpha(paper, .73), 1.6);
                 dot(p.x, p.y, 6, dark);
                 dot(p.x, p.y, 4, gold);
@@ -1042,9 +1056,9 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                             auto cue = u.road.cue(g.active().pos, forward(g.active().yaw));
                             text(u.road.destination, x0, 474., 16., paper);
                             pair(509, "沿公路剩余", f("%.2f km", cue.remaining * .001), mint);
-                            text("点城镇改道    M 返回驾驶", x0, 548., 14., muted);
+                            text("点城镇或港口改道    M 返回驾驶", x0, 548., 14., muted);
                         } else
-                            text("点城镇或拖动准星    M 返回驾驶", x0, 471., 14., muted);
+                            text("点城镇或港口    M 返回驾驶", x0, 471., 14., muted);
                     }
                 }
                 if (g.mode == Mode::Foot)

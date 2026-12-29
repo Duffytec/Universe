@@ -575,7 +575,7 @@ struct Page {
     bool loaded = false;
     V corner;
     std::vector<Town> towns;
-    std::shared_ptr<const CityPage> city;
+    std::shared_ptr<CityPage> city;
     std::vector<Cut> paths;
     uint16_t serial = 0, route = 0;
     std::vector<BridgeSpan> spans;
@@ -1198,6 +1198,23 @@ void fillQuarters(Page& a) {
     if (!result->blocks.empty())
         a.city = result;
 }
+
+// Sparse frontage completions are keyed by the same signed page address
+// as the residential grid. All data become immutable at world load.
+std::unordered_map<uint64_t, std::vector<uint16_t>> additions;
+void completeStreets(Page& out) {
+    if (additions.empty())
+        return;
+    auto it = additions.find(key(out.i, out.j));
+    if (it == additions.end())
+        return;
+    if (!out.city) {
+        out.city = std::make_shared<CityPage>();
+        out.city->corner = out.corner;
+    }
+    for (uint16_t row : it->second)
+        out.city->connect(row & 1023, row >> 12);
+}
 void footings(Page&);
 void prepare(Page& out, int ix, int iz) {
     out.i = ix;
@@ -1233,6 +1250,7 @@ void prepare(Page& out, int ix, int iz) {
     out.markSpans(first);
     fillQuarters(out);
     footings(out);
+    completeStreets(out);
     // The offline pass excluded plots and through roads. Register the
     // selected lots only after page layout, never during its construction.
     for (auto& b : berths())
@@ -1544,6 +1562,20 @@ double earthworks(double x, double z, double natural, Pavement* paint, bool bed,
             result += std::min(.0, limit - result) * top.opening * (1. - smooth((margin(top) - 2.5) / 5.5));
         }
     }
+    // At an at-grade junction the local street needs its own approach,
+    // not the steep slope of the arterial's earth embankment. Limit only
+    // the narrow paved strip and taper into the untouched verges.
+    if (!together && !s.parapet && s.opening == 0. && s.service.width == 2.85f && s.d < 92.) {
+        double d = margin(s);
+        double offset = std::max(std::abs(s.service.dx), std::abs(s.service.dz));
+        double amount = (1. - smooth((offset - 3.34) / 4.16)) * (1. - smooth((d - 59.) / 24.));
+        // A cliff or a separate hillside road is not a junction. Amplifying
+        // a distant cutting would introduce a step when the lane ends.
+        amount *= 1. - smooth((std::abs(base - s.h) - 4.75) / 3.75);
+        double ramp = .092 * (d < 5. ? d * d * .1 : d - 2.5);
+        double h = s.h + std::clamp(base - s.h, -ramp, ramp);
+        result += (h - result) * amount;
+    }
     if (s.yard > 0.) {
         double edge = upper ? top.d - top.width : s.d - s.width;
         double amount = s.yard * smooth((edge - .71) / 2.41);
@@ -1567,6 +1599,78 @@ void footings(Page& a) {
 } // namespace
 // Broad phase uses the existing 96 m road index. Only a moving root that
 // overlaps a pile asks for per-part tests, never the full visual mesh.
+
+void loadFrontages(const std::filesystem::path& root) {
+    std::ifstream in(root / "lanes.bin", std::ios::binary);
+    if (!in)
+        return;
+    auto read = [&](void* p, size_t n) {
+        if (!in.read(reinterpret_cast<char*>(p), std::streamsize(n)))
+            throw std::runtime_error("Truncated street extensions");
+    };
+    char tag[8]{};
+    uint32_t pages;
+    read(tag, 8);
+    read(&pages, 4);
+    if (std::string(tag, 8) != "FTROAD01" || pages > 65000u)
+        throw std::runtime_error("Invalid street extension header");
+    decltype(additions) data;
+    size_t total = 0;
+    for (uint32_t n = 0; n < pages; ++n) {
+        int16_t i, j;
+        uint16_t count;
+        read(&i, 2);
+        read(&j, 2);
+        read(&count, 2);
+        auto& list = data[key(i, j)];
+        total += count;
+        if (!count || count > 1024 || !list.empty() || total > 2300000)
+            throw std::runtime_error("Invalid street page");
+        list.resize(count);
+        read(list.data(), count * 2);
+        for (auto bits : list)
+            if (!(bits >> 12) || (bits & 3072))
+                throw std::runtime_error("Invalid cell frontage");
+    }
+    if (in.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("Trailing street data");
+    additions = std::move(data);
+}
+StreetEdge streetEdge(V p, V q) {
+    StreetEdge edge;
+    V mid = (p + q) * .5;
+    const auto& a = page(mid.x, mid.z);
+    int bin = a.bucket(mid.x, mid.z);
+    edge.lane = a.city && (a.city->edges(bin) & (p.x == q.x ? 1u : 4u));
+    auto cross = [](V a, V b) { return a.x * b.z - b.x * a.z; };
+    V dir = q - p;
+    double best = 1.001;
+    // Use ground intersections only. A bridge above a residential road
+    // never implies an on-ramp to the highway.
+    for (auto head = a.heads[bin]; head;) {
+        auto ref = a.refs[head - 1];
+        head = ref.next;
+        const auto& s = a.paths[ref.line];
+        double det = cross(dir, s.axis);
+        if (std::abs(det) < 1.e-7)
+            continue;
+        double t = cross(s.a - p, s.axis) / det;
+        double u = cross(s.a - p, dir) / det;
+        if (t < 0. || t > 1. || u < 0. || u > 1.)
+            continue;
+        if (s.span >= 0) {
+            edge.bridge = true;
+            continue;
+        }
+        if (t >= best)
+            continue;
+        edge.landing = s.a + s.axis * u;
+        edge.connected = true;
+        best = t;
+    }
+    return edge;
+}
+
 const Berth* nearbyBerth(V p, double r) {
     if (homeBerth().nearby(p.x, p.z, 185. + r))
         return &homeBerth();

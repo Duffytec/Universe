@@ -1,4 +1,6 @@
 #include "Wharf.h"
+#include "Quarters.h"
+#include "Roads.h"
 #include "Coast.h"
 #include "Viaduct.h"
 #include "Landscape.h"
@@ -176,8 +178,44 @@ bool connect(BerthRecord& rec) {
                     }
                 }
                 if (ok && nearbyBridges(b.end, 32.).empty()) {
-                    rec = trial;
-                    best = cost;
+                    // A painted lane may end on an island or below a bridge.
+                    // Check the same local exits used by the car navigator.
+                    if (s.width == 2.85f) {
+                        auto exit = streetExit(b.end, .32, b.along);
+                        if (!exit.required || !exit.connected())
+                            break;
+                        double distance = 0.;
+                        for (size_t i = 1; i < exit.points.size(); ++i)
+                            distance += flat(exit.points[i - 1], exit.points[i]);
+                        cost += std::min(92., .018 * distance);
+                        if (exit.points.size() > 1) {
+                            auto dir = unit(exit.points[1] - exit.points[0]);
+                            double cosine = dir.Dot(unit(b.along));
+                            if (cosine < -.438 && flat(exit.points[0], exit.points[1]) > 3.5)
+                                break;
+                            cost += std::max(.0, .12 - cosine) * 54.;
+                        }
+                    } else {
+                        // Prefer square T-junctions. Projecting the unit
+                        // slip-road direction on the transverse offset
+                        // works for both rotated districts and trunk roads.
+                        double lateral = std::hypot(s.dx, s.dz);
+                        if (lateral > 1.e-5) {
+                            double cosine = std::abs((s.dx * ray.x + s.dz * ray.z) / lateral);
+                            if (cosine < .913) {
+                                auto route = planRoad(b.end, dir, {}, true);
+                                if (!route.active() || flat(b.end, route.line.front()) > .4 ||
+                                    unit(route.sample(8.) - b.end).Dot(dir) < -.388)
+                                    break;
+                                cost += 49.;
+                            }
+                            cost += (1. - cosine) * 118.;
+                        }
+                    }
+                    if (cost < best) {
+                        rec = trial;
+                        best = cost;
+                    }
                 }
                 break;
             }
@@ -211,7 +249,7 @@ std::vector<BerthRecord> fit(const std::vector<Source>& ports) {
             ++wet;
         std::vector<V> tried;
         for (auto& choice : options) {
-            if (tried.size() >= 34)
+            if (tried.size() >= 68)
                 break;
             Berth b(choice.record);
             if (std::any_of(out.begin(), out.end(),
@@ -259,7 +297,7 @@ int main(int argc, char** argv) {
     }
     if (points.size() != 1081)
         return 4;
-    loadRelief(argv[1], false);
+    loadRelief(argv[1], GroundData::Streets);
     auto rows = fit(points);
     if (rows.empty())
         return 5;

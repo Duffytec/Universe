@@ -51,5 +51,18 @@ struct CityPage {
         return k ? &blocks[k - 1] : nullptr;
     }
 };
+void loadFrontages(const std::filesystem::path& root);
+struct StreetEdge {
+    bool lane = false, connected = false, bridge = false;
+    V landing{};
+};
+// Adjacent corners on the 96 m street lattice, in projected metres.
+StreetEdge streetEdge(V from, V to);
+struct AccessPath {
+    bool required = false;
+    std::vector<V> points;
+    bool connected() const { return !required || !points.empty(); }
+};
+AccessPath streetExit(V p, double margin = 3.78, V incoming = {});
 std::vector<std::shared_ptr<const CityPage>> cityPages(V centre, double range);
 } // namespace tide
