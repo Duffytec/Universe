@@ -5436,7 +5436,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         << r.stats.scale << " frames " << frames << (noSwap ? " finish" : " swap") << "\n";
     out << "scene,fps,wall50_ms,wall95_ms,wall99_ms,cpu50_ms,cpu95_ms,gpu50_ms,gpu95_ms,calls,visible,total,"
            "working_set_MiB,peak_MiB,present95_ms,present99_ms,frames_over_16_67ms,terrain_patches,celestial_"
-           "bodies,cpu99_ms,gpu99_ms,gpu_samples,wall_max_ms,model_triangles,model_full_triangles\n";
+           "bodies,cpu99_ms,gpu99_ms,gpu_samples,wall_max_ms,model_triangles,model_full_triangles,"
+           "shell_updates,shell_bytes,route_progress_m\n";
     std::vector<int> cases{0,   1,   3,   5,   7,   8,   14,  22,  26,  30,  33,  35,  38,  39,  41,  42,
                            48,  68,  70,  83,  85,  93,  96,  99,  104, 108, 114, 117, 126, 127, 136, 141,
                            142, 150, 156, 158, 160, 165, 174, 193, 199, 204, 207, 216, 221, 229, 244, 253,
@@ -5453,6 +5454,9 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         cases.insert(cases.end(), {449, 452, 455, 459, 462, 465, 468, 472, 476, 478, 480, 482, 484, 487, 489,
                                    494, 496, 497, 499, 507, 511, 516, 549, 565, 582, 588, 591, 593, 599, 601,
                                    603, 609, 611, 614, 628, 633, 636, 638, 647, 651, 654, 665, 676, 680});
+    if (onlyScene == -5)
+        cases = {905,  981,  1178, 1182, 1227, 1492, 1532, 1538, 1564,
+                 1565, 1566, 1567, 1579, 1588, 1624, 1626, 1627};
     if (onlyScene >= 0 && onlyScene <= lastScene)
         cases = {onlyScene};
     for (int n : cases) {
@@ -5514,6 +5518,18 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             ui.printer.begin(g);
             ui.printer.select(g, n == 628 ? JetPod : Rover);
         }
+        // The same route, pilot, traffic, brakes and suspension as in play.
+        // Build the route once outside the measured interval. Don't leave
+        // a pilot or map line in the next view.
+        ui.driver.release();
+        ui.road = {};
+        const auto presses = r.press.generations;
+        const bool driveAvenue = n >= 1564 && n <= 1566;
+        if (driveAvenue) {
+            ui.road = planRoad(g.car.pos, forward(g.car.yaw), {}, true);
+            if (!ui.road.active() || !ui.driver.engage(g, ui.road))
+                throw std::runtime_error("Cannot engage avenue pilot");
+        }
         RoadPlan bridgeTest;
         if (n == 1033 || n == 1036) {
             for (const auto& place : townSites())
@@ -5561,6 +5577,19 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 }
                 g.step(in);
                 g.step(in);
+            } else if (driveAvenue) {
+                for (int j = 0; j < 2; ++j)
+                    g.step(ui.driver.update(g, ui.road));
+            } else if (n == 1624) {
+                // Warm up at rest in simulation time so the actual collision
+                // with moving traffic lands inside the measured window.
+                if (i >= 0) {
+                    Control gas;
+                    gas.move = i < 57 ? 1. : 0.;
+                    gas.brake = i >= 57 ? .85 : 0.;
+                    g.step(gas);
+                    g.step(gas);
+                }
             } else if ((n >= 1579 && n < 1624) || n == 1626 || n == 1627) {
                 // Identical cameras and traffic. 1579 is pristine, 1588
                 // retains a dent, 1626 stresses one rewrite per frame and
@@ -5809,9 +5838,6 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 trace << ',' << phase.cityBytes << ',' << phase.cityVisible << '\n';
             }
         }
-        if (n >= 1579 && n <= 1627)
-            out << "Body press generations " << r.press.generations << ", stream bytes " << r.press.bytes
-                << "\n";
         checkGL("benchmark");
         double mem = 0, peak = 0;
 #ifdef _WIN32
@@ -5828,7 +5854,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             << std::count_if(times.begin(), times.end(), [](double ms) { return ms > 1000. / 60.; }) << ','
             << r.stats.terrainPatches << ',' << r.stats.celestialBodies << ',' << pct(cpu, .99) << ','
             << pct(gpu, .99) << ',' << gpu.size() << ',' << pct(times, 1.) << ',' << r.stats.selectedFaces
-            << ',' << r.stats.fullFaces << '\n';
+            << ',' << r.stats.fullFaces << ',' << r.press.generations - presses << ',' << r.press.bytes << ','
+            << ui.driver.progress << '\n';
     }
     if (!measured)
         throw std::runtime_error("Unknown benchmark scene");
@@ -5860,6 +5887,8 @@ int main(int argc, char** argv) {
             onlyScene = -4;
         if (arg == "--lunar-bench")
             onlyScene = -3;
+        if (arg == "--cities")
+            onlyScene = -5;
         if (arg == "--foundry")
             onlyScene = -2;
         if (arg == "--bench-scene" && i + 1 < argc)
