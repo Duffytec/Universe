@@ -27,6 +27,8 @@ On Windows pass the full path of `reduce.exe`. Run from a trusted working direct
 
 After the asset fetch and codec setup, run `python Game/tools/facades.py build/wall-sources --assets assets --work obj --preview` to rebuild `Game/data/walls.bin` and inspect `build/wall-sources/wall.png`. The vehicle pack and the walls are a matched pair. Both tools use the same four six-metre modules in `fittings.py`. The colour and glass arrays are in mip-major order. Layers 8 and 9 contain the near projections without the projecting parts. Layer 12 combines the four more distant views, with hardware. The stone and timber elevations are in layers 10 and 11.
 
+Run `python Game/tools/interiors.py assets obj` with the same codecs to build `Game/data/arcades.bin`. The script looks under `assets/tevy` and downloads only missing entries listed in `Game/tools/interiors.json`. Use `--offline` with an existing cache or `--draft` to inspect the eight uncompressed projections under `obj` without modifying the game. These are paired BC1 and BC4 surfaces in slots 13–20 of the same arrays as the wall kit. Their order matches the retail titles in `Game/tools/signs.py`. The eight single-channel lettering pages follow them.
+
 In the stock pack effect 18 uses the existing colour bytes instead of allocating model textures. When changing source meshes, check projecting dimensions in `FittingContact.h` and run `ctest --test-dir build -R 'buffered_city|stock_geometry'`. The city test derives its contact probes from the transforms that feed the renderer.
 
 ## Town kit

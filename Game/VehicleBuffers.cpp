@@ -16,6 +16,11 @@ void Render::loadWalls(const fs::path& assets) {
         header[2] != 256)
         throw std::runtime_error("Missing or invalid walls.bin");
     std::ifstream board(assets / "data" / "shops.bin", std::ios::binary);
+    // Eight shop elevations use the same two samplers and mip layout.
+    // Appending both arrays keeps the lettering index relative to wallColor.
+    std::ifstream shops(assets / "data" / "arcades.bin", std::ios::binary);
+    if (!shops.read(tag, 8) || std::string(tag, 8) != "FTDELI01")
+        throw std::runtime_error("Missing or invalid arcades.bin");
     const auto places = Signs::header(board);
     board.seekg(places, std::ios_base::cur);
     constexpr GLenum array = GL_TEXTURE_2D_ARRAY;
@@ -28,12 +33,18 @@ void Render::loadWalls(const fs::path& assets) {
         glTexParameteri(array, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         if (GLEW_EXT_texture_filter_anisotropic)
             glTexParameterf(array, GL_TEXTURE_MAX_ANISOTROPY_EXT, 4.f);
-        int layers = int(header[0]);
+        const int layers = int(header[0] + Signs::titles);
         for (int side = int(header[1 + channel]), mip = 0; side; side >>= 1, ++mip) {
             int width = std::max(4, side);
-            blocks.resize(size_t(width) * width * layers / 2);
-            if (!input.read(reinterpret_cast<char*>(blocks.data()), std::streamsize(blocks.size())))
+            size_t slice = size_t(width) * width / 2;
+            size_t walls = slice * header[0], shopBytes = slice * Signs::titles;
+            blocks.resize(walls + shopBytes);
+            if (!input.read(reinterpret_cast<char*>(blocks.data()), std::streamsize(walls)))
                 throw std::runtime_error("Short wall mip");
+            if (channel)
+                Signs::expand(shops, blocks.data() + walls, shopBytes);
+            else if (!shops.read(reinterpret_cast<char*>(blocks.data() + walls), std::streamsize(shopBytes)))
+                throw std::runtime_error("Short shop elevation mip");
             const auto depth = layers + (channel ? int(Signs::sheets) : 0);
             if (channel) {
                 const size_t offset = blocks.size(), extra = size_t(width) * width * Signs::sheets / 2;
@@ -57,6 +68,8 @@ void Render::loadWalls(const fs::path& assets) {
     }
     if (input.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Unexpected bytes in walls.bin");
+    if (shops.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("Unexpected bytes in arcades.bin");
     if (board.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Unexpected lettering data");
     glActiveTexture(GL_TEXTURE0);

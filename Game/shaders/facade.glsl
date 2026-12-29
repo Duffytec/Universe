@@ -182,6 +182,82 @@ void street(inout vec3 base,inout vec3 light,inout vec3 n,inout float spec,inout
 // BC4 glass mask, including all mip levels. No per-building texture or room mesh.
 uniform sampler2DArray wallColor,wallGlass;
 
+// Trace one room in pane coordinates. The street side is open, the
+// return walls meet the back wall at the exact corners. The free-standing
+// display uses a second intersection. None of the furniture is a draw call.
+vec3 shopInterior(vec2 q,vec2 size,vec3 view,int trade,float id,vec2 fw,float day){
+    float layer=float(textureSize(wallColor,0).z-9+trade);
+    // A 60 cm washer stays 60 cm wide in the wider bays. Repeat a run
+    // of fixtures or crop it at the return instead of stretching the glass.
+    float width=size.x;
+    float height=size.y+.168;
+    float ratio=(2.67/6.48)*width/height;
+    float depth=3.25+.483*id;
+    vec3 start=vec3(1.-q.x/size.x,(q.y+.168)/height,0.);
+    vec3 d=vec3(-view.x/width,view.y/height,view.z/depth);
+    if(fract(id*17.78)>.5){
+        start.x=1.-start.x;
+        d.x=-d.x;
+    }
+    vec3 side=step(vec3(0.),d);
+    vec3 t=abs(side-start)/max(abs(d),vec3(.00001));
+    float span=min(t.x,min(t.y,t.z));
+    vec3 hit=clamp(start+span*d,0.,1.);
+    float repeatX=fract((hit.x-.5)*ratio+.5);
+    float lod=clamp(log2(max(1.,max(fw.x*113.,fw.y*101.)*(1.+.229*span))),.0,3.5);
+    // Shelf colours were baked with ceiling lights and ambient occlusion.
+    // Use a mix of warm and cool lamps, some stores have closed at night.
+    vec3 tint=(trade==4||trade==3||trade==7)?vec3(.894,.958,1.):vec3(1.,.829,.628);
+    float lamp=mix(.22,1.,smoothstep(.138,.376,fract(7.67*id+layer*.47)));
+    float level=(.319+.438*lamp)*(1.-.428*day)+.276*day;
+    vec3 c;
+    if(t.y<min(t.x,t.z)){
+        vec2 tile=hit.xz*vec2(9.,5.);
+        vec2 border=abs(fract(tile)-.5);
+        float grout=1.-smoothstep(.013,.044,min(border.x,border.y));
+        if(d.y>0.){
+            vec2 f=abs(fract(hit.xz*vec2(3.,2.))-.5);
+            float strip=(1.-smoothstep(.208,.232,f.x))*(1.-smoothstep(.032,.063,f.y));
+            c=vec3(.518-.144*grout)+2.08*strip*lamp;
+        }else{
+            float shadow=textureLod(wallGlass,vec3((vec2(8.)+vec2(repeatX,hit.z)*vec2(496.,176.))/512.,layer),
+                                    max(.0,lod-.86)).r;
+            c=vec3(.524,.531,.514)*(.92+.182*hash(floor(tile))-.263*grout)*(1.-.88*shadow);
+        }
+    }else{
+        vec2 uv;
+        if(t.x<t.z){
+            uv=vec2(d.x<0.?8.:264.,200.)+vec2(hit.z,hit.y)*vec2(240.,120.);
+        }else
+            uv=vec2(8.)+vec2(repeatX,hit.y)*vec2(496.,176.);
+        c=textureLod(wallColor,vec3(uv/512.,layer),lod).rgb;
+        c*=.759+.234*hit.y+.127*(1.-hit.z);
+    }
+    float counter=.317/d.z;
+    if(counter<span){
+        vec2 pos=start.xy+counter*d.xy;
+        pos.x=fract((pos.x-.5)*ratio+.5);
+        vec3 uv=vec3((vec2(8.,336.)+pos*vec2(496.,168.))/512.,layer);
+        float a=textureLod(wallGlass,uv,max(0.,lod-1.27)).r;
+        vec3 display=textureLod(wallColor,uv,max(0.,lod-.28)).rgb;
+        c=mix(c,display*(1.16+.156*day),a);
+    }
+    // A pendant is in front of both layers. Only trade bays with a
+    // counter get this fitting. The fascia and mullions occlude it normally.
+    if((trade==1||trade==2||trade==8)&&.247<span*d.z) {
+        vec2 p=(start.xy+d.xy*(.247/d.z))*vec2(width,2.67);
+        float pitch=width/max(2.,floor(width/1.63+.5));
+        float x=abs(fract(p.x/pitch)-.5)*pitch;
+        float y=p.y-2.057;
+        float head=(1.-smoothstep(.083,.116,abs(y)))*(1.-smoothstep(.137,.154,x+y*.481));
+        float bulb=(1.-smoothstep(.046,.067,length(vec2(x,y+.106))));
+        float wire=step(.048,y)*(1.-smoothstep(.004,.02,x));
+        c=mix(c,vec3(.145,.127,.09),max(wire,head));
+        c+=vec3(1.,.857,.474)*lamp*(2.18*bulb+.295*exp(-6.63*length(vec2(x,y+.1))));
+    }
+    return c*mix(tint,vec3(1.),.405*day)*level;
+}
+
 void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float shine,
                   vec3 n,vec3 ray,vec3 ref,float dist,float fres,float day,float warm,int kind){
     vec2 q=modelPos.xy;
@@ -201,62 +277,22 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
             float nearRoom=pass==0?1.-smoothstep(21.,streetDetail==2?84.:streetDetail==1?58.:33.,dist):0.;
             if(nearRoom>.001&&size.x>1.){
                 vec2 axis=vec2(-n.z,n.x);
-                vec3 view=vec3(dot(ray.xz,axis)*4.2/size.x,ray.y*3.37/size.y,max(.001,-dot(ray,n)));
-                vec3 inside=recessed(pane,view,.87-.45*day,.34+faceData.z*.633,tint,day,true);
-                // Only the shop fronts carry a trade. Look through their
-                // panes onto the counter, stock and overhead pendants at
-                // three depths. The entrance of an office stays clear.
+                vec3 view=vec3(dot(ray.xz,axis),ray.y,max(.001,-dot(ray,n)));
                 int trade=int(clamp((paintedSurface.w-47.)*32.+.5,0.,8.));
-                if(trade>0&&streetDetail>0&&dist<61.&&view.z>.087){
-                    vec2 slope=view.xy*size/vec2(4.2,3.37)/view.z;
-                    vec2 shelf=q+slope*(1.91+faceData.z*1.38);
-                    vec2 edge=min(shelf,size-shelf);
-                    float within=smoothstep(.04,.17,min(edge.x,edge.y));
-                    bool books=trade==6;
-                    vec2 rows=shelf*vec2(books?10.91:trade==7?2.71:5.52,trade==7?1.92:2.69);
-                    vec2 box=fract(rows);
-                    float stock=hash(floor(rows)+faceData.z*59.);
-                    float unit=smoothstep(.06,.14,box.x)*(1.-smoothstep(.71+.24*stock,.98,box.x));
-                    unit*=smoothstep(.073,.131,box.y)*(1.-smoothstep(.42+.39*stock,.524+.412*stock,box.y));
-                    vec3 goods=mix(vec3(.127,.213,.257),vec3(.674,.353,.165),stock);
-                    goods=mix(goods,vec3(.608,.529,.423),smoothstep(.063,.278,abs(stock-.43))*.5);
-                    float rail=1.-smoothstep(.019,.105,box.y);
-                    vec3 stockroom=mix(vec3(.076,.085,.083),goods,unit*.83)+vec3(.263,.238,.166)*rail;
-                    if(trade==1 || trade==2 || trade==5){
-                        // Counter and vertical slats, darker under the ledge.
-                        float slat=fract(shelf.x*8.74);
-                        stockroom=vec3(.398,.256,.16)*(.83+.211*slat-.453*step(.91,slat));
-                        stockroom+=vec3(.374,.359,.287)*smoothstep(.917,.969,shelf.y);
-                    }else if(trade==4){
-                        float ring=length(vec2(fract(shelf.x/1.137)-.5,shelf.y-.637));
-                        stockroom=mix(vec3(.44,.438,.405),vec3(.076,.091,.101),1.-smoothstep(.24,.286,ring));
-                        stockroom*=1.-.59*step(.42,ring)*step(ring,.46);
-                    }
-                    float top=books?2.16:trade==7?1.53:trade==3?1.82:trade==4?1.15:1.051;
-                    float mass=(1.-smoothstep(top-.033,top,shelf.y))*within;
-                    float close=nearRoom*(1.-smoothstep(21.,61.,dist))*smoothstep(.14,.46,view.z);
-                    inside=mix(inside,stockroom*(.39+.312*day),mass*close);
-                    if(trade==1||trade==2||trade==8){
-                        vec2 wire=q+slope*.946;
-                        float axis=abs(fract(wire.x/1.37)-.5)*1.37;
-                        float bulge=1.-smoothstep(.069,.125,abs(wire.y-1.989));
-                        float bulb=bulge*(1.-smoothstep(.081,.132,axis));
-                        float cord=step(1.995,wire.y)*(1.-smoothstep(.004,.023,axis));
-                        inside*=1.-cord*close*.719;
-                        inside+=vec3(1.,.688,.388)*close*bulb*(1.08-.47*day);
-                    }
-                    if(trade==4||trade==5||trade==8){
-                        float screen=smoothstep(.69,.726,q.y)*(1.-smoothstep(1.396,1.44,q.y));
-                        inside=mix(inside,vec3(.325,.392,.393)*(.936+.119*dust),screen*.724);
-                    }
+                if(trade>0&&view.z>.022&&abs(n.y)<.2){
+                    vec3 display=shopInterior(q,size,view,trade,faceData.z,filterM,day);
+                    room=mix(room,display,nearRoom);
+                }else{
+                    view.xy*=vec2(4.2,3.37)/size;
+                    vec3 lobby=recessed(pane,view,.87-.45*day,.34+faceData.z*.633,tint,day,true);
+                    room=mix(room,lobby,nearRoom);
                 }
-                room=mix(room,inside,nearRoom);
             }
             vec3 env=surroundings(P,ref,day,warm,insideSkyline(P.xz)?nearRoom:0.,faceData.z);
             float rail=lineAA(q.y-1.18,.021,filterM.y);
             float frosting=1.-smoothstep(.33,.98,pane.y*3.4);
-            float paneCoat=.276+.48*fres;
-            vec3 col=mix(room*.89,env,paneCoat)*vec3(.813,.932,.985);
+            float paneCoat=.186+.58*fres;
+            vec3 col=mix(room*.987,env,paneCoat)*vec3(.942,.969,.988);
             col=mix(col,vec3(.206,.254,.276),.45*frosting+.61*rail);
             light+=col*(.94+.084*dust);
             base=vec3(.035,.061,.073);

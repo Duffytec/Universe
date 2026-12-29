@@ -1,5 +1,6 @@
 #include "Districts.h"
 #include "Signs.h"
+#include "BlockTexture.h"
 #include <iostream>
 #include <sstream>
 
@@ -25,6 +26,61 @@ void checkTitle(const std::vector<uint8_t>& image, unsigned code, unsigned row) 
     }
     require(live >= 6, "empty shop name");
 }
+void checkStock(const std::filesystem::path& root) {
+    std::ifstream shops(root / "arcades.bin", std::ios::binary);
+    char magic[8];
+    require(shops.read(magic, 8) && std::string(magic, 8) == "FTDELI01", "shop materials header");
+    std::vector<uint8_t> data, rgb;
+    size_t total = 0;
+    for (int channel = 0; channel < 2; ++channel)
+        for (unsigned s = channel ? 256 : 512; s; s >>= 1) {
+            size_t w = std::max(4u, s), bytes = w * w * Signs::titles / 2;
+            data.resize(bytes);
+            total += bytes;
+            if (channel)
+                Signs::expand(shops, data.data(), bytes);
+            else {
+                require(bool(shops.read(reinterpret_cast<char*>(data.data()), std::streamsize(bytes))),
+                        "missing shop colour mip");
+                unpackBlocks(rgb, data.data(), s, Signs::titles);
+                require(rgb.size() == 3 * s * s * Signs::titles, "uncompressed GL fallback");
+            }
+            if (!channel && s == 512) {
+                for (unsigned i = 0; i < Signs::titles; ++i) {
+                    auto* begin = rgb.data() + 3 * i * s * s;
+                    // Sample joins across the rear wall between the gutters.
+                    int edges = 0;
+                    for (int y = 8; y < 184; y += 4)
+                        for (int x = 8; x < 496; x += 4) {
+                            auto* a = begin + 3 * (y * 512 + x);
+                            edges += std::abs(int(a[1]) - int(a[13])) > 15;
+                        }
+                    for (unsigned j = 0; j < i; ++j)
+                        require(std::memcmp(begin, rgb.data() + 3 * j * s * s, 3 * s * s) != 0,
+                                "duplicate shop ensemble");
+                    require(edges > 80, "no stock on rear wall");
+                }
+            }
+            if (channel && s == 256) {
+                for (unsigned i = 0; i < Signs::titles; ++i) {
+                    int dark = 0, clear = 0, lit = 0;
+                    for (unsigned y = 0; y < 64; ++y)
+                        for (unsigned x = 0; x < 64; ++x) {
+                            auto at = i * 32768 + (y * 64 + x) * 8;
+                            if (y < 24)
+                                dark += data[at] > 60;
+                            if (y >= 42) {
+                                lit += data[at] > 170;
+                                clear += data[at] < 20;
+                            }
+                        }
+                    require(dark > 25 && clear > 55 && lit > 60, "missing floor contact or display cutout");
+                }
+            }
+        }
+    require(shops.peek() == EOF && total < 1800000, "shop array extent");
+    std::cout << Signs::titles << " retail interiors, BC1 and BC4 " << total << " GPU bytes\n";
+}
 void truncated(std::string blob, size_t extent) {
     std::istringstream input(std::move(blob));
     std::vector<uint8_t> image(extent);
@@ -40,6 +96,7 @@ void truncated(std::string blob, size_t extent) {
 int main(int argc, char** argv) {
     std::filesystem::path root = argc > 1 ? argv[1] : "Game/data";
     loadRelief(root);
+    checkStock(root);
     std::ifstream input(root / "shops.bin", std::ios::binary);
     auto count = Signs::header(input);
     require(count == townSites().size(), "lettering order");
