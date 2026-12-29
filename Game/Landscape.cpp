@@ -192,7 +192,8 @@ CityLot backLot(int i, int j) {
     double width = r.range(18., 28.), depth = r.range(20., 28.);
     // Lower sheds at the wharf, offices and housing behind the railway.
     double centre = std::max(0., 1. - std::abs(i + 2.5) * .115);
-    double height = 6.3 + 3.19 * floor(r.range(1., 5. + 2.4 * j) + centre * j * r.range(1., 6.));
+    double floors = r.range(1., 5. + 2.4 * j);
+    double height = 6.3 + 3.19 * floor(floors + centre * j * r.range(1., 6.));
     if (j >= 2 && i % 5 == 0)
         height += r.range(24., 56.);
     if (j == 1 && i == -2) {

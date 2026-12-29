@@ -232,9 +232,10 @@ bool streetWalk(const CityPage& page, size_t first, Random& random, StreetStop& 
                 districtObstacle(car, 1.14) || !roadSample(car + f * 10.).paved() ||
                 districtObstacle(car + f * 10., 1.14))
                 continue;
-            auto aim = row ? subject + f * random.range(.44, 4.47) - out * 2.1 + V{0., 2.41, 0.}
-                           : door + f * random.range(-1.87, 6.73) + out * .66 +
-                                 V{0., random.range(2.12, across ? 5.92 : 4.4), 0.};
+            double lookAlong = row ? random.range(.44, 4.47) : random.range(-1.87, 6.73);
+            auto aim =
+                row ? subject + f * lookAlong - out * 2.1 + V{0., 2.41, 0.}
+                    : door + f * lookAlong + out * .66 + V{0., random.range(2.12, across ? 5.92 : 4.4), 0.};
             bool clear = true;
             for (int i = 1; i < 9 && clear; ++i)
                 clear = !districtObstacle(mix(foot + V{0., 1.68, 0.}, aim, i * .1), i < 3 ? .57 : .25);

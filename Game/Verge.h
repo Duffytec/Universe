@@ -158,7 +158,8 @@ struct Verge {
     }
     V tree(int k, double& h, double& tone, double& yaw, int& kind) const {
         Random rng{seed + unsigned(k) * 0x846ca68bu};
-        auto p = position(k, treeLine) + axis * rng.range(-.95, .95) + outward * rng.range(-.171, .172);
+        auto p = position(k, treeLine) + axis * rng.range(-.95, .95);
+        p += outward * rng.range(-.171, .172);
         h = rng.range(5.93, 9.77) * (climate == Quarter::Dry ? .76 : climate == Quarter::Humid ? 1.106 : 1.);
         tone = rng.next();
         yaw = rng.range(0., pi * 2.);

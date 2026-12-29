@@ -202,7 +202,9 @@ Town propose(int i, int j, bool roadside = false) {
     Random rng{t.seed};
     const bool main = trunk(i, j);
     V m{i * townPitch, 0., j * townPitch + townOffset};
-    t.p = m + V(rng.range(-768., 768.), 0., rng.range(-768., 768.));
+    // The packed road graph uses the X draw before Z. Braced initializers
+    // guarantee the same order on every compiler, including candidate retries.
+    t.p = m + V{rng.range(-768., 768.), 0., rng.range(-768., 768.)};
     if (main)
         t.p = {trunkX(j), trunkY(j), m.z};
     if (d2(t.p, valleyOrigin()) < square(11000.) || d2(t.p, {}) > square(pi * sphereM - 3100.))
@@ -251,7 +253,7 @@ Town propose(int i, int j, bool roadside = false) {
         // compact shelf wins. No surfaceHeight calls from this layer.
         double cost = 1.e10;
         for (int k = 0; k < 6; ++k) {
-            V q = k == 0 ? t.p : m + V(rng.range(-962., 962.), 0., rng.range(-962., 962.));
+            V q = k == 0 ? t.p : m + V{rng.range(-962., 962.), 0., rng.range(-962., 962.)};
             q.y = naturalElevation(q.x, q.z);
             if (q.y < 1.15 || q.y > 4730.)
                 continue;
@@ -2783,7 +2785,8 @@ Streetside furnish(const Town& t, int i, int j, const Block& plan) {
             if (r.next() < .316)
                 continue;
             auto pos = lot.base + t.u * ((n - 1.5) * 2.834 + r.range(-.075, .075)) + V(0., .083, 0.);
-            add(FixtureKind::Car, pos, r.next() > .52 ? 0 : 2, int(r.next() * 8.) + 1);
+            int facing = r.next() > .52 ? 0 : 2;
+            add(FixtureKind::Car, pos, facing, int(r.next() * 8.) + 1);
         }
     }
     const auto code = plan.lots[0].id;

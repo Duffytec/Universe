@@ -258,7 +258,8 @@ void exterior(Model& home, const Parcel& lot) {
     static_assert(int(StreetDepot) - int(StreetShop) + 2 == int(Exterior::Count));
     auto shape = Shape(int(StreetShop) + int(lot.shell) - 1);
     Random r{lot.id};
-    V wash = mix(V(1.034, .977, .885), V(.824, .914, 1.), r.next()) * r.range(.868, 1.135);
+    V wash = mix(V(1.034, .977, .885), V(.824, .914, 1.), r.next());
+    wash *= r.range(.868, 1.135);
     home.box({0., lot.size.y * .5, 0.}, lot.size, wash, Finish, shape, lot.flipped ? pi : 0.);
 }
 double entranceWidth(const Parcel& p) {
@@ -2900,6 +2901,12 @@ struct CityBuilder {
             cache.canopy.push_back(
                 {floats(p - shift), float(h), float(cos(angle)), float(sin(angle)), float(tone), float(kind)});
         };
+        // Keep the sequence stable across GCC, Clang and MSVC. The tree
+        // height also decides when a mesh turns into a distant silhouette.
+        auto seededPlant = [&](V p, Random& r, double lo, double hi, double arc, int kind) {
+            double h = r.range(lo, hi), turn = r.range(0., arc);
+            plant(p, h, turn, r.next(), kind);
+        };
         auto quay = [&](const Berth& b) {
             if (!b.nearby(eye.x, eye.z, radius + 225.))
                 return;
@@ -3082,8 +3089,8 @@ struct CityBuilder {
                                 for (int l = 0; l < 11; ++l) {
                                     V base = home.p + home.axis({r.range(-.39, .39) * size.x, .123,
                                                                  r.range(-.39, .39) * size.z});
-                                    plant(base, l < 4 ? r.range(5., 10.) : r.range(.67, 1.4), r.range(0., 6.28),
-                                          r.next(), l < 4 ? 1 : 2);
+                                    seededPlant(base, r, l < 4 ? 5. : .67, l < 4 ? 10. : 1.4, 6.28,
+                                                l < 4 ? 1 : 2);
                                 }
                             }
                             continue;
@@ -3148,7 +3155,7 @@ struct CityBuilder {
                                 home.box({0., .294, 0.}, {size.x + .19, .59, size.z + .19}, V(.468, .445, .402),
                                          Concrete);
                                 V shrub = home.p + home.axis({-size.x * .31, .07, z + side * 1.38});
-                                plant(shrub, r.range(.59, 1.41), r.range(0., pi), r.next(), 2);
+                                seededPlant(shrub, r, .59, 1.41, pi, 2);
                             } else if (near || office) {
                                 if (near && !house && (office || (lot.id & 3u) == 0) && size.x > 7.2 &&
                                     h > 5.7) {
@@ -3336,8 +3343,7 @@ struct CityBuilder {
                                                 break;
                                             V hedge =
                                                 p + home.axis({v, .031, -z * .5 - random.range(.89, 1.51)});
-                                            plant(hedge, random.range(.96, 1.998), random.range(0., pi),
-                                                  random.next(), 2);
+                                            seededPlant(hedge, random, .96, 1.998, pi, 2);
                                         }
                                     }
                                     if (x > 8. && inset > 3. && (lot.id >> 5) % 11u < 5u) {
@@ -3500,7 +3506,7 @@ struct CityBuilder {
                                     continue;
                                 V pos =
                                     front + plan.outward * 1.39 + plan.side * (s * plan.front * .45) + Y * .068;
-                                plant(pos, r.range(4.49, 9.56), r.range(0., 6.28), r.next(), 1);
+                                seededPlant(pos, r, 4.49, 9.56, 6.28, 1);
                             }
                         }
                     }
@@ -3720,8 +3726,8 @@ void Scene::update(const Game& g, bool exterior) {
                             continue;
                         p.y = ground.floor(p.x, p.z) - size * .092;
                         Model rock(moving, p, rng.next() * pi);
-                        rock.box({}, V(1., rng.range(.51, .87), rng.range(.62, 1.37)) * size,
-                                 V(.98, .946, .918) * rng.range(.22, .53), Paint, Stone);
+                        V dimensions{1., rng.range(.51, .87), rng.range(.62, 1.37)};
+                        rock.box({}, dimensions * size, V(.98, .946, .918) * rng.range(.22, .53), Paint, Stone);
                     }
                 }
             if (g.luna.landed) {

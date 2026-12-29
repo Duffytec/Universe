@@ -295,7 +295,9 @@ struct Builder {
                     if (land < .18 || std::abs(p.y - land) > 11.)
                         continue;
                     uint32_t id = r.seed;
-                    int floors = 1 + int(r.next() < .47) + int(town.intensity > .75 && r.next() < .14);
+                    int floors = 1 + int(r.next() < .47);
+                    if (town.intensity > .75 && r.next() < .14)
+                        ++floors;
                     bool flatRoof = floors == 3 || r.next() < (.076 + .18 * town.aridity);
                     double roof = floors * 3.02 + (flatRoof ? .57 : 1.21);
                     Parcel lot{p, {w, roof, h}, id, flatRoof ? Use::Terrace : Use::House, floors};
