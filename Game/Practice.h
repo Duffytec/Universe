@@ -55,6 +55,11 @@ enum class Exercise {
     Metropolis,
     NightStreet,
     Roam,
+    RangeWalk,
+    RedTwilight,
+    RedRover,
+    RedDark,
+    EchoStrand,
     Count
 };
 constexpr int exerciseCount = int(Exercise::Count), exercisesPerGroup = 5;

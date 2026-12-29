@@ -57,6 +57,15 @@ double safeDistance(int s, int id) {
     return bodies[id].radiusKm * (id == 6 ? 3.7 : id == home(s) ? 1.3 : id == central(s) ? 3.8 : 2.55);
 }
 } // namespace
+RemoteFrame surveyTangent(Geo p) {
+    double sl = sin(p.lon), cl = cos(p.lon), sp = sin(p.lat), cp = cos(p.lat);
+    return {{cl, -sl, 0.}, {sl * cp, cl * cp, -sp}, {sl * sp, cl * sp, cp}};
+}
+RemoteFrame remoteFrame(int system, double earth) {
+    Frame from(lightSource(system)), to(targetDir(system, earth));
+    auto change = [&](V d) { return to.apply(from.inv(d)); };
+    return {change({1., 0., 0.}), change({0., 1., 0.}), change({0., 0., 1.})};
+}
 // Ecliptic (X,Z,-Y) -> the HYG sky raster's (equatorial X,Z,Y).
 constexpr double obliquity = 23.4392911 * deg;
 const V eqY(0, -sin(obliquity), -cos(obliquity)), eqNorth(0, cos(obliquity), -sin(obliquity));
@@ -67,14 +76,18 @@ V catalogueRay(V ray) {
 // conversion. The permutation used by catalogueRay is its own inverse.
 V Game::catalogueAxis(V measured) const {
     V d = sourceRay(measured, course() * beta());
+    if (system == 2 && !orbit())
+        d = surveyTangent(skyLocation()).global(d);
     if (system)
-        return d;
+        return deep() ? d : remoteFrame(system, earth).global(d);
     return catalogueRay(deep() ? d : earthFrame(parkingEpoch()).global(d));
 }
 V Game::observedAxis(V eq) const {
-    V d = system ? eq : catalogueRay(eq);
+    V d = system ? (deep() ? eq : remoteFrame(system, earth).local(eq)) : catalogueRay(eq);
     if (!system && !deep())
         d = earthFrame(parkingEpoch()).local(d);
+    if (system == 2 && !orbit())
+        d = surveyTangent(skyLocation()).local(d);
     return sourceRay(d, -course() * beta());
 }
 void Game::pointScope(V eq, const std::string& label) {
@@ -245,9 +258,8 @@ V Game::positionKm() const {
     if (!system)
         return positionOf(3, earth) +
                earthFrame(parkingEpoch()).global(ship.pos - core) * (bodies[3].radiusKm / radius);
-    Frame from(lightSource(system)), to(targetDir(system, earth));
     return positionOf(home(system), earth) +
-           to.apply(from.inv(ship.pos - core)) * (bodies[home(system)].radiusKm / radius);
+           remoteFrame(system, earth).global(ship.pos - core) * orbitalScale(system);
 }
 V saturnMouth(double seconds) {
     // Fictional 463,000 km circular orbit. A changing orbital phase is
@@ -281,8 +293,7 @@ void Game::startCruise() {
     cruisePos = positionKm();
     auto park = parkingEpoch();
     auto local = [&](V v) {
-        return !system ? earthFrame(park).global(v)
-                       : Frame(targetDir(system, earth)).apply(Frame(lightSource(system)).inv(v));
+        return !system ? earthFrame(park).global(v) : remoteFrame(system, earth).global(v);
     };
     V aim = local(forward(ship.yaw, ship.pitch));
     V right = local(vessel().turn({1., 0., 0.}));
@@ -327,8 +338,7 @@ Game::LocalOrbit Game::localOrbit() const {
     if (system != 1)
         relative -= positionOf(planet, earth + .5) - positionOf(planet, earth - .5);
     auto local = [&](V u) {
-        return !system ? earthFrame(earth).local(u)
-                       : Frame(lightSource(system)).apply(Frame(targetDir(system, earth)).inv(u));
+        return !system ? earthFrame(earth).local(u) : remoteFrame(system, earth).local(u);
     };
     out.p = {local(from), local(relative)};
     out.primary = system;
@@ -359,8 +369,7 @@ bool Game::resumeOrbit() {
         return false;
     }
     auto local = [&](V u) {
-        return !system ? earthFrame(earth).local(u)
-                       : Frame(lightSource(system)).apply(Frame(targetDir(system, earth)).inv(u));
+        return !system ? earthFrame(earth).local(u) : remoteFrame(system, earth).local(u);
     };
     V dir = local(vessel().turn({0., 0., -1.})), horizontal = local(vessel().turn({1., 0., 0.}));
     auto q = Quaternion::view(azimuth(dir), asin(std::clamp(dir.y, -1., 1.)));
@@ -394,8 +403,7 @@ void Game::leaveCruise() {
         return;
     observe(false);
     V rel = cruisePos - positionOf(home(system), earth);
-    V n = unit(!system ? earthFrame(earth).local(rel)
-                       : Frame(lightSource(system)).apply(Frame(targetDir(system, earth)).inv(rel)));
+    V n = unit(!system ? earthFrame(earth).local(rel) : remoteFrame(system, earth).local(rel));
     ship.pos = core + n * (radius + 58.);
     if (system && length(ship.pos - gate) < throat + 1.)
         ship.pos = gate + unit(ship.pos - gate) * (throat + 2.);

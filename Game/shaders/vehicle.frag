@@ -156,7 +156,14 @@ void main(){
         env=mix(env,vec3(.747,.754,.771)*(.734+.266*ray.y),airMass.y*daylight*.69);
     }
     if(world==1)ambient+=vec3(.03,.055,.092);
-    if(world==2)ambient=vec3(.321,.143,.09)*(.63+.27*n.y);
+    if(world==2){
+        float warm=smoothstep(-.188,.154,sun.y);
+        ambient=mix(vec3(.042,.063,.104),vec3(.321,.143,.09),warm)*(.63+.27*n.y);
+        if(!cabin&&!showcase){
+            daylight=smoothstep(-.034,.083,sun.y);
+            env*=mix(vec3(.108,.138,.243),vec3(1.),warm);
+        }
+    }
     if(cabin) {
         float facing=dot(n,planetDirection);
         ambient+=vec3(.58,.801,1.)*planetFlux*(.21+.79*smoothstep(-.68,.933,facing));
@@ -288,6 +295,7 @@ void main(){
             haze=mix(vec3(.027,.062,.124),vec3(.738,.829,.865),daylight);
             fog=townVector.y!=0.?urbanHaze(dist,P.y-skylineOrigin.y):max(fog,smoothstep(1510.,2170.,dist));
         }
+        if(world==2)haze=mix(vec3(.025,.033,.06),haze,smoothstep(-.188,.154,sun.y));
         if(building && world==0 && ascending==0){
             float warm=smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y));
             haze=groundAir(-v,sun,daylight,warm);

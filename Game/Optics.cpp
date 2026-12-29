@@ -184,7 +184,10 @@ SkyBands::SkyBands(const Catalog& catalog, int side)
         col = mix(col, V(1, .54, .268), saturate((s.ci - .64) / 1.52));
         const bool halo = mag < 3;
         const int extent = halo ? 7 : 2;
-        const double variance = .345 + .149 * lum;
+        // Alpha Centauri A+B are exceptionally bright in the Proxima sky.
+        // Keep the finite core, with the excess flux in broad PSF wings.
+        const double bright = side == 2 ? std::clamp(-mag - 2., 0., 5.) : 0.;
+        const double variance = .345 + .149 * lum + .102 * bright;
         // The Gaussian core and the halo are both separable. The catalogue
         // is composited in its original order, with the same byte precision.
         double core[15], wing[15];
@@ -202,7 +205,7 @@ SkyBands::SkyBands(const Catalog& catalog, int side)
             // cannot be represented by this additive 8-bit atlas.
             if (!halo && row * lum < 1. / 255.)
                 continue;
-            double glow = halo ? .061 * exp(-y * y * .122) : 0.;
+            double glow = halo ? (.061 + .044 * bright) * exp(-y * y * .122) : 0.;
             for (int i = 0; i <= 2 * extent; ++i) {
                 double value = lum * (row * core[i] + (halo ? glow * wing[i] : 0.));
                 if (value < 1. / 255.)

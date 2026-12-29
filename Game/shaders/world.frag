@@ -1077,7 +1077,24 @@ void main(){
                 // Frost in sheltered gullies and across high, wind-scoured ridges.
                 float drift=texture(noiseMap,vec2(.015*rock.x-.023*rock.y,.16*P.y)+.036*bands).g;
                 snow=cap*mix(.23,.99,smoothstep(.216,.61,n.y+.72*(drift-.52)+.312*(bands-.51)));
-                base*=vec3(.73,.87,1.04)*(.77+.43*drift);
+                // Iron oxide sand, olivine seams and exposed darker rock.
+                // All detail uses the resident terrestrial mineral arrays.
+                float shelf=smoothstep(.23,.84,n.y);
+                float ash=smoothstep(.43,.79,.25*bands+.46*fine+.29*drift);
+                vec3 rust=mix(vec3(.164,.099,.082),vec3(.694,.354,.218),.24*bands+.37*fine+.39*drift);
+                base=mix(base*vec3(.69,.843,1.04),rust,.394+.29*(1.-shelf)+.25*ash);
+                base*=.749+.37*drift;
+                if(dist<75.&&snow<.985){
+                    vec2 uv=(coord*mat2(.817,.576,-.576,.817)+vec2(-.488,.203)*P.y)*.23;
+                    float silt=texture(soilColor,vec3(uv,2.)).g;
+                    vec2 micro=texture(soilSlope,vec3(uv,2.)).rg-.5;
+                    float nearby=(1.-smoothstep(29.,75.,dist))*(1.-snow);
+                    base*=mix(1.,.176+2.31*silt,nearby);
+                    vec2 q=texture(soilSlope,vec3(coord*.059,2.)).gr-.5;
+                    micro=(micro*1.466+q*.97)*nearby;
+                    n=normalize(n+vec3(micro.x,0.,micro.y));
+                    ndl=max(dot(n,sun),0.);ref=reflect(ray,n);
+                }
             }
             if(world==3){
                 float striae=texture(noiseMap,vec2(rock.x*.013-rock.y*.021,P.y*.016+rock.y*.007)+.052*bands).g;
@@ -1095,7 +1112,7 @@ void main(){
                 ndl=max(dot(n,sun),0.);ref=reflect(ray,n);
                 float grain=mix(pack.z,nearG.z,.35*e);
                 vec3 ice=vec3(.965,1.,1.06)*(grain*.99+.082);
-                if(world==2)ice=ice*vec3(1.03,1.47,1.87);
+                if(world==2)ice=ice*vec3(.96,1.43,1.70);
                 base=mix(base,ice,snow);spec=mix(spec,.039+.15*(1.-pack.a),snow);
                 shine=27.+38.*(1.-pack.a);
             }
@@ -1130,6 +1147,10 @@ void main(){
     vec3 key=(world==0||world==3)?vec3(1.,.874,.68):vec3(1.,.61,.32);
     vec3 ambient=world==2?vec3(.547,.351,.324):(world==0||world==3)?vec3(.47,.578,.69):vec3(.21,.291,.38);
     if(world==0){key=terrestrialKey(obscured);ambient=terrestrialFill(obscured);}
+    if(world==2){
+        key*=smoothstep(-.034,.083,sun.y);
+        ambient=mix(vec3(.071,.109,.172),ambient,smoothstep(-.188,.154,sun.y));
+    }
     if(photovoltaic(base)){
         base=silicon(base,ref,fres);spec=.64;shine=115.;
     }else if(kind==16 || kind==17 || kind==21){
@@ -1369,7 +1390,10 @@ void main(){
         haze+=vec3(.572,.175,.041)*(.32+.68*s)*warm;
         fog*=.83+.17*day;
     }
-    if(world==2)fog*=.69;
+    if(world==2){
+        fog*=.69;
+        haze=mix(vec3(.048,.061,.091),haze,smoothstep(-.188,.154,sun.y));
+    }
     if(world==4)fog=0.;
     float opacity=(world==2||world==3)?1.-smoothstep(980.,2060.,dist):1.;
     if(ascending!=0&&pass==0){

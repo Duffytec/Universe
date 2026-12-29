@@ -87,15 +87,15 @@ void Hud::drawPractice(const Display& u) {
     double left = std::clamp(width * .063, 64., 137.);
     double mid = height * .5;
     constexpr Color ink{.012, .035, .065, 1.};
-    double wing = left + 454.;
+    double wing = left + 44. * exerciseGroups + 25.;
     // The game camera is already drawing the player's exact initial state.
     // Only the left margin and control strip require a contrast gradient.
     shadeEdge(0., 0., wing * .73, height, fade(ink, .978), fade(ink, .78));
     shadeEdge(wing * .73, 0., wing * .27, height, fade(ink, .78), fade(ink, 0.));
     shadeEdge(0., height - 212., width, 212., fade(ink, 0.), fade(ink, .97), true);
 
-    const char* tabs[exerciseGroups] = {"地表", "航天", "深空", "桥路", "港区",
-                                        "长途", "街巷", "近郊", "地貌", "城市"};
+    const char* tabs[exerciseGroups] = {"地表", "航天", "深空", "桥路", "港区", "长途",
+                                        "街巷", "近郊", "地貌", "城市", "远征"};
     bool home = hotspot(left - 12., 37., 138., 42., GLFW_KEY_ESCAPE);
     for (double d : {-1., 1.})
         line(left, 58, left + 6., 58 + 6 * d, 1.5, home ? white : ice);

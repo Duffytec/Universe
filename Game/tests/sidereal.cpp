@@ -55,6 +55,51 @@ int main(int argc, char** argv) {
     CHECK(sag > 28. && sag > 15. * pole);
     CHECK(mean(10.6848, 41.269, 1) > 100.);
     CHECK(mean(81., -69., 27) > 15.);
+    for (int side : {1, 2}) {
+        double period = bodies[home(side)].periodDays * 86400.;
+        auto ref = remoteFrame(side, 0.);
+        auto loop = remoteFrame(side, period);
+        auto half = remoteFrame(side, .5 * period);
+        CHECK(length(loop.global(lightSource(side)) - ref.global(lightSource(side))) < 1.e-9);
+        CHECK(length(half.global(lightSource(side)) + ref.global(lightSource(side))) < 1.e-9);
+        V direction = unit({-.58, .79, .194});
+        for (int k = 0; k < 25; ++k) {
+            double t = k * period / 24.;
+            auto frame = remoteFrame(side, t);
+            auto ray = frame.global(direction);
+            CHECK(std::abs(length(ray) - 1.) < 1.e-12 && length(frame.local(ray) - direction) < 1.e-10);
+            CHECK(length(frame.x.Cross(frame.y) - frame.z) < 1.e-10);
+            CHECK(length(frame.global(lightSource(side)) + unit(positionOf(home(side), t))) < 1.e-11);
+            Game local;
+            local.system = side;
+            local.earth = t;
+            local.mode = Mode::Ship;
+            local.phase = Phase::Space;
+            CHECK(length(local.catalogueAxis(direction) - ray) < 1.e-10);
+            CHECK(length(local.observedAxis(ray) - direction) < 1.e-10);
+        }
+    }
+    Game red;
+    red.system = 2;
+    red.stage = 5;
+    red.dock();
+    auto day = red.localLight();
+    red.body.pos = red.mapPoint({pi, 0.});
+    auto night = red.localLight();
+    CHECK(day.y > .13 && night.y < -.13);
+    CHECK(length(surveyTangent(red.location()).global(night) - redDwarf) < 1.e-12);
+    auto starVector = red.catalogueAxis(night);
+    CHECK(length(starVector + unit(positionOf(12, red.earth))) < 1.e-10);
+    CHECK(length(red.observedAxis(starVector) - night) < 1.e-10);
+    auto magn = [&](const char* id) {
+        const auto& s = cat.stars.at(*id == '0' ? 0 : cat.lookup(id));
+        return s.absmag + 5. * log10(length(V(s.x, s.y, s.z) - origin[2])) - 5.;
+    };
+    CHECK(std::abs(magn("0") - .413) < .002);
+    CHECK(std::abs(magn("71453") + 5.46) < .004);
+    CHECK(std::abs(magn("71456") + 6.82) < .005);
+    std::cout << "HYG from Proxima: Sun " << magn("0") << ", Alpha A/B " << magn("71456") << " / "
+              << magn("71453") << "\n";
     auto stars = sharpSources(cat);
     int distinct = 0;
     for (size_t i = 2; i < stars.size(); i += 4)

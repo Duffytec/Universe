@@ -613,8 +613,9 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             diamond(xx, yy, 10, solid);
             diamond(xx, yy, 8, gold);
         }
-        std::string tag = space ? std::string(goal.name) + "    " + navRange(distance)
-                                : fmt("%s   %.0f m", goal.name, distance);
+        std::string tag = space               ? std::string(goal.name) + "    " + navRange(distance)
+                          : distance >= 1000. ? fmt("%s    %.1f km", goal.name, distance * .001)
+                                              : fmt("%s   %.0f m", goal.name, distance);
         double w = measure(tag, 14) + 17;
         tx = std::clamp(tx, 24. + w * .5, width - 24. - w * .5);
         tile(tx - w / 2, label - 13, w, 26, fade(solid, .73));

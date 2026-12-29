@@ -1,5 +1,6 @@
 #include "Practice.h"
 #include "World.h"
+#include "RangeDeck.h"
 #include "Landscape.h"
 #include "Suburbs.h"
 #include "Coast.h"
@@ -68,6 +69,11 @@ const Activity& activity(Exercise e) {
         {"上海上空", "上海 · 生成街区", "W / S 俯仰    Q / E 转向    Ctrl 下降    V 返回", ""},
         {"纽约夜行", "纽约 · 生成街区", "W 起步    A / D 转向    Tab 驾驶位    M 地图", ""},
         {"随机城市", "全球 · 随机选址", "C 接管汽车    V 无人机    F6 换一个地点", ""},
+        {"发射场漫步", "文昌 · 海上平台", "M 地图    PgUp PgDn 换场    L 转运    G 手动发射", ""},
+        {"追光飞行", "比邻星 b · 晨昏线", "W / S 俯仰    Q / E 偏航    V 返回    M 测绘", ""},
+        {"赤原勘探车", "比邻星 b · 向阳面", "W 起步    Tab 驾驶位    C 步行    I 装配", ""},
+        {"背面观星", "比邻星 b · 永夜带", "移动鼠标观星    V 无人机    E 登船", ""},
+        {"潮间带", "夜海 · 黑洞近岸", "WASD 行走    V 无人机    Y 等浪    M 潮汐预报", ""},
     };
     static_assert(sizeof(list) / sizeof(list[0]) == exerciseCount);
     return list[std::clamp(int(e), 0, exerciseCount - 1)];
@@ -1292,6 +1298,67 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
         g.velocity = 0.;
         look(g.shadowCone().axis);
         g.centreShadow();
+        break;
+    case Exercise::RangeWalk:
+        g.expedition(spaceport(1).place);
+        g.body.pos = spaceport(1).deck + V(32., 0., 8.5);
+        g.body.pos.y = RangeDeck::top;
+        g.body.yaw = azimuth({-32., 0., -12.});
+        g.body.pitch = .36;
+        break;
+    case Exercise::RedTwilight:
+    case Exercise::RedRover:
+    case Exercise::RedDark: {
+        g.system = g.route = 2;
+        g.trips = 3;
+        g.returned = g.sampled = true;
+        if (e == Exercise::RedDark) {
+            g.survey = 3;
+            // Surveyed, level ground with a clear walk out from the ship.
+            // The star is 33 degrees below the horizon here. Aim the player
+            // at the Galactic centre above the plain.
+            double slope;
+            bool unstable;
+            g.approach.parking = g.landingGround({-6096158., 0., -3568544.}, 0., slope, unstable);
+            g.earth = g.proper = bodies[12].periodDays * 3600.;
+        }
+        g.dock();
+        if (e == Exercise::RedTwilight) {
+            g.command(Command::Drone);
+            g.drone = {g.body.pos + V(0., 126., 0.), azimuth(redDwarf), .177};
+            g.quad.start(g.drone);
+        } else if (e == Exercise::RedRover) {
+            g.body.yaw = pi;
+            Order a;
+            a.product = Rover;
+            if (g.print(a)) {
+                Order panel;
+                panel.product = Collector;
+                panel.parent = g.work.pieces.front().id;
+                panel.socket = Roof;
+                g.print(panel);
+                g.body.pos += V(-5.92, 0., 1.46);
+                g.body.pos.y = g.floorAt(g.body.pos);
+                g.command(Command::Car);
+                g.panSurface = .777;
+                g.tiltSurface = .072;
+                g.thirdPerson = true;
+            }
+        } else {
+            auto centre =
+                surveyTangent(g.location()).local(remoteFrame(2, g.earth).local(unit({-.055, -.485, -.873})));
+            g.body.yaw = azimuth(centre);
+            g.body.pitch = .345;
+        }
+        break;
+    }
+    case Exercise::EchoStrand:
+        g.system = g.route = 1;
+        g.trips = 1;
+        g.dock();
+        g.earth = g.proper = 0.;
+        g.body = {{6.7, 0., 15.}, pi - .02, .23};
+        g.body.pos.y = g.floorAt(g.body.pos);
         break;
     case Exercise::Swell:
         g.system = g.route = 1;

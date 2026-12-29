@@ -73,6 +73,16 @@ struct EarthFrame {
 EarthFrame earthFrame(double elapsed, Geo place, double heading);
 EarthFrame earthFrame(double elapsed, bool alpine = false);
 V catalogueRay(V ecliptic);
+// Tangent frame at the survey meridian. The two extra-solar landings
+// face their primary throughout each orbit (synchronous spin in this model).
+// x/y/z map local directions into the same axes used by interplanetary flight.
+struct RemoteFrame {
+    V x, y, z;
+    V global(V d) const { return x * d.x + y * d.y + z * d.z; }
+    V local(V d) const { return {x.Dot(d), y.Dot(d), z.Dot(d)}; }
+};
+RemoteFrame remoteFrame(int system, double earth);
+RemoteFrame surveyTangent(Geo location);
 V moonOffset(double earth);
 V positionOf(int body, double earth, double addAnomaly = 0.);
 double gammaOf(double beta);
@@ -626,6 +636,18 @@ struct Game {
             return moonGeo(landingMoon() ? luna.radar.normal
                                          : MoonGround(luna.anchor).normal(active().pos.x, active().pos.z));
         return mapGeo(phase == Phase::Ground ? active().pos : (entering() || lowFlight()) ? ship.pos : initial);
+    }
+    Geo skyLocation() const {
+        if (phase == Phase::Ground || lowFlight())
+            return location();
+        if (phase == Phase::Climbing || phase == Phase::Descending) {
+            // The short transfer joins the fixed parking view. Keep the
+            // launch site's tangent until clear of the local heightfield.
+            Geo p = mapGeo(ship.pos);
+            double k = 1. - smooth((ship.pos.y - pad().y - 120.) / 4440.);
+            return {p.lon * k, p.lat * k};
+        }
+        return {0., 0.};
     }
     bool expedition(Geo site);
     int64_t lastDelivery = 0;

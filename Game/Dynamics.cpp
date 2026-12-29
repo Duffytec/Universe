@@ -597,6 +597,8 @@ Probe skiffMotion(Game& g, const Sea& sea, Piece& hull, const Control& keys, dou
 V Game::localLight() const {
     if (onMoon())
         return moonTangent(luna.anchor).local(moonFrame(earth).local(unit(-positionOf(moonId, earth))));
+    if (system == 2 && !orbit())
+        return surveyTangent(skyLocation()).local(redDwarf);
     if (system)
         return lightSource(system);
     auto frame =

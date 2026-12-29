@@ -55,6 +55,7 @@ float saturate(float v){return clamp(v,0.,1.);}
 vec2 sphereUV(vec3 d){return vec2(atan(d.z,d.x)*(.5/PI)+.5,asin(clamp(d.y,-1.,1.))/PI+.5);}
 float fb(vec2 p){return textureLod(noiseMap,p,0.).g;}
 #include "stellar.glsl"
+#define REMOTE_SKY
 #include "optics.glsl"
 // The scene uses a limited-range display. Meter the visible solar disc,
 // suppress dim stars near it and add the visor's veiling scatter. This
@@ -140,14 +141,59 @@ vec3 solar(vec3 d){
     }
     return world==0&&(site!=4||lunarFar!=0)?moonDisc(d,c,1.):c;
 }
+// Radius/distance at .04856 au. Use an angular disc in space and a
+// separate low-sun dust layer only for rays which cross the atmosphere.
+uniform vec3 localDwarf;
+vec3 dwarfDisc(vec3 d,vec3 s){
+    float gap=length(d-s);
+    if(gap>.34)return vec3(0.);
+    const float radius=.014768;
+    float fw=clamp(fov.y/max(1.,resolution.y),.000013,.0035);
+    float dr=gap/radius;
+    float limb=sqrt(max(0.,1.-dr*dr));
+    float cover=1.-smoothstep(radius-fw,radius+fw,gap);
+    vec3 star=vec3(1.,.626,.342)*cover*(1.27+.812*limb);
+    return star+vec3(1.,.386,.142)*(.32*exp(-32.*gap)+.35*exp(-112.*abs(radius-gap)));
+}
 vec3 redSky(vec3 d){
-    float a=max(.0,dot(normalize(vec3(.21,.14,1.)),d));
-    float mu=length(d-normalize(vec3(.21,.14,1.)));
-    vec3 tint=vec3(.99,.295,.09);
-    vec3 sky=stars(d,2)*.76+vec3(.092,.053,.083);
-    sky+=tint*(.13*pow(a,4.)+.34*pow(a,77.)+.74*pow(a,680.));
-    sky+=vec3(1.,.68,.35)*(1.-smoothstep(.014,.016,mu));
-    return sky;
+    float mu=max(.0,dot(d,localDwarf));
+    return stars(remoteBasis*d,2)*(.822-.73*pow(mu,22.))+dwarfDisc(d,localDwarf);
+}
+vec3 redAir(vec3 d){
+    float up=max(0.,d.y);
+    float mu=dot(d,localDwarf);
+    float forwardSun=max(.0,mu);
+    float lift=localDwarf.y;
+    float day=smoothstep(-.188,.154,lift);
+    float sunUp=smoothstep(-.035,.003,lift);
+    float density=exp(-max(0.,eye.y)*.000132);
+    float horizon=exp(-up*7.);
+    float depth=density*inversesqrt(.011+up*up);
+    vec3 transmission=exp(-vec3(.118,.16,.206)*depth);
+    float sunColumn=density*inversesqrt(.0086+max(0.,lift)*max(0.,lift));
+    vec3 insolation=exp(-vec3(.081,.153,.264)*sunColumn);
+    // Clear, dark zenith above a shallow aerosol layer. The dust
+    // forward lobe follows the local star and thickens at grazing angles.
+    float phase=.58+.41*mu*mu;
+    float aureole=pow(forwardSun,8.)+.67*pow(forwardSun,153.);
+    vec3 dusk=vec3(.012,.016,.048);
+    vec3 gas=mix(dusk,vec3(.358,.372,.589),day);
+    vec3 scatter=gas*phase+day*insolation*vec3(.858,.671,.413)*(.43+.71*aureole);
+    vec3 light=(1.-transmission)*scatter;
+    if(horizon>.003){
+        vec2 p=d.xz/max(.061,.056+up);
+        float strata=fb(p*.037+cirrus)+.39*fb(p*.124+cirrus*2.1);
+        vec3 dust=mix(vec3(.039,.036,.074),vec3(.742,.351,.202),day);
+        light+=dust*horizon*density*(.334+.474*strata+.28*aureole);
+    }
+    float veil=day*density;
+    float visible=(.96-.851*veil)*(1.-.772*veil*forwardSun*forwardSun);
+    vec3 field=stars(remoteBasis*d,2);
+    // Bright neighbouring stars break through the dust before the diffuse field.
+    float glints=smoothstep(.153,.68,max(field.r,max(field.g,field.b)));
+    vec3 direct=dwarfDisc(d,localDwarf)*sunUp;
+    direct+=day*insolation*vec3(.939,.332,.096)*(.29*pow(forwardSun,49.)+.592*pow(forwardSun,486.));
+    return light+transmission*(direct+field*(visible+.126*glints*veil));
 }
 // The terrestrial branch is resolved exactly once in flight(). Reached
 // through an alien mouth, side zero observes Saturn via gateSky().
@@ -411,11 +457,9 @@ vec3 air(vec3 d){
             float light=fb(p*4.17)+ridge*.87;
             vec3 floorCol=mix(vec3(.27,.066,.035),vec3(.73,.267,.092),light);
             vec3 haze=vec3(.744,.354,.205)+vec3(.23,.131,.077)*pow(max(0.,dot(sun,d)),6.);
-            return mix(floorCol,haze,.49+.51*smoothstep(1510.,5790.,range));
+            return mix(floorCol,haze,.49+.51*smoothstep(1510.,5790.,range))*mix(vec3(.062,.089,.17),vec3(1.),smoothstep(-.188,.154,sun.y));
         }
-        vec3 c=redSky(d);
-        float dust=.4*exp(-max(0.,d.y)*8.);
-        return c+vec3(1.,.52,.292)*dust*(1.+fb(d.xz/(.08+abs(d.y))*.081+time*.0005));
+        return redAir(d);
     }
 #ifdef SKY_TIDE
     vec2 angle=sphereUV(d);
@@ -442,8 +486,10 @@ vec3 mountain(vec3 sky,vec3 d){
     if(pitch>1. || pitch<.01 || altitude>910.)return sky;
     float heading=site==3?.504:site==2?.773:.31+.23*float(site);
     vec2 st=vec2(sphereUV(d).x+heading,pitch);
-    // A cylindrical horizon at a few kilometres with limited parallax.
-    st.x+=dot((site==2||site==3)?skyPosition:eye.xz,vec2(-d.z,d.x))*.000027;
+    // Never let a multi-continental trip fold the cylindrical panorama
+    // over itself. The maximum azimuth derivative of the offset is < 0.43.
+    vec2 p=(site==2||site==3)?skyPosition:eye.xz;
+    st.x+=dot(p,vec2(-d.z,d.x))*.000027*inversesqrt(1.+dot(p,p)/6250000.);
     vec4 m=textureLod(relief,st,clamp(log2(2060./resolution.x),0.,1.7));
     if(m.a<.001)return sky;
     vec3 t=m.rgb/max(m.a,.04);
@@ -457,7 +503,16 @@ vec3 mountain(vec3 sky,vec3 d){
     float cap=world==2?smoothstep(.073,.212,slope/scale+.126*ribs):1.;
     vec3 color=mix(stone,snowC,saturate(t.g*1.13+ribs)*cap)*(1.+ribs*.38);
     float fog=clamp((.12+.29*t.b+.23*(1.-smoothstep(.06,.44,slope/scale)))*(site==3?.69:1.),0.,.69);
-    if(world==2)fog=.18+fog*.65;
+    if(world==2){
+        float day=smoothstep(-.188,.154,sun.y);
+        fog=.18+fog*.65;
+        color*=mix(vec3(.096,.151,.257),vec3(.867,.855,.904),day);
+        tint=mix(vec3(.051,.067,.103),vec3(.619,.359,.278),day);
+        float glare=pow(max(0.,dot(sun,d)),6.);
+        color*=1.-.27*glare*day;
+        tint+=vec3(.282,.144,.086)*day*glare;
+        fog+=.152*day+.17*glare;
+    }
     if(site==3){
         fog=clamp(.059+.42*t.b+.31*(1.-smoothstep(-.065,.37,slope)),.0,.75);
         float layer=fb(vec2(st.x*7.43,st.y*.85)+vec2(-fogDrift,.25));

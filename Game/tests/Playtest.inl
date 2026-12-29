@@ -1589,6 +1589,34 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             << next << "\n";
         require(noon > night + 45. && next > night + 45. && night > 1., "day and night sky");
         checkGL("Earth day/night");
+        auto redSample=[&](int which,double elapsed) {
+            auto world=scene(which);
+            world.earth+=elapsed;
+            r.begin();
+            r.draw(world,width,height);
+            r.finish();
+            const auto& target=r.primary;
+            glBindFramebuffer(GL_READ_FRAMEBUFFER,target.fb);
+            int w=target.w,h=target.h/4;
+            std::vector<unsigned char> pixels(4*w*h);
+            glReadPixels(0,target.h-h,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+            glBindFramebuffer(GL_READ_FRAMEBUFFER,0);
+            return pixels;
+        };
+        auto sunward=redSample(1483,0.);
+        auto darkside=redSample(1485,0.);
+        auto rotated=redSample(1485,86400.*bodies[12].periodDays*.25);
+        double bright=0.,dark=0.;
+        size_t changed=0;
+        for(size_t j=0;j<sunward.size();j+=4) {
+            bright+=sunward[j]; dark+=darkside[j];
+            changed+=std::abs(int(darkside[j])-int(rotated[j]))>14;
+        }
+        auto n=sunward.size()/4;
+        log<<"Red Plain daylight and dark sky: "<<bright/n<<" / "<<dark/n<<"; "<<changed<<" changed samples over quarter orbit\n";
+        require(bright>dark+6.*n&&dark>0.&&changed>n/400,"Proxima latitude and sidereal sky");
+        checkGL("Proxima day and stars");
+
         // Exercise the actual Earth-space shader on both sides of the
         // old 8192 s time wrap and verify that the combined layer is bound.
         auto front = [&](int index) {

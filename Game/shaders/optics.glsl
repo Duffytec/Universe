@@ -4,6 +4,18 @@ vec3 stars(vec3 d,int side){
     // The diffuse Gaia + galaxy field is already in these three maps.
     return s+vec3(.0052,.0095,.0197);
 }
+#ifdef REMOTE_SKY
+uniform mat3 remoteBasis;
+vec3 seaBackground(vec3 ray){
+    // Meter for the bright accretion disk, with a small blue contribution
+    // from the local gravitational frequency shift of distant sources.
+    vec3 field=stars(remoteBasis*ray,1);
+    float source=smoothstep(.099,.428,max(field.b,max(field.r,field.g)));
+    return field*vec3(.713,.839,1.)*(.42+.582*source);
+}
+#else
+vec3 seaBackground(vec3 ray){return stars(ray,1);}
+#endif
 uniform float diskPhase; // (coordinate seconds / 65536) modulo one
 // Differential rotation in Schwarzschild coordinate time. Use overlapping
 // intervals to keep the turbulent pattern continuous at the time wrap.
@@ -45,7 +57,7 @@ vec3 lensModel(vec3 d,vec3 axis){
     float x=alpha/PI;
     float exitAngle=textureLod(bending,vec2(x,512.5/513.),0.).r;
     vec3 result=vec3(.001,.002,.005);
-    if(exitAngle>0.)result=stars(radial*cos(exitAngle)+t*sin(exitAngle),1);
+    if(exitAngle>0.)result=seaBackground(radial*cos(exitAngle)+t*sin(exitAngle));
     float foreground=0.;
     float impact=sqrt(max(0.,1.-forwardDot*forwardDot))*(12./sqrt(5./6.));
     float angularMomentum=impact*dot(cross(t,radial),axis);

@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1461;
+constexpr int lastScene = 1491;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -211,6 +211,11 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1482 && n <= 1491) {
+        g = Game{};
+        startExercise(g, Exercise(int(Exercise::RangeWalk) + (n - 1482) % 5));
+        return g;
+    }
     if (n >= 1386 && n <= 1403) {
         const int j = n - 1386;
         shoreTrial(g, j >= 9);
@@ -6224,6 +6229,73 @@ int main(int argc, char** argv) {
                         ui.resetView(g);
                         if (i == 685)
                             ui.incline = 1.1;
+                    }
+                    if (i >= 1482 && i <= 1491) {
+                        ui.title = ui.practiceOpen = i >= 1487;
+                        ui.trial = !ui.title;
+                        ui.exercise = int(Exercise::RangeWalk) + (i - 1482) % 5;
+                        ui.keyFocus = true;
+                        ui.map = ui.roaming = ui.search = false;
+                    }
+                    if (i >= 1462 && i <= 1481) {
+                        // Surface fan, geometric terminator, then the same
+                        // physical direction in parking orbit and deep cruise.
+                        ui.title = ui.map = ui.roaming = ui.search = false;
+                        ui.trial = true;
+                        ui.hidden = true;
+                        g = scene(i < 1470 || i >= 1476 ? 14 : 7);
+                        int side = g.system;
+                        double period = bodies[tide::home(side)].periodDays * 86400.;
+                        g.earth = period * ((i == 1464 || i == 1472 || i == 1477 || i == 1479)   ? .25
+                                            : (i == 1465 || i == 1473 || i == 1480 || i == 1481) ? .50
+                                                                                                 : 0.);
+                        g.proper = g.earth / g.ratio();
+                        V look = lightSource(side);
+                        if (i < 1476) {
+                            V q = g.body.pos;
+                            if (i == 1466 || i == 1467 || i == 1468 || i == 1469)
+                                q = g.mapPoint({i == 1466   ? pi * .5
+                                                : i == 1467 ? pi
+                                                : i == 1468 ? -pi * .5
+                                                            : -.17,
+                                                0.});
+                            if (side == 1)
+                                q = {2., 0., 8.};
+                            q.y = g.floorAt(q);
+                            g.mode = Mode::Drone;
+                            bool back = i == 1463 || i == 1464 || i == 1465 || i == 1467 || i == 1471 ||
+                                        i == 1472 || i == 1473 || i == 1474;
+                            g.drone = {q + V(0.,
+                                             i == 1466                ? 180.
+                                             : i == 1462 || i == 1469 ? 126.
+                                             : side == 1              ? 35.
+                                                                      : 15.,
+                                             0.),
+                                       wrap(azimuth(look) + (back ? pi : 0.)),
+                                       i == 1474   ? 1.26
+                                       : back      ? .495
+                                       : i == 1466 ? 1.12
+                                       : i == 1475 ? .32
+                                                   : .177};
+                        } else {
+                            double t = g.earth;
+                            if (i >= 1478 && i < 1480) {
+                                const Star& star = cat.stars[cat.lookup("71456")];
+                                look = remoteFrame(side, t).local(
+                                    unit(V(star.x, star.z, star.y) -
+                                         V(tide::origin[side].x, tide::origin[side].z, tide::origin[side].y)));
+                            } else if (i >= 1480)
+                                look = unit({.74, .68, -.15});
+                            g.board();
+                            g.phase = Phase::Space;
+                            g.ship = {core + look * (radius + 130.), azimuth(look), asin(look.y)};
+                            g.setParking();
+                            g.external = false;
+                            g.flight.attitude = Quaternion::view(g.ship.yaw, g.ship.pitch);
+                            if (i == 1481)
+                                g.startCruise();
+                        }
+                        g.toastTime = 0.;
                     }
                     if (i >= 1452 && i <= 1461) {
                         g = Game{};

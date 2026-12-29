@@ -470,6 +470,56 @@ int main(int argc, char** argv) {
         case Exercise::Approach:
             check(g.lowFlight() && !g.luna.crash && g.luna.program == Lander::Hand, "hand approach");
             break;
+        case Exercise::RangeWalk: {
+            check(g.outpost() && g.launch.rangeId == 1, "range visit");
+            move(24);
+            check(g.swim.wet < .03, "deck");
+            break;
+        }
+        case Exercise::RedDark: {
+            double grade;
+            bool unstable;
+            g.landingGround(g.pad(), 0., grade, unstable);
+            check(!unstable && g.localLight().y < -.49 && g.system == 2, "dark landing");
+            Game seat = g;
+            seat.body.pos.z += 9.;
+            seat.body.pos.y = seat.floorAt(seat.body.pos);
+            seat.command(Command::Alternate);
+            check(seat.ski.on, "ski away from landing legs");
+            seat.body = g.body;
+            seat.command(Command::Alternate);
+            check(!seat.ski.on && seat.phase == Phase::Ground, "remove skis before lift-off");
+            seat.command(Command::Alternate);
+            check(seat.lowFlight() && length(seat.localLight() - g.localLight()) < .00001,
+                  "stay in darkness at lift-off");
+            seat = g;
+            seat.command(Command::Use);
+            check(seat.phase == Phase::Climbing && length(seat.localLight() - g.localLight()) < .00001,
+                  "boarding preserves night");
+            V origin = g.body.pos;
+            c.move = 1.;
+            move(120);
+            check(flat(g.body.pos, origin) > 2., "step out at star site");
+            break;
+        }
+        case Exercise::RedTwilight: {
+            check(g.system == 2 && g.mode == Mode::Drone && g.quad.live && g.drone.pos.y > 100.,
+                  "terminator survey");
+            move(120);
+            g.command(Command::Drone);
+            check(g.mode == Mode::Foot, "drone return");
+            break;
+        }
+        case Exercise::RedRover:
+            check(g.mode == Mode::Car && g.work.pilot && g.work.pieces.size() == 2, "powered rover");
+            c.move = 1.;
+            move(240);
+            check(g.velocity > .35, "red traverse");
+            break;
+        case Exercise::EchoStrand:
+            move(240);
+            check(g.system == 1 && g.swim.wet < .05 && g.body.pitch > .1, "shore lookout");
+            break;
         case Exercise::Swell: {
             double low = 1.e5, high = -low;
             for (int j = 0; j < 2800; j++) {

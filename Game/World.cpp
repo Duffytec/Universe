@@ -616,13 +616,10 @@ void Game::command(Command c) {
         }
         return;
     }
-    if (mode == Mode::Foot && phase == Phase::Ground &&
-        ((c == Command::Alternate && (ski.on || powder(body.pos))) || (c == Command::TideWait && alpine))) {
-        changeSkis(c == Command::TideWait);
-        return;
-    }
-    if (c == Command::Alternate && system && phase == Phase::Ground && mode == Mode::Foot && stage == 5 &&
-        length(body.pos - pad()) < 6.61) {
+    // A ship can be parked on snow. Honour the boarding prompt there,
+    // except when G must first take the skis off.
+    if (!ski.on && c == Command::Alternate && system && phase == Phase::Ground && mode == Mode::Foot &&
+        stage == 5 && length(body.pos - pad()) < 6.61) {
         if (wash.free && (wash.wet > .1 || wash.up().y < .93 || length(wash.velocity) > .7)) {
             say("无法垂直起飞    退浪后按 R 回收");
             return;
@@ -630,6 +627,11 @@ void Game::command(Command c) {
         wash = {};
         attach();
         startVertical(true);
+        return;
+    }
+    if (mode == Mode::Foot && phase == Phase::Ground &&
+        ((c == Command::Alternate && (ski.on || powder(body.pos))) || (c == Command::TideWait && alpine))) {
+        changeSkis(c == Command::TideWait);
         return;
     }
     if (c == Command::Alternate && !system && stage == 5 && mode == Mode::Foot && !alpine &&

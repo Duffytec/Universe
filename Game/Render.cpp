@@ -143,6 +143,21 @@ void sample(int slot, GLuint tex) {
     glActiveTexture(GL_TEXTURE0 + slot);
     glBindTexture(GL_TEXTURE_2D, tex);
 }
+// The local sky of the remote mouth must rotate even when seen from
+// Saturn. The deep-flight ray is already in the catalogue frame.
+static void remoteSky(const Program& program, const Game& g) {
+    int side = g.system ? g.system : g.destination();
+    if (!side || program.get("remoteBasis") < 0)
+        return;
+    auto axes = remoteFrame(side, g.earth);
+    if (side == 2 && g.system == 2 && !g.orbit()) {
+        const auto tangent = surveyTangent(g.skyLocation());
+        axes = {axes.global(tangent.x), axes.global(tangent.y), axes.global(tangent.z)};
+    }
+    program.frame("remoteBasis", axes.x, axes.y, axes.z);
+    if (side == 2)
+        program.set("localDwarf", axes.local(unit(-positionOf(12, g.earth))));
+}
 void Render::Background::release() {
     if (target)
         glDeleteFramebuffers(1, &target);
@@ -179,6 +194,7 @@ bool Render::Background::update(const Game& g, int quality, GLuint triangle, con
         auto& map = programs[Gloss];
         map.use();
         map.set("diskPhase", float(fmod(g.earth / 65536., 1.)));
+        remoteSky(map, g);
         glBindVertexArray(triangle);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         dest.bind();
@@ -2202,7 +2218,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         earth.z = rot.global(local.z);
     }
     V localSun = g.onMoon() ? g.localLight() : earthView ? earth.local(unit(-positionOf(3, g.earth))) : V{};
-    groundLight = g.system ? lightSource(g.system) : localSun;
+    groundLight = g.system ? g.localLight() : localSun;
     weather = ground && g.site() == 0 ? planets.cloudsAbove.site(v.pos, g.earth) : Weather{};
     Tide tide = g.system == 1 ? g.ocean() : Tide{};
     waterline = g.system == 1 ? tide.height : -2.;
@@ -2502,6 +2518,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     glBindVertexArray(blank);
     auto& sky = background.screen(g);
     viewSky(sky);
+    remoteSky(sky, g);
     sky.set("skyPosition", float(v.pos.x), float(v.pos.z));
     V dive(0., eyeDepth, 0.);
     if (eyeDepth > -.2) {
