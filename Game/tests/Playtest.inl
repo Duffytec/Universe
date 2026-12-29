@@ -288,6 +288,53 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             require(g.interact().type == Target::Node && g.interact().id == donor, "incorrect donor");
         press(GLFW_KEY_E);
     };
+    {
+        // The result must not depend on which side of the building the
+        // camera is looking at, including the non-indirect GL 3.3 path.
+        Game street;
+        StreetTour fixed;
+        require(fixed.select(matchPlace("Shanghai").at(0), 27), "city sight fixture");
+        fixed.start(street);
+        bool use = r.useSight, indirect = r.cityDraw.enabled;
+        std::vector<unsigned char> first(size_t(width) * height * 4), second(first.size());
+        auto draw = [&](bool reject, std::vector<unsigned char>& dst) {
+            r.useSight = reject;
+            r.begin();
+            r.draw(street, width, height);
+            r.finish();
+            glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, dst.data());
+            ++frames;
+        };
+        int hidden = 0, clipped = 0, removed = 0;
+        for (int i = 0; i < 12; ++i) {
+            street.body.yaw = pi * i / 6.;
+            street.body.pitch = .193 * std::sin(i * .87);
+            r.cityDraw.enabled = i < 6 && indirect;
+            draw(false, first); // settle cache after rotating
+            draw(false, first);
+            int before = r.stats.visible;
+            draw(true, second);
+            int worst = 0, diff = 0;
+            if (first != second)
+                for (size_t j = 0; j < first.size(); ++j) {
+                    int delta = std::abs(int(first[j]) - int(second[j]));
+                    worst = std::max(worst, delta);
+                    diff += delta > 1;
+                }
+            if (worst > 1)
+                log << "View " << i << " differs in " << diff << " channels, worst " << worst << "\n";
+            require(worst <= 1, "occlusion removed visible street geometry");
+            hidden += r.stats.occludedStreet;
+            clipped += r.stats.clippedStreet;
+            removed += before - r.stats.visible;
+        }
+        r.useSight = use;
+        r.cityDraw.enabled = indirect;
+        require(hidden > 0 && clipped > 0 && removed > 0, "no city visibility work saved");
+        checkGL("city occlusion");
+        log << "12 city sight comparisons, " << hidden << " occluded, " << clipped << " outside, " << removed
+            << " fewer instances\n";
+    }
     app.assets = base;
     app.ui.title = true;
     paint();

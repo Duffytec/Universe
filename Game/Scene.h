@@ -171,6 +171,19 @@ struct Chunk {
     int first, count;
     Shape shape;
 };
+// Replace the unused visibility limit of urban batches with a compact
+// local box. The outer sphere still drives reflection and shadow passes.
+struct StreetBlock {
+    V center;
+    double radius;
+    int first, count;
+    Shape shape;
+    // Eighth-metres relative to center. Zero extent = use sphere only.
+    int16_t dx = 0, dy = 0, dz = 0, rx = 0, ry = 0, rz = 0;
+    V midpoint() const { return center + V{double(dx), double(dy), double(dz)} * .125; }
+    V extents() const { return V{double(rx), double(ry), double(rz)} * .125; }
+};
+static_assert(sizeof(StreetBlock) <= sizeof(Chunk));
 struct Lists : std::array<std::vector<Instance>, Count> {
     V origin{};
 };
@@ -191,7 +204,11 @@ struct Scene {
         uint64_t serial = 0;
         std::vector<std::shared_ptr<const CityPage>> pages;
         std::vector<Instance> parts;
-        std::vector<Chunk> blocks;
+        std::vector<StreetBlock> blocks;
+        struct Occluder {
+            int block, part;
+        };
+        std::vector<Occluder> walls;
         std::vector<Plant> canopy;
         std::vector<F> lights;
         struct Parked {

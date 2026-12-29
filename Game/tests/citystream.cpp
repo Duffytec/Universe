@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "StreetSight.h"
 #include "Practice.h"
 #include "PowerWay.h"
 #include "NightStreets.h"
@@ -8,7 +9,7 @@
 using namespace tide;
 namespace {
 int views = 0;
-size_t instances = 0, trees = 0;
+size_t instances = 0, trees = 0, bounded = 0, walls = 0;
 double drift = 0.;
 void require(bool ok, const char* why) {
     if (!ok)
@@ -57,6 +58,32 @@ void verify(const Scene& s) {
         require(x.first == y.first && x.count == y.count && x.center == y.center && x.radius == y.radius &&
                     x.shape == y.shape,
                 "wrong visible ranges");
+        if (!x.rx)
+            continue;
+        require(x.shape != Cable, "deformed wire in screen test");
+        auto middle = x.midpoint() - a.origin, r = x.extents();
+        // Independently transform all eight corners, including in a new
+        // coordinate frame after a 4096 metre rebase.
+        for (int j = x.first; j < x.first + x.count; ++j) {
+            auto& part = a.parts[j];
+            require(part.mat != float(BridgeDeck), "skewed viaduct in screen test");
+            for (int corner = 0; corner < 8; ++corner) {
+                F q = part.center + part.x * (corner & 1 ? .5f : -.5f) + part.y * (corner & 2 ? .5f : -.5f) +
+                      part.z * (corner & 4 ? .5f : -.5f);
+                require(std::abs(q.x - middle.x) <= r.x && std::abs(q.y - middle.y) <= r.y &&
+                            std::abs(q.z - middle.z) <= r.z,
+                        "clipped instance after rebase");
+            }
+            ++bounded;
+        }
+    }
+    for (auto wall : a.walls) {
+        auto& group = a.blocks.at(wall.block);
+        auto& part = a.parts.at(wall.part);
+        require(group.shape == Box && wall.part >= group.first && wall.part < group.first + group.count &&
+                    part.mat >= Masonry && part.mat < GravelRoof && part.y.y > 4.,
+                "false occluder");
+        ++walls;
     }
     for (size_t k = 0; k < a.canopy.size(); ++k) {
         auto l = a.canopy[k], r = b.canopy[k];
@@ -458,6 +485,66 @@ void checkFittings() {
     require(sides == 15 && flights == 3, "insufficient contact coverage");
     std::cout << contacts << " fittings, " << flights << " underside, rail and landing runs\n";
 }
+// Even sub-pixel gaps, a roofline or a nearer car invalidate a column.
+// Exercise these deliberately, including high latitudes after a rebase.
+void checkSight() {
+    struct Camera {
+        bool spherical = false;
+        V pos{0., 1.77, 0.}, x{1., 0., 0.}, y{0., 1., 0.}, z{0., 0., -1.};
+        double sx = 1., sy = .625;
+        bool visible(V, double) const { return true; }
+    } view;
+    using C = StreetSight;
+    C c;
+    for (V p : {V{}, V{10940416., 0., -9236480.}}) {
+        view.pos = p + V{0., 1.77, 0.};
+        Scene::Urban city;
+        city.origin = p;
+        auto face = [&](double x, double w) {
+            city.walls.push_back({int(city.blocks.size()), int(city.parts.size())});
+            city.blocks.push_back({p + V{x, 4., -18.}, 20., int(city.parts.size()), 1, Box});
+            city.parts.push_back({F(float(x), 4.f, -18.f), F(float(w), 0.f, 0.f), F(0.f, 8.f, 0.f),
+                                  F(0.f, 0.f, 3.f), F(1.f), float(Masonry)});
+        };
+        auto target = [&](double x, double y, double z) {
+            return StreetBlock{p + V{x, y, z}, 4., 0, 1, Box, 0, 0, 0, 16, 16, 16};
+        };
+        auto far = target(0, 3., -70.);
+        c.prepare(city, view);
+        require(c.test(far) == C::Draw && c.test(target(60, 3, -25)) == C::Outside &&
+                    c.test(target(0, 3, 40)) == C::Outside,
+                "empty street frustum");
+        face(0., 20.);
+        c.prepare(city, view);
+        require(c.test(far) == C::Hidden, "building behind solid facade");
+        require(c.test(target(0, 2, -8)) == C::Draw && c.test(target(0, 3, -17)) == C::Draw,
+                "car in front of wall");
+        require(c.test(target(0, 27, -70)) == C::Draw && c.test(target(44, 3, -70)) == C::Draw,
+                "exposed roof or wall edge");
+        require(c.test(target(0, -6, -70)) == C::Draw, "below clip plane");
+        auto exempt = far;
+        exempt.rx = 0;
+        require(c.test(exempt) == C::Draw, "shader deformation was clipped");
+        view.spherical = true;
+        c.prepare(city, view);
+        require(c.test(far) == C::Draw && c.test(target(60, 3, -25)) == C::Draw, "wide lens skipped geometry");
+        view.spherical = false;
+        view.pos.y = 9.;
+        c.prepare(city, view);
+        require(c.test(far) == C::Draw, "looking over wall");
+        view.pos.y = 1.77;
+        city.walls.clear();
+        face(-5.003, 10.);
+        face(5.003, 10.);
+        c.prepare(city, view);
+        require(c.test(far) == C::Draw && c.test(target(21, 3, -70)) == C::Hidden, "alley not preserved");
+        // Move both faces near the eye. A partly clipped face cannot occlude.
+        for (auto& a : city.parts)
+            a.center.z = -1.68f;
+        c.prepare(city, view);
+        require(c.test(target(21, 3, -70)) == C::Draw, "near clip ambiguity");
+    }
+}
 void checkStreetGlow() {
     using N = NightStreets;
     static_assert(N::cells == 144 * 1024);
@@ -533,6 +620,7 @@ void await(Scene& s) {
 int main(int argc, char** argv) {
     loadLunarStates(argc > 1 ? argv[1] : "Game/data");
     loadRelief(argc > 1 ? argv[1] : "Game/data");
+    checkSight();
     checkStreetGlow();
     checkParks();
     checkDistribution();
@@ -589,6 +677,8 @@ int main(int argc, char** argv) {
         visit(temporary, bk);
         visit(temporary, bk + z * 30.);
     }
+    require(bounded > 50000 && walls > 100, "street batch tests did not run");
+    std::cout << bounded << " enclosed instances, " << walls << " indexed walls\n";
     std::cout << views << " views, " << instances << " instances, " << trees << " plants, " << drift
               << " m maximum drift\n";
     return views < 30 || instances < 16000 || trees < 2400;

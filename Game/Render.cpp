@@ -1,6 +1,7 @@
 #include "Render.h"
 #include "BlockTexture.h"
 #include "NightStreets.h"
+#include "StreetSight.h"
 #include "Suburbs.h"
 #include "Wharf.h"
 #include "Forecourt.h"
@@ -1658,6 +1659,9 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     if (!g.site() && g.streaming() && pass != 3) {
         staticCity = flat(v.pos, initial) > 718. &&
                      cityDraw.prepare(s.urban.parts.data(), s.urban.parts.size(), s.urban.serial, mesh[Box]);
+        StreetSight view;
+        if (!pass && useSight && eyeDepth < .0)
+            view.prepare(s.urban, v);
         for (auto& block : s.urban.blocks) {
             if (block.shape == Cable && pass != 0)
                 continue;
@@ -1670,6 +1674,13 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                     c.y = 2. * waterline - c.y;
                 if (!v.visible(c, block.radius) || (pass == 1 && length(c - v.pos) > 535. + block.radius))
                     continue;
+            }
+            if (view.active) {
+                auto reject = view.test(block);
+                if (reject != StreetSight::Draw) {
+                    (reject == StreetSight::Hidden ? stats.occludedStreet : stats.clippedStreet) += block.count;
+                    continue;
+                }
             }
             if (staticCity && block.shape == Box) {
                 cityDraw.submit(block.first, block.count, meshCount[Box]);
@@ -2073,6 +2084,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     stats.calls = stats.visible = stats.total = stats.terrainPatches = 0;
     stats.visibleDock = {};
     stats.selectedFaces = stats.fullFaces = 0;
+    stats.clippedStreet = stats.occludedStreet = 0;
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_TRUE);

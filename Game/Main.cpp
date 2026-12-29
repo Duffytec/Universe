@@ -5238,7 +5238,7 @@ int main(int argc, char** argv) {
     std::vector<int> captureList;
     bool shots = false, bench = false, clean = false, selftest = false, noSwap = false, fullMeshes = false,
          fullMirrors = false, unpackMaps = false, directStreets = false, unpackSurfaces = false,
-         syncStreets = false;
+         syncStreets = false, fullStreets = false;
     int width = 1366, height = 768, frames = 360, quality = 2, firstShot = 0, lastShot = 92;
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -5272,6 +5272,8 @@ int main(int argc, char** argv) {
                 cur = end + int(*end != 0);
             }
         }
+        if (arg == "--full-streets")
+            fullStreets = true;
         if (arg == "--sync-streets")
             syncStreets = true;
         if (arg == "--direct-streets")
@@ -5402,6 +5404,7 @@ int main(int argc, char** argv) {
                 << "\n";
             r.adaptiveMeshes = !fullMeshes;
             r.waterfront.enabled = !fullMirrors;
+            r.useSight = !fullStreets;
             r.streamStreets = !syncStreets && !shots && !selftest && !recordFlight;
             r.cityDraw.enabled = !directStreets && (GLEW_VERSION_4_3 || GLEW_ARB_multi_draw_indirect) &&
                                  (GLEW_VERSION_4_2 || GLEW_ARB_base_instance) && glMultiDrawArraysIndirect;
@@ -5974,7 +5977,9 @@ int main(int argc, char** argv) {
                     capture("shot" + std::to_string(i), width, height);
                     log << i << " visible=" << r.stats.visible << "/" << r.stats.total
                         << " draw calls=" << r.stats.calls << " land=" << r.stats.terrainPatches
-                        << " tris=" << r.stats.selectedFaces << '/' << r.stats.fullFaces << '\n';
+                        << " tris=" << r.stats.selectedFaces << '/' << r.stats.fullFaces
+                        << " outside=" << r.stats.clippedStreet << " occluded=" << r.stats.occludedStreet
+                        << '\n';
                 }
             } else if (bench)
                 benchmark(window, r, hud, cat, width, height, frames, quality, noSwap, log, onlyScene, timings,

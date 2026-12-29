@@ -2885,6 +2885,54 @@ void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
 // on the main thread. Close movement does not queue any work.
 namespace {
 struct CityBuilder {
+    // Generated along with the immutable district, off the rendering
+    // thread on a normal approach. The bounds survive origin rebasing.
+    static void bounds(Scene::Urban& city) {
+        city.walls.clear();
+        auto abs3 = [](F x) { return F{std::abs(x.x), std::abs(x.y), std::abs(x.z)}; };
+        F focus = floats(city.centre - city.origin);
+        for (size_t id = 0; id < city.blocks.size(); ++id) {
+            auto& b = city.blocks[id];
+            // Conductors face the camera and bridge decks are sheared
+            // by the vertex shader. Keep those batches on the old path.
+            if (b.shape == Cable)
+                continue;
+            bool eligible = b.shape == Box && (b.center - city.centre).GetSquaredLength() < 445. * 445.;
+            F lo(1.e6f), hi(-1.e6f);
+            bool valid = true;
+            for (int j = b.first; j < b.first + b.count; ++j) {
+                const auto& a = city.parts[j];
+                if (a.mat == float(BridgeDeck)) {
+                    valid = false;
+                    continue;
+                }
+                F h = (abs3(a.x) + abs3(a.y) + abs3(a.z)) * .5f;
+                F p = a.center - h, q = a.center + h;
+                lo.x = std::min(lo.x, p.x);
+                lo.y = std::min(lo.y, p.y);
+                lo.z = std::min(lo.z, p.z);
+                hi.x = std::max(hi.x, q.x);
+                hi.y = std::max(hi.y, q.y);
+                hi.z = std::max(hi.z, q.z);
+                if (eligible && a.y.y >= 4.65f && a.mat >= float(Masonry) && a.mat < float(GravelRoof) &&
+                    a.x.y == 0.f && a.z.y == 0.f && a.y.x == 0.f && a.y.z == 0.f && a.x.Dot(a.x) > 28.f &&
+                    a.z.Dot(a.z) > 28.f && (a.center - focus).GetSquaredLength() < 344.f * 344.f)
+                    city.walls.push_back({int(id), j});
+            }
+            if (!valid)
+                continue;
+            F mid = (hi + lo) * .5f - floats(b.center - city.origin), half = (hi - lo) * .5f;
+            if (mid.Dot(mid) > 3980.f * 3980.f || half.Dot(half) > 3980.f * 3980.f)
+                continue;
+            // Cover the maximum rounding displacement plus float drift.
+            b.dx = int16_t(std::round(mid.x * 8));
+            b.dy = int16_t(std::round(mid.y * 8));
+            b.dz = int16_t(std::round(mid.z * 8));
+            b.rx = int16_t(std::ceil(half.x * 8) + 1);
+            b.ry = int16_t(std::ceil(half.y * 8) + 1);
+            b.rz = int16_t(std::ceil(half.z * 8) + 1);
+        }
+    }
     static void assemble(Scene::Urban& cache, V eye, V shift, int quality) {
         cache.centre = eye;
         cache.origin = shift;
@@ -2934,7 +2982,7 @@ struct CityBuilder {
                 if (list.empty())
                     continue;
                 cache.blocks.push_back(
-                    {middlePoint, 137., radius, int(cache.parts.size()), int(list.size()), Shape(k)});
+                    {middlePoint, 137., int(cache.parts.size()), int(list.size()), Shape(k)});
                 cache.parts.insert(cache.parts.end(), list.begin(), list.end());
                 list.clear();
             }
@@ -2962,7 +3010,7 @@ struct CityBuilder {
                 if (items.empty())
                     continue;
                 cache.blocks.push_back({mid - Y * (height * .5), .5 * (height + length(span.b - span.a)) + 17.,
-                                        bridgeRange, int(cache.parts.size()), int(items.size()), Shape(k)});
+                                        int(cache.parts.size()), int(items.size()), Shape(k)});
                 cache.parts.insert(cache.parts.end(), items.begin(), items.end());
                 items.clear();
             }
@@ -2987,8 +3035,7 @@ struct CityBuilder {
                 }
             }
             if (!blades.empty()) {
-                cache.blocks.push_back(
-                    {eye, range + 2., range, int(cache.parts.size()), int(blades.size()), Box});
+                cache.blocks.push_back({eye, range + 2., int(cache.parts.size()), int(blades.size()), Box});
                 cache.parts.insert(cache.parts.end(), blades.begin(), blades.end());
                 blades.clear();
             }
@@ -3227,7 +3274,7 @@ struct CityBuilder {
                         if (items.empty())
                             return;
                         cache.blocks.push_back({centre + Y * (tallest * .5),
-                                                .5 * length({spanX, tallest, spanZ}) + 9., radius,
+                                                .5 * length({spanX, tallest, spanZ}) + 9.,
                                                 int(cache.parts.size()), int(items.size()), Shape(shape)});
                         cache.parts.insert(cache.parts.end(), items.begin(), items.end());
                         items.clear();
@@ -3390,7 +3437,7 @@ struct CityBuilder {
                             if (items.empty())
                                 return;
                             cache.blocks.push_back(
-                                {mid, bound, radius, int(cache.parts.size()), int(items.size()), Shape(k)});
+                                {mid, bound, int(cache.parts.size()), int(items.size()), Shape(k)});
                             cache.parts.insert(cache.parts.end(), items.begin(), items.end());
                             items.clear();
                         };
@@ -3562,7 +3609,7 @@ struct CityBuilder {
                     if (items.empty())
                         return;
                     cache.blocks.push_back(
-                        {centre, bounds, horizon, int(cache.parts.size()), int(items.size()), Shape(shape)});
+                        {centre, bounds, int(cache.parts.size()), int(items.size()), Shape(shape)});
                     cache.parts.insert(cache.parts.end(), items.begin(), items.end());
                     items.clear();
                 };
@@ -3590,6 +3637,7 @@ struct CityBuilder {
                         save(k);
                 }
             }
+        bounds(cache);
     }
     static void rebase(Scene::Urban& cache, V shift) {
         const F delta = floats(cache.origin - shift);
