@@ -3,6 +3,7 @@
 #include "Render.h"
 #include "Roads.h"
 #include "RoadPilot.h"
+#include "ScoutPilot.h"
 #include "Survey.h"
 #include "Preview.h"
 #include "Practice.h"
@@ -107,6 +108,12 @@ struct Worktable {
 struct Display {
     RoadPlan road;
     RoadPilot driver;
+    ScoutPilot scout;
+    const char* scoutNote = "";
+    bool scoutMap(const Game& g) const {
+        return ScoutPilot::available(g) && (layer(g) == 1 || (layer(g) == 0 && g.streaming()));
+    }
+    V scoutPoint(const Game& g) const { return g.streaming() ? g.mapPoint(destination(g)) : V{panX, 0., panZ}; }
     mutable std::vector<V> roadPins;
     V roadFocus{1.e9, 0., 1.e9};
     bool cancelRoad(V p, V car) const {

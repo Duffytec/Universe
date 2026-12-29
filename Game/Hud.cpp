@@ -334,6 +334,19 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
     auto goal = g.goal();
     auto near = g.interact();
     drawDeck(g, v, ui, intoField);
+    if (ui.scout.current(g) && ui.scout.moving()) {
+        V dest = ui.scout.target;
+        if (g.sailing())
+            dest.y = g.waterAt(dest) + 1.6;
+        double dx = 0., dy = 0.;
+        if (v.project(dest, dx, dy) && std::abs(dx) < .84 && std::abs(dy) < .52 && ui.scout.distance > 9.) {
+            double u = x + x * dx, h = y - y * dy;
+            diamond(u, h, 10., dark);
+            diamond(u, h, 8.1, gold);
+            diamond(u, h, 5.6, dark);
+        }
+        goal.type = Target::None;
+    }
     if (g.sailing()) {
         const auto& p = *g.helmPod();
         const auto& d = p.drive;
@@ -360,11 +373,16 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
              white, 1.);
         text(fmt("剩余浮力   %+.0f kg", margin), rx, b + 3, 15, margin < 22. ? gold : aqua, 1.);
         text("B 电芯     Tab 视角     E 离座", rx, b + 39, 14., white, 1.);
-        if (d.energy <= .001)
+        if (ui.scout.current(g) && d.energy > .001) {
+            text(std::string(ui.scout.status()) + fmt("   %.0f m", ui.scout.distance), x, b + 8., 16., aqua,
+                 .5);
+        } else if (d.energy <= .001)
             text("B    接入电芯", x, b + 10, 18, gold, .5);
         else if (d.wet < .41)
             text("进水口露出水面", x, b + 10, 15, gold, .5);
-        text("W/S 推进    A/D 转向    空格 制动    Shift 增推", x, b + 39, 14., white, .5);
+        text(ui.scout.current(g) ? "WASD 或刹车接管    J 手动    T 六倍速"
+                                 : "W/S 推进    A/D 转向    空格 制动    M 地图    J 自动",
+             x, b + 39, 14., white, .5);
         return;
     }
     if (drone && g.quad.live) {
@@ -668,10 +686,15 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                 next = fmt("FPV   %+.0f°    ", double(g.quad.uptilt)) + next;
             else
                 next = "F   广角    " + next;
-            tip = g.quad.stopped                ? "G 启动电机     [ ] 换机    V 返回"
+            tip = g.quad.stopped                ? "G 启动电机    [ ] 换机   M 地图   J 自动    V 返回"
                   : g.quadTouchdown()           ? "G 停桨     空格升高     V 返回"
-                  : g.quad.mode == Quad::Height ? "空格 / Ctrl 升降   Q/E 航向   [ ] 换机   V 返回"
+                  : g.quad.mode == Quad::Height ? "空格 / Ctrl 升降   Q/E 航向   M 地图   J 自动   V 返回"
                                                 : "空格 / Ctrl 油门    X 定高   V 返回";
+            if (ui.scout.current(g)) {
+                next = std::string(ui.scout.status()) + fmt("    %.0f m", ui.scout.distance);
+                tip = ui.scout.moving() ? "WASD 接管   J 手动    T 六倍速    M 地图"
+                                        : "WASD 接管    J 手动    V 返回";
+            }
         } else if (onFoot && !g.site() && ShuttleBoat::atPier(g.body.pos)) {
             double wait = ShuttleBoat::schedule(g.earth);
             next = wait > 0. ? fmt("渡船    %.0f s 后到港", ceil(wait))

@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1413;
+constexpr int lastScene = 1423;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -2949,6 +2949,41 @@ struct Controller {
     V previewGoal;
     RoadPlan suspendedRoad;
     RoadRequest roadSearch;
+    void toggleScout(bool map) {
+        auto& s = ui.scout;
+        if (s.current(game)) {
+            s.release();
+            ui.actions.clear();
+            game.say("手动接管");
+            return;
+        }
+        auto& seat = game.active();
+        V p = map ? ui.scoutPoint(game) : seat.pos;
+        const char* error = nullptr;
+        if (flat(seat.pos, p) < 3.) {
+            if (!game.sailing())
+                error = s.engage(game, seat.pos + forward(seat.yaw) * 280.);
+            else {
+                for (double reach : {140., 103., 72., 44., 26.}) {
+                    error = s.engage(game, seat.pos + forward(seat.yaw) * reach);
+                    if (!error)
+                        break;
+                }
+            }
+        } else
+            error = s.engage(game, p);
+        ui.actions.clear();
+        if (error) {
+            ui.refusedAt = ui.uiTime;
+            ui.scoutNote = error;
+            game.say(error);
+        } else {
+            if (map)
+                closeMap();
+            ui.refusedAt = -100.;
+            game.say(game.sailing() ? "航点已设置    操舵或刹车接管" : "航点已设置    推杆接管");
+        }
+    }
     void startDriver() {
         if (ui.driver.engage(game, ui.road)) {
             if (ui.map)
@@ -3404,6 +3439,7 @@ struct Controller {
                 readOnly = false;
                 roadSearch.cancel();
                 ui.driver.release();
+                ui.scout.release();
                 ui.road = {};
             }
         } else
@@ -3715,6 +3751,7 @@ struct Controller {
             (ui.title && !ui.paused && (k == GLFW_KEY_F7 || k == GLFW_KEY_E || k == GLFW_KEY_L))) {
             roadSearch.cancel();
             ui.driver.release();
+            ui.scout.release();
             if (ui.journey.pending)
                 clearJourney();
             ui.printer = Printer{};
@@ -3992,6 +4029,10 @@ struct Controller {
                 ui.actions.clear();
                 return;
             }
+            if (k == GLFW_KEY_J && ui.scoutMap(game)) {
+                toggleScout(true);
+                return;
+            }
             if (k == GLFW_KEY_J && (layer == 0 || layer == 1) && ui.roadMode(game) && game.mode == Mode::Car) {
                 toggleDriver(true);
                 return;
@@ -4011,6 +4052,7 @@ struct Controller {
                 if (game.expedition(ui.destination(game))) {
                     roadSearch.cancel();
                     ui.driver.release();
+                    ui.scout.release();
                     ui.road = {};
                     closeMap();
                 } else
@@ -4191,6 +4233,7 @@ struct Controller {
                     game = Game();
                     roadSearch.cancel();
                     ui.driver.release();
+                    ui.scout.release();
                     ui.road = {};
                     ui.title = ui.hasSave = false;
                     readOnly = false;
@@ -4457,6 +4500,15 @@ struct Controller {
             refreshMap();
             if (game.mode == Mode::Car && ui.roadMode(game))
                 ui.zoom = 2.079;
+            else if (ScoutPilot::available(game) && ui.siteKnown(game)) {
+                ui.zoom = game.sailing() ? 2.81 : 2.68;
+                if (!game.streaming()) {
+                    ui.alternate = true;
+                    ui.zoom = .86;
+                    ui.panX = game.active().pos.x;
+                    ui.panZ = game.active().pos.z;
+                }
+            }
             if (game.orbit() && !game.system && game.focus == moonId) {
                 ui.lunar = true;
                 ui.resetView(game);
@@ -4465,9 +4517,10 @@ struct Controller {
             break;
         case GLFW_KEY_RIGHT_BRACKET:
         case GLFW_KEY_LEFT_BRACKET:
-            if (game.mode == Mode::Drone)
+            if (game.mode == Mode::Drone) {
+                ui.scout.release();
                 game.changeQuad(k == GLFW_KEY_RIGHT_BRACKET ? 1 : -1);
-            else if (game.roadSeat())
+            } else if (game.roadSeat())
                 game.changeCoach(k == GLFW_KEY_RIGHT_BRACKET ? 1 : -1);
             else
                 game.nextField(k == GLFW_KEY_RIGHT_BRACKET ? 1 : -1);
@@ -4528,9 +4581,10 @@ struct Controller {
             game.command(game.mode == Mode::Drone ? Command::Use : Command::Collect);
             break;
         case GLFW_KEY_X:
-            if (game.mode == Mode::Drone)
+            if (game.mode == Mode::Drone) {
+                ui.scout.release();
                 game.quadMode(true);
-            else if (game.mode == Mode::Car || game.sailing() || game.ski.on)
+            } else if (game.mode == Mode::Car || game.sailing() || game.ski.on)
                 game.panSurface = game.tiltSurface = 0.;
             else if (game.mode == Mode::Foot)
                 game.command(Command::Reclaim);
@@ -4543,9 +4597,10 @@ struct Controller {
                 d.assist = !d.assist;
                 d.intervention = 0.;
                 game.say(d.assist ? "防抱死和牵引力控制已启用" : "辅助已关闭   /   注意车轮打滑");
-            } else if (game.mode == Mode::Drone)
+            } else if (game.mode == Mode::Drone) {
+                ui.scout.release();
                 game.quadMode(false);
-            else if (game.deep() && !game.autoNav) {
+            } else if (game.deep() && !game.autoNav) {
                 auto& f = game.flight;
                 f.mouse = {};
                 f.hold = f.hold == 6 ? 1 : 6;
@@ -4565,7 +4620,9 @@ struct Controller {
             }
             break;
         case GLFW_KEY_J:
-            if (game.mode == Mode::Car && ui.roadMode(game))
+            if (ScoutPilot::available(game))
+                toggleScout(false);
+            else if (game.mode == Mode::Car && ui.roadMode(game))
                 toggleDriver(false);
             else
                 game.command(Command::Drive);
@@ -4579,6 +4636,8 @@ struct Controller {
                 cursor();
                 break;
             }
+            if (game.sailing())
+                ui.scout.release();
             game.command(Command::Use);
             if (game.factory) {
                 ui.table.select(game.stage);
@@ -4589,6 +4648,7 @@ struct Controller {
             break;
         case GLFW_KEY_C:
             ui.driver.release();
+            ui.scout.release();
             game.command(Command::Car);
             break;
         case GLFW_KEY_B:
@@ -4596,6 +4656,7 @@ struct Controller {
             break;
         case GLFW_KEY_V:
             ui.driver.release();
+            ui.scout.release();
             if (game.mode == Mode::Ship && (game.onThrusters() || game.powered() || game.entering() ||
                                             game.deep() || game.phase == Phase::Space)) {
                 game.observe(false);
@@ -4616,13 +4677,15 @@ struct Controller {
                 game.command(Command::Pilot);
             break;
         case GLFW_KEY_G:
-            if (game.mode == Mode::Drone)
+            if (game.mode == Mode::Drone) {
+                ui.scout.release();
                 game.switchMotors();
-            else
+            } else
                 game.command(Command::Alternate);
             break;
         case GLFW_KEY_R:
             ui.driver.release();
+            ui.scout.release();
             game.command(Command::Recall);
             break;
         case GLFW_KEY_L:
@@ -4848,7 +4911,24 @@ struct Controller {
             driver.release();
         if (ui.guided)
             ui.guided = demo.tickDemo(game);
-        else if (driver.engaged()) {
+        else if (ui.scout.engaged()) {
+            auto& s = ui.scout;
+            int steps = in.wait && s.moving() ? 6 : 1;
+            for (int k = 0; k < steps; ++k) {
+                bool moving = s.moving();
+                auto action = s.update(game, in);
+                if (!s.engaged()) {
+                    action.wait = false;
+                    game.say("已接管");
+                } else if (moving && !s.moving())
+                    game.say(s.status());
+                game.step(action);
+                if (!s.current(game))
+                    s.release();
+                if (!s.moving())
+                    break;
+            }
+        } else if (driver.engaged()) {
             // Keep every tyre contact and sensor tick at 120 Hz. Stop
             // fast-forward the instant the driver hands back control.
             int steps = in.wait && driver.moving() && !RoadPilot::takeover(in) ? 6 : 1;
@@ -6123,6 +6203,49 @@ int main(int argc, char** argv) {
                         ui.resetView(g);
                         if (i == 685)
                             ui.incline = 1.1;
+                    }
+                    if (i >= 1414 && i <= 1423) {
+                        g = Game{};
+                        ui.title = ui.map = ui.roaming = ui.search = false;
+                        ui.trial = true;
+                        ui.driver.release();
+                        ui.scout.release();
+                        ui.road = {};
+                        bool water = i >= 1420;
+                        if (water)
+                            startExercise(g, Exercise::Skiff);
+                        else if (i < 1417)
+                            startExercise(g, Exercise::Quad);
+                        else {
+                            StreetTour t;
+                            t.select(matchPlace("Shanghai").at(0), 24);
+                            t.start(g);
+                            g.command(Command::Drone);
+                            g.thirdPerson = true;
+                        }
+                        ui.alternate = ui.flatMap = false;
+                        ui.resetView(g);
+                        ui.zoom = water ? 2.81 : 2.68;
+                        V goal =
+                            g.active().pos + forward(g.active().yaw + (water ? .55 : 0.)) * (water      ? 140.
+                                                                                             : i < 1417 ? 280.
+                                                                                                        : 368.);
+                        ui.map = i == 1414 || i == 1417 || i == 1420 || i == 1423;
+                        if (ui.map) {
+                            ui.pointAway = true;
+                            auto pick = g.mapGeo(goal);
+                            ui.angle = pick.lon;
+                            ui.incline = pick.lat;
+                        }
+                        if (!ui.map || i == 1423) {
+                            if (auto err = ui.scout.engage(g, goal))
+                                throw std::runtime_error(err);
+                            int ticks[] = {0, 438, 1750, 0, 882, 2175, 0, 1232, 2820, 1380};
+                            for (int j = 0; j < ticks[i - 1414]; ++j)
+                                g.step(ui.scout.update(g));
+                            if (!water)
+                                g.tiltSurface = -.29;
+                        }
                     }
                     if (i >= 1404 && i <= 1413) {
                         g = Game{};

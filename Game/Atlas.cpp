@@ -451,6 +451,24 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
         diamond(q.x, q.y, 4.3, mint);
     }
     auto a = pt(g.active().pos);
+    if (ScoutPilot::available(g)) {
+        V spot = u.scout.current(g) ? pt(u.scout.target) : V{cx, cy, 0.};
+        auto v = spot - a;
+        double dist = length(v);
+        if (dist > 22.) {
+            V dir = v / dist;
+            int count = std::min(100, int(dist / 15.));
+            for (int k = 0; k < count; k++) {
+                V from = spot - dir * (14. + 15. * k);
+                if (valid(from))
+                    line(from.x, from.y, from.x - dir.x * 7., from.y - dir.y * 7., 1.55, gold);
+            }
+        }
+        if (u.scout.current(g) && valid(spot)) {
+            diamond(spot.x, spot.y, 9., navy);
+            diamond(spot.x, spot.y, 7., gold);
+        }
+    }
     V station = !g.site() ? initial : g.alpine ? V{} : g.pad();
     if (g.streaming() && flat(origin, station) > 198. && !valid(pt(station))) {
         V towards = unit(V(station.x - origin.x, station.z - origin.z, 0.));
@@ -882,6 +900,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         if ((layer == 0 || layer == 5) && span <= localSpan(g) * 2.4 && !g.orbit()) {
             Display local;
             local.pointAway = u.pointAway;
+            local.scout = u.scout;
             local.angle = u.angle;
             local.incline = u.incline;
             local.alternate = true;
@@ -1121,7 +1140,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                     else
                         text(g.alpine ? "区域高程来自 ETOPO，雪道由程序生成" : "拖动地图选点，滚轮查看地表", x0,
                              467, 14, muted);
-                } else if (g.mode != Mode::Car)
+                } else if (g.mode != Mode::Car && !u.scoutMap(g))
                     text(g.stage < 2 ? "解锁无人机后可在全球选点" : "断开遥控后可以乘车", x0, 434, 14, muted);
                 if (u.roadMode(g) && (layer == 0 || layer == 1)) {
                     bool selected = flat(origin, g.active().pos) > 260.;
@@ -1155,6 +1174,34 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                 if (g.mode == Mode::Foot)
                     button(x0, u.roadMode(g) ? 532. : 497., 269, 39,
                            g.alpine ? "P    乘列车返回昼岸港" : "P    乘列车到雪岭", GLFW_KEY_P, !can);
+            }
+            if (u.scoutMap(g)) {
+                bool off = u.scout.current(g);
+                double d = flat(g.active().pos, u.scoutPoint(g));
+                if (d > 3.) {
+                    for (double k : {-1., 1.}) {
+                        line(cx + 8. * k, cy, cx + 19. * k, cy, 1.6, paper);
+                        line(cx, cy + 8. * k, cx, cy + 19. * k, 1.6, paper);
+                    }
+                    circle(cx, cy, 10., mint, 1.5);
+                }
+                double y0 = g.system ? 505. : 407.;
+                bool refused = u.uiTime - u.refusedAt < 3. && u.scoutNote[0];
+                std::string label = refused  ? u.scoutNote
+                                    : off    ? u.scout.status()
+                                    : d > 3. ? "准星为目标"
+                                             : "拖动地图选航点";
+                text(label, x0, y0, 14, refused ? gold : muted);
+                if (!refused) {
+                    double charge = g.sailing() ? g.helmPod()->drive.energy * 100. : g.droneCharge;
+                    text(f("电量   %.0f %%", charge), r, y0, 15., charge < 14. ? gold : mint, 1.);
+                }
+                button(x0, y0 + 24., 269., 40.,
+                       off           ? "J    手动接管"
+                       : d < 3.      ? "J    沿当前航向"
+                       : g.sailing() ? "J    航行到这里"
+                                     : "J    飞到这里",
+                       GLFW_KEY_J, !off);
             }
             button(x0, height - 126, 269, 40, "Home    重新居中", GLFW_KEY_HOME);
         }
