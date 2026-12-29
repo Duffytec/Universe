@@ -3235,6 +3235,9 @@ bool inNewStreetFixture(V p, double radius) {
             continue;
         auto lot = block->lot(origin, n);
         V q = p - lot.base;
+        if (RoofFrame::isRow(lot) && q.y >= lot.size.y - 2.082 && FittingContact::outside(q, plot) <= 0. &&
+            q.y < roofHeight(lot, q.x, q.z) - .01)
+            return true;
         // A legitimate landing close to an overhang must survive a reload.
         // Test the centre inside rigid hardware, not rotor tip clearance.
         if (q.y > 1.83 && FittingContact::outside(q, plot) <= 1.36) {

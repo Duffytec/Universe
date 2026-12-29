@@ -47,6 +47,21 @@ Parcel Quarter::lot(V p, int i) const {
         roof.finish = tiles[climate][accent];
         if (roll < share[climate])
             roof.form = (h >> 17) % 10u < (climate == Humid ? 6u : 4u) ? RoofSpec::Hipped : RoofSpec::Gabled;
+        // A road-facing row shares a foundation and one graded entrance.
+        // Work inside the existing parcel so adjacent yards and the street
+        // network, including old saves, do not need to be replanned.
+        if (roof.form != RoofSpec::Level && b.graded() && std::abs(b.grade()) < .109) {
+            const auto side = approach(i);
+            int front = side < 2 ? b.depth : b.width;
+            int depth = side < 2 ? b.width : b.depth;
+            double gap = CityPage::step * .5 - ((side & 1) ? 1. : -1.) * (side < 2 ? b.x : b.z) - .5 * depth;
+            unsigned quota = climate == Humid ? 55u : climate == Dry ? 22u : 79u;
+            if (front >= 20 && depth <= 29 && front * 5 >= depth * 6 && gap <= 22. &&
+                ((h >> 10) % 100u) < quota) {
+                roof.form = RoofSpec::Multi;
+                roof.turned = side >= 2;
+            }
+        }
     }
     return parcel;
 }

@@ -138,28 +138,55 @@ void fitDwelling(const Town&, Parcel&, bool fringe);
 // Positions relative to the lot centre, in the street basis. A zero height is a gap.
 double roofHeight(const Parcel& lot, double x, double z, double radius = 0.);
 // One analytic roof in local metres. Its ridge stays at the mapped height.
-// Taper at a hipped end is linear over a quarter of the span. With three
-// bays, the middle ridge is still centred on the plot.
+// Taper at a hipped end is linear over a quarter of the span. Odd bay
+// counts keep the principal ridge and entry centred on the plot.
 struct RoofFrame {
     double span, run, rise;
     int bays;
-    bool turned, hip;
+    bool turned, hip, row;
+    uint8_t key;
+    static bool isRow(const Parcel& lot) { return lot.use == Use::Terrace && lot.roof.form == RoofSpec::Multi; }
+    static int houses(const Parcel& lot) {
+        return 1 + 2 * std::clamp(int((lot.roof.turned ? lot.size.x : lot.size.z) / 16.), 1, 4);
+    }
     explicit RoofFrame(const Parcel& lot) {
         auto r = lot.roof;
         turned = r.turned;
         hip = r.form == RoofSpec::Hipped || (lot.use == Use::House && (lot.id >> 13) % 5 < 2);
-        bays = r.form == RoofSpec::Multi ? 3 : 1;
+        row = isRow(lot);
+        key = uint8_t(lot.id >> 16);
+        bays = row ? houses(lot) : r.form == RoofSpec::Multi ? 3 : 1;
         span = (turned ? lot.size.z : lot.size.x) + .72;
         run = ((turned ? lot.size.x : lot.size.z) + (bays == 1 ? .76 : 0.)) / (2 * bays);
         if (lot.use == Use::House)
             rise = std::min({2.18, lot.size.z * .154, std::max(.34, lot.size.y - 2.97)});
         else {
             double limit = lot.use == Use::Works ? (lot.floors == 1 ? .635 : 2.24) : .62 + .482 * lot.floors;
-            double pitch = lot.use == Use::Works ? .119 + .052 * r.pitch : .183 + .071 * r.pitch;
+            double pitch = row                     ? .364 + .058 * r.pitch
+                           : lot.use == Use::Works ? .119 + .052 * r.pitch
+                                                   : .183 + .071 * r.pitch;
             rise = std::min(limit, run * pitch);
         }
     }
+    double centre(int i) const { return run * (2 * i + 1 - bays); }
+    double bayRise(int i) const {
+        if (!row || i == bays / 2)
+            return rise;
+        auto style = (unsigned(key) + 47u * unsigned(i)) * 0x6a362193u;
+        return rise * (1. - .047 * (style >> 29));
+    }
     double drop(double x, double z, double radius) const {
+        if (row) {
+            // Ridges run in the mesh's local X direction. Rotating the
+            // mesh a quarter turn maps its Z axis onto minus world X.
+            double q = turned ? -x : z;
+            auto index = [&](double v) { return std::clamp(int(.5 * (v / run + bays)), 0, bays - 1); };
+            int first = index(q - radius), last = index(q + radius);
+            double high = 0.;
+            for (int i = first; i <= last; ++i)
+                high = std::max(high, bayRise(i) * (1. - saturate((std::abs(q - centre(i)) - radius) / run)));
+            return rise - high;
+        }
         double along = std::abs(turned ? z : x), across = std::abs(turned ? x : z);
         if (bays > 1 && across > run)
             across = std::abs(across - 2. * run);

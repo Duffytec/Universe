@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1262;
+constexpr int lastScene = 1270;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1976,6 +1976,35 @@ Game scene(int n) {
         }
     }
     // Raised utility runs over residential streets in different climates.
+    if (n >= 1263 && n < 1271) {
+        struct Counter {
+            V foot, focus;
+            double hour;
+        };
+        const Counter spot[] = {
+            {{32541.34, 4.1694, -46988.736}, {32553, 7.54, -47019}, 14.52},
+            {{337154.66, 12.4898, 1693074.176}, {337139.5, 16.04, 1693091}, 14.52},
+            {{337609.888, 18.2737, 1691490.66}, {337585, 21.79, 1691477}, 14.52},
+            {{5135120.04, 139.7359, -6656189.34}, {5135094, 143.29, -6656203}, 14.52},
+            {{-2435901.34, 45.109, -2856300.112}, {-2435915, 48.54, -2856271}, 14.52},
+            {{6038786.66, 119.7612, -3277722.984}, {6038771.5, 123.29, -3277710}, 14.52},
+            {{7625666.66, 54.2837, -3629095.656}, {7625653, 58.04, -3629070}, 14.52},
+            {{9733679.368, 10.0312, -4593917.34}, {9733666, 12.79, -4593937.5}, 14.52},
+        };
+        auto s = spot[n - 1263];
+        V eye = s.foot + V(0., 1.68, 0.);
+        V aim = unit(s.focus - eye);
+        g = Game{};
+        startExercise(g, Exercise::Bends);
+        g.mode = Mode::Drone;
+        g.thirdPerson = false;
+        g.toastTime = 0.;
+        g.quad.live = false;
+        g.drone = {eye, azimuth(aim), asin(aim.y)};
+        g.earth = g.proper = std::fmod(86400. + (s.hour - 7.5 - geography(eye).lon * 12. / pi) * 3600., 86400.);
+        g.car.pos = g.body.pos = s.foot + V(76., 0., 64.);
+        g.traffic.neighbourhood(0., g.earth, eye, g.body.pos, g.car.pos, {}, g.car.yaw, {});
+    }
     if (n >= 1255 && n < 1263) {
         struct Counter {
             V foot, focus;

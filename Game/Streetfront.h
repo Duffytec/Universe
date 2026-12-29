@@ -13,7 +13,11 @@ struct Streetfront {
     }
     // The regional preset biases the choice. Neighbouring lots keep their
     // own fenestration and finishes, even across floating-origin shifts.
-    enum : unsigned { Standard = 0, Precast = 1, Stone = 17, Boards = 18 };
+    enum : unsigned { Standard = 0, Precast = 1, Stone = 17, Boards = 18, Gables = 19 };
+    // Four possible row lengths per direction fit in the existing profile.
+    static unsigned rowProfile(const Parcel& lot) {
+        return Gables + (RoofFrame::houses(lot) - 3) / 2 + (lot.roof.turned ? 4 : 0);
+    }
     unsigned facade(const Quarter::Plot& b, unsigned language) const {
         if (b.layer >= 6 || b.layer == 2 || b.layer == 3)
             return Standard;

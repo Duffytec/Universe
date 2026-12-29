@@ -149,6 +149,9 @@ bool streetWalk(const CityPage& page, size_t first, Random& random, StreetStop& 
                 double score = (face.retail != housing ? 8. : 1.) + random.range(0., 6.);
                 if (side == overhead)
                     score += 4.5;
+                if (housing && !face.retail && b.approach(i) == unsigned(side) && lot.layer < 2 &&
+                    RoofFrame::isRow(b.lot({}, i)))
+                    score += 7.;
                 if (style.facade(lot, page.lettering))
                     score += 1.5;
                 if (forecourt && b.approach(i) == unsigned(side) && face.setback >= 14.4 &&

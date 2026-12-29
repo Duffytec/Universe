@@ -477,15 +477,16 @@ void pitchedRoof(Model& home, const Parcel& lot, V cap, V frame, double eye, boo
     V trim = mix(frame, paint, .416) * .784;
     V steel(.234, .256, .263);
     for (int bay = 0; bay < roof.bays; ++bay) {
-        double centre = roof.run * (2 * bay + 1 - roof.bays);
-        m.box({0., peak - roof.rise * .5, centre}, {length, roof.rise, roof.run * 2.}, paint, surface,
+        const double centre = roof.centre(bay), rise = roof.bayRise(bay), crest = eave + rise;
+        const unsigned kit = (lot.id + (roof.row ? 31u * unsigned(bay) : 0u)) * 0xba86532du;
+        auto tile = roof.row ? paint * (.795 + .047 * double((kit >> 26) & 7u)) : paint;
+        m.box({0., crest - rise * .5, centre}, {length, rise, roof.run * 2.}, tile, surface,
               roof.hip ? Hip : Gable);
         if (!medium)
             continue;
         // Parallel glazing strips in a mill, low-profile panels on a home.
         // The local normal is perpendicular to both panel tangents. Avoid
         // extending beyond a hip or through the chimney on a small house.
-        const unsigned kit = lot.id * 0xba86532du;
         const bool panel = works ? ((kit >> 8) & 3u) == 1 : ((kit >> 8) & 7u) < (house ? 3u : 2u);
         const double side = house ? -1. : ((kit & 128u) ? 1. : -1.);
         if (quality && eye > eave - 3. && roof.run > 2.15 &&
@@ -496,23 +497,24 @@ void pitchedRoof(Model& home, const Parcel& lot, V cap, V frame, double eye, boo
             double f = std::min(panel ? .546 : .255, (panel ? 4.19 : 1.81) / roof.run);
             double t = panel ? .476 : .269 + .029 * double((kit >> 17) & 7u);
             double width = length * (roof.hip ? .476 : works ? .761 : .586);
-            V normal = unit({0., roof.run, side * roof.rise});
-            V across{0., -side * roof.rise, roof.run};
+            V normal = unit({0., roof.run, side * rise});
+            V across{0., -side * rise, roof.run};
             for (int i = 0; i < banks; ++i) {
                 const double x = width * ((i + .5) / banks - .5);
-                V mid{x, peak - roof.rise * t, centre + side * roof.run * t};
+                V mid{x, crest - rise * t, centre + side * roof.run * t};
                 double w = width / banks * (banks > 1 ? .84 : .722 + .031 * ((kit >> 12) & 7u));
                 m.put(mid + normal * .041, X * w, normal * .115, across * f,
                       panel ? V(.118, .188, .227) : V(.367, .461, .514), panel ? RoofPanel : RoofLight, Box);
             }
         }
         if (quality && !house && eye > eave - 7. && ((kit >> 5) % 7u < 5u) &&
-            (roof.bays == 1 || bay == int((kit >> 17) % unsigned(roof.bays)))) {
+            (roof.bays == 1 || (roof.row && (kit & 3u) == 0u) ||
+             bay == int((kit >> 17) % unsigned(roof.bays)))) {
             int vents = std::clamp(int(length / (works ? 14.2 : 18.)), 1, near ? 4 : 2);
             for (int i = 0; i < vents; ++i) {
                 double x = ((i + .5) / vents - .5) * (roof.hip ? .53 : .764) * length;
                 double t = .264 + .037 * double((kit >> 12) & 7u);
-                V p{x, peak - roof.rise * t, centre - side * roof.run * t};
+                V p{x, crest - rise * t, centre - side * roof.run * t};
                 if (works) {
                     m.box(p + Y * .203, {1.89, .779, 1.03}, trim, Weatherboard);
                     if (near) {
@@ -534,12 +536,12 @@ void pitchedRoof(Model& home, const Parcel& lot, V cap, V frame, double eye, boo
         }
         if (!near)
             continue;
-        m.box({0., peak, centre}, {length * (roof.hip ? .51 : 1.), .113, .238}, trim, Weatherboard);
+        m.box({0., crest, centre}, {length * (roof.hip ? .51 : 1.), .113, .238}, trim, Weatherboard);
         if (!roof.hip && quality)
             for (int e : {-1, 1})
                 for (int s : {-1, 1}) {
                     double x = e * length * .5;
-                    m.rod({x, peak, centre}, {x, eave, centre + s * roof.run}, .068, trim, Metal, Box);
+                    m.rod({x, crest, centre}, {x, eave, centre + s * roof.run}, .068, trim, Metal, Box);
                 }
     }
     if (!near)
@@ -708,6 +710,61 @@ void windowFittings(Model& m, unsigned profile, double w, const Streetfront::Ele
         }
     }
 }
+// Keep the middle door on the graded walk. Extra stoops are entirely
+// on the existing foundation walk, clear of parking and retaining walls.
+void rowEntries(Model& m, const Streetfront& style, const RoofFrame& roof, double eave, bool shop, bool close,
+                int quality) {
+    const V iron(.156, .174, .165), zinc(.561, .57, .573), stone(.624, .569, .491);
+    const double pitch = 2. * roof.run;
+    for (int j = 0; j < roof.bays; ++j) {
+        double x = roof.centre(j);
+        V door = mix(style.enamel(j), iron, .32);
+        V trim = mix(door, stone, .487);
+        unsigned h = (style.seed + unsigned(j)) * 0x372e15b5u;
+        if (!shop && j != roof.bays / 2) {
+            m.box({x, 1.247, -.055}, {1.639, 2.508, .144}, trim, Concrete);
+            m.box({x, 1.208, -.139}, {1.163, 2.252, .056}, door);
+            m.box({x, 2.55, -.514}, {2.038, .128, 1.099}, iron, GravelRoof);
+            if (close) {
+                m.box({x, .115, -.573}, {1.764, .225, 1.183}, stone, PavementSlab);
+                m.box({x, 1.862, -.184}, {.832, .576, .061}, glass, Glass);
+                m.box({x + .416, 1.171, -.209}, {.086, .19, .094}, zinc);
+                if (quality) {
+                    for (int sign : {-1, 1}) {
+                        double t = x + sign * .722;
+                        m.box({t, 1.228, -.167}, {.145, 2.461, .173}, stone * .817, Concrete);
+                        m.rod({t, 2.096, -.211}, {t, 2.492, -.92}, .029, iron, Metal, Box);
+                    }
+                    m.box({x, 1.035, -.197}, {.373, .076, .066}, iron);
+                    m.box({x, .611, -.182}, {.857, .48, .064}, door * .802);
+                    m.box({x, 2.536, -1.055}, {2.11, .183, .071}, door);
+                    m.box({x, 2.463, -.714}, {.528, .047, .149}, V(.938, .784, .621), StreetLED);
+                }
+            }
+        }
+        if (!close)
+            continue;
+        if (j) {
+            const double at = x - .5 * pitch;
+            if (!shop) {
+                m.box({at, eave * .5, -.067}, {.23, eave, .164}, mix(trim, zinc, .417), Concrete);
+                if (quality) {
+                    m.box({at, eave * .5, -.182}, {.104, eave, .143}, iron, Metal, Tube);
+                    m.rod({at, eave - .296, -.182}, {at, eave, -.353}, .056, iron, Metal, Tube);
+                    m.box({at, eave - .045, -.242}, {.305, .196, .317}, iron);
+                }
+            }
+        }
+        if (quality && (h & 3u) != 0) {
+            int bay = m.u.Dot(roof.turned ? -X : Z) < 0. ? roof.bays - 1 - j : j;
+            double y = eave + roof.bayRise(bay) * .453;
+            m.box({x, y, -.397}, {.84, .546, .133}, iron);
+            for (int s : {-1, 1})
+                m.box({x + .164 * s, y, -.477}, {.253, .41, .046}, glass, Glass);
+            m.box({x, y - .303, -.457}, {1.011, .086, .277}, zinc, Concrete);
+        }
+    }
+}
 void streetElevation(Model& house, const Parcel& lot, const Quarter::Plot& plot, const Forecourt& plan,
                      const Streetfront& style, unsigned edges, double dist, bool close, int quality,
                      unsigned language, unsigned dressed) {
@@ -728,6 +785,11 @@ void streetElevation(Model& house, const Parcel& lot, const Quarter::Plot& plot,
         Model m(house.list, p, azimuth(part.normal));
         if (part.retail)
             shopBays(m, style, w, band, door, close, quality, language);
+        if (RoofFrame::isRow(lot)) {
+            if (door && (dist < 248. || close))
+                rowEntries(m, style, RoofFrame(lot), height, part.retail, close, quality);
+            continue;
+        }
         if (Streetfront::modular(profile)) {
             if (dressed & (32u << side))
                 windowFittings(m, profile, w, floors);
@@ -3302,7 +3364,8 @@ struct CityBuilder {
                     high = std::max(high, lot.base.y + lot.size.y + 4.);
                     Random r{lot.id};
                     Streetfront elevation(block, lot.id);
-                    unsigned profile = elevation.facade(b, area->lettering);
+                    unsigned profile = RoofFrame::isRow(lot) ? Streetfront::rowProfile(lot)
+                                                             : elevation.facade(b, area->lettering);
                     V paint = elevation.render(mineral(b.layer, r), b.layer);
                     if (Streetfront::modular(profile))
                         paint = mix(paint, V(1.32, 1.34, 1.31), .751);
@@ -3326,6 +3389,11 @@ struct CityBuilder {
                         cap = mix(cap, roofColour(lot, cap), .62);
                     unsigned dressed =
                         elevation.dress(profile, b, area->edges(block.cell), eye - lot.base, quality);
+                    if (RoofFrame::isRow(lot)) {
+                        int side = block.approach(k);
+                        if (!elevation.face(b, area->edges(block.cell), side).retail)
+                            dressed |= 32u << side;
+                    }
                     apartment(house, lot, b.layer, paint, cap, frame, dist, eye.y - lot.base.y, dist < detailed,
                               dist < middle, quality, &cache.roofDocks, dressed);
                     if (dist < 710.) {

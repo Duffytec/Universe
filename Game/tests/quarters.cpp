@@ -1,4 +1,5 @@
 #include "Quarters.h"
+#include "Streetfront.h"
 #include "Landscape.h"
 #include "World.h"
 #include "Coast.h"
@@ -15,7 +16,8 @@ int main(int argc, char** argv) {
     double worst = 0.;
     std::array<int, 5> kinds{};
     std::array<int, 4> roofCounts{}, climates{};
-    size_t crossSections = 0;
+    size_t crossSections = 0, rows = 0, dwellings = 0, valleys = 0;
+    unsigned rowProfiles = 0;
     std::set<std::pair<int, int>> seen;
     for (auto& place : townSites()) {
         if (place.rank < 11 || ((++towns) % 13 && place.rank < 13 && argc <= 2))
@@ -46,12 +48,29 @@ int main(int argc, char** argv) {
                         if (eave < (a.use == Use::Works ? 4.62 : 2.67 * a.floors) || shape.span <= 0. ||
                             shape.run <= 0. || shape.rise <= 0.)
                             return 3;
+                        if (shape.row) {
+                            ++rows;
+                            dwellings += shape.bays;
+                            auto code = Streetfront::rowProfile(a);
+                            auto entry =
+                                Streetfront(q, a.id).face(q.plots[i], page->edges(q.cell), q.approach(i));
+                            if (!entry.active || code < 19 || code > 26 ||
+                                std::abs(shape.bays * 2. * shape.run - entry.span) > 1.e-6 ||
+                                shape.bays != 3 + 2 * int((code - 19) & 3u) || shape.turned != (code >= 23) ||
+                                shape.run < 3.1 || shape.run > 5.3 || shape.hip ||
+                                std::abs(shape.centre(shape.bays / 2)) > 1.e-6 ||
+                                std::abs(roofHeight(a, 0., 0.) - a.size.y) > 1.e-6)
+                                return 7;
+                            rowProfiles |= 1u << (code - 19);
+                        }
                         // Exercise both slopes, transverse valleys, and the
                         // tapered ends. A wider probe must include the hit.
-                        if ((a.id & 511u) == 0) {
+                        if ((a.id & (shape.row ? 127u : 511u)) == 0) {
                             auto check = [&](double x, double z, double drop) {
-                                if (shape.turned)
+                                if (shape.turned) {
                                     std::swap(x, z);
+                                    x = -x;
+                                }
                                 double expected = a.size.y - shape.rise * drop;
                                 V top = pos + V(x, expected, z);
                                 ++crossSections;
@@ -64,10 +83,33 @@ int main(int argc, char** argv) {
                                 if (!check(s * .375 * shape.span, 0., shape.hip ? .5 : 0.) ||
                                     !check(0., s * .84 * shape.run, .84))
                                     return 4;
-                                if (shape.bays == 3 &&
+                                if (!shape.row && shape.bays == 3 &&
                                     (!check(0., s * shape.run, 1.) || !check(0., s * 2. * shape.run, 0.) ||
                                      !check(0., s * 2.48 * shape.run, .48)))
                                     return 5;
+                            }
+                            if (shape.row) {
+                                for (int bay = 0; bay < shape.bays; ++bay) {
+                                    double mid = shape.run * (2 * bay + 1 - shape.bays);
+                                    double ratio = shape.bayRise(bay) / shape.rise;
+                                    for (double t : {-.927, 0., .456, .97})
+                                        if (!check(.18 * shape.span, mid + t * shape.run,
+                                                   1. - ratio * (1. - std::abs(t))))
+                                            return 8;
+                                    if (!bay)
+                                        continue;
+                                    ++valleys;
+                                    double side = mid - shape.run;
+                                    if (!check(-.237 * shape.span, side, 1.))
+                                        return 9;
+                                    double expected =
+                                        eave +
+                                        .241 * std::max(shape.bayRise(bay - 1), shape.bayRise(bay)) / shape.run;
+                                    double hit = shape.turned ? roofHeight(a, -side, 0., .241)
+                                                              : roofHeight(a, 0., side, .241);
+                                    if (std::abs(hit - expected) > 1.e-6)
+                                        return 10;
+                                }
                             }
                         }
                     }
@@ -147,6 +189,10 @@ int main(int argc, char** argv) {
     for (int n : climates)
         std::cout << " " << n;
     std::cout << ", " << crossSections << " roof cross-section checks\n";
+    std::cout << rows << " terraces, " << dwellings << " houses, " << valleys
+              << " valley contacts, profile mask " << rowProfiles << "\n";
+    if (!rows || rowProfiles != 255 || valleys < 50)
+        return 11;
     if (*std::min_element(roofCounts.begin(), roofCounts.end()) <= 0 ||
         *std::min_element(climates.begin(), climates.end()) <= 0 || crossSections < 500)
         return 6;

@@ -388,10 +388,23 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     int profile=dressed&31;
     bool precast=profile>0&&profile<=16;
     bool cutStone=profile==17, boards=profile==18;
+    bool rowHouse=profile>=19&&profile<=26;
+    if(rowHouse) {
+        // Several adjoining houses share a construction system. A repair
+        // or a repaint can vary by address, not randomly by window.
+        cutStone=id<.369;
+        boards=id>.812;
+    }
     float stepX=precast?6.:boards?2.64:industrial?4.18:slot>=6?3.46:3.09;
     float rooms=max(1.,floor(faceData.x/stepX+.5));
     float levels=max(1.,floor(faceData.y/floorM+.405));
+    // A low-rise row keeps its doors and party walls on the same
+    // integral pitch as the gables. Divide only the two gable ends.
+    bool terrace=rowHouse&&((profile>=23)==(abs(n.z)>.5));
+    float entries=3.+2.*float((profile-19)&3);
+    if(terrace)rooms=3.*entries;
     vec2 bay=q*vec2(rooms/faceData.x,levels/faceData.y);
+    if(rowHouse)bay.y=max(.002,(q.y-.594)*levels/(faceData.y-.594));
     vec2 pos=fract(bay),cell=floor(bay);
     float repeat=slot<4?3.:slot<6?6.:12.;
     if(cutStone||boards)repeat=boards?2.:3.;
@@ -422,6 +435,19 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     }
     vec3 pigment=textureGrad(wallColor,uv,du,dv).rgb;
     float glaze=textureGrad(wallGlass,uv,du,dv).r;
+    bool entry=false;
+    if(terrace){
+        int side=abs(n.x)>.5?(n.x>0.?1:0):(n.z>0.?3:2);
+        entry=(dressed&(32<<side))!=0&&cell.y==0.&&int(cell.x)%3==1;
+        if(entry){
+            // Read plain plaster from the edge of the bay behind a door.
+            vec3 reveal=textureGrad(wallColor,uv+vec3((.032-pos.x)/repeat,0.,0.),du,dv).rgb;
+            float cover=(1.-smoothstep(2.62,2.86,q.y))
+                         *(1.-smoothstep(.32,.467,abs(pos.x-.5)));
+            pigment=mix(pigment,reveal,cover);
+            glaze*=1.-cover;
+        }
+    }
     float band=hash(vec2(cell.x,id));
     float weather=.835+.114*grain+.132*dust+.109*salt+.063*band;
     float top=faceData.y-q.y;
@@ -433,10 +459,32 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     // plaster gain. A painted facade can exceed unit gain, an AC box cannot.
     vec3 facePaint=boards?mix(base,vec3(.721),smoothstep(.456,.803,cast)):
               precast?mix(base,vec3(.746),smoothstep(.561,.836,cast)):base;
+    if(terrace) {
+        float owner=hash(vec2(floor(bay.x/3.),id+12.73));
+        vec3 lime=mix(vec3(.944,.809,.646),vec3(.768,.886,.944),owner);
+        vec3 pot=owner<.19?vec3(.811,.599,.476):owner<.42?vec3(.696,.747,.649):lime;
+        facePaint*=pot*(.913+.36*fract(7.13*owner));
+    }
     wall*=facePaint*weather;
+    if(rowHouse) {
+        float plinth=1.-smoothstep(.76-filterM.y,.823+filterM.y,q.y);
+        wall=mix(wall,vec3(.284,.274,.26)*(.696+.266*grain+.145*dust),plinth);
+        wall*=1.-.176*lineAA(q.y-.786,.031,filterM.y);
+        glaze*=1.-plinth;
+        if(entry){
+            float opening=abs((pos.x-.5)*faceData.x/rooms);
+            float cut=1.-smoothstep(.66-filterM.x,.73+filterM.x,opening);
+            wall*=1.-.71*cut*(1.-smoothstep(2.684-filterM.y,2.722+filterM.y,q.y));
+        }
+    }
     vec2 m=min(q,faceData.xy-q);
     float corner=1.-smoothstep(.086-filterM.x,.19+filterM.x,m.x);
     float fascia=1.-smoothstep(.09-filterM.y,.157+filterM.y,m.y);
+    if(terrace){
+        float seam=abs(fract(bay.x/3.+.5)-.5)*faceData.x/entries;
+        corner=max(corner,lineAA(seam,.087,filterM.x));
+        wall*=1.-.167*(1.-smoothstep(.081,.33+filterM.x,seam));
+    }
     float trim=max(corner,fascia);
     glaze*=1.-trim;
     vec3 block=mix(wall,base*.437*(.78+.42*dust),trim);

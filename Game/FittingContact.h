@@ -27,6 +27,8 @@ struct FittingContact {
     template <bool overhead>
     static void test(double& best, const CityPage& area, const Quarter& block, const Quarter::Plot& plot,
                      const Parcel& lot, V q, double radius, bool landing) {
+        if (RoofFrame::isRow(lot))
+            return;
         Streetfront style(block, lot.id);
         unsigned profile = style.facade(plot, area.lettering);
         if (!Streetfront::modular(profile))
