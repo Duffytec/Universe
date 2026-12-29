@@ -23,6 +23,10 @@ void streetVisits(int count) {
         auto p = g.body.pos, q = g.car.pos;
         if (j >= 0)
             stops.emplace(int(p.x), int(p.z));
+        if (e == Exercise::Arcades || e == Exercise::Esplanade) {
+            const char* city = e == Exercise::Arcades ? "Cairo" : "Lisbon";
+            check(regionLabel(p) == placeName(townSites().at(matchPlace(city).at(0))), "shop street label");
+        }
         check(roadSample(q).paved() && !districtObstacle(q, 1.063) && !districtObstacle(p, .327) && p.y > .3 &&
                   q.y > .3,
               "occupied street start");

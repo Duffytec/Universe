@@ -15,6 +15,13 @@ The Echo system, its planet, the wormhole, nebulae and rendering choices are fic
 
 The interface bitmap atlas is rasterized from [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) (Google Fonts blob fb0637bafbcd804fe32152370a1225990745b4bc). Copyright 2014–2021 Adobe. See OFL.txt. Use Pillow and Game/tools/font.py to rebuild it.
 
+The small sign graphics in `shops.bin` use original generic shop names. Natural Earth populated place codes select from sixteen visual presets, with English as the fallback. The presets approximate regional lettering. They do not identify actual businesses or map language boundaries. The game distributes raster artwork. No font installation is required.
+
+* [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc), [JP](https://github.com/google/fonts/tree/main/ofl/notosansjp) and [KR](https://github.com/google/fonts/tree/main/ofl/notosanskr) © 2014–2021 Adobe, with Reserved Font Name 'Source'.
+* [Noto Sans Arabic](https://github.com/google/fonts/tree/main/ofl/notosansarabic), [Devanagari](https://github.com/google/fonts/tree/main/ofl/notosansdevanagari) and [Thai](https://github.com/google/fonts/tree/main/ofl/notosansthai) © 2022 The Noto Project Authors ([Arabic](https://github.com/notofonts/arabic), [Devanagari](https://github.com/notofonts/devanagari), [Thai](https://github.com/notofonts/thai)). The font sources use the SIL Open Font License 1.1, included in OFL.txt.
+
+Rebuild with `python3 Game/tools/signs.py path/to/ne_10m_populated_places.zip path/to/font-cache` using NumPy and Pillow with libraqm. Use the same Natural Earth archive as `places.bin`. The tool verifies the city order and the font hashes before rasterizing. Repacking the nine mip levels keeps only occupied BC4 blocks.
+
 ## Earth and planetary references
 
 earth.spans is derived from [Natural Earth 1:110m land](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/), [public domain](https://www.naturalearthdata.com/about/terms-of-use/). Source GeoJSON blob [04811d72](https://api.github.com/repos/nvkelso/natural-earth-vector/git/blobs/04811d72fff2701ec67587e30ad8942675b511e3). Rebuild with `python Game/tools/coast.py ne_110m_land.geojson`. Each little-endian record has three uint16 values (latitude row, inclusive start, exclusive end), raster dimensions 2048 × 1024, south first. The land mask is combined with a relief raster and procedural surface shading.

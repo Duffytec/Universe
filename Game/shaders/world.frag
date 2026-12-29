@@ -327,6 +327,72 @@ void main(){
         base*=.92+.19*dust.x-.12*dust.y-.178*seam*area;
         spec=.034;
         shine=12.;
+    }else if(kind==56){
+        // A fascia remains metal on its returns. Full-width enamel
+        // lettering is isolated from the neighbouring titles at lower mips.
+        vec2 dim=max(faceData.xy,vec2(.001));
+        vec2 p=modelPos.xy;
+        vec2 edge=min(p,dim-p);
+        vec2 fw=max(fwidth(p),vec2(.001));
+        float rim=1.-smoothstep(.014,.036+fw.y,min(edge.x,edge.y));
+        float runoff=texture(noiseMap,p*vec2(.337,.19)).r;
+        base*=.91+.19*runoff-.284*rim;
+        if(dim.x>1. && dim.y>.23&&abs(n.y)<.35){
+            int code=int(faceData.z);
+            int page=code/16;
+            vec2 uv=(p-dim*.5)/vec2(min(dim.x,4.28*dim.y),dim.y)+.5;
+            uv.x=1.-uv.x;
+            vec2 start=vec2(float((code/8)&1)*.5,float(7-(code&7))*.125);
+            vec2 t=vec2(.5,.125);
+            vec2 uvDx=dFdx(uv)*t,uvDy=dFdy(uv)*t;
+            vec2 inner=clamp(uv,vec2(.022,.09),vec2(.978,.91));
+            vec3 address=vec3(start+inner*t,8.+float(page));
+            float ink=textureGrad(wallGlass,address,uvDx,uvDy).r;
+            float visible=(1.-smoothstep(.055,.196,fw.y/dim.y))*(1.-smoothstep(59.,105.,dist));
+            ink*=visible*(1.-smoothstep(.476,.501,abs(uv.x-.5)));
+            vec3 letter=vec3(.988,.959,.839);
+            base=mix(base,letter,ink);
+            light+=letter*ink*(.233+(1.-day)*.468);
+            float pin=lineAA(abs(p.y-.5*dim.y)-dim.y*.413,.011,.5*fw.y);
+            base+=vec3(.297,.269,.189)*pin*visible;
+        }
+        spec=.087;shine=38.;
+    }else if(kind==57){
+        // Painted timber leaf, raised stiles and recessed slats.
+        vec2 p=modelPos.xy;
+        vec2 fw=max(.5*fwidth(p),vec2(.0001));
+        vec2 e=min(p,faceData.xy-p);
+        float inset=smoothstep(.033-fw.x,.061+fw.x,e.x)*smoothstep(.059-fw.y,.099+fw.y,e.y);
+        float wear=texture(noiseMap,p*vec2(.74,.113)).b;
+        float slat=(fract(p.y/.072)-.5)*.072;
+        float blade=(lineAA(slat+.022,.011,fw.y)*.48-lineAA(slat-.018,.012,fw.y)*.69);
+        float rail=lineAA(p.y-.49*faceData.y,.042,fw.y);
+        base*=1.04+.23*wear+inset*(1.-rail)*(-.299+blade*(1.-smoothstep(.015,.056,fw.y)));
+        spec=.029;shine=19.;
+    }else if(kind==58){
+        // Wall-mounted condenser. Fan grille is resolved in metres
+        // instead of a ring of thin tubes on every house.
+        vec2 p=modelPos.xy;
+        vec2 fw=max(.5*fwidth(p),vec2(.0001));
+        vec2 e=min(p,faceData.xy-p);
+        float weld=1.-smoothstep(.004,.027+fw.y,min(e.x,e.y));
+        float wear=texture(noiseMap,p*vec2(.778,.129)).r;
+        base*=.889+.227*wear-.29*weld;
+        if(faceData.x>.81&&abs(n.y)<.62){
+            vec2 fan=p-vec2(.331,.306);
+            float r=length(fan),f=max(fw.x,fw.y);
+            float disc=1.-smoothstep(.219-f,.233+f,r);
+            float prongs=lineAA((fract(r/.029)-.5)*.029,.0035,f);
+            float support=lineAA(min(min(abs(fan.x),abs(fan.y)),abs(abs(fan.x)-abs(fan.y))),.004,f);
+            float centre=1.-smoothstep(.042-f,.051+f,r);
+            float ring=lineAA(r-.244,.011,f);
+            base*=1.-.248*ring;
+            base=mix(base,base*(.152+.656*max(max(prongs,support),centre)),disc);
+            base*=1.-.34*lineAA(p.x-.635,.006,f);
+            float label=smoothstep(.663,.676,p.x)*(1.-smoothstep(.85,.86,p.x))*lineAA(p.y-.495,.029,f);
+            base=mix(base,vec3(.106,.218,.272),label);
+        }
+        spec=.056;shine=34.;
     }else if(kind==55){
         // A painted metal rail with pressed panels and square stiles.
         // One instanced strip instead of a draw item for each upright.
@@ -778,6 +844,23 @@ void main(){
                     mineral*=.743+.504*value+.31*grain+.183*coarse.b-.095*stain;
                     mineral*=1.-joint*(.129+.192*cement)-.116*(1.-code.r);
                     vec3 traffic=mix(asphalt*(.86+.21*worn),mineral,.76+.24*cement);
+                    if(value>.592 && value<.655 && dist<118.){
+                        // Half-bond stone paving laid out in world metres.
+                        // Both spacings divide the 4096 m rebase.
+                        vec2 tiling=P.xz*vec2(1.5,3.);
+                        tiling.x+=mod(floor(tiling.y),2.)*.5;
+                        vec2 edge=(.5-abs(fract(tiling)-.5))/vec2(1.5,3.);
+                        float gap=(1.-smoothstep(.002,.011+ds,min(edge.x,edge.y)))*min(1.,.016/ds);
+                        float stone=hash(mod(floor(tiling),vec2(6144.,12288.)));
+                        float near=1.-smoothstep(.042,.258,ds);
+                        vec3 tile=mix(vec3(.456,.425,.372),vec3(.634,.597,.516),.37*field+.51*stone);
+                        tile*=.891+.29*grain+.22*coarse.r-.071*dust;
+                        vec2 chipUV=mat2(2221.,-817.,817.,2221.)*P.xz/4096.;
+                        vec3 chips=texture(soilColor,vec3(chipUV,6.)).rgb;
+                        tile*=clamp(.769+.526*chips+.108*stone,.771,1.18);
+                        tile*=1.-gap*.238-.071*joint;
+                        traffic=mix(traffic,tile,.48+.52*near);
+                    }
                     if(row>.001){
                         float t=rowX>rowZ?P.x:P.z;
                         float pitch=abs(fract(t*.375+.5)-.5)/.375;

@@ -67,7 +67,7 @@ vec3 recessed(vec2 cell,vec3 view,float lit,float seed,vec3 tint,float day,bool 
     float closet=(1.-smoothstep(.29,.302,uv.y))*smoothstep(.061,.075,uv.x)*(1.-smoothstep(.93,.946,uv.x));
     float screen=(1.-smoothstep(.184,.19,abs(uv.x-.48)))*(1.-smoothstep(.135,.145,abs(uv.y-.491)));
     color*=shade*(1.-vertical*(.17*rib+.53*baseboard+.31*closet));
-    color=mix(color,vec3(.014,.053,.084)+vec3(.032,.249,.314)*lit,screen*vertical*step(.29,seed));
+    color=mix(color,vec3(.014,.053,.084)+vec3(.032,.249,.314)*lit,screen*vertical*step(.29,seed)*(lobby?0.:1.));
     vec3 floorC=vec3(.158,.195,.203)*(.91-.175*edge(hit.xz*vec2(4.,7.),.92));
     color=mix(color,floorC*(.45+.34*day+.31*lit),flooring);
     vec2 lamps=abs(fract(hit.xz*vec2(2.,3.))-.5);

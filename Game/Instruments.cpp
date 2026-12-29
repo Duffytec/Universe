@@ -226,7 +226,9 @@ void Hud::groundGauge(const Game& g, const View& v) {
              b + 26, 14.5, white);
     } else if (foot) {
         text("生命维持", a, b - 29, 15.5, white);
-        text(fmt("%.1f kg", g.work.store.mass()), a, b, 20, white);
+        const double stock = g.work.store.mass();
+        text(stock >= 1000. ? fmt("库存   %.2f t", stock * .001) : fmt("库存   %.1f kg", stock), a, b, 17,
+             white);
         text("I    打印装配", a, b + 27, 14, ice);
     } else {
         text("巡航飞船", a, b - 18, 16, white);

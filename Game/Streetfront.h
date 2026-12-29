@@ -48,7 +48,8 @@ struct Streetfront {
         bool active = gap <= 22. && (edges & (1u << side));
         const auto hash = (seed + uint32_t(side) * 0x91e10da5u);
         unsigned chance = zone == Quarter::Humid ? 9u : zone == Quarter::Cold ? 4u : 6u;
-        bool shop = active && gap <= 17. && w >= 14. &&
+        bool shop = active && gap <= 17. && w >= 14. && plot.storeys >= 2 &&
+                    plot.ramp != Quarter::Plot::terrace && (!plot.graded() || std::abs(plot.grade()) < .082) &&
                     (plot.layer < 2 || plot.layer == 4 || plot.layer == 5) && ((hash >> 17) & 15u) < chance;
         return {normal, w, d, gap, active, shop};
     }

@@ -36,6 +36,7 @@ struct Quarter {
     bool occupied() const {
         return plots[0].storeys || plots[1].storeys || plots[2].storeys || plots[3].storeys;
     }
+    uint32_t address(int i) const { return seed ^ (0xda942043u * unsigned(i + 1)); }
     Parcel lot(V origin, int i) const;
     // The caller has checked the page is loaded and only asks for this cell.
     double yard(V local, double& height, bool& covered) const;
@@ -48,6 +49,8 @@ struct CityPage {
     V corner;
     std::array<uint16_t, columns * columns> index{};
     std::vector<Quarter> blocks;
+    int place = -1;
+    uint8_t lettering = 0;
     void frontages(std::vector<Link>& out) const;
     V origin(int i) const { return corner + V((i % columns + .5) * step, 0., (i / columns + .5) * step); }
     // Keep the four street edges in the free high bits. Empty neighbours

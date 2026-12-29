@@ -42,9 +42,9 @@ const Activity& activity(Exercise e) {
         {"三角洲村落", "埃及 · 往亚历山大", "W 加速    A / D 转向    M 地图    N 结束导航", ""},
         {"山口长坡", "印度 · 往浦那", "W 加速    A / D 转向    M 地图    N 结束导航", ""},
         {"随机公路", "全球 · 乡间路口", "W 加速    A / D 转向    F6 返回后再选可换地点", ""},
-        {"沿街商铺", "开罗 · 午后", "WASD 步行    C 接管汽车    V 无人机    M 地图", ""},
+        {"沿街商铺", "开罗 · 清晨", "WASD 步行    C 接管汽车    V 无人机    M 地图", ""},
         {"街口起步", "东京 · 傍晚", "W 加速    A / D 转向    空格 制动    Tab 驾驶位", ""},
-        {"街区散步", "里斯本 · 住宅街", "WASD 步行    C 接管汽车    V 无人机    M 地图", ""},
+        {"街区散步", "里斯本 · 面包房", "WASD 步行    C 接管汽车    V 无人机    M 地图", ""},
         {"屋顶航拍", "曼谷 · 河岸街区", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
         {"随机街巷", "全球 · 随机街区", "C 接管汽车    V 无人机    F6 返回后再选可换地点", ""},
         {"海湾航拍", "香港 · 生成海岸", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
@@ -367,11 +367,20 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
         struct Stop {
             V centre;
             double yaw, hour;
+            V foot{}, look{};
         };
         static const Stop samples[]{
-            {{5135424., 0., -6656096.}, -pi * .5, 15.63},
+            {{5135232., 0., -6658183.},
+             pi,
+             8.25,
+             {5135236.32, 0., -6658194.55},
+             {5135243., 192.99, -6658177.01}},
             {{339744., 0., 1691008.}, 0., 16.53},
-            {{9734016., 0., -4593440.}, -pi * .5, 14.56},
+            {{9734688., 0., -4592927.},
+             0.,
+             15.375,
+             {9734683.68, 0., -4592913.},
+             {9734677., 46.99, -4592932.99}},
             {{-1243392., 0., -2634848.}, -pi * .5, 15.75},
         };
         const bool random = e == Exercise::Backstreet;
@@ -427,14 +436,19 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
         auto f = forward(entry.yaw), r = right(entry.yaw);
         g.earth = g.proper =
             std::fmod(86400. + (entry.hour - 7.5 - geography(p).lon * (12. / pi)) * 3600., 86400.);
-        g.car = {p + r * 1.335 - f * (random ? 22. : 41.), entry.yaw};
+        const bool shop = entry.look.y != 0.;
+        g.car = {p + r * 1.335 - f * (random || shop ? 22. : 41.), entry.yaw};
         g.car.pos.y = g.floorAt(g.car.pos);
         g.body = {p + r * (random ? 3.89 : 4.178) - f * (random ? 9. : 13.82),
                   entry.yaw - (random ? .49 : .301), -.052};
-        if (e == Exercise::Esplanade) {
-            g.body = {p + V(29.68, 0., -4.126), -1.082, -.043};
-        }
+        if (shop)
+            g.body.pos = entry.foot;
         g.body.pos.y = g.floorAt(g.body.pos);
+        if (shop) {
+            auto aim = unit(entry.look - g.body.pos - V(0., 1.68, 0.));
+            g.body.yaw = azimuth(aim);
+            g.body.pitch = asin(aim.y);
+        }
         if (e == Exercise::Crossroads) {
             g.command(Command::Car);
             g.thirdPerson = true;

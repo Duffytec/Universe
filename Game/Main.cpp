@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1226;
+constexpr int lastScene = 1234;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1974,6 +1974,35 @@ Game scene(int n) {
             g.drone = {eye, azimuth(dir), asin(dir.y)};
             g.quad.start(g.drone);
         }
+    }
+    if (n >= 1227 && n < 1235) {
+        struct Counter {
+            V foot, focus;
+            double hour;
+        };
+        const Counter spot[] = {
+            {{32356.32, 3.0517, -46568.75}, {32362.5, 5.74, -46554.01}, 11.1},
+            {{5135236.32, 189.9574, -6658194.55}, {5135243, 192.99, -6658177.01}, 8.25},
+            {{-2437885.15, 70.0717, -2859579.68}, {-2437901.99, 73.24, -2859571}, 16.0875},
+            {{6037658.35, 128.1982, -3277755.68}, {6037645.01, 130.74, -3277748}, 12.525},
+            {{-1242926, 3.1047, -2637627.68}, {-1242938.99, 5.74, -2637621.5}, 16.0875},
+            {{31743.9, 3.068, -45924.32}, {31758.99, 5.99, -45931.5}, 8.25},
+            {{9734683.68, 43.9993, -4592913}, {9734677, 46.99, -4592932.99}, 15.375},
+            {{336676.32, 15.6837, 1691692.95}, {336682, 18.24, 1691706.99}, 11.8125},
+        };
+        auto s = spot[n - 1227];
+        V eye = s.foot + V(0., 1.68, 0.);
+        V aim = unit(s.focus - eye);
+        g = Game{};
+        startExercise(g, Exercise::Bends);
+        g.mode = Mode::Drone;
+        g.thirdPerson = false;
+        g.toastTime = 0.;
+        g.quad.live = false;
+        g.drone = {eye, azimuth(aim), asin(aim.y)};
+        g.earth = g.proper = std::fmod(86400. + (s.hour - 7.5 - geography(eye).lon * 12. / pi) * 3600., 86400.);
+        g.car.pos = g.body.pos = s.foot + V(76., 0., 64.);
+        g.traffic.neighbourhood(0., g.earth, eye, g.body.pos, g.car.pos, {}, g.car.yaw, {});
     }
     if (n >= 1186 && n <= 1200) {
         g = Game{};

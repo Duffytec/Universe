@@ -5,7 +5,7 @@
 #include <string>
 using namespace tide;
 namespace {
-uint64_t walls = 0, lamps = 0, trees = 0, road = 0, doors = 0, bays = 0;
+uint64_t walls = 0, lamps = 0, trees = 0, road = 0, doors = 0, bays = 0, shops = 0, furniture = 0;
 double gap = 0., crest = 0.;
 int errors = 0;
 void check(bool ok, V p, const char* failure) {
@@ -26,6 +26,26 @@ void inspect(const CityPage& page, const Quarter& block) {
             continue;
         Forecourt access(b, i, edges);
         check(access.through, base, "no access");
+        const auto& lot = b.plots[i];
+        Streetfront front(b, b.address(i));
+        for (int side = 0; side < 4; ++side) {
+            auto s = front.face(lot, edges, side);
+            if (!s.retail)
+                continue;
+            ++shops;
+            Verge edge(b, base, side);
+            double mid = side < 2 ? lot.z : lot.x;
+            for (int k = 0; k < Verge::count; ++k)
+                if (std::abs(edge.slot(k) - mid) < s.span * .5 + Verge::half)
+                    check(!((edge.fences | edge.trees) & (1u << k)), base, "fenced shop");
+            for (double t : {-.421, 0., .421}) {
+                V p = V(lot.x, 0., lot.z) + s.normal * (.5 * s.depth) + edge.axis * (s.span * t);
+                for (double progress : {.15, .65, .96}) {
+                    auto q = p + s.normal * (progress * (s.setback - 3.67));
+                    check(access.sealed(q), base + q, "unpaved display");
+                }
+            }
+        }
         for (double x : {41.7, 42.55, 44.54}) {
             V p = base + access.door + access.outward * (x - access.outward.Dot(access.door));
             p.y = earthFloor(p.x, p.z) + .261;
@@ -40,6 +60,12 @@ void inspect(const CityPage& page, const Quarter& block) {
         for (int k = 0; k < Verge::count; ++k) {
             ++bays;
             int bit = 1 << k;
+            Fixture item;
+            if (v.furnishing(k, item)) {
+                ++furniture;
+                check(!((v.fences | v.lamps | v.trees) & bit), item.pos, "occupied bay");
+                solid(item.pos, item.dimensions().y);
+            }
             V a, b;
             if ((v.fences & bit) && v.panel(k, a, b)) {
                 ++walls;
@@ -98,7 +124,8 @@ int main(int argc, char** argv) {
         }
     }
     std::cout << seen.size() << " pages " << blocks << " blocks " << bays << " bays " << walls << " walls "
-              << lamps << " streetlights " << trees << " trees " << doors << " entrances " << road
-              << " street samples " << gap << " m sag " << crest << " m rise " << errors << " errors\n";
-    return errors || walls < 700 || trees < 500 || lamps < 500 || road < 10000;
+              << shops << " shops " << furniture << " fixtures " << lamps << " streetlights " << trees
+              << " trees " << doors << " entrances " << road << " street samples " << gap << " m sag " << crest
+              << " m rise " << errors << " errors\n";
+    return errors || !shops || !furniture || walls < 700 || trees < 500 || lamps < 500 || road < 10000;
 }

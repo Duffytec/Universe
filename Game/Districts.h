@@ -22,6 +22,7 @@ struct Town {
     // 15 by 15 neighbourhood in the Mollweide overview. Inactive in villages.
     int field = -1;
     bool highDensity = false, cold = false, roadside = false;
+    uint8_t lettering = 0;
     F chartX{}, chartZ{};
     static constexpr int limit = 16;
     std::array<int16_t, 2 * limit + 1> xLines{}, zLines{};
@@ -56,6 +57,7 @@ struct TownSite {
     int rank = 0;
     Morphology city{};
     int field = -1;
+    uint8_t lettering = 0;
 };
 std::string townLabel(const Town&);
 std::string regionLabel(V p);

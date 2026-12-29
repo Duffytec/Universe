@@ -1,5 +1,6 @@
 #pragma once
 #include "Greenway.h"
+#include "Streetfront.h"
 #include "Landscape.h"
 
 namespace tide {
@@ -13,7 +14,7 @@ struct Verge {
     static constexpr double lampRadius = .19, lampHeight = 6.49, wallRadius = .155;
     V origin, outward, axis;
     unsigned seed;
-    uint16_t fences = 0, lamps = 0, trees = 0;
+    uint16_t fences = 0, lamps = 0, trees = 0, stalls = 0;
     uint8_t climate;
     Style style = Open;
     double height = 0.;
@@ -30,6 +31,7 @@ struct Verge {
         seed = (b.seed ^ ((face + 1) * 0x9e3779b9u)) * 0x7feb352du;
         seed ^= seed >> 16;
         uint16_t clear = (1u << count) - 1;
+        unsigned publicWalk = 0;
         // Reserve all accesses, bays, parked vehicles, and the full
         // width of loading aprons when they reach the street boundary.
         for (int i = 0; i < 4; ++i) {
@@ -41,11 +43,29 @@ struct Verge {
             bool works = a.layer == 2 || a.layer == 3;
             double w = .5 * (face < 2 ? a.depth : a.width);
             double end = (face < 2 ? a.x : a.z) * ((face & 1) ? 1. : -1.) + .5 * (face < 2 ? a.width : a.depth);
+            const bool shop = Streetfront(b, b.address(i)).face(a, 1u << face, face).retail;
+            if (shop) {
+                if (end < 39.18 && a.storeys <= 4) {
+                    for (int k = 1; k < count - 1; ++k) {
+                        double off = std::abs(slot(k) - mid);
+                        if (off > 3.63 && off < w - 1.37 && ((seed >> (k + 1)) & 3u) != 0)
+                            stalls |= 1u << k;
+                    }
+                }
+                // The entire shopfront opens onto the sidewalk. Keep
+                // street lamps in the kerb strip but no private railings,
+                // garden walls or trunks in the display threshold.
+                for (int k = 0; k < count; ++k)
+                    if (std::abs(slot(k) - mid) < w + half + .46)
+                        publicWalk |= 1u << k;
+            }
             double extra = 0.;
             if (runsToDoor) {
                 extra = works ? 6.38 : a.layer >= 6 ? 3.07 : 2.3;
                 if ((works && end + 18. >= treeLine - 1.2) || (a.storeys > 4 && end < 34.) || end > 35.54)
                     extra = std::max(extra, w + 2.87);
+                if (shop && a.storeys <= 4)
+                    extra = 3.58;
             } else if (end >= treeLine - 3.9)
                 extra = w + 3.51;
             if (extra <= 0.)
@@ -54,6 +74,7 @@ struct Verge {
             int hi = std::clamp(int(std::ceil((mid + extra + 42.) / pitch)), 0, count);
             clear &= ~((1u << hi) - (1u << lo));
         }
+        stalls &= clear;
         if (!clear)
             return;
         const bool yard = b.layout == 0;
@@ -67,6 +88,8 @@ struct Verge {
             if (at < count && (clear & (1u << at)))
                 lamps |= 1u << at;
         }
+        stalls &= ~lamps;
+        clear &= ~publicWalk;
         int wall = (b.seed >> 15) % 11;
         if ((seed & 15u) > 1u && wall > 1) {
             style = yard       ? Rail
@@ -97,6 +120,31 @@ struct Verge {
     static bool ground(V& p) {
         p.y = earthFloor(p.x, p.z);
         return p.y > .2;
+    }
+    // One small bay in the street furniture zone. Leave the central
+    // door, kerb and entrance to the adjacent block free. Use the same
+    // foundation check for rendering, foot contact and wheel clearance.
+    bool furnishing(int k, Fixture& item) const {
+        if (!(stalls & (1u << k)))
+            return false;
+        using K = FixtureKind;
+        constexpr K stock[] = {K::Seat, K::Cycle, K::Bin, K::Seat, K::Mail, K::Bin, K::Cycle, K::Seat};
+        const auto kind = stock[(seed >> (16 + (k % 11))) & 7u];
+        uint8_t turn = outward.z < 0. ? 0 : outward.x > 0. ? 1 : outward.z > 0. ? 2 : 3;
+        if (kind == K::Cycle)
+            turn = (turn + 1) & 3;
+        V p = position(k, treeLine);
+        if (!ground(p))
+            return false;
+        item = {kind, p, turn};
+        V size = item.dimensions();
+        double run = .47 * (axis.x * size.x + axis.z * size.z);
+        for (int j : {-1, 1}) {
+            V foot = p + axis * (j * run);
+            if (std::abs(earthFloor(foot.x, foot.z) - p.y) > .071)
+                return false;
+        }
+        return true;
     }
     V tree(int k, double& h, double& tone, double& yaw, int& kind) const {
         Random rng{seed + unsigned(k) * 0x846ca68bu};
@@ -149,6 +197,14 @@ struct Verge {
                 }
             }
             auto d = along - slot(k);
+            if ((stalls & bit) && std::abs(across - treeLine) < radius + .53 && std::abs(d) < radius + 1.) {
+                Fixture item;
+                if (furnishing(k, item)) {
+                    V gap = p - item.pos, box = item.dimensions();
+                    if (std::abs(gap.x) <= box.x * .5 + radius && std::abs(gap.z) <= box.z * .5 + radius)
+                        touch(item.pos.y, item.pos.y + box.y);
+                }
+            }
             if ((lamps & bit) && d * d + (across - lampLine) * (across - lampLine) <
                                      (radius + lampRadius) * (radius + lampRadius)) {
                 V post = position(k, lampLine);

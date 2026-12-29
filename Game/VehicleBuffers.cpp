@@ -1,4 +1,5 @@
 #include "Render.h"
+#include "Signs.h"
 #include "BlockTexture.h"
 #include "Stock.h"
 #include <fstream>
@@ -14,6 +15,9 @@ void Render::loadWalls(const fs::path& assets) {
         !input.read(reinterpret_cast<char*>(header), 12) || header[0] != 8 || header[1] != 512 ||
         header[2] != 256)
         throw std::runtime_error("Missing or invalid walls.bin");
+    std::ifstream board(assets / "data" / "shops.bin", std::ios::binary);
+    const auto places = Signs::header(board);
+    board.seekg(places, std::ios_base::cur);
     constexpr GLenum array = GL_TEXTURE_2D_ARRAY;
     glGenTextures(2, masonry);
     std::vector<uint8_t> blocks, expanded;
@@ -30,10 +34,16 @@ void Render::loadWalls(const fs::path& assets) {
             blocks.resize(size_t(width) * width * layers / 2);
             if (!input.read(reinterpret_cast<char*>(blocks.data()), std::streamsize(blocks.size())))
                 throw std::runtime_error("Short wall mip");
+            const auto depth = layers + (channel ? int(Signs::sheets) : 0);
+            if (channel) {
+                const size_t offset = blocks.size(), extra = size_t(width) * width * Signs::sheets / 2;
+                blocks.resize(offset + extra);
+                Signs::expand(board, blocks.data() + offset, extra);
+            }
             if (channel || useDxt1)
                 glCompressedTexImage3D(array, mip,
                                        channel ? GL_COMPRESSED_RED_RGTC1 : GL_COMPRESSED_RGB_S3TC_DXT1_EXT,
-                                       side, side, layers, 0, GLsizei(blocks.size()), blocks.data());
+                                       side, side, depth, 0, GLsizei(blocks.size()), blocks.data());
             else {
                 unpackBlocks(expanded, blocks.data(), side, layers);
                 GLint old;
@@ -47,6 +57,8 @@ void Render::loadWalls(const fs::path& assets) {
     }
     if (input.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Unexpected bytes in walls.bin");
+    if (board.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("Unexpected lettering data");
     glActiveTexture(GL_TEXTURE0);
     checkGL("building materials");
 }

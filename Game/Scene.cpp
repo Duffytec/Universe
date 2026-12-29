@@ -581,7 +581,14 @@ void worksRoof(Model& home, const Parcel& lot, bool detailed, int quality) {
 }
 // Elements on a street elevation. Local -Z points out onto the pavement.
 // The two wings leave the occupied entrance, ramp and porch intact.
-void shopBays(Model& m, const Streetfront& style, double w, double h, bool door, bool close, int quality) {
+// The fractional part is exactly representable in the existing instance
+// attribute. Language and trade are attached to the building, not the camera.
+void nameplate(Model& m, V p, double width, double height, V pigment, unsigned language, unsigned trade) {
+    m.box(p, {width, height, .082}, pigment, Fascia);
+    m.list[Box].back().mat += float((language << 3) | (trade & 7u)) / 512.f;
+}
+void shopBays(Model& m, const Streetfront& style, double w, double h, bool door, bool close, int quality,
+              unsigned language) {
     const V dark(.132, .155, .161), sill(.546, .538, .504);
     const double aisle = door ? 2.48 : .12;
     const double run = w * .5 - .56 - aisle;
@@ -598,9 +605,13 @@ void shopBays(Model& m, const Streetfront& style, double w, double h, bool door,
             const double width = pitch - .259;
             const unsigned key = (style.seed >> (3 * j + (sign > 0 ? 9 : 0))) & 7u;
             const bool shutters = key < 2;
+            unsigned trade = ((style.seed >> 5) + j + (sign < 0 ? 3 : 0)) & 7u;
+            auto finish = mix(stripe, style.enamel(trade), .56);
             m.box({x, head * .5, -.081}, {width + .194, head, .197}, dark);
             m.box({x, head * .5 + .045, -.182}, {width, head - .284, .053},
-                  shutters ? mix(sill, stripe, .33) : glass, shutters ? RollerDoor : ShopGlass);
+                  shutters ? mix(sill, finish, .38) : glass, shutters ? RollerDoor : ShopGlass);
+            if (!shutters)
+                m.list[Box].back().mat += float(trade + 1) / 32.f;
             if (shutters || key == 2) {
                 m.box({x, head - .12, -.279}, {width + .16, .345, .436}, stripe, Weatherboard);
             } else {
@@ -619,7 +630,22 @@ void shopBays(Model& m, const Streetfront& style, double w, double h, bool door,
                               {x + .478 * width * k, head + .076 - slope, -deep + .104}, .044, dark, Metal,
                               Box);
             }
-            if (!close || shutters)
+            if (!close)
+                continue;
+            // Keep a clear entrance under the folded shutter or awning.
+            const bool canopy = key > 2;
+            const double edge = key < 5 ? 1.48 : 1.23;
+            const double fall = key < 5 ? .45 : .19;
+            V trim = mix(finish, dark, .17);
+            if (canopy) {
+                // The lettering is printed on the fabric valance itself.
+                if (quality)
+                    nameplate(m, {x, head + .015 - fall, -edge - .051}, std::min(width, .412 * 6.16), .371,
+                              trim, language, trade);
+            } else {
+                nameplate(m, {x, head - .093, -.515}, width + .143, .612, trim, language, trade);
+            }
+            if (shutters)
                 continue;
             m.box({x, .193, -.223}, {width + .15, .247, .21}, sill, Concrete);
             m.box({x, head - .511, -.244}, {width, .085, .112}, dark);
@@ -630,7 +656,8 @@ void shopBays(Model& m, const Streetfront& style, double w, double h, bool door,
     }
 }
 void streetElevation(Model& house, const Parcel& lot, const Quarter::Plot& plot, const Forecourt& plan,
-                     const Streetfront& style, unsigned edges, double dist, bool close, int quality) {
+                     const Streetfront& style, unsigned edges, double dist, bool close, int quality,
+                     unsigned language) {
     if (plan.cargo || plan.shop || plot.storeys < 2)
         return;
     const double height = lot.size.y - ridge(lot);
@@ -646,7 +673,7 @@ void streetElevation(Model& house, const Parcel& lot, const Quarter::Plot& plot,
         bool door = part.normal.Dot(plan.outward) > .9;
         Model m(house.list, p, azimuth(part.normal));
         if (part.retail)
-            shopBays(m, style, w, band, door, close, quality);
+            shopBays(m, style, w, band, door, close, quality, language);
         if (dist > 248. && !close)
             continue;
         auto roll = style.seed ^ ((unsigned(side) + 1) * 0xb5297a4du);
@@ -711,6 +738,49 @@ void streetElevation(Model& house, const Parcel& lot, const Quarter::Plot& plot,
         }
         if (!close)
             continue;
+        // Outer trim and small plant rooms use the same integral spacing
+        // as the facade scan. These stay on the address even with different
+        // loading orders or a floating origin change.
+        if (quality && dist < (quality == 2 ? 122. : 87.) && plot.layer < 6) {
+            const bool hot = style.zone == Quarter::Humid || style.zone == Quarter::Dry;
+            const bool shutters = plot.layer < 2 && !arcade && (roll % 9u) < (hot ? 7u : 4u);
+            const V board = mix(style.enamel(), trim, .145);
+            const V fan = mix(white, limestone, ((roll >> 11) & 15u) / 18.);
+            const bool services = hot ? (roll & 32u) != 0 : (roll & 0x70u) == 0;
+            const int count = std::min(int(plot.storeys), quality == 2 ? 6 : 4);
+            for (int level = 1; level < count; ++level) {
+                const double sill = band * level - .32 + .138 * band;
+                if (sill + band * .691 > height - .065)
+                    break;
+                unsigned seed = (roll + unsigned(level) * 0x89dcd599u);
+                if (shutters) {
+                    int stride = rooms >= 8 ? 3 : 2;
+                    for (int i = int((roll >> 13) % stride); i < rooms; i += stride) {
+                        double centre = (i + .5) * pitch - w * .5;
+                        if (((seed >> ((i * 3) % 22)) & 7u) == 1)
+                            continue;
+                        V colour = board * (.88 + .057 * ((seed >> (i % 24)) & 3u));
+                        double y = sill + band * .319;
+                        for (int dir : {-1, 1})
+                            m.box({centre + dir * pitch * .403, y, -.081}, {pitch * .157, band * .655, .147},
+                                  colour, Louvre);
+                        if (quality == 2 && dist < 92.)
+                            m.box({centre, sill - .071, -.089}, {pitch * .811, .112, .301}, trim, Concrete);
+                    }
+                }
+                if (services && (seed & 7u) < (hot ? 6u : 4u) &&
+                    (!arcade || !((roll & 16u) || style.zone == Quarter::Humid))) {
+                    double x = (roll & 8u ? -1. : 1.) * (w * .5 - .736);
+                    double y = sill + .421;
+                    m.box({x, y, -.271}, {.909, .597, .437}, fan, Condenser);
+                    if (quality == 2 && dist < 89.) {
+                        m.box({x, y - .344, -.237}, {1.002, .09, .49}, metal);
+                        m.box({x + (roll & 8u ? -.527 : .527), y + .22, -.132}, {.065, 1.003, .096}, metal,
+                              Weatherboard);
+                    }
+                }
+            }
+        }
         m.box({0., height - .205, -.022}, {w + .094, .214, .31}, trim, Concrete);
         if (quality > 0 && (roll & 4u)) {
             double x = (w * .5 - .383) * ((roll & 64u) ? 1. : -1.);
@@ -1207,9 +1277,11 @@ void boundary(Lists& draft, const Verge& v, int k, V a, V b, double d, int quali
         }
     }
 }
+constexpr Shape streetStock[] = {StopFrame,     StreetBench, StreetCycle, StreetVendor,
+                                 StreetHydrant, StreetPost,  StreetBin,   StreetPole};
 template <class PlantFn>
 void vergeModel(Lists& draft, Scene::Urban& cache, PlantFn& plant, const Quarter& block, V p, V eye,
-                unsigned edges, double dist, double mid, int quality) {
+                unsigned edges, double dist, double mid, int quality, double detailed) {
     bool close = dist < (quality == 2 ? 264. : quality == 1 ? 207. : 156.);
     for (int face = 0; face < 4; ++face) {
         if (!(edges & (1u << face)))
@@ -1217,6 +1289,13 @@ void vergeModel(Lists& draft, Scene::Urban& cache, PlantFn& plant, const Quarter
         Verge v(block, p, face);
         for (int k = 0; k < Verge::count; ++k) {
             unsigned bit = 1u << k;
+            if (dist < detailed && (v.stalls & bit)) {
+                Fixture item;
+                if (v.furnishing(k, item)) {
+                    Model curb(draft, item.pos, item.quarter * pi * .5);
+                    curb.stockPart(streetStock[int(item.kind)]);
+                }
+            }
             if (v.trees & bit) {
                 double h, tone, turn;
                 int kind;
@@ -1525,8 +1604,6 @@ void parkedCar(Model item, const Fixture& f, double d) {
     courierEV(item, nullptr, 0., 0., bodies[f.variant], false, false, f.variant, d);
     item.box({0., -.006, 0.}, {2.06, .008, 4.37}, V(.11, .12, .133), BayShade);
 }
-constexpr Shape streetStock[] = {StopFrame,     StreetBench, StreetCycle, StreetVendor,
-                                 StreetHydrant, StreetPost,  StreetBin,   StreetPole};
 void streetItems(Lists& draft, const Town& t, const Block& plan, int i, int j, V eye, int quality) {
     auto street = furnish(t, i, j, plan);
     using K = FixtureKind;
@@ -2840,6 +2917,15 @@ struct CityBuilder {
                                 V shrub = home.p + home.axis({-size.x * .31, .07, z + side * 1.38});
                                 plant(shrub, r.range(.59, 1.41), r.range(0., pi), r.next(), 2);
                             } else if (near || office) {
+                                if (near && !house && (office || (lot.id & 3u) == 0) && size.x > 7.2 &&
+                                    h > 5.7) {
+                                    Model fascia = home;
+                                    fascia.p += home.w * z;
+                                    fascia.u = home.u * (-side);
+                                    fascia.w = home.w * (-side);
+                                    nameplate(fascia, {0., 3.285, -1.343}, std::min(size.x * .623, 5.547), .659,
+                                              mix(ink, frame, .26), t.lettering, lot.id >> 9);
+                                }
                                 home.box(Y * .402, {size.x + .153, .816, size.z + .153}, frame * .728,
                                          PavementSlab);
                                 if (near && h > 8.) {
@@ -3125,7 +3211,16 @@ struct CityBuilder {
                             Model entry(draft, front, azimuth(plan.outward));
                             threshold(entry, plan, lot, frame, close, quality);
                             streetElevation(house, lot, b, plan, elevation, area->edges(block.cell), dist,
-                                            close, quality);
+                                            close, quality, area->lettering);
+                            if (close && plan.shop && plan.front > 7.54)
+                                nameplate(entry, {0., 3.148, -1.393}, std::min(6.24, plan.front * .519), .687,
+                                          elevation.enamel(), area->lettering, (lot.id >> 10));
+                            if (close && plan.cargo && plan.front > 8.4 && (lot.id & 3u)) {
+                                double y = (lot.id & 512u) ? 4.73 : 5.08;
+                                if (y + .379 < height)
+                                    nameplate(entry, {0., y, -.24}, std::min(6.81, plan.front * .6), .676,
+                                              elevation.enamel(1), area->lettering, 6);
+                            }
                             if (b.graded() && std::abs(b.grade()) >= .169)
                                 flightOfSteps(entry, EntrySteps(block, k), close);
                             if (dist < 182.) {
@@ -3165,7 +3260,7 @@ struct CityBuilder {
                 }
                 if (block.verge && dist < (quality == 2 ? 571. : quality == 1 ? 440. : 313.))
                     vergeModel(draft, cache, plant, block, p, eye, area->edges(block.cell), dist, middle,
-                               quality);
+                               quality, detailed);
                 if (block.courts && dist < (quality == 2 ? 697. : quality == 1 ? 537. : 383.)) {
                     for (int face : {1, 3})
                         if (block.courts & (1u << face)) {

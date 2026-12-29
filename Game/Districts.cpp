@@ -1,5 +1,6 @@
 #include "Roads.h"
 #include "Corridors.h"
+#include "Signs.h"
 #include "Viaduct.h"
 #include "Quarters.h"
 #include "Forecourt.h"
@@ -204,6 +205,10 @@ Town propose(int i, int j, bool roadside = false) {
         return t;
     int influence = -1;
     double urban = nearest(i, j, m, t.place, influence);
+    if (t.place >= 0 || influence >= 0)
+        t.lettering = index.places[t.place >= 0 ? t.place : influence].lettering;
+    if (main)
+        t.lettering = 1;
     // Leave the authored harbour corridor intact. Adjacent generated
     // suburbs inherit the lower part of the city's height distribution.
     if (!main && (t.place >= 0 || (urban > .25 && influence >= 0))) {
@@ -422,6 +427,15 @@ void loadPlaces(const std::filesystem::path& directory) {
     }
     if (f.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Trailing data in settlement table");
+    // Terrain-only survey tools can build the city seed before artwork exists.
+    if (std::ifstream stores(directory / "shops.bin", std::ios::binary); stores) {
+        if (Signs::header(stores) != count)
+            throw std::runtime_error("Incompatible shop lettering");
+        for (auto& entry : result.places)
+            if (!stores.read(reinterpret_cast<char*>(&entry.lettering), 1) ||
+                entry.lettering >= Signs::languages)
+                throw std::runtime_error("Unknown shop lettering");
+    }
     std::ifstream data(directory / "heights.bin", std::ios::binary);
     uint32_t records = 0;
     if (!data.read(tag, 8) || std::string(tag, 8) != "FTCITY01" ||
@@ -1105,6 +1119,16 @@ void fillQuarters(Page& a) {
         return;
     auto result = std::make_shared<CityPage>();
     result->corner = a.corner;
+    // Match the closest city chart once per 3 km page.
+    double closest = 1.e12;
+    for (auto& t : charts) {
+        const auto& centre = index.places[t.place];
+        if (double d = d2(centre.pos, mid); d < closest) {
+            result->place = t.place;
+            result->lettering = centre.lettering;
+            closest = d;
+        }
+    }
     // A regional bias overlaid with a shared 3 x 3 block palette. Sample the
     // climate at most once per page, never per visible house or wheel probe.
     const auto place = geography(mid);
@@ -3131,7 +3155,8 @@ std::string townLabel(const Town& t) {
 std::string regionLabel(V p) {
     const Town* nearest = nullptr;
     double gap = 1.e9;
-    for (const auto& t : page(p.x, p.z).towns) {
+    const auto& area = page(p.x, p.z);
+    for (const auto& t : area.towns) {
         V relative = t.local(p);
         double extent = residential(t) ? fringeWidth + std::clamp(relative.y * 2.8, 0., 610.) : 148.;
         double distance = terrace(t, relative);
@@ -3140,6 +3165,12 @@ std::string regionLabel(V p) {
             nearest = &t;
         }
     }
+    if (nearest && nearest->place >= 0)
+        return townLabel(*nearest);
+    // Outside the core keep the city name while walking a mapped block
+    // or its street. A blank field in the same 3 km page stays anonymous.
+    if (area.city && area.city->place >= 0 && area.city->index[area.bucket(p.x, p.z)])
+        return placeName(index.places[area.city->place]);
     return nearest ? townLabel(*nearest) : std::string{};
 }
 const std::vector<int>& matchPlace(const std::string& query) {

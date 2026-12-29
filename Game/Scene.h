@@ -52,7 +52,10 @@ enum Material {
     BoundaryBrick = 52,
     Canvas = 53,
     CanvasStripe = 54,
-    Guardrail = 55
+    Guardrail = 55,
+    Fascia = 56,
+    Louvre = 57,
+    Condenser = 58
 };
 enum Shape {
     Box,

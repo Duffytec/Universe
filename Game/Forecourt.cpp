@@ -1,4 +1,5 @@
 #include "Forecourt.h"
+#include "Streetfront.h"
 #include "Greenway.h"
 #include "Wharf.h"
 #include "Landscape.h"
@@ -8,6 +9,7 @@ Forecourt::Forecourt(const Quarter& block, int index, unsigned roads) {
     const auto& unit = block.plots[index];
     if (!unit.storeys)
         return;
+    const auto streetMask = roads;
     terrace = unit.ramp == Quarter::Plot::terrace;
     if (unit.graded() && (roads & (1u << block.approach(index))))
         roads = 1u << block.approach(index);
@@ -67,6 +69,25 @@ Forecourt::Forecourt(const Quarter& block, int index, unsigned roads) {
         double z = outward.x != 0. ? w : run;
         pads[count++] = {c.x, c.z, .5 * x, .5 * z, surface};
     };
+    if (!shop && !cargo && unit.storeys >= 2) {
+        // Commercial windows open onto a hard apron, including the second
+        // face of a corner shop. Stop at the public footway, outside the
+        // moving traffic lane. The original walks and parking are laid last.
+        Streetfront frontage(block, block.address(index));
+        for (int k = 0; k < 4; ++k) {
+            if (!(streetMask & (1u << k)))
+                continue;
+            auto face = frontage.face(unit, streetMask, k);
+            if (!face.retail)
+                continue;
+            double run = face.setback - 3.67;
+            if (run < .2)
+                continue;
+            V c = base + face.normal * ((face.depth + run) * .5);
+            double span = face.span + 1.02;
+            pads[count++] = {c.x, c.z, .5 * (k < 2 ? run : span), .5 * (k < 2 ? span : run), Finish::Flagstone};
+        }
+    }
     // Pad and soak strip. Retain the unpaved gap between adjoining plots.
     bool dense = unit.storeys > 4;
     double foundation = cargo ? 3.45 : shop ? 3.24 : dense ? 2.25 : 1.38;
@@ -111,7 +132,7 @@ Forecourt::Forecourt(const Quarter& block, int index, unsigned roads) {
                     side.x != 0. ? Finish::ParkingX : Finish::ParkingZ);
                 // Up to one stationary car per frontage. Avoid intersections
                 // between two adjacent driveways and stalls near the corner.
-                auto id = block.seed ^ (0xda942043u * unsigned(index + 1));
+                auto id = block.address(index);
                 parking = door + outward * (crossing + 2.81) +
                           side * (sign * (start + (((id >> 12) % count) + .5) * pitch));
                 if ((id >> 8) % 8u < 3u || std::abs(parking.Dot(side)) > 35.8)

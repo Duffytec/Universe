@@ -6,7 +6,14 @@ struct Berth;
 // One small plan is used for the doors, the ground material and tyre grip.
 // x and z are metres relative to the centre of the 96 m block.
 struct Forecourt {
-    enum class Finish : uint8_t { ParkingX = 9, Asphalt = 82, Paver = 118, Concrete = 147, ParkingZ = 244 };
+    enum class Finish : uint8_t {
+        ParkingX = 9,
+        Asphalt = 82,
+        Paver = 118,
+        Concrete = 147,
+        Flagstone = 162,
+        ParkingZ = 244
+    };
     struct Pad {
         double x, z, hx, hz;
         Finish surface;
@@ -17,7 +24,8 @@ struct Forecourt {
     V outward{}, side{}, door{}, parking{}, walk{};
     double front = 0., depth = 0., gap = 0., aisle = 0., elevation = 0.;
     bool cargo = false, shop = false, through = false, terrace = false;
-    std::array<Pad, 7> pads{};
+    // Foundation, up to three access runs plus three walks and four shop faces.
+    std::array<Pad, 11> pads{};
     int count = 0;
     Forecourt(const Quarter& block, int plot, unsigned roads);
     bool sealed(V p, double margin = 0.) const;
