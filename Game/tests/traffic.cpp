@@ -44,6 +44,14 @@ int main(int argc, char** argv) {
         check(clearance > 3.43 && cross.speed(0) > 1., "crossing vehicle was clipped or stranded");
     }
     Traffic flow;
+    double near = 1.e9, farthest = 0.;
+    for (int i = 1; i < Traffic::count; ++i) {
+        double headway = flow.cars[i].arcLength - flow.cars[i - 1].arcLength;
+        near = std::min(near, headway);
+        farthest = std::max(farthest, headway);
+    }
+    check(near > 9.5 && farthest > near * 3., "harbour arrival spacing");
+    std::cout << "Harbour initial headway " << near << " to " << farthest << " m\n";
     double peak = 0., gap = 1.e8, bend = 0., worst = 0., close = 1.e8, step = 0.;
     V off{500., 0., 500.};
     int stops = 0, rolling = 0;

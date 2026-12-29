@@ -2,6 +2,7 @@
 #include <future>
 #include "Render.h"
 #include "Roads.h"
+#include "RoadPilot.h"
 #include "Survey.h"
 #include "Preview.h"
 #include "Practice.h"
@@ -105,6 +106,7 @@ struct Worktable {
 };
 struct Display {
     RoadPlan road;
+    RoadPilot driver;
     mutable std::vector<V> roadPins;
     V roadFocus{1.e9, 0., 1.e9};
     bool cancelRoad(V p, V car) const {

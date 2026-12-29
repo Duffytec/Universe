@@ -243,7 +243,8 @@ struct Ahead {
             leader = std::max(0., v);
         }
     }
-    void scan(V point, V motion, double width, double halfLength, double heading, bool yield = false) {
+    void scan(V point, V motion, double width, double halfLength, double heading, bool yield = false,
+              bool driver = false) {
         auto delta = point - car.station.pos;
         double distance = delta.GetSquaredLength();
         if (distance > 101. * 101. || gap < 0.)
@@ -274,6 +275,10 @@ struct Ahead {
             V rightward = right(pose.yaw);
             double x = rel.Dot(rightward), dx = motion.Dot(rightward);
             double front = 2.53 + halfLength * b + width * a;
+            // A slow turn can sweep across both halves of the road
+            // while the operator alternates forward and reverse.
+            if (driver && a > .12 && motion.GetSquaredLength() < 12.)
+                front += 5.6 * smooth((a - .12) * 3.);
             double margin = 1.195 + width * b + halfLength * a;
             double enter = std::clamp((centre - front) / std::max(3., v), 0., 3.12);
             double leave = std::clamp((centre + front) / std::max(3., v), 0., 3.12);
@@ -300,7 +305,7 @@ Traffic::Vehicle command(const Motor& car, double clock, V walker, V walkerVel, 
     target *= .859 + .141 * ((car.token >> 11) & 255) / 255.;
     Ahead ahead{car, path.redLight(s, v, clock)};
     ahead.scan(walker, walkerVel, .32, .32, 0.);
-    ahead.scan(remote, velocity, 1.038, 2.314, yaw);
+    ahead.scan(remote, velocity, 1.038, 2.314, yaw, false, true);
     // Commit to the turn only if there is room on the priority road.
     // Waiting at the mouth of the curve would leave the nose of the car
     // directly in front of an oncoming driver.
@@ -465,6 +470,20 @@ void Traffic::intercity(double dt, double epoch, V eye, V walker, V remote, V ve
                             if ((a.centre - b.centre).GetSquaredLength() < 18. * 18. &&
                                 (eye - a.centre).GetSquaredLength() < 925. * 925.)
                                 return true;
+                    // Two different arrivals can turn into the same
+                    // street even when their return gates are a full
+                    // block apart. Keep the existing service until it
+                    // has left the local simulation.
+                    for (int k : {0, 4}) {
+                        V a = path->at(path->corners[k]).pos;
+                        if ((eye - a).GetSquaredLength() > 925. * 925.)
+                            continue;
+                        for (int j : {0, 4}) {
+                            V b = other->at(other->corners[j]).pos;
+                            if ((a - b).GetSquaredLength() < 22. * 22.)
+                                return true;
+                        }
+                    }
                     return false;
                 };
                 // Do not seed two independent queues into a single fork.
@@ -507,7 +526,11 @@ void Traffic::intercity(double dt, double epoch, V eye, V walker, V remote, V ve
             double step = path->lap / count;
             double phase = time * (15.06 + .01 * (path->key & 127)) + step * ((path->key >> 12) & 255) / 256.;
             for (int k = 0; k < count && cruising < highwayLimit; k++) {
-                double s = path->cycle(phase + step * k);
+                uint32_t token = scramble(path->key + uint32_t(k) * 0x9e3779b9u);
+                // Permanent phase per vehicle so extras come in groups and
+                // re-enter at the same road position after a page change.
+                double jitter = .728 * (double(token >> 8) / 16777216. - .5);
+                double s = path->cycle(phase + step * (k + jitter));
                 double cap;
                 auto pilot = path->at(s, &cap);
                 V q = pilot.pos - eye;
@@ -521,7 +544,6 @@ void Traffic::intercity(double dt, double epoch, V eye, V walker, V remote, V ve
                 if ((pilot.pos - remote).GetSquaredLength() < 35. * 35. ||
                     (pilot.pos - walker).GetSquaredLength() < 22. * 22.)
                     continue;
-                uint32_t token = scramble(path->key + uint32_t(k) * 0x9e3779b9u);
                 bool safe = true;
                 for (int j = 0; j < cruising && safe; ++j) {
                     auto& other = motors[j];

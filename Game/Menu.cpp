@@ -274,7 +274,9 @@ void Hud::drawTour(const Display& u) {
     line(x, y - 27., edge, y - 27., 1., rule);
     action(x, y + 5., 109., GLFW_KEY_R, "换城市", "R");
     action(x + 122., y + 5., 143., GLFW_KEY_SPACE, "换街区", "Space");
-    if (city.field >= 0)
+    if (u.journey.plan.active())
+        action(edge - 316., y + 5., 142., GLFW_KEY_J, "自动驾驶", "J");
+    else if (city.field >= 0)
         action(edge - 277., y + 5., 99., GLFW_KEY_P, tour.park == V{} ? "公园" : "换公园", "P");
     const char* modes[] = {"步行", "驾车",
                            tour.ride != StreetTour::Fly ? "航拍"
@@ -293,7 +295,7 @@ void Hud::drawTour(const Display& u) {
     bool go = ready && !u.search && hotspot(edge - 163., y - 17., 163., 44., GLFW_KEY_ENTER);
     tile(edge - 163., y - 17., 163., 44., go ? white : ready ? ice : rule);
     if (ready) {
-        text(u.journey.selected() ? "出发" : "进入", edge - 134., y + 5., 19., night);
+        text(u.journey.selected() ? "手动" : "进入", edge - 134., y + 5., 19., night);
         text("Enter", edge - 28., y + 5., 15., night, 1.);
     } else
         text(u.journey.pending ? "选路中" : "请换终点", edge - 81., y + 5., 17., muted, .5);
@@ -588,7 +590,7 @@ void Hud::drawPause(const Display& u) {
                                              {"W   A/D   S   Shift", "撑杖、压刃转向、制动、收身减阻"},
                                              {"M   G   滚轮", "地球仪与平面图，连续放大到地形"},
                                              {"H   Y   R", "发射测绘卫星、在夜海等浪、紧急回收"}},
-                                            {{"C   V   N", "接入汽车或无人机，车内 N 开关公路导航"},
+                                            {{"C   V   N   J", "接入汽车或无人机，N 选路，J 自动驾驶"},
                                              {"W/S   A/D   空格   Z", "驱动或倒车、转向、制动、切换防滑辅助"},
                                              {"Tab   鼠标   X", "切换视角、环顾、车内回正"},
                                              {"W/S   A/D", "无人机俯仰、横滚"},

@@ -1130,7 +1130,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                            stop       ? "N    结束导航"
                            : selected ? "N    导航至附近城镇"
                                       : "N    沿公路探索",
-                           GLFW_KEY_N, g.mode == Mode::Car);
+                           GLFW_KEY_N, false);
                     if (g.mode == Mode::Car) {
                         if (u.uiTime - u.roadFailed < 3.)
                             text(u.roadLimited ? "路线搜索到达上限，请分段选点" : "附近没有连通的公路", x0,
@@ -1139,9 +1139,17 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                             auto cue = u.road.cue(g.active().pos, forward(g.active().yaw));
                             text(u.road.destination, x0, 474., 16., paper);
                             pair(509, "沿公路剩余", f("%.2f km", cue.remaining * .001), mint);
-                            button(x0, 531., 269., 39., "F    路线全览", GLFW_KEY_F);
+                            button(x0, 531., 107., 39., "F   全览", GLFW_KEY_F);
                         } else
                             text("点城镇或港口    M 返回驾驶", x0, 471., 14., muted);
+                        bool shortKey = u.road.active() && u.uiTime - u.roadFailed >= 3.;
+                        button(x0 + (shortKey ? 116. : 0.), 531., shortKey ? 153. : 269., 39.,
+                               u.driver.engaged() ? "J    手动接管"
+                               : u.driver.queued  ? "J    取消启动"
+                               : shortKey         ? "J    自动驾驶"
+                               : selected         ? "J    自动驶向附近城镇"
+                                                  : "J    沿路自动驾驶",
+                               GLFW_KEY_J, !u.driver.engaged());
                     }
                 }
                 if (g.mode == Mode::Foot)

@@ -1300,7 +1300,10 @@ void Game::step(const Control& in, double dt) {
     }
     if (!site() && flat(active().pos, {3, 0, -12}) < 55.)
         relay.step(dt);
-    charge -= dt * (system ? .28 : .12) * (mode == Mode::Foot && in.sprint ? 2. : 1.);
+    // City tours can cover hundreds of kilometres. The idle operator at
+    // the trailhead stays powered while driving the trial car remotely.
+    if (!touring || !roadSeat())
+        charge -= dt * (system ? .28 : .12) * (mode == Mode::Foot && in.sprint ? 2. : 1.);
     if (charge <= 0) {
         command(Command::Recall);
         say("生命维持耗尽   /   已紧急回收");

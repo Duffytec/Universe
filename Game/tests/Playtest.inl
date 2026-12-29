@@ -602,8 +602,19 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                 app.ui.road.line.back()==end && app.ui.road.lengths.back()*.001==lengthKm,"road handover");
         press(GLFW_KEY_M);
         press(GLFW_KEY_F);
-        require(app.ui.map && app.ui.road.active(),"display tour route");
-        press(GLFW_KEY_M);
+        require(app.ui.map && app.ui.road.active() && !app.ui.driver.engaged(),"display tour route");
+        clickAction(GLFW_KEY_J);
+        require(!app.ui.map && app.ui.driver.moving(),"map drive action");
+        advance(408);
+        require(flat(g.car.pos,driver)>1. && app.ui.driver.moving(),"automatic road movement");
+        Control brakeNow; brakeNow.jump=true;
+        advance(1,brakeNow);
+        require(!app.ui.driver.engaged() && g.motion.pedalBrake && app.ui.road.active(),"pedal takeover");
+        press(GLFW_KEY_J);
+        require(app.ui.driver.engaged(),"road resume");
+        press(GLFW_KEY_J);
+        require(!app.ui.driver.engaged(),"road release");
+        log<<"Road pilot via map, traction, brake takeover and resume OK\n";
         press(GLFW_KEY_N);
         require(!app.ui.road.active(),"cancel selected tour route");
         press(GLFW_KEY_F6);
@@ -612,6 +623,20 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         require(!app.ui.road.active() && journey.plan.active() && journey.plan.line.back()==end &&
                 app.preview->car.pos==driver && g.body.pos==origin && g.earth==when && !fs::exists(app.path),
                 "route isolated from campaign");
+        clickAction(GLFW_KEY_J);
+        require(!app.ui.title && app.ui.driver.moving() && g.roadSeat(),"tour assisted departure");
+        Control fastRoad;
+        fastRoad.wait=true;
+        double fastStart=g.earth;
+        advance(2,fastRoad);
+        require(std::abs((g.earth-fastStart)-12*tick)<1.e-6,"assisted road time");
+        fastRoad.strafe=-1.;
+        advance(1,fastRoad);
+        require(!app.ui.driver.engaged() && std::abs((g.earth-fastStart)-13*tick)<1.e-6,
+                "instant manual override at normal speed");
+        press(GLFW_KEY_F6);
+        finishRoad();
+        paint();
         clickAction(GLFW_KEY_BACKSPACE);
         require(app.ui.roaming && journey.target<0 && !journey.chart.ready() && !journey.plan.active(),
                 "clear drive");

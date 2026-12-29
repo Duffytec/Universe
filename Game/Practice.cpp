@@ -73,6 +73,7 @@ const Activity& activity(Exercise e) {
     return list[std::clamp(int(e), 0, exerciseCount - 1)];
 }
 void equipTrial(Game& g) {
+    g.touring = true;
     g.stage = 5;
     g.boost = g.work.turbo = true;
     g.taken = 31;

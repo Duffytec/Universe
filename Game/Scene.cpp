@@ -4084,13 +4084,18 @@ void Scene::update(const Game& g, bool exterior) {
             double d = length(car.pos - eye);
             if (d > 378.)
                 continue;
-            int type = model[g.traffic.identity(k) % std::size(model)];
+            uint32_t paintKey = g.traffic.identity(k) * 0x85ebca6bu;
+            if (k < g.traffic.localEnd())
+                paintKey ^= g.traffic.settlement;
+            paintKey = (paintKey ^ (paintKey >> 16)) * 0x7feb352du;
+            int type = model[(paintKey >> 11) % std::size(model)];
+            V finish = coachPaint((paintKey >> 4) % Game::coachCount) * (.746 + .254 * (paintKey & 15) / 15.);
             Model agent(moving, car.pos, car.yaw);
             if (car.pitch != 0.) {
                 agent.w = -forward(car.yaw, car.pitch);
                 agent.v = agent.w.Cross(agent.u);
             }
-            courierEV(agent, nullptr, g.traffic.travel(k) / .344, g.traffic.steer(k), coachPaint(type),
+            courierEV(agent, nullptr, g.traffic.travel(k) / .344, g.traffic.steer(k), finish,
                       g.traffic.braking(k), true, type, d);
         }
     }

@@ -72,9 +72,20 @@ int tileZ(double z) {
 }
 } // namespace
 Traffic::Traffic() {
+    // The harbour convoy has a fixed population for old saves. Reserve
+    // room for every bumper, then distribute the rest in irregular gaps.
+    Random r{0xf346ab9du};
+    double weight[count], sum = 0.;
+    for (auto& w : weight) {
+        double u = r.next();
+        w = .051 + u * u;
+        sum += w;
+    }
+    double s = 0.;
     for (int i = 0; i < count; ++i) {
-        double s = loop * i / count;
-        cars[i] = {s, std::min(9.76, sqrt(29. + corner(s) * 3.52)), 0.};
+        double gap = 10.25 + (loop - 10.25 * count) * weight[i] / sum;
+        cars[i] = {s, std::min({9.76, sqrt(29. + corner(s) * 3.52), sqrt((gap - 6.) * 7.63)}), 0.};
+        s += gap;
     }
     refresh();
 }
@@ -241,6 +252,39 @@ Pilot Traffic::Lane::frame(int i, double dt) const {
     return at;
 }
 namespace {
+// Seed irregular platoons once when a circuit enters the active set.
+// Rotate the whole group away from the driver instead of moving individual
+// vehicles through one another. A retained lane never runs this again.
+void populate(Traffic::Lane& lane, V walker, V remote, uint32_t seed) {
+    using Lane = Traffic::Lane;
+    constexpr int n = Lane::capacity;
+    Random r{seed * 0x9e3779b9u + 0xa5433ee7u};
+    const double period = lane.lap() / n;
+    double slot[n];
+    for (int i = 0; i < n; ++i)
+        slot[i] = lane.phase + lane.clock * 6.1 + period * (i + r.range(-.372, .372));
+    double best = -1., phase = 0.;
+    for (int j = 0; j < 12 && best < 1.; ++j) {
+        double shift = period * (-.179 * j);
+        double cost = 1.;
+        for (auto s : slot) {
+            V q = lane.plan(lane.arc(s + shift)).pos;
+            cost = std::min({cost, flat(q, walker) / 16., flat(q, remote) / 25.});
+        }
+        if (cost > best) {
+            best = cost;
+            phase = shift;
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        double s = lane.arc(slot[i] + phase);
+        double speed = std::min(r.range(6.59, 8.98), sqrt(13.54 + lane.nextTurn(s) * 3.21));
+        double next = std::min(lane.arc(slot[(i + 1) % n] - slot[i]) - 5.04, lane.signalGap(s, speed));
+        lane.cars[i] = {s, std::min(speed, sqrt(4.89 * std::max(0., next - 1.42))), 0.};
+        if (lane.neighbourhood)
+            lane.seat(i);
+    }
+}
 template <size_t N>
 void follow(std::array<Traffic::Vehicle, N>& cars, Traffic::Lane* lane, V walker, V remote, V remoteVel,
             double yaw, V walkerVel, const Traffic* highway = nullptr) {
@@ -305,7 +349,8 @@ void follow(std::array<Traffic::Vehicle, N>& cars, Traffic::Lane* lane, V walker
                 }
             }
         }
-        auto detect = [&](V point, V velocity, double width, double length, double heading) {
+        auto detect = [&](V point, V velocity, double width, double length, double heading,
+                          bool player = false) {
             V delta = point - here.pos;
             if (delta.y > 2.32 || delta.y < -2. || delta.Dot(delta) > 42. * 42. || gap < 0.)
                 return;
@@ -321,7 +366,12 @@ void follow(std::array<Traffic::Vehicle, N>& cars, Traffic::Lane* lane, V walker
                 // the other vehicle's lane to our tail clearing it. A sample
                 // at a single future instant misses fast perpendicular traffic.
                 double travel = d + longitudinal;
-                double bow = 2.54 + length * b + width * a;
+                // Allow a pedestrian to take another step toward the lane.
+                double bow = (width < .5 ? 3.41 : 2.54) + length * b + width * a;
+                // Leave room for a car making a multi-point turn. The nose and
+                // tail can both return across this lane before it pulls away.
+                if (player && a > .16 && velocity.GetSquaredLength() < 13.)
+                    bow += 4.5 * smooth((a - .16) * 3.);
                 double side = predicted.Dot(r), drift = velocity.Dot(r);
                 double margin = 1.212 + width * b + length * a;
                 double begin = std::clamp((travel - bow) / std::max(3., v), 0., 2.46);
@@ -340,7 +390,7 @@ void follow(std::array<Traffic::Vehicle, N>& cars, Traffic::Lane* lane, V walker
             }
         };
         detect(walker, walkerVel, .32, .32, 0.);
-        detect(remote, remoteVel, 1.033, 2.309, yaw);
+        detect(remote, remoteVel, 1.033, 2.309, yaw, true);
         if (highway) {
             // A commuter joining a delivery circuit becomes a real lead
             // vehicle. Crossing traffic yields on the incoming service.
@@ -357,7 +407,11 @@ void follow(std::array<Traffic::Vehicle, N>& cars, Traffic::Lane* lane, V walker
         double cap = lane ? std::min(9.78, sqrt(13.54 + lane->nextTurn(s) * 3.21))
                           : std::min(11.42, sqrt(27.6 + corner(s) * 3.84));
         double approach = std::max(0., v * 1.036 + v * (v - front) / (2. * sqrt(maxAccel * comfortable)));
-        double goal = 1.54 + approach;
+        // Stable headways and different preferred speeds keep convoys
+        // from regularising after the first straightaway.
+        Random driver{(lane ? lane->circuit : 0x2396du) * 0x9e3779b9u + uint32_t(i) * 0xf1e56a9bu};
+        cap *= driver.range(.91, 1.025);
+        double goal = driver.range(1.29, 1.97) + approach * driver.range(.843, 1.22);
         double freeDrive = v / cap;
         double braking = std::min(10., goal / std::max(.1, gap));
         double a = maxAccel * (1. - freeDrive * freeDrive * freeDrive * freeDrive - braking * braking);
@@ -489,17 +543,7 @@ bool Traffic::deliveries(V eye, double epoch, V walker, V remote) {
         lane.clock = epoch - localStep;
         Random r{choice.id ^ 0x8bf47a2du};
         lane.phase = r.next() * lane.lap();
-        for (int k = 0; k < Lane::capacity; ++k) {
-            double s = lane.arc(lane.phase + lane.clock * 6.1 + lane.lap() * k / Lane::capacity);
-            for (int n = 0; n < 9; ++n) {
-                auto q = lane.plan(s).pos;
-                if (flat(q, walker) > 16. && flat(q, remote) > 24.)
-                    break;
-                s = lane.arc(s - 11.3);
-            }
-            lane.cars[k] = {s, std::min(8.1, sqrt(13.54 + lane.nextTurn(s) * 3.21)), 0.};
-            lane.seat(k);
-        }
+        populate(lane, walker, remote, choice.id);
     }
     return true;
 }
@@ -573,16 +617,7 @@ void Traffic::neighbourhood(double dt, double epoch, V eye, V walker, V remote, 
                     stop(i0 + n, j1, lane.lap() * .5 + lane.z + tightArc + x1 - tightRadius - t.xStreet(i0 + n),
                          true);
                 }
-                for (int i = 0; i < Lane::capacity; ++i) {
-                    double d = lane.arc(lane.phase + lane.clock * 6.1 + lane.lap() * i / Lane::capacity);
-                    for (int avoid = 0; avoid < 6; ++avoid) {
-                        auto q = lane.pose(d).pos;
-                        if (flat(q, walker) > 13. && flat(q, remote) > 18.)
-                            break;
-                        d = lane.arc(d - 9.1);
-                    }
-                    lane.cars[i] = {d, std::min(8.1, sqrt(13.54 + lane.nextTurn(d) * 3.21)), 0.};
-                }
+                populate(lane, walker, remote, id ^ t.seed);
             };
             if (!metro) {
                 // Compact settlements keep four through circuits crossing the main roads.

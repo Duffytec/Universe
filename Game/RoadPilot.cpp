@@ -1,0 +1,441 @@
+#include "RoadPilot.h"
+
+namespace tide {
+namespace {
+V plane(V p) {
+    return {p.x, 0., p.z};
+}
+V normal(V f) {
+    return {-f.z, 0., f.x};
+}
+V tangent(const RoadPlan& route, double s, double d) {
+    auto ds = plane(route.sample(s + d) - route.sample(s - d));
+    return ds / std::max(.001, length(ds));
+}
+double stopSpeed(double distance, double v = 0., double decel = 2.55) {
+    return sqrt(v * v + 2. * decel * std::max(0., distance));
+}
+// Replace the discontinuous offset of a sharp junction by an arc
+// tangent to the two actual lanes. Aim from the rear axle, so the
+// control target remains on the curve while the car crosses its apex.
+bool corner(const RoadPlan& route, const RoadPlan::Turn& turn, V rear, double lane, double ahead, V& aim) {
+    double s = turn.offset;
+    auto centre = route.sample(s);
+    V in = unit(plane(centre - route.sample(s - 5.6)));
+    V out = unit(plane(route.sample(s + 5.6) - centre));
+    double a = wrap(azimuth(out) - azimuth(in));
+    if (std::abs(a) < .46 || std::abs(a) > 2.56)
+        return false;
+    double sign = a > 0. ? 1. : -1.;
+    double r = sign > 0. ? 4.96 : 6.37;
+    double d = r * std::tan(.5 * std::abs(a));
+    V apex = centre + (normal(in) + normal(out)) * (lane / std::max(.11, 1. + in.Dot(out)));
+    V begin = apex - in * d, end = apex + out * d;
+    V pivot = begin + normal(in) * (r * sign);
+    double length = r * std::abs(a);
+    double before = (rear - begin).Dot(in), after = (rear - end).Dot(out);
+    double u = sign * wrap(azimuth(rear - pivot) - azimuth(begin - pivot)) * r;
+    if (before < 0. && (after <= 0. || flat(rear, begin) < flat(rear, end)))
+        u = before;
+    else if (after > 0.)
+        u = length + after;
+    u += ahead;
+    if (u < 0.)
+        aim = begin + in * u;
+    else if (u > length)
+        aim = end + out * (u - length);
+    else
+        aim = pivot + forward(azimuth(begin - pivot) + sign * u / r) * r;
+    return true;
+}
+// Roads are shared centre lines. Select the right-hand half of the
+// pavement, including short cropped lanes inside residential blocks.
+double offset(double width) {
+    return std::clamp(.473 * width, 1.288, 2.48);
+}
+} // namespace
+const char* RoadPilot::status() const {
+    switch (state) {
+    case Cruise:
+        return "自动驾驶";
+    case Manoeuvre:
+        return backing ? "倒车调整" : "掉头";
+    case Lights:
+        return "等候绿灯";
+    case Following:
+        return "自动跟车";
+    case Crossing:
+        return "路口让行";
+    case Arrived:
+        return "到达    已驻车";
+    case Blocked:
+        return "停车    请接管";
+    default:
+        return "手动驾驶";
+    }
+}
+bool RoadPilot::takeover(const Control& c) {
+    return c.jump || c.brake > .002 || std::abs(c.move) > .022 || std::abs(c.strafe) > .022 ||
+           std::abs(c.turn) > .022;
+}
+bool RoadPilot::engage(const Game& g, const RoadPlan& route) {
+    release();
+    if (!route.active() || g.mode != Mode::Car || g.site() || g.phase != Phase::Ground)
+        return false;
+    auto& car = g.car;
+    auto cue = route.cue(car.pos, forward(car.yaw));
+    if (cue.off > 26.)
+        return false;
+    progress = cue.progress;
+    state = Cruise;
+    auto p = roadSample(car.pos);
+    lane = offset(p.width);
+    auto d = tangent(route, progress, 5.);
+    if (d.Dot(forward(car.yaw)) < -.42 && cue.remaining > 15.) {
+        // Turn across the lane, then reverse at the other edge. All
+        // movement still comes from traction at the four contact patches.
+        state = Manoeuvre;
+        origin = cue.closest;
+        turnEnd = d;
+        across = normal(forward(car.yaw));
+        direction = (car.pos - origin).Dot(across) > 0. ? -1. : 1.;
+        street = std::clamp(double(p.width), 2.81, 6.);
+        strokes = 1;
+    }
+    return true;
+}
+void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue) {
+    auto pos = g.car.pos;
+    V f = forward(g.car.yaw), r = right(g.car.yaw);
+    double speed = std::abs(g.velocity);
+    if (flat(pos, at) > 85.) {
+        at = pos;
+        city = {};
+        double best = 173.;
+        for (auto& t : nearbyTowns(pos, 284.)) {
+            V q = t.local(pos);
+            double delta = std::max(std::abs(q.x) - t.halfX(), std::abs(q.z) - t.halfZ());
+            if (delta < best && std::abs(q.y) < 186.) {
+                city = t;
+                best = delta;
+            }
+        }
+    }
+    V centre = cue.closest;
+    centre.y = pos.y;
+    double width = roadSample(centre).width;
+    if (width > .1)
+        lane += std::clamp(offset(width) - lane, -.198, .198);
+    bool port = flat(pos, initial) < 580.;
+    bool urban = port;
+    if (city.exists()) {
+        auto l = city.local(pos);
+        urban = std::abs(l.x) < city.halfX() + 86. && std::abs(l.z) < city.halfZ() + 86.;
+    }
+    limit = g.work.pilot  ? 11.6
+            : port        ? 10.8
+            : urban       ? (width < 3.1    ? 7.81
+                             : width < 4.21 ? 10.7
+                                            : 13.6)
+            : width < 3.1 ? 10.6
+            : width < 4.3 ? 19.4
+                          : 23.7;
+    obstacle = Cruise;
+    caution = 60.;
+    auto restrict = [&](double mps, State why) {
+        if (mps < caution) {
+            caution = std::max(0., mps);
+            obstacle = why;
+        }
+    };
+    if (city.exists() && state != Manoeuvre) {
+        auto q = city.local(pos);
+        auto d = tangent(route, cue.progress, 2.1);
+        bool alongX = std::abs(d.Dot(city.u)) > .944;
+        if (alongX || std::abs(d.Dot(city.v)) > .944) {
+            double clock = std::fmod(g.earth + (alongX ? 24. : 0.), 48.);
+            if (clock >= 20.) {
+                int n = alongX ? city.nx : city.nz;
+                for (int k = -n + 1; k < n; ++k) {
+                    V v = (alongX ? city.point(city.xStreet(k), q.z) : city.point(q.x, city.zStreet(k))) - pos;
+                    double gap = d.Dot(v);
+                    if (gap < 7. || gap > 116.)
+                        continue;
+                    V line = city.local(cue.closest);
+                    int j = alongX ? city.zBlock(line.z) : city.xBlock(line.x);
+                    int m = alongX ? city.nz : city.nx;
+                    if (j >= -m && j < m &&
+                        std::abs((alongX ? city.zStreet(j + 1) - line.z : city.xStreet(j + 1) - line.x)) < 3.)
+                        ++j;
+                    int a = alongX ? k : j, b = alongX ? j : k;
+                    if ((a && b) || !city.occupied(a, b) || !city.occupied(a - 1, b - 1))
+                        continue;
+                    auto point = city.point(city.xStreet(a), city.zStreet(b));
+                    if (flat(point, route.sample(progress + gap)) > 4.6)
+                        continue;
+                    double left = gap - 11.93;
+                    if (left < -2.9 || (clock < 23. && left < .45 * speed + speed * speed / 7.6))
+                        continue;
+                    restrict(std::min(stopSpeed(left - speed * .38), std::max(0., left * 1.19)), Lights);
+                }
+            }
+        }
+    }
+    // Project nearby traffic into the driven lane. Simultaneous crossing
+    // tests use arrival time, so there is no need for an all-pairs solve.
+    if (backing) {
+        f = -f;
+        r = -r;
+    }
+    // Keep clear of opposing traffic *before* turning left. Once
+    // committed to the arc, a stopping point in the oncoming lane
+    // would leave both vehicles waiting for one another.
+    double turnIn = 1.e6;
+    if (state != Manoeuvre) {
+        auto j = std::lower_bound(route.turns.begin(), route.turns.end(), progress,
+                                  [](auto& a, double s) { return a.offset < s; });
+        if (j != route.turns.end() && j->angle < -.82 && j->angle > -2.45)
+            turnIn = j->offset - progress;
+    }
+    auto traffic = [&](V p, V v, double half, double width, bool other) {
+        V delta = p - pos;
+        double x = delta.Dot(r), z = delta.Dot(f);
+        if (z < -.42 || z > 101. || std::abs(x) > 42. || std::abs(delta.y) > 3.5 + .055 * z)
+            return;
+        double vz = v.Dot(f), vx = v.Dot(r);
+        double t = std::clamp((z - 3.) / std::max(3., speed), .05, 3.4);
+        if (state == Manoeuvre && other) {
+            // At walking speed reserve the flanks as well as the nose.
+            if (z > .22 && z < half + 2.77 && std::abs(x) < 1.31 + width)
+                restrict(0., Crossing);
+        }
+        if (std::abs(x) < 1.13 + width && z > 0. && (z < 9.5 || std::abs(vx) < 3.1)) {
+            double gap = z - (half + 2.55);
+            double cruise = std::max(0., vz);
+            // Combine a time headway with the speed that still permits
+            // coming to rest behind a braking lead car.
+            double follow = cruise + .91 * (gap - 2.15 - .98 * speed);
+            double bound = stopSpeed(gap - 1.55 - .255 * speed, .91 * cruise, 3.05);
+            if (gap < 3. || vz >= -.72)
+                restrict(std::min(bound, follow), other ? Following : Crossing);
+        }
+        if (std::abs(vx) > 1.1 && std::abs(vz) < std::abs(vx) * 1.63 && z > 1.8) {
+            double crossing = -x / vx;
+            if (crossing < -.35 || crossing > 3.9 || std::abs(x + vx * t) > 4.16 + .72 * std::abs(vx))
+                return;
+            double laneZ = z + vz * std::max(0., crossing);
+            if (laneZ > 2. && laneZ < 66.)
+                restrict(stopSpeed(laneZ - 6.94 - .31 * speed, 0., 3.3), Crossing);
+        }
+    };
+    auto& flow = g.traffic;
+    for (int i = port ? 0 : Traffic::count; i < flow.total(); ++i) {
+        auto b = flow.pose(i);
+        auto delta = b.pos - pos;
+        if (delta.GetSquaredLength() > 104. * 104.)
+            continue;
+        V face = forward(b.yaw);
+        double z = delta.Dot(f), x = delta.Dot(r), dv = flow.speed(i);
+        double align = face.Dot(f);
+        if (turnIn < 48. && turnIn > 5.8 && align < -.76 && x < -.2 && x > -9. && z > turnIn - 5. && dv > .37 &&
+            z < turnIn + 6.7 + dv * std::clamp(2.4 + turnIn / std::max(3., speed), 3.8, 5.9)) {
+            double free = turnIn - 9.66;
+            restrict(std::min(stopSpeed(free - speed * .33, 0., 3.17), std::max(0., free * 1.15)), Crossing);
+        }
+        // The exit lane is a better separation axis than the front
+        // bumper while unwinding the last degrees of a right turn.
+        if (state != Manoeuvre && align < -.77 && z > 0. && z < 14. && x < .3) {
+            V exit = tangent(route, progress + 5.7, 1.8);
+            if (face.Dot(exit) < -.98 && f.Dot(exit) > .75 && delta.Dot(normal(exit)) < -2.68 &&
+                (delta + f * 2.25).Dot(normal(exit)) < -2.42)
+                continue;
+        }
+        // Check for a vehicle about to turn into our lane at an
+        // unsignalled junction while we can still stop short of it.
+        if (state != Manoeuvre && z > 5. && z < 42. && std::abs(align) < .61 && std::abs(x) < 7.1 &&
+            face.Dot(r) * x < 0. && (dv > .51 || std::abs(x) < 4.29)) {
+            double free = z - 7.2;
+            if (dv * .99 / (std::max(.62, std::abs(x) - 3.5)) > .49 || std::abs(x) < 4.46)
+                restrict(std::min(stopSpeed(free - .32 * speed, 0., 3.65), std::max(0., free * 1.23)),
+                         Crossing);
+        }
+        double c = std::abs(face.Dot(f)), s = std::abs(face.Dot(r));
+        traffic(b.pos, face * flow.speed(i), 2.26 * c + 1.02 * s, 1.019 * c + 2.26 * s, true);
+    }
+    traffic(g.body.pos, {}, .31, .31, false);
+    for (auto& p : g.work.pieces)
+        if (!p.site && p.root() && p.id != g.work.pilot)
+            traffic(p.p, p.v, p.radius(), p.radius(), false);
+}
+void RoadPilot::follow(const Game& g, const RoadPlan& route, const RoadCue& cue) {
+    bool rover = g.work.pilot != 0;
+    auto pos = g.car.pos;
+    double speed = std::abs(g.velocity), base = 2. * g.runningGear().halfBase;
+    double stop = std::clamp(route.lengths.back() * .069, 3., 12.51);
+    double left = cue.remaining - stop;
+    double vmax = std::min(limit, stopSpeed(left - .33 * speed));
+    if (left < 4.)
+        vmax = std::min(vmax, std::max(0., left * .98));
+    double angle = 0., ahead = 1.e6;
+    auto first = std::lower_bound(route.turns.begin(), route.turns.end(), progress - 3.6,
+                                  [](auto& turn, double pos) { return turn.offset < pos; });
+    for (auto j = first; j != route.turns.end() && j->offset - progress < 172.; ++j) {
+        double ds = j->offset - progress;
+        if (j == first) {
+            angle = j->angle;
+            ahead = ds;
+        }
+        double safe = std::min(j->speed, (std::abs(j->angle) > .98 ? 4.03 : j->speed));
+        vmax = std::min(vmax, stopSpeed(ds - 6.7 - speed * .531, safe, 2.69));
+    }
+    V head = forward(g.car.yaw), side = right(g.car.yaw);
+    V facing = tangent(route, progress, 2.5);
+    lateral = (pos - cue.closest).Dot(normal(facing)) - lane;
+    error = cue.off;
+    heading = wrap(azimuth(facing) - g.car.yaw);
+    double look = std::clamp(3.64 + speed * .564, 4.73, 18.);
+    if (std::abs(angle) > .98 && ahead < 10.)
+        look = std::min(look, 5.12);
+    double back = rover ? 0. : .522 * base;
+    double at = progress + look - back;
+    V d = tangent(route, at, 1.56);
+    // On sharp switchbacks the normal lane offset plus the inside
+    // of the turning circle can exceed the width of the pavement.
+    // Widen the entry, finish braking before the arc and recover the
+    // normal lane gradually. The same target remains valid when the
+    // closest road segment jumps from one arm of the bend to the other.
+    double bendLane = lane, span = 19.;
+    auto hair = std::lower_bound(route.turns.begin(), route.turns.end(), progress - 47.,
+                                 [](auto& t, double ds) { return t.offset < ds; });
+    for (; hair != route.turns.end() && hair->offset < progress + 47.; ++hair) {
+        if (hair->angle < 1.92 || hair->angle > 2.56)
+            continue;
+        double loss = 4.96 * (1. - cos(.5 * hair->angle));
+        double edge = std::max(-.82, lane / .473 - 1.23 - loss);
+        double ds = std::abs(hair->offset - progress);
+        if (hair->offset >= progress)
+            vmax = std::min(vmax, stopSpeed(ds - 21. - .58 * speed, 3.46, 2.36));
+        bendLane += std::min(0., edge - lane) * smooth((47. - ds) / 24.);
+        span = 22.;
+        break;
+    }
+    auto goal = route.sample(at) + normal(d) * bendLane;
+    auto bend = std::lower_bound(route.turns.begin(), route.turns.end(), progress - span,
+                                 [](auto& t, double ds) { return t.offset < ds; });
+    if (bend != route.turns.end() && bend->offset < progress + span && std::abs(bend->angle) > .45)
+        corner(route, *bend, pos - head * back, bendLane, 4.42, goal);
+    V to = plane(goal - pos) + head * back;
+    double k = 2. * side.Dot(to) / std::max(3., to.Dot(to));
+    double turn = atan(k * base / (rover ? 2. : 1.));
+    double rate = (rover ? .635 : .56) / (1. + g.velocity * g.velocity * .0041);
+    steer = std::clamp(turn / rate, -1., 1.);
+    if (std::abs(k) > .005)
+        vmax = std::min(vmax, std::sqrt(3.38 / std::abs(k)));
+    if (std::abs(heading) > .7 || std::abs(lateral) > 2.64)
+        vmax = std::min(vmax, 3.93);
+    if (cue.off > 15. || (std::abs(heading) > 2.61 && left > 1.)) {
+        state = Blocked;
+        target = 0.;
+        return;
+    }
+    state = caution < vmax ? obstacle : Cruise;
+    target = std::min(vmax, caution);
+    if (left < .43 && speed < .16)
+        state = Arrived;
+}
+void RoadPilot::threePoint(const Game& g, const RoadPlan&, double dt) {
+    const auto& car = g.car;
+    double v = std::abs(g.velocity);
+    stroke += v * dt;
+    double facing = wrap(azimuth(turnEnd) - car.yaw);
+    double remaining = std::abs(facing);
+    double offset = (car.pos - origin).Dot(across) * direction;
+    double sign = backing ? -1. : 1.;
+    double limit = street - .479;
+    double left = limit - sign * offset;
+    slow = caution < .31 && v < .3 ? slow + dt : 0.;
+    bool enter = remaining < .67 && !backing;
+    bool end = enter || left < .28 + v * .29 + v * v * .195 || (backing && remaining < .77) || stroke > 8.4 ||
+               (slow > .25 && stroke > .49);
+    if (end)
+        reversing = true;
+    if (v < .06 && reversing) {
+        if (remaining < .98) {
+            state = Cruise;
+            steerIn = senseIn = 0.;
+            backing = false;
+            steer = target = 0.;
+            return;
+        }
+        if (strokes >= 9) {
+            state = Blocked;
+            return;
+        }
+        backing = !backing;
+        reversing = false;
+        stroke = slow = 0.;
+        gearHold = .72;
+        senseIn = 0.;
+        ++strokes;
+    }
+    gearHold = std::max(.0, gearHold - dt);
+    steer = direction * (backing ? -1. : 1.);
+    target = (gearHold > 0. || reversing) ? 0. : std::min(1.96, caution);
+    if (backing)
+        target = -target;
+}
+Control RoadPilot::update(const Game& g, const RoadPlan& route, Control manual, double dt) {
+    if (!engaged())
+        return manual;
+    if (takeover(manual) || g.mode != Mode::Car || g.site() || !route.active() || g.phase != Phase::Ground) {
+        release();
+        return manual;
+    }
+    Control cmd;
+    cmd.tilt = manual.tilt;
+    if (moving()) {
+        senseIn -= dt;
+        steerIn -= dt;
+        if (senseIn <= 0. || steerIn <= 0.) {
+            auto cue = route.cue(g.car.pos, forward(g.car.yaw));
+            progress = cue.progress;
+            if (senseIn <= 0.) {
+                observe(g, route, cue);
+                senseIn += .10;
+            }
+            if (steerIn <= 0.) {
+                if (state != Manoeuvre)
+                    follow(g, route, cue);
+                steerIn += 1. / 40.;
+            }
+        }
+        if (state == Manoeuvre)
+            threePoint(g, route, dt);
+        stuck = (std::abs(g.velocity) < .23 && std::abs(target) > 1.14) ? stuck + dt : 0.;
+        stopped = (state != Lights && state != Manoeuvre && std::abs(g.velocity) < .23) ? stopped + dt : 0.;
+        if (stuck > 3.25 || stopped > 32. || slow > 7.2)
+            state = Blocked;
+    }
+    if (!moving()) {
+        target = 0.;
+        cmd.brake = 1.;
+        return cmd;
+    }
+    cmd.strafe = steer;
+    double v = g.velocity;
+    double sign = target < 0. ? -1. : 1.;
+    double dv = (target - v) * sign;
+    double accel =
+        std::clamp(1.54 * dv + sign * 9.81 * std::sin(g.roadPitch) + .139 + .000278 * v * v, -8.4, 2.86);
+    if (std::abs(target) < .06 || v * sign < -.14) {
+        cmd.brake = std::clamp(std::max(2.85, 1.76 * std::abs(v)) / 9.64, .39, 1.);
+    } else if (accel < -.04) {
+        cmd.brake = std::clamp(-accel / 9.64, .035, 1.);
+    } else if (accel > .026) {
+        cmd.move =
+            sign * std::clamp(accel / (g.work.pilot ? 4.65 : std::min(4.301, 72. / std::max(1., std::abs(v)))),
+                              0., 1.);
+    }
+    return cmd;
+}
+} // namespace tide

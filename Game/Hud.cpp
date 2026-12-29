@@ -645,8 +645,22 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             tip = g.roadSeat() && std::abs(g.velocity) < .25
                       ? "N 导航    M 地图    [  ] 换车身    C 返回"
                       : "W/S 驱动   A/D 转向    空格 刹车   Z 防滑   C 返回";
-            if (ui.road.active() && ui.roadMode(g))
-                roadCue(g, ui.road);
+            if (ui.roadMode(g)) {
+                if (ui.road.active())
+                    roadCue(g, ui.road);
+                if (ui.driver.engaged()) {
+                    next = ui.driver.status();
+                    if (ui.driver.moving())
+                        next += fmt("    %.0f km/h", std::abs(ui.driver.target) * 3.6);
+                    tip = ui.driver.moving() ? "WASD 或刹车接管   T 六倍速   J 手动   M 地图"
+                                             : "WASD 接管    J 手动    M 地图";
+                } else if (ui.driver.queued)
+                    next = "正在选路    J 取消";
+                else if (ui.road.active() || std::abs(g.velocity) < .25)
+                    tip = g.roadSeat() && std::abs(g.velocity) < .25
+                              ? "J 自动驾驶   M 地图   N 导航   [ ] 换车身   C 返回"
+                              : "J 自动驾驶    M 地图    N 导航    C 返回";
+            }
         } else if (drone) {
             next =
                 fmt("离地   %.1f m", g.drone.pos.y - std::max(g.floorAt(g.drone.pos), g.waterAt(g.drone.pos)));

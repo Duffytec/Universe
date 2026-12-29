@@ -648,6 +648,7 @@ struct Game {
     bool orbit() const { return phase == Phase::Space || deep() || transit(); }
     V eye() const;
     bool thirdPerson = false;
+    bool touring = false; // Only exercises, never set by a save or campaign.
     double distanceFactor = 1., panSurface = 0., tiltSurface = 0., gait = 0., helm = 0., steering = 0.;
     // These road bodies share one wheelbase, drivetrain and collision frame.
     static constexpr int coachCount = 9;

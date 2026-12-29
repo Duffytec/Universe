@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1403;
+constexpr int lastScene = 1413;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -2949,9 +2949,39 @@ struct Controller {
     V previewGoal;
     RoadPlan suspendedRoad;
     RoadRequest roadSearch;
+    void startDriver() {
+        if (ui.driver.engage(game, ui.road)) {
+            if (ui.map)
+                closeMap();
+            game.say("自动驾驶    WASD 或刹车接管");
+        } else {
+            ui.roadFailed = ui.uiTime;
+            ui.roadLimited = false;
+            game.say("请驶回公路或重新选路");
+        }
+    }
+    void toggleDriver(bool onMap) {
+        auto& d = ui.driver;
+        if (d.engaged() || d.queued) {
+            d.release();
+            game.say("手动驾驶    J 恢复");
+            ui.actions.clear();
+            return;
+        }
+        if (roadSearch.busy() || !ui.road.active()) {
+            if (!roadSearch.busy())
+                selectRoad(onMap);
+            d.queued = true;
+            ui.actions.clear();
+            game.say("正在规划自动驾驶路线");
+            return;
+        }
+        startDriver();
+    }
     void selectRoad(bool onMap, int pin = -1) {
         if (!ui.roadMode(game))
             return;
+        ui.driver.release();
         const auto& pilot = game.active();
         V cursor = pin >= 0 ? ui.roadPins[pin] : onMap ? game.mapPoint(ui.destination(game)) : pilot.pos;
         bool pick = pin < 0 && flat(pilot.pos, cursor) < 260.;
@@ -3009,6 +3039,8 @@ struct Controller {
             return;
         }
         const auto& pilot = game.active();
+        bool requested = ui.driver.queued;
+        ui.driver.release();
         if (ui.title || !ui.roadMode(game) || flat(origin, pilot.pos) > 82.)
             return;
         if (!plan.active()) {
@@ -3021,7 +3053,10 @@ struct Controller {
         ui.road = std::move(plan);
         if (onMap && ui.map && ui.layer(game) == 0)
             ui.frameRoute(game);
-        game.say(("公路导航    " + ui.road.destination).c_str());
+        if (requested && game.mode == Mode::Car)
+            startDriver();
+        else
+            game.say(("公路导航    " + ui.road.destination + "    J 自动驾驶").c_str());
     }
     int prepared = -1, runningExercise = -1;
     unsigned visits = unsigned(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -3365,8 +3400,12 @@ struct Controller {
             if (!game.load(path)) {
                 readOnly = true;
                 game.say("记录无法读取，已暂停自动保存");
-            } else
+            } else {
                 readOnly = false;
+                roadSearch.cancel();
+                ui.driver.release();
+                ui.road = {};
+            }
         } else
             game.say("尚无存档");
     }
@@ -3590,7 +3629,7 @@ struct Controller {
                 visitStreet(k == GLFW_KEY_R ? -1 : ui.tour.place, k == GLFW_KEY_P);
                 return;
             }
-            if (k == GLFW_KEY_ENTER) {
+            if (k == GLFW_KEY_ENTER || (k == GLFW_KEY_J && ui.journey.plan.active())) {
                 if (ui.journey.selected() && !ui.journey.plan.active())
                     return;
                 chosen = int(Exercise::Backstreet);
@@ -3675,6 +3714,7 @@ struct Controller {
         if (chosen >= 0 || k == GLFW_KEY_F6 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 ||
             (ui.title && !ui.paused && (k == GLFW_KEY_F7 || k == GLFW_KEY_E || k == GLFW_KEY_L))) {
             roadSearch.cancel();
+            ui.driver.release();
             if (ui.journey.pending)
                 clearJourney();
             ui.printer = Printer{};
@@ -3705,7 +3745,10 @@ struct Controller {
                         ui.road = std::move(ui.journey.plan);
                         ui.journey.chart = {};
                         ui.roadFailed = -100.;
-                        game.say("W 起步    M 地图    N 结束导航    F6 返回漫游");
+                        if (k == GLFW_KEY_J)
+                            startDriver();
+                        else
+                            game.say("W 手动起步    J 自动驾驶    M 地图    F6 返回");
                     } else
                         game.say("M 地图    C 车辆    V 无人机    F6 返回漫游");
                 } else if (chosen >= 0)
@@ -3949,6 +3992,10 @@ struct Controller {
                 ui.actions.clear();
                 return;
             }
+            if (k == GLFW_KEY_J && (layer == 0 || layer == 1) && ui.roadMode(game) && game.mode == Mode::Car) {
+                toggleDriver(true);
+                return;
+            }
             if (k == GLFW_KEY_F && (layer == 0 || layer == 1) && ui.roadMode(game) && ui.road.active()) {
                 ui.alternate = false;
                 ui.frameRoute(game);
@@ -3963,6 +4010,7 @@ struct Controller {
                 game.stage >= 2) {
                 if (game.expedition(ui.destination(game))) {
                     roadSearch.cancel();
+                    ui.driver.release();
                     ui.road = {};
                     closeMap();
                 } else
@@ -4142,6 +4190,7 @@ struct Controller {
                     }
                     game = Game();
                     roadSearch.cancel();
+                    ui.driver.release();
                     ui.road = {};
                     ui.title = ui.hasSave = false;
                     readOnly = false;
@@ -4516,7 +4565,10 @@ struct Controller {
             }
             break;
         case GLFW_KEY_J:
-            game.command(Command::Drive);
+            if (game.mode == Mode::Car && ui.roadMode(game))
+                toggleDriver(false);
+            else
+                game.command(Command::Drive);
             break;
         case GLFW_KEY_E:
             if (game.mode == Mode::Drone)
@@ -4536,12 +4588,14 @@ struct Controller {
             }
             break;
         case GLFW_KEY_C:
+            ui.driver.release();
             game.command(Command::Car);
             break;
         case GLFW_KEY_B:
             game.command(Command::Battery);
             break;
         case GLFW_KEY_V:
+            ui.driver.release();
             if (game.mode == Mode::Ship && (game.onThrusters() || game.powered() || game.entering() ||
                                             game.deep() || game.phase == Phase::Space)) {
                 game.observe(false);
@@ -4568,6 +4622,7 @@ struct Controller {
                 game.command(Command::Alternate);
             break;
         case GLFW_KEY_R:
+            ui.driver.release();
             game.command(Command::Recall);
             break;
         case GLFW_KEY_L:
@@ -4788,9 +4843,29 @@ struct Controller {
         auto phase = game.phase;
         if (ui.guided && (in.move || in.strafe || in.turn || in.tilt || in.lift))
             ui.guided = false;
+        auto& driver = ui.driver;
+        if (driver.queued && (RoadPilot::takeover(in) || game.mode != Mode::Car))
+            driver.release();
         if (ui.guided)
             ui.guided = demo.tickDemo(game);
-        else
+        else if (driver.engaged()) {
+            // Keep every tyre contact and sensor tick at 120 Hz. Stop
+            // fast-forward the instant the driver hands back control.
+            int steps = in.wait && driver.moving() && !RoadPilot::takeover(in) ? 6 : 1;
+            for (int j = 0; j < steps; ++j) {
+                bool moving = driver.moving();
+                auto action = driver.update(game, ui.road, in);
+                if (!driver.engaged())
+                    game.say("已接管    J 恢复自动驾驶");
+                else if (moving && !driver.moving())
+                    game.say(driver.status());
+                game.step(action);
+                if (game.mode != Mode::Car)
+                    driver.release();
+                if (!driver.moving())
+                    break;
+            }
+        } else
             game.step(in);
         if (!game.powered() && (ui.plot.open || ui.plot.touched))
             ui.plot = {};
@@ -6048,6 +6123,33 @@ int main(int argc, char** argv) {
                         ui.resetView(g);
                         if (i == 685)
                             ui.incline = 1.1;
+                    }
+                    if (i >= 1404 && i <= 1413) {
+                        g = Game{};
+                        ui.title = ui.map = ui.roaming = ui.search = false;
+                        ui.driver.release();
+                        ui.road = {};
+                        ui.trial = true;
+                        int tickCount[] = {0, 0, 0, 612, 1368, 2034, 3168, 780, 2070, 3650};
+                        StreetTour tour;
+                        tour.select(matchPlace(i < 1411 ? "Shanghai" : "Tokyo").at(0), 27);
+                        tour.ride = StreetTour::Drive;
+                        tour.start(g);
+                        g.thirdPerson = true;
+                        ui.resetView(g);
+                        ui.zoom = 2.079;
+                        ui.map = i < 1407;
+                        if (i > 1404) {
+                            auto goal = townSites()[tour.nearbyGoals().at(0)].pos;
+                            ui.road = planRoad(g.car.pos, forward(g.car.yaw), goal, false);
+                            if (i == 1406)
+                                ui.frameRoute(g);
+                            if (i >= 1407) {
+                                ui.driver.engage(g, ui.road);
+                                for (int j = 0; j < tickCount[i - 1404]; j++)
+                                    g.step(ui.driver.update(g, ui.road));
+                            }
+                        }
                     }
                     if (i >= 938 && i <= 942) {
                         g = Game{};
