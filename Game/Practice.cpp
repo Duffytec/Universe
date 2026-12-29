@@ -1187,6 +1187,7 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
         break;
     }
     case Exercise::Drive:
+        g.car.pos.x += 2.26;
         g.command(Command::Car);
         g.thirdPerson = true;
         g.tiltSurface = -.12;

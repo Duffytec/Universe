@@ -107,6 +107,7 @@ void Render::loadVehicles(const fs::path& assets) {
         depot.next(input);
         const auto& record = depot.current;
         expect(std::strcmp(record.name, vehicleInfo[i - firstVehicle].name) == 0);
+        vertexCount[i - firstVehicle] = uint16_t(record.count);
         const auto base = record.close, mid = record.medium, far = record.far;
         glBindVertexArray(vao[i]);
         glBindBuffer(GL_ARRAY_BUFFER, mesh[i]);
@@ -158,5 +159,94 @@ void Render::loadVehicles(const fs::path& assets) {
     glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
     glActiveTexture(GL_TEXTURE0);
     checkGL("vehicle meshes");
+}
+void Render::Press::release() {
+    if (!source)
+        return;
+    glDeleteVertexArrays(2, array);
+    glDeleteVertexArrays(1, &source);
+    glDeleteBuffers(2, buffer);
+    type = -1;
+    source = 0;
+    bytes = 0;
+}
+void Render::updatePanels(const Game& game, const Scene& scene) {
+    const auto& damage = game.panels[game.coach];
+    if (scene.bent[0].shape < 0) {
+        if (press.source && (!damage.peak() || game.system || game.work.stripped))
+            press.release();
+        return;
+    }
+    if (press.type == scene.bent[0].shape && press.state.dent == damage.dent)
+        return;
+    if (!press.source) {
+        glGenVertexArrays(1, &press.source);
+        glGenBuffers(2, press.buffer);
+        glGenVertexArrays(2, press.array);
+    }
+    const auto& shell = stock(Shape(scene.bent[0].shape));
+    auto& stamp = press.shader;
+    stamp.use();
+    stamp.set("origin", shell.centre);
+    stamp.set("extent", shell.span);
+    float dent[8];
+    for (int i = 0; i < 8; ++i)
+        dent[i] = damage.dent[i] / 255.f;
+    glUniform4fv(stamp.get("ends"), 1, dent);
+    glUniform4fv(stamp.get("sides"), 1, dent + 4);
+    glEnable(GL_RASTERIZER_DISCARD);
+    press.bytes = 0;
+    // One replacement stream for the active shell only. All three index
+    // levels, UVs, materials, transforms, and wheels stay in the depot.
+    auto attr = [](GLuint a, int n, GLenum type, bool normalized, int stride, size_t offset) {
+        glVertexAttribPointer(a, n, type, normalized ? GL_TRUE : GL_FALSE, stride,
+                              reinterpret_cast<void*>(offset));
+        glEnableVertexAttribArray(a);
+    };
+    const bool switching = press.type != scene.bent[0].shape;
+    for (int i = 0; i < 2; ++i) {
+        const int k = scene.bent[i].shape;
+        auto count = vertexCount[k - firstVehicle];
+        auto bytes = GLsizeiptr(count) * Press::stride;
+        press.bytes += size_t(bytes);
+        auto& info = stock(Shape(k));
+        stamp.set("partCentre", info.centre);
+        stamp.set("partSpan", info.span);
+        glBindVertexArray(press.source);
+        glBindBuffer(GL_ARRAY_BUFFER, mesh[k]);
+        attr(0, 3, GL_SHORT, true, stockmesh::stride, 0);
+        attr(1, 3, GL_BYTE, true, stockmesh::stride, 6);
+        attr(7, 3, GL_UNSIGNED_BYTE, true, stockmesh::stride, 9);
+        glBindBuffer(GL_TRANSFORM_FEEDBACK_BUFFER, press.buffer[i]);
+        glBufferData(GL_TRANSFORM_FEEDBACK_BUFFER, bytes, nullptr, GL_STATIC_COPY);
+        glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, press.buffer[i]);
+        glBeginTransformFeedback(GL_POINTS);
+        glDrawArrays(GL_POINTS, 0, count);
+        glEndTransformFeedback();
+        glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
+        if (!switching)
+            continue;
+        glBindVertexArray(press.array[i]);
+        // Same bytes as the stock formats, with room for the moved
+        // vertices to extend beyond the original bounding box.
+        glBindBuffer(GL_ARRAY_BUFFER, press.buffer[i]);
+        attr(0, 3, GL_FLOAT, false, Press::stride, 0);
+        attr(1, 3, GL_BYTE, true, Press::stride, 12);
+        attr(7, 3, GL_UNSIGNED_BYTE, true, Press::stride, 16);
+        glBindBuffer(GL_ARRAY_BUFFER, mesh[k]);
+        attr(8, 2, GL_HALF_FLOAT, false, stockmesh::stride, 12);
+        attr(9, 4, GL_UNSIGNED_BYTE, false, stockmesh::stride, 16);
+        glBindBuffer(GL_ARRAY_BUFFER, instances[k]);
+        for (int j = 0; j < 5; ++j) {
+            attr(2 + j, j == 4 ? 4 : 3, GL_FLOAT, false, sizeof(Instance), sizeof(F) * j);
+            glVertexAttribDivisor(2 + j, 1);
+        }
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, faces[k]);
+    }
+    glDisable(GL_RASTERIZER_DISCARD);
+    glBindVertexArray(0);
+    press.type = scene.bent[0].shape;
+    press.state = damage;
+    ++press.generations;
 }
 } // namespace tide

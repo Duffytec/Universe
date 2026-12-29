@@ -682,6 +682,11 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                               ? "J 自动驾驶   M 地图   N 导航   [ ] 换车身   C 返回"
                               : "J 自动驾驶    M 地图    N 导航    C 返回";
             }
+            if (g.roadSeat() && g.panels[g.coach].peak()) {
+                next += "    车身受损";
+                if (std::abs(g.velocity) < .25 && !ui.driver.moving())
+                    tip = "退格 修复车身    J 自动驾驶    M 地图    C 返回";
+            }
         } else if (drone) {
             next =
                 fmt("离地   %.1f m", g.drone.pos.y - std::max(g.floorAt(g.drone.pos), g.waterAt(g.drone.pos)));

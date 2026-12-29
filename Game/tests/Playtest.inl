@@ -763,6 +763,77 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                 g.velocity = 0.;
                 press(GLFW_KEY_LEFT_BRACKET);
                 require(g.coach == previous, "vehicle restored");
+                // One GPU press per changed shell. Read back only in
+                // verification, never during normal steering or a crash.
+                require(!r.press.generations && !r.press.bytes, "press allocated on an intact car");
+                g.panels[g.coach].strike(20., 0., 1., 0., 1.);
+                paint();
+                const auto& pressMesh = r.press;
+                require(pressMesh.type == Apex && pressMesh.bytes < 700000 &&
+                        pressMesh.generations == 1, "initial crush allocation");
+                {
+                    struct Record {
+                        float p[3];
+                        int8_t n[4];
+                        uint8_t tint[4];
+                    };
+                    static_assert(sizeof(Record) == Render::Press::stride);
+                    int changed = 0, untouched = 0;
+                    double travel = 0.;
+                    for (int i = 0; i < 2; ++i) {
+                        auto k = i == 0 ? Apex : ApexGlass;
+                        auto n = r.vertexCount[k - firstVehicle];
+                        std::vector<Record> baked(n);
+                        std::vector<int16_t> original(n * 10);
+                        glBindBuffer(GL_ARRAY_BUFFER, pressMesh.buffer[i]);
+                        glGetBufferSubData(GL_ARRAY_BUFFER, 0, n * sizeof(Record), baked.data());
+                        glBindBuffer(GL_ARRAY_BUFFER, r.mesh[k]);
+                        glGetBufferSubData(GL_ARRAY_BUFFER, 0, n * sizeof(Record), original.data());
+                        auto span = stock(k).span;
+                        for (int j = 0; j < n; ++j) {
+                            auto& a = baked[j];
+                            auto* src = &original[10 * j];
+                            V delta{(a.p[0] - src[0] / 32767.) * span.x * .5,
+                                    (a.p[1] - src[1] / 32767.) * span.y * .5,
+                                    (a.p[2] - src[2] / 32767.) * span.z * .5};
+                            double d = length(delta);
+                            require(std::isfinite(d) && d < .49, "panel escaped the car");
+                            if (src[2] > 0) {
+                                require(d < .0002, "rear changed on frontal strike");
+                                ++untouched;
+                            }
+                            if (d > .004)
+                                ++changed;
+                            travel = std::max(travel, d);
+                            V normal{a.n[0] / 127., a.n[1] / 127., a.n[2] / 127.};
+                            require(std::abs(length(normal) - 1.) < .024, "bad pressed normal");
+                        }
+                    }
+                    require(changed > 650 && untouched > 1500 && travel > .23, "missing dent");
+                    log << "Vehicle panels " << changed << " displaced, " << untouched
+                        << " rear samples stable, maximum " << travel << " m, " << pressMesh.bytes
+                        << " bytes on GPU\n";
+                }
+                paint();
+                require(pressMesh.generations == 1, "damage recalculated at idle");
+                for (int k = 1; k < Game::coachCount; ++k) {
+                    press(GLFW_KEY_RIGHT_BRACKET);
+                    require(!g.panels[k].peak(), "dents transferred to next shell");
+                    g.panels[k].strike(14., -1., 0., -1., 0.);
+                    paint();
+                    require(pressMesh.generations == unsigned(k + 1) && pressMesh.bytes < 700000,
+                            "wrong shell updated");
+                    press(GLFW_KEY_BACKSPACE);
+                    require(!g.panels[k].peak(), "repair action");
+                }
+                press(GLFW_KEY_RIGHT_BRACKET);
+                paint();
+                require(g.coach == previous && g.panels[g.coach].peak() &&
+                        pressMesh.type == Apex, "return to damaged body");
+                press(GLFW_KEY_BACKSPACE);
+                paint();
+                require(!g.panels[g.coach].peak() && r.scenes[0].bent[0].shape < 0 && !pressMesh.bytes,
+                        "return to unmodified mesh");
                 auto& u = app.ui;
                 press(GLFW_KEY_M);
                 press(GLFW_KEY_SLASH);

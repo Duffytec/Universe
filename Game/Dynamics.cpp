@@ -819,7 +819,8 @@ void Game::groundForces(const Control& in, double dt) {
             integrate(streetSpeed, q, roadMass, roadDisplacement, {1.92, 1.52, 4.52}, dt);
             moveSurface(ev.pos, {streetSpeed.x * dt, 0, streetSpeed.z * dt}, Mode::Car);
             if (!site() && (!driving || work.pilot) &&
-                traffic.contact(ev.pos, ev.yaw, 1.038, 2.314, 1.77, roadMass, streetSpeed) > 0.)
+                traffic.contact(ev.pos, ev.yaw, 1.038, 2.314, 1.77, roadMass, streetSpeed, nullptr,
+                                &panels[coach]) > 0.)
                 ++water.contacts;
             ev.pos.y += streetSpeed.y * dt;
             if (!driving || work.pilot)

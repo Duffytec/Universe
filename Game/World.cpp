@@ -181,6 +181,20 @@ V Game::driverEye() const {
     V side = u * cos(bank) + u.Cross(f) * sin(bank);
     return car.pos + side * p.x + side.Cross(f) * p.y - f * p.z + V(0., motion.heave, 0.);
 }
+void Game::repairCoach() {
+    if (!roadSeat() || phase != Phase::Ground)
+        return;
+    if (std::abs(velocity) > .25 || std::abs(motion.lateral) > .25 || std::abs(vertical) > .25) {
+        say("请先停车");
+        return;
+    }
+    if (!panels[coach].peak()) {
+        say("车身完好");
+        return;
+    }
+    panels[coach] = {};
+    say("车身已修复");
+}
 void Game::changeCoach(int delta) {
     if (!roadSeat() || phase != Phase::Ground)
         return;
@@ -275,6 +289,8 @@ Pilot Game::observer() const {
         center.y = std::max(center.y, floorAt(a.pos) + .207);
         pitch = std::min(pitch, asin(std::clamp((center.y - floorAt(a.pos) - .201) / lengthM, -1., 1.)));
     }
+    if (mode == Mode::Car && !site())
+        pitch = traffic.clearView(center, yaw, pitch, lengthM);
     V end = center - forward(yaw, pitch) * lengthM;
     if (mode == Mode::Foot)
         end += right(yaw) * .36;

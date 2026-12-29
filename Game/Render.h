@@ -260,6 +260,19 @@ struct Render {
         size_t offset = 0;
         std::vector<Instance> objects;
     };
+    struct Press {
+        Program shader;
+        GLuint source = 0, buffer[2]{}, array[2]{};
+        int type = -1;
+        Bodywork state;
+        size_t bytes = 0;
+        unsigned generations = 0;
+        static constexpr int stride = 20;
+        void release();
+        ~Press() { release(); }
+    } press;
+    std::array<uint16_t, FirstDesign - firstVehicle> vertexCount{};
+    void updatePanels(const Game&, const Scene&);
     bool adaptiveMeshes = true;
     Detail reduced[Count][2];
     GLuint faces[Count]{};

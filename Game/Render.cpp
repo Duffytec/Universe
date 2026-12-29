@@ -70,7 +70,10 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
     GLuint v = compile(GL_VERTEX_SHADER, vs), p = compile(GL_FRAGMENT_SHADER, ps);
     glAttachShader(id, v);
     glAttachShader(id, p);
-    if (probeWater && std::string(vs) == "regolith.vert") {
+    if (std::string(vs) == "press.vert") {
+        const char* variables[] = {"pressed", "coating"};
+        glTransformFeedbackVaryings(id, 2, variables, GL_INTERLEAVED_ATTRIBS);
+    } else if (probeWater && std::string(vs) == "regolith.vert") {
         const char* variables[] = {"pos"};
         glTransformFeedbackVaryings(id, 1, variables, GL_INTERLEAVED_ATTRIBS);
     } else if (probeWater) {
@@ -578,6 +581,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     rotor.submit(path, "rotor.vert", "rotor.frag");
     world.submit(path, "world.vert", "world.frag");
     vehicle.submit(path, "world.vert", "vehicle.frag");
+    press.shader.submit(path, "press.vert", "depth.frag");
     leaves.submit(path, "grove.vert", "grove.frag");
     shadow.submit(path, "world.vert", "depth.frag");
     shore.submit(path, "shore.vert", "depth.frag");
@@ -793,7 +797,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     };
     double queueStart = glfwGetTime();
     for (Program* p : {&moonMesh.map, &moonMesh.shader, &rotor, &jet, &spray, &terrainShadow, &terrainProgram,
-                       &leaves, &world, &vehicle, &shadow, &shore, &post, &mist, &dome.program})
+                       &leaves, &world, &vehicle, &press.shader, &shadow, &shore, &post, &mist, &dome.program})
         link(*p);
     for (auto& shader : background.programs)
         link(shader);
@@ -1697,22 +1701,22 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     const double pixels = pass == 2 ? .5 * shade.w / std::max(.01, shadowExtent.x)
                                     : .5 * (pass == 1 ? reflection.h : primary.h) / std::max(.01, v.sy);
     const double scale2 = 4. * pixels * pixels;
-    auto submit = [&](int k, const Instance& obj, V p, double radius) {
+    auto detailFor = [&](int k, V p, double radius) -> Detail* {
         if (adaptiveMeshes && k >= Sedan && pass != 3 && (reduced[k][0].count || reduced[k][1].count)) {
             double size2 = radius * radius * scale2;
             double range2 = pass == 2 ? 1. : std::max(.01, (p - v.pos).GetSquaredLength());
             auto& far = reduced[k][1];
             auto& mid = reduced[k][0];
-            if (far.count && size2 < range2 * 57. * 57.) {
-                far.objects.push_back(obj);
-                return;
-            }
-            if (mid.count && size2 < range2 * 189. * 189.) {
-                mid.objects.push_back(obj);
-                return;
-            }
+            if (far.count && size2 < range2 * 57. * 57.)
+                return &far;
+            if (mid.count && size2 < range2 * 189. * 189.)
+                return &mid;
         }
-        batch[k].push_back(obj);
+        return nullptr;
+    };
+    auto submit = [&](int k, const Instance& obj, V p, double radius) {
+        auto* level = detailFor(k, p, radius);
+        (level ? level->objects : batch[k]).push_back(obj);
     };
     // The starting quay is immutable. One copy serves all cameras,
     // while the selected offsets still follow the per-object culler.
@@ -1835,6 +1839,9 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         if (pass == 2 && detailed(k) && vehicleInfo[k - firstVehicle].glass)
             continue;
         auto& b = batch[k];
+        int slot = s.bent[0].shape == k ? 0 : s.bent[1].shape == k ? 1 : -1;
+        const Instance* dented = nullptr;
+        const Detail* lod = nullptr;
         for (auto& obj : s.moving[k]) {
             V c = V(obj.center.x, obj.center.y, obj.center.z) + shift;
             if (pass == 1)
@@ -1844,9 +1851,13 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 continue;
             if (pass == 2 && length(c - lightCenter) > shadowExtent.x * 1.78)
                 continue;
-            submit(k, obj, c, radius);
+            if (slot >= 0 && &obj == s.moving[k].data() + s.bent[slot].at) {
+                dented = &obj;
+                lod = detailFor(k, c, radius);
+            } else
+                submit(k, obj, c, radius);
         }
-        if (b.empty() && reduced[k][0].objects.empty() && reduced[k][1].objects.empty())
+        if (!dented && b.empty() && reduced[k][0].objects.empty() && reduced[k][1].objects.empty())
             continue;
         if (k >= FirstDesign)
             design(k, g);
@@ -1872,37 +1883,41 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             glDisable(GL_CULL_FACE);
         glBindVertexArray(vao[k]);
         glBindBuffer(GL_ARRAY_BUFFER, instances[k]);
-        auto draw = [&](const std::vector<Instance>& group, int n, size_t offset) {
-            if (group.empty())
+        auto draw = [&](const Instance* group, size_t count, int n, size_t offset) {
+            if (!count)
                 return;
-            glBufferData(GL_ARRAY_BUFFER, group.size() * sizeof(Instance), group.data(), GL_STREAM_DRAW);
+            glBufferData(GL_ARRAY_BUFFER, count * sizeof(Instance), group, GL_STREAM_DRAW);
             // Most opaque occluders in port share one instanced box buffer.
             // A single cheap depth fill rejects covered room and road pixels
             // before the material shader runs. Reuse this exact upload.
-            bool prime = k == Box && pass < 2 && !g.site() && group.size() >= 176;
+            bool prime = k == Box && pass < 2 && !g.site() && count >= 176;
             if (prime) {
                 bindPass(shadow);
                 glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-                glDrawArraysInstanced(GL_TRIANGLES, 0, n, GLsizei(group.size()));
+                glDrawArraysInstanced(GL_TRIANGLES, 0, n, GLsizei(count));
                 glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
                 world.use();
                 ++stats.calls;
             }
             if (k >= Sedan) {
                 glDrawElementsInstanced(GL_TRIANGLES, n, GL_UNSIGNED_SHORT, reinterpret_cast<void*>(offset),
-                                        GLsizei(group.size()));
-                stats.selectedFaces += int(group.size()) * (n / 3);
-                stats.fullFaces += int(group.size()) * (meshCount[k] / 3);
+                                        GLsizei(count));
+                stats.selectedFaces += int(count) * (n / 3);
+                stats.fullFaces += int(count) * (meshCount[k] / 3);
             } else
-                glDrawArraysInstanced(GL_TRIANGLES, 0, n, GLsizei(group.size()));
+                glDrawArraysInstanced(GL_TRIANGLES, 0, n, GLsizei(count));
             if (!pass)
-                stats.visible += int(group.size());
+                stats.visible += int(count);
             ++stats.calls;
         };
-        draw(b, meshCount[k], 0);
+        draw(b.data(), b.size(), meshCount[k], 0);
         for (auto& level : reduced[k]) {
-            draw(level.objects, level.count, level.offset);
+            draw(level.objects.data(), level.objects.size(), level.count, level.offset);
             level.objects.clear();
+        }
+        if (dented) {
+            glBindVertexArray(press.array[slot]);
+            draw(dented, 1, lod ? lod->count : meshCount[k], lod ? lod->offset : 0);
         }
         if (twoSided)
             glEnable(GL_CULL_FACE);
@@ -2242,6 +2257,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     if (ground) {
         auto& s = scenes[g.site()];
         s.update(g, v.exterior);
+        updatePanels(g, s);
         checkpoint(0);
         grove.stands.clear();
         if (g.streaming()) {
@@ -2936,6 +2952,7 @@ Render::BenchMarks Render::displayPart(const Game& g, int id, Order order, const
     Scene& stage = scenes[g.site()];
     V centre;
     double span = stage.exhibit(g, id, order, assembly, choice, focus, centre);
+    updatePanels(g, stage);
     glViewport(x, y, w, h);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
@@ -2977,7 +2994,8 @@ Render::BenchMarks Render::displayPart(const Game& g, int id, Order order, const
         }
         if (k >= FirstDesign)
             design(k, g);
-        glBindVertexArray(vao[k]);
+        int shell = stage.bent[0].shape == k ? 0 : stage.bent[1].shape == k ? 1 : -1;
+        glBindVertexArray(shell < 0 ? vao[k] : press.array[shell]);
         glBindBuffer(GL_ARRAY_BUFFER, instances[k]);
         glBufferData(GL_ARRAY_BUFFER, list.size() * sizeof(Instance), list.data(), GL_STREAM_DRAW);
         if (k >= Sedan)

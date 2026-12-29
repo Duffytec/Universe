@@ -4184,7 +4184,15 @@ void Scene::landingShadow(const Game& g) {
             part(a, p, 1., 0.);
         }
 }
+void Scene::noteDamage(const Game& g) {
+    if (!g.panels[g.coach].peak())
+        return;
+    const auto& c = coaches[g.coach];
+    bent[0] = {int(c.body), moving[c.body].size()};
+    bent[1] = {int(c.glass), moving[c.glass].size()};
+}
 void Scene::update(const Game& g, bool exterior) {
+    bent = {};
     plants.clear();
     // Rebase before converting metres to GPU floats, including at sites
     // on the other side of the Earth.
@@ -4373,6 +4381,7 @@ void Scene::update(const Game& g, bool exterior) {
                 car.v = unit(car.w.Cross(car.u + Y * camber));
                 car.u = car.v.Cross(car.w);
             }
+            noteDamage(g);
             courierEV(car, live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0., coachPaint(g.coach),
                       false, true, g.coach, flat(ev.pos, eye));
         }
@@ -4604,6 +4613,7 @@ void Scene::update(const Game& g, bool exterior) {
 }
 double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& assembly, const Loadout* choice,
                       int focus, V& centre) {
+    bent = {};
     moving.origin = {};
     for (auto& v : moving)
         v.clear();
@@ -4621,9 +4631,10 @@ double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& 
         launchStack(m, *choice, 0, 0., focus);
     else if (id == scanHull)
         shipShell(m, choice ? *choice : g.flight.kit, false, 0., focus, 0., focus == 6 ? 1. : 0.);
-    else if (id == scanEV)
+    else if (id == scanEV) {
+        noteDamage(g);
         courierEV(m, nullptr, 0., 0., coachPaint(g.coach), false, true, g.coach, 0.);
-    else if (id <= scanDonor && id > scanDonor - int(nodes.size()))
+    } else if (id <= scanDonor && id > scanDonor - int(nodes.size()))
         wreck(m, scanDonor - id);
     else if (!assembly.empty()) {
         if (assembly.front().onboard()) {
@@ -4671,6 +4682,7 @@ void Scene::vehicleView(const Game& g) {
     // ground. The tower and train can occlude the rocket and its reflection.
     const bool placed = g.padStack();
     if (!placed) {
+        bent = {};
         moving.origin = {};
         for (auto& a : moving)
             a.clear();
@@ -4752,6 +4764,7 @@ void Scene::vehicleView(const Game& g) {
 }
 // Cockpit coordinates are camera-relative, with x/y scaled by the view frustum.
 void Scene::console(const Game& g, int width, int height) {
+    bent = {};
     moving.origin = {};
     for (auto& a : moving)
         a.clear();

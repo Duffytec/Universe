@@ -213,6 +213,14 @@ struct Scene {
     double staticRadius = 0., staticReach = 0.;
     std::vector<Bounds> bounds;
     Lists moving;
+    // References only the player's body and glazing. Other moving
+    // instances, including identical cars, still batch against stock meshes.
+    struct CarPart {
+        int shape = -1;
+        size_t at = 0;
+    };
+    std::array<CarPart, 2> bent{};
+    void noteDamage(const Game&);
     std::vector<Plant> plants, avenue;
     struct Urban {
         uint64_t serial = 0;

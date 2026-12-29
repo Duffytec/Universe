@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1578;
+constexpr int lastScene = 1627;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -211,6 +211,51 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1624 && n <= 1627) {
+        g = Game{};
+        startExercise(g, Exercise::Drive);
+        g.toastTime = 0.;
+        if (n == 1624 || n == 1625) {
+            // Real contact, from the same setup as the traffic test.
+            auto lead = g.traffic.pose(3);
+            g.car = {lead.pos - forward(lead.yaw) * 8.72, lead.yaw};
+            g.velocity = 23.;
+            Control c;
+            c.move = 1.;
+            for (int i = 0; i < (n == 1624 ? 19 : 135); ++i)
+                g.step(c);
+            g.panSurface = -1.69;
+            g.tiltSurface = .101;
+            g.distanceFactor = .77;
+        } else {
+            g.car.pos.z = 27.;
+            g.panSurface = 2.46;
+            g.tiltSurface = .101;
+            g.distanceFactor = .64;
+        }
+        return g;
+    }
+    if (n >= 1579 && n < 1624) {
+        g = Game{};
+        startExercise(g, Exercise::Drive);
+        g.car.pos.z = 27.;
+        int hit = (n - 1579) / Game::coachCount;
+        g.coach = (n - 1579) % Game::coachCount;
+        auto& shell = g.panels[g.coach];
+        if (hit == 1)
+            shell.strike(20., 0., 1., 0., 1.);
+        if (hit == 2)
+            shell.strike(21., -1., 0., -1., .07);
+        if (hit == 3)
+            shell.strike(19.5, 0., -1., .41, -1.);
+        if (hit == 4)
+            shell.strike(21., .624, .781, .63, .79);
+        g.panSurface = hit == 2 ? 1.56 : hit == 3 ? -.55 : hit == 4 ? -2.194 : 2.46;
+        g.tiltSurface = .101;
+        g.distanceFactor = .64;
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 1564 && n <= 1578) {
         g = Game{};
         startExercise(g, Exercise(int(Exercise::AvenueDay) + (n - 1564) % 5));
@@ -4776,6 +4821,12 @@ struct Controller {
             } else
                 game.command(Command::Alternate);
             break;
+        case GLFW_KEY_BACKSPACE:
+            if (game.roadSeat()) {
+                ui.driver.release();
+                game.repairCoach();
+            }
+            break;
         case GLFW_KEY_R:
             ui.driver.release();
             ui.scout.release();
@@ -5510,6 +5561,15 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 }
                 g.step(in);
                 g.step(in);
+            } else if ((n >= 1579 && n < 1624) || n == 1626 || n == 1627) {
+                // Identical cameras and traffic. 1579 is pristine, 1588
+                // retains a dent, 1626 stresses one rewrite per frame and
+                // 1627 makes its only contact after the warm-up.
+                if (n == 1626)
+                    g.panels[0].dent[0] = g.panels[0].dent[1] = uint8_t((i & 1) ? 241 : 242);
+                if (n == 1627 && i == frames / 2)
+                    g.panels[0].strike(20., 0., 1., 0., 1.);
+                g.panSurface = 2.46 + .12 * sin(i * .019);
             } else if (n >= 1178 && n <= 1185) {
                 // 1.536 km at a fixed heading and height. This benchmark
                 // exercises both atlas scales, streamed geometry and rebases.
@@ -5749,6 +5809,9 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 trace << ',' << phase.cityBytes << ',' << phase.cityVisible << '\n';
             }
         }
+        if (n >= 1579 && n <= 1627)
+            out << "Body press generations " << r.press.generations << ", stream bytes " << r.press.bytes
+                << "\n";
         checkGL("benchmark");
         double mem = 0, peak = 0;
 #ifdef _WIN32

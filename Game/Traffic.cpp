@@ -144,6 +144,36 @@ Pilot Traffic::pose(int i) const {
         return routes[circuit(i)].frame(ordinal(i), localStep);
     return roadAt(travel(i));
 }
+double Traffic::clearView(V pivot, double yaw, double pitch, double reach) const {
+    // Lift the boom smoothly over passing cars. Test each nearby box
+    // once, independently of the number of terrain samples on the boom.
+    if (pitch < -.81 || reach < 2.41)
+        return pitch;
+    V boom = -forward(yaw), lateral = right(yaw);
+    double adjusted = pitch, limit = reach * cos(pitch);
+    int start = std::abs(pivot.x - 64.) < 85. + reach && std::abs(pivot.z + 10.) < 112. + reach ? 0 : count;
+    double range2 = (reach + 4.) * (reach + 4.);
+    for (int i = start; i < total(); ++i) {
+        auto other = pose(i);
+        V d = other.pos - pivot;
+        if (d.Dot(d) > range2)
+            continue;
+        double t = d.Dot(boom);
+        if (t < .05)
+            continue;
+        double along = std::abs(forward(other.yaw).Dot(boom)), side = std::abs(right(other.yaw).Dot(boom));
+        double enter = t - 2.41 * along - 1.11 * side;
+        double edge = std::abs(d.Dot(lateral)) - 1.11 * along - 2.41 * side;
+        if (enter >= limit + 1.6 || edge >= 1.63)
+            continue;
+        double rise = std::min(.79, atan2(d.y + 2.32, std::max(1.13, enter - .18)));
+        if (-rise >= adjusted)
+            continue;
+        double weight = smooth((1.63 - edge) / 1.46) * smooth((limit + 1.6 - enter) / 1.51) * smooth(t / 1.51);
+        adjusted = std::min(adjusted, pitch - weight * (rise + pitch));
+    }
+    return adjusted;
+}
 void Traffic::refresh() {
     static_assert(count < 32);
     field.fill(0);
@@ -747,7 +777,7 @@ void Traffic::update(double dt, V walker, V remote, V remoteVel, double yaw, V w
     }
 }
 double Traffic::contact(V& p, double yaw, double width, double depth, double height, double mass, V& velocity,
-                        double* spin) {
+                        double* spin, Bodywork* panels) {
     int i = tileX(p.x), j = tileZ(p.z);
     bool port = i >= 0 && j >= 0 && i < columns && j < rows;
     if (port && (p.y > 2.43 || p.y + height < 0.))
@@ -836,6 +866,13 @@ double Traffic::contact(V& p, double yaw, double width, double depth, double hei
             }
             after = std::min(after, std::max(0., (room - .06) / period));
             double next = after * align - velocity.Dot(axis) + .041 * closing;
+            if (panels && next > 3.25) {
+                // The speed paid by this car is smaller than full closing
+                // speed when the other vehicle can move. Use its contact
+                // normal and the projected centres to locate the strike.
+                panels->strike(next, -axis.Dot(r), -axis.Dot(f), std::clamp(-d.Dot(r) / (2. * width), -1., 1.),
+                               std::clamp(-d.Dot(f) / (2. * depth), -1., 1.));
+            }
             velocity += axis * std::max(0., next);
             if (spin) {
                 double arm = std::clamp(d.Dot(f), -depth, depth) * axis.Dot(r) -

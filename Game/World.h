@@ -3,6 +3,7 @@
 #include "Geography.h"
 #include "Orbit.h"
 #include "Drive.h"
+#include "Bodywork.h"
 #include "Echo.h"
 #include "Throat.h"
 #include "Quad.h"
@@ -265,9 +266,10 @@ struct Traffic {
     double steer(int i) const;
     bool braking(int i) const;
     Pilot pose(int i) const;
+    double clearView(V pivot, double yaw, double pitch, double reach) const;
     // Harbour broad phase reads a 12 m cell. Other towns test only nearby street edges.
     double contact(V& p, double yaw, double width, double depth, double height, double mass, V& velocity,
-                   double* spin = nullptr);
+                   double* spin = nullptr, Bodywork* panels = nullptr);
     void save(std::ostream& f) const;
     bool load(std::istream& f);
 
@@ -693,6 +695,8 @@ struct Game {
     // These road bodies share one wheelbase, drivetrain and collision frame.
     static constexpr int coachCount = 9;
     int coach = 0;
+    std::array<Bodywork, coachCount> panels{};
+    void repairCoach();
     bool hatchOpen = false;
     double hatch = 0.;
     bool hatchAvailable() const {
@@ -729,7 +733,7 @@ struct Game {
     struct RoadMotion {
         std::array<Tyre, 6> tyres{};
         bool initialized = false, assist = true, pedalBrake = false;
-        double intervention = 0., sliding = 0., skid = 0.;
+        double intervention = 0., sliding = 0., skid = 0., shock = 0.;
         double drive = 0., lateral = 0., accel = 0., jerk = 0., heave = 0., heaveRate = 0., pitch = 0.,
                pitchRate = 0., roll = 0., rollRate = 0., tireSlip = 0.;
     } motion;

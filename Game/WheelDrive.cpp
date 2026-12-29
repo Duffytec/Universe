@@ -178,6 +178,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     d.tireSlip = d.sliding = 0.;
     d.intervention = std::max(0., d.intervention - dt);
     d.skid = std::max(0., d.skid - dt * 4.);
+    d.shock = std::max(0., d.shock - dt * 5.8);
     for (int i = 0; i < n; ++i) {
         auto& w = d.tyres[i];
         w.normal *= normal / std::max(1.e-6, total);
@@ -235,12 +236,49 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     double w = (u + velocity) * .5;
     double heading = seat.yaw + turnRate * dt * .5;
     V travel = forward(heading) * (w * dt * cos(grade)) + right(heading) * ((v + d.lateral) * .5 * dt);
-    moveGround(travel);
+    // The ground solver checks the centre in two axes. Probe the leading
+    // bumper as well, with one extra test on clear road. Never pin a car
+    // that was parked with its nose already over a kerb or inside a post.
+    V allowed = travel;
+    if (!rover && !site() && travel.Dot(travel) > 1.e-12) {
+        V lead = p + dir * (w >= 0. ? 1.12 : -1.12);
+        if (!clearSurface(lead + travel, lead, Mode::Car) && clearSurface(lead, lead, Mode::Car)) {
+            V clipped = lead;
+            moveSurface(clipped, travel, Mode::Car);
+            allowed = clipped - lead;
+        }
+    }
+    moveGround(allowed);
     if (!site()) {
         V velocityNow = dir * velocity + side * d.lateral;
+        double barrier = 0.;
+        if (!rover) {
+            // The component rejected by the sweep points into the barrier.
+            // Preserve the tangential speed so a scrape does not stop the car.
+            V rejected = travel - (seat.pos - p);
+            V into{std::abs(rejected.x) > 1.e-6 ? velocityNow.x : 0., 0.,
+                   std::abs(rejected.z) > 1.e-6 ? velocityNow.z : 0.};
+            if (into.Dot(into) > 1.e-6) {
+                barrier = length(into);
+                V n = into / barrier;
+                double x = n.Dot(side), z = n.Dot(dir);
+                panels[coach].strike(barrier, x, z, x * 1.9, z * 1.42);
+                velocityNow -= into * 1.041;
+            }
+        }
         double impact = traffic.contact(seat.pos, seat.yaw, rover ? 1.147 : 1.038, rover ? 1.998 : 2.314,
-                                        rover ? 1.54 : 1.77, mass, velocityNow, &turnRate);
+                                        rover ? 1.54 : 1.77, mass, velocityNow, &turnRate,
+                                        rover ? nullptr : &panels[coach]);
+        impact = std::max(impact, barrier);
         if (impact > .0) {
+            // Couple the actual velocity change into the existing damped
+            // struts, including the driver's eye, without a screen effect.
+            if (!rover && impact > 1.25) {
+                double dv = velocityNow.Dot(dir) - velocity, sideStep = velocityNow.Dot(side) - d.lateral;
+                d.pitchRate = std::clamp(d.pitchRate + .043 * dv, -.91, .91);
+                d.rollRate = std::clamp(d.rollRate - .056 * sideStep, -1.08, 1.08);
+                d.shock = std::max(d.shock, saturate((std::hypot(dv, sideStep) - 1.25) / 12.));
+            }
             velocity = std::clamp(velocityNow.Dot(dir), -32., 52.);
             d.lateral = std::clamp(velocityNow.Dot(side), -29., 29.);
             d.heaveRate = std::clamp(d.heaveRate + .027 * impact, -1.4, 1.4);

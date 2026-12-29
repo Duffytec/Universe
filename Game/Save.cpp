@@ -15,7 +15,12 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 35\n"
+    // Keep a clean car's save readable by the preceding game. Moving to
+    // another range or carrying dents is the only format upgrade here.
+    bool damaged =
+        std::any_of(panels.begin(), panels.end(), [](const Bodywork& car) { return car.peak() != 0; });
+    int version = damaged ? 36 : launch.rangeId ? 35 : 34;
+    f << std::setprecision(17) << "FARTIDE " << version << "\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -116,7 +121,15 @@ bool Game::save(const fs::path& path) const {
         vec(wash.spin);
         f << wash.wet << " " << wash.quiet;
     }
-    f << "\nPORT " << launch.rangeId << "\nEND\n";
+    if (version >= 35)
+        f << "\nPORT " << launch.rangeId;
+    if (damaged) {
+        f << "\nPANELS";
+        for (const auto& body : panels)
+            for (auto dent : body.dent)
+                f << " " << int(dent);
+    }
+    f << "\nEND\n";
     f.close();
     if (!f)
         return false;
@@ -192,7 +205,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 35))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 36))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -481,6 +494,17 @@ bool Game::load(const fs::path& path) {
     }
     if (v >= 35 && (!(f >> tag >> g.launch.rangeId) || tag != "PORT" || !bounded(g.launch.rangeId, spaceports)))
         return false;
+    if (v >= 36) {
+        if (!(f >> tag) || tag != "PANELS")
+            return false;
+        for (auto& body : g.panels)
+            for (auto& dent : body.dent) {
+                int value;
+                if (!(f >> value) || !bounded(value, 255))
+                    return false;
+                dent = uint8_t(value);
+            }
+    }
     if (p == 6) {
         if (!g.launch.running) {
             if (length(g.launch.port().spin.Cross(g.launch.p.r) - g.launch.p.v) > 1.e-6)

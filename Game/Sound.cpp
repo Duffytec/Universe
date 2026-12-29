@@ -71,6 +71,7 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent, double
     double slip = 0.;
     if (g.mode == Mode::Car && !g.onMoon()) {
         const auto& d = g.motion;
+        impact = std::max(impact, .49 * d.shock * d.shock);
         double surface = 0.;
         int n = g.work.pilot ? 6 : 4;
         for (int k = 0; k < n; ++k)
