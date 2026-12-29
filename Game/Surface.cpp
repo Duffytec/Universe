@@ -92,7 +92,10 @@ double knot(int site, double x, double z, bool bed) {
         double coast = -25. * smooth((edge - 15.) / 38.) - 18. * smooth((edge - 35.) / 37.) -
                        61. * smooth((edge - 40.) / 48.);
         double bank = 8. * smooth((std::abs(x) - 10.) / 14.) * (1. - smooth((edge - 16.) / 35.));
-        return (coast + strata + bank) * smooth((hypot(x, z + 12.) - 4.) / 11.);
+        // A basalt shoulder overlooking the central cut. The ridge is dry
+        // even when the flat landing ground is washed over at high tide.
+        double headland = 7.56 * smooth((14. - hypot(x + 19., .83 * (z + 13.))) / 13.);
+        return (coast + strata + bank + headland) * smooth((hypot(x, z + 12.) - 4.) / 11.);
     }
     if (site == 3) {
         if (d >= 329.)
@@ -131,7 +134,7 @@ double knot(int site, double x, double z, bool bed) {
     return d <= 217. ? low : low + (uplands(x, z) - low) * smooth((d - 217.) / 269.);
 }
 constexpr double gravity = 9.81, planetMetres = 6371000., ecc = .00029;
-constexpr double meanDepth = 88., pulse = 92., closestAt = 48.;
+constexpr double meanDepth = 88., pulse = breakerInterval, closestAt = 48.;
 double cycle() {
     return 2 * pi * massTime * std::pow(orbitM, 1.5) * sqrt(1. - 3. / orbitM);
 }
@@ -324,13 +327,22 @@ Tide tideAt(double t) {
     double until = age <= 0 ? std::abs(age) : pulse - age;
     return {height, amp, until, 99. - age * speed, speed, period, range};
 }
+// The bore slows on the shelf. The quadratic travel-time correction
+// corresponds to c(z) = c_deep / (1 + 2*(57-z)/53). Coast, flow and the
+// shader all use this retarded phase rather than displacing the sea uphill.
+double Tide::phaseDistance(double x, double z) const {
+    double shelf = std::clamp(57. - z, 0., 98.);
+    return z - centre + 7. * sin(.029 * x) + 2.3 * sin(.081 * x) - shelf * shelf / 53.;
+}
 double Tide::level(double x, double z) const {
-    double h = z - centre + 7. * sin(.029 * x) + 2.3 * sin(.081 * x);
+    double h = phaseDistance(x, z);
     double k = sqrt(3. * amplitude / (4. * meanDepth * meanDepth * meanDepth));
     double fall = 1. / cosh(std::clamp(k * h * (h < 0 ? 2.96 : 1.14), -16., 16.));
-    double damping = smooth((z + 5.) / 69.);
-    // The solitary-wave profile is a bounded approximation. Only one crest
-    // is needed on the visible shelf. Attenuate before reusing the grid.
+    // A fraction of the broken crest runs up the saddle. The flanking
+    // spurs take energy out of the incoming water and shelter the lookout.
+    double wash = .307 * smooth((z + 39.) / 28.);
+    double damping = wash + (1. - wash) * smooth((z + 4.) / 68.);
+    damping *= 1. - .64 * smooth((std::abs(x) - 10.) / 9.) * (1. - smooth((z - 4.) / 27.));
     damping *= smooth((centre + 336.) / 198.) * (1. - smooth((centre - 1340.) / 406.));
     return height + amplitude * fall * fall * damping;
 }
@@ -347,13 +359,14 @@ void Game::waitOnShore(double seconds) {
     if (system != 1 || mode != Mode::Foot || phase != Phase::Ground || !mapped() || !(seconds > 0.))
         return;
     double delay = std::min(seconds, ocean().period);
+    passBreakers(delay);
     earth += delay * ratio();
     proper += delay;
     stepSatellites(delay);
     swim = {};
     water = {};
     ripples.stop();
-    body = {pads[1] + V(0, 0, 6), pi - .12, .29};
+    body = {lookout, 2.38, .124};
     body.pos.y = floorAt(body.pos);
     vertical = 0.;
     say("已在高地等到所选时刻   /   M 查看潮汐");

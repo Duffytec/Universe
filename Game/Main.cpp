@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1385;
+constexpr int lastScene = 1403;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -211,6 +211,16 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1386 && n <= 1403) {
+        const int j = n - 1386;
+        shoreTrial(g, j >= 9);
+        constexpr double times[] = {45., 48., 50., 51.3, 52.66, 53.72, 54.6, 55.86, 61.};
+        const int frames = int(std::round((times[j % 9] - g.proper) / tick));
+        for (int k = 0; k < frames; ++k)
+            g.step({});
+        g.toastTime = 0.;
+        return g;
+    }
     if (n == 1) {
         g.body = {{-4., 0, 12}, -.96, .07};
     }
@@ -4158,6 +4168,17 @@ struct Controller {
             ui.drag = false;
             if (!game.factory)
                 cursor();
+            return;
+        }
+        if (ui.trial && runningExercise == int(Exercise::Swell) && game.phase == Phase::Ground &&
+            game.system == 1 && k >= GLFW_KEY_1 && k <= GLFW_KEY_4) {
+            game = Game{};
+            if (k == GLFW_KEY_3)
+                startExercise(game, Exercise::Swell);
+            else
+                shoreTrial(game, k == GLFW_KEY_2, k == GLFW_KEY_4);
+            ui.actions.clear();
+            cursor();
             return;
         }
         if (game.alpine && game.mode == Mode::Foot && k >= GLFW_KEY_1 && k <= GLFW_KEY_3) {

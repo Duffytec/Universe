@@ -88,6 +88,7 @@ inline const V fabricator(-5.5, 0, -7.);
 inline const V pads[3] = {{-0.5, 0, -32}, {0, 0, -12}, {0, 0, -12}};
 inline const V launchDeck(-78., 4., -54.);
 inline const V beacon(-3, 0, 12);
+inline const V lookout(-19., 0., -13.);
 inline const V initial(0, 0, 16);
 inline const V blackHole = lightSource(1);
 constexpr double spacing = 2.;
@@ -96,8 +97,10 @@ double groundHeight(double x, double z);
 double surfaceHeight(int site, double x, double z);
 struct Tide {
     double height, amplitude, until, centre, speed, period, range;
+    double phaseDistance(double x, double z) const;
     double level(double x, double z) const;
 };
+constexpr double breakerInterval = 92.;
 Tide tideAt(double local);
 double nextBreaker(double local);
 V surveySite(int index);
@@ -337,6 +340,19 @@ struct Game {
         double stop = 0.;
         bool unsafe() const { return wet || unstable || occupied; }
     } approach;
+    // Local SI frame, only active once a wave reaches the landed ship.
+    // parking is the mass centre projected down by lunarCabin() metres.
+    struct HullMotion {
+        Quaternion pose{};
+        V velocity{}, spin{};
+        double quiet = 0., wet = 0.;
+        bool free = false;
+        V up() const { return pose.turn({0., 1., 0.}); }
+        bool tipped() const { return free && up().y < .3; }
+    } wash;
+    bool touchdownHold = false;
+    bool recoverShore();
+    void passBreakers(double elapsed);
     void requestApproach();
     void startVertical(bool rising);
     void stepVertical(const Control&, double dt);

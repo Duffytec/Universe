@@ -19,7 +19,7 @@ void main(){
     float seed=jet.w*16.+float(bead);
     vec3 r=dice(seed),q=dice(seed+71.23);
     float life=start.w+.025*r.y;
-    float lift=(.61+1.48*r.x)*sqrt(jet.z);
+    float lift=(.61+1.48*r.x)*sqrt(jet.z)*(1.+.61*smoothstep(1.,2.6,jet.z));
     vec3 v=vec3(jet.x,lift,jet.y);
     v.xz*=.54+.67*r.z;
     v.xz+=(q.xy-.5)*3.55*jet.z;

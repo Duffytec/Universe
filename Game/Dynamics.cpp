@@ -44,13 +44,18 @@ struct Sea {
         // On the beach the advancing bore is dissipative. Water stored
         // on the shelf drains seaward behind the crest; its impulse scales
         // with incident transport, and vanishes between crests.
-        double age = (p.z - tide.centre + 7. * sin(.029 * p.x) + 2.3 * sin(.081 * p.x)) / tide.speed;
+        double age = tide.phaseDistance(p.x, p.z) / tide.speed;
         double shoal = 1. - smooth((p.z - 9.) / 78.);
+        double swash = 1. - smooth((p.z - 5.) / 43.);
+        // Shallower depth increases the horizontal flow under the lip.
+        // Cap transport at the local propagation speed on the run-up.
+        double c = tide.speed / (1. + 2. * std::max(0., 57. - p.z) / 53.);
+        q += swash * (std::min(c * .516, tide.speed * eta / (49. + eta)) - q);
         double front = 1. - smooth((age + .05) / (2.25 - 1.43 * shoal));
         double envelope = smooth((age + .17) / (3. - 1.98 * shoal)) *
-                          smooth((11.1 - 6.8 * shoal - age) / (5.1 - 3. * shoal)) * smooth((p.z + 4.) / 31.);
-        double drainage =
-            envelope * (.29 - .038 * shoal) * tide.speed * tide.amplitude / (88. + tide.amplitude);
+                          smooth((11.1 - 6.8 * shoal - age) / (5.1 - 3. * shoal)) * smooth((p.z + 37.) / 26.);
+        double drainage = envelope * (.29 - .038 * shoal + .213 * swash) * tide.speed * tide.amplitude /
+                          (88. + tide.amplitude);
         double transport = drainage - q * (.09 + .91 * front);
         double atten = exp(-.014 * depth);
         double vx = .18 * transport * cos(.059 * p.x) + .09 * sin(t);
@@ -67,6 +72,153 @@ struct Sea {
         return V(vx, std::clamp(rate + .986 * dy, -14., 19.), transport) * atten;
     }
 };
+// Analytic incident waves and rigid-body response are separate. A light
+// submerged volume quadrature only runs while water can reach this ship.
+// The same world-space velocity is used by swimmers and floating cargo.
+void landedShip(Game& g, const Sea& sea, double dt) {
+    if (sea.site != 1 || g.stage != 5)
+        return;
+    auto& m = g.wash;
+    const auto& kit = g.flight.kit;
+    V dims = kit.body().span;
+    const V up(0., 1., 0.);
+    const double r = g.lunarCabin(), kg = g.flight.mass();
+    V centre = g.pad() + up * r;
+    // Until wet, sample neither the contact hull nor the ground between
+    // breakers. This bound includes wind and the local disturbance mesh.
+    if (!m.free || m.quiet > .71) {
+        if (sea.tide.height + sea.tide.amplitude + 2.9 < centre.y - length(dims) * .56 ||
+            sea.tide.centre > centre.z + 205. || sea.tide.centre < -335.)
+            return;
+        double probe = .5 * std::max(dims.x, dims.z);
+        double level = std::max({sea.level(centre.x, centre.z + probe), sea.level(centre.x, centre.z - probe),
+                                 sea.level(centre.x, centre.z)});
+        if (level + .48 < g.pad().y)
+            return;
+    }
+    Quaternion q = m.free ? m.pose : Quaternion::view(g.approach.yaw, 0.);
+    const double sx = dims.x, sy = dims.y, sz = dims.z;
+    // The wings and engine bells are open to water. Only the sealed cabin
+    // and tanks contribute volume. Cargo changes inertia and draft.
+    const double litres = sx * sy * sz * (kit.orbiter() ? 174. : kit.imported() ? 368. : 322.);
+    const double displaced = 1.025 * litres / kg;
+    V inertia{.060 * (sy * sy + sz * sz), .052 * (sx * sx + sz * sz), .061 * (sx * sx + sy * sy)};
+    auto angular = [&](V moment) {
+        V d = q.local(moment);
+        return q.turn({d.x / inertia.x, d.y / inertia.y, d.z / inertia.z});
+    };
+    const double width = (kit.orbiter() ? .21 : .307) * sx;
+    const double step = 1. / 12.;
+    V acceleration{}, torque{};
+    V hit{}, slip{};
+    double wet = 0., spray = 0., waterline = 0.;
+    for (int i : {-1, 1})
+        for (int j : {-1, 1})
+            for (int k : {-1, 0, 1}) {
+                V arm = q.turn({i * width, sy * .235 * j, sz * .342 * k});
+                V p = centre + arm;
+                double h = sea.level(p.x, p.z);
+                double part = saturate(.5 + (h - p.y) / (.495 * sy));
+                if (part <= 0.)
+                    continue;
+                wet += part * step;
+                double lift = 0.;
+                V flow = sea.current(p, h, lift);
+                V u = flow - m.velocity - m.spin.Cross(arm);
+                double speed = length(u);
+                V dir = q.local(u) / std::max(.01, speed);
+                double area =
+                    (std::abs(dir.z) * sx * sy + std::abs(dir.y) * sx * sz + std::abs(dir.x) * sy * sz) * .69;
+                double drag = .5 * 1025. * 1.08 * area * speed / kg;
+                V a = (up * (displaced * std::max(0., gravity + .68 * lift)) + u * (drag / (1. + drag * dt))) *
+                      (part * step);
+                acceleration += a;
+                torque += arm.Cross(a);
+                double energy = std::min(1.5, speed * .145) * saturate(1. - std::abs(h - p.y) / sy);
+                if (energy > spray) {
+                    hit = p;
+                    slip = -u;
+                    spray = energy;
+                    waterline = h;
+                }
+            }
+    if (wet <= 0. && (!m.free || m.quiet > .71))
+        return;
+    bool first = m.wet < .047 && wet >= .047;
+    m.free = true;
+    m.wet = wet;
+    if (spray > .08)
+        g.water.add(g.eye(), hit, std::clamp(width, .8, 2.), spray, slip, WaterFrame::Bow, waterline);
+    m.velocity += (acceleration - up * gravity) * dt;
+    m.spin = (m.spin + angular(torque) * dt) * std::exp(-dt * (.087 + 1.2 * wet));
+    double speed = length(m.velocity), rate = length(m.spin);
+    if (speed > 38.)
+        m.velocity *= 38. / speed;
+    if (rate > 4.8)
+        m.spin *= 4.8 / rate;
+    centre += m.velocity * dt;
+    q = Quaternion::axis(m.spin * dt) * q;
+    q.normalize();
+    // Contact points on the gear and the cabin roof make over-centre
+    // rotation possible. Never use the triangle meshes for impact tests.
+    std::array<V, 8> contacts;
+    int count = 0;
+    double penetrate = 0.;
+    for (int i : {-1, 1})
+        for (int j : {-1, 1})
+            for (int k : {-1, 1}) {
+                V arm = q.turn({i * (j > 0 ? .33 : .36) * sx, j * r, k * (j > 0 ? .36 : .411) * sz});
+                V p = centre + arm;
+                double dz = surfaceHeight(1, p.x, p.z) - p.y;
+                if (dz < -.014)
+                    continue;
+                penetrate = std::max(penetrate, dz);
+                contacts[count++] = arm;
+            }
+    centre.y += penetrate;
+    auto impulse = [&](V arm, V dir, double speed) {
+        auto a = angular(arm.Cross(dir));
+        double j = speed / std::max(1., 1. + dir.Dot(a.Cross(arm)));
+        m.velocity += dir * j;
+        m.spin += a * j;
+        return j;
+    };
+    double normal = 0.;
+    for (int pass = 0; pass < 3; ++pass)
+        for (int i = 0; i < count; ++i) {
+            auto arm = contacts[pass == 1 ? count - 1 - i : i];
+            V slip = m.velocity + m.spin.Cross(arm);
+            if (slip.y >= 0.)
+                continue;
+            double j = impulse(arm, up, -slip.y * (pass == 0 && slip.y < -2. ? 1.07 : 1.));
+            normal += j;
+            slip = m.velocity + m.spin.Cross(arm);
+            slip.y = 0.;
+            double v = length(slip);
+            if (v > 1.e-6) {
+                V t = -slip / v;
+                double eff = 1. + t.Dot(angular(arm.Cross(t)).Cross(arm));
+                impulse(arm, t, std::min(v, (.59 - .25 * wet) * j * eff));
+            }
+        }
+    if (normal > 1.4)
+        ++g.water.contacts;
+    if (count && !wet && length(m.velocity) < .105 && length(m.spin) < .051) {
+        m.quiet = std::min(.72, m.quiet + dt);
+        if (m.quiet > .71)
+            m.velocity = m.spin = V{};
+    } else
+        m.quiet = 0.;
+    if (first)
+        g.say("浪已冲上岸    R 撤到高地");
+    if (m.pose.turn(up).y >= .3 && q.turn(up).y < .3)
+        g.say("飞船倾覆    退浪后按 R 扶正回收");
+    m.pose = q;
+    g.approach.parking = centre - up * r;
+    V face = q.turn({0., 0., -1.});
+    if (std::abs(face.y) < .9999)
+        g.approach.yaw = azimuth(face);
+}
 struct Probe {
     double wet = 0., surface = dry, pitch = 0., bank = 0., lift = 0.;
     V flow{};
@@ -111,6 +263,46 @@ void integrate(V& v, const Probe& q, double kg, double litres, V size, double dt
     double speed = length(v);
     if (speed > 63.)
         v *= 63. / speed;
+}
+// For isolated upright prints the projected box rotates with the part.
+// Hinged and welded objects already have a hydrostatic righting model.
+bool uprightPrint(const Piece& p) {
+    return p.site == 1 && p.order.socket == Loose && p.first < 0 && !p.rover() && p.helm < 0 &&
+           p.size.y > 1.16 * std::max(p.size.x, p.size.z);
+}
+V waterBox(const Piece& p) {
+    if (!uprightPrint(p))
+        return p.size;
+    double c = std::abs(cos(p.pitch)), s = std::abs(sin(p.pitch));
+    double a = std::abs(cos(p.bank)), b = std::abs(sin(p.bank));
+    double y = a * p.size.y + b * p.size.x;
+    return {a * p.size.x + b * p.size.y, c * y + s * p.size.z, c * p.size.z + s * y};
+}
+// Overdamped tipping around the down-current edge. Compare the moment of
+// drag at mid-draft with the righting moment of the net weight. Once the
+// centre crosses the pivot the print comes to rest on the other face;
+// pitch and bank are also the persistent state, including mid-roll saves.
+void topple(const Piece& p, const Probe& q, V slip, double& pitch, double& bank) {
+    if (!uprightPrint(p))
+        return;
+    double x = right(p.yaw).Dot(slip), z = forward(p.yaw).Dot(slip);
+    double side = std::abs(x) * p.size.z, bow = std::abs(z) * p.size.x;
+    const bool across = std::abs(p.bank) > .74 || (std::abs(p.pitch) < .74 && side > bow);
+    double width = across ? p.size.x : p.size.z, along = across ? p.size.z : p.size.x;
+    double a = across ? p.bank : p.pitch, flow = across ? x : z;
+    double& desired = across ? bank : pitch;
+    if (std::abs(a) > .74) {
+        desired = std::copysign(.5 * pi, a) + .41 * desired;
+        return;
+    }
+    if (q.wet < .025 || std::abs(flow) < .75)
+        return;
+    double draft = std::min(.87, q.wet) * p.size.y;
+    double moment = .25 * 1025. * 1.12 * along * draft * draft * flow * flow;
+    double load = gravity * std::max(.08 * p.kg, p.kg - 1.025 * p.displaced * q.wet);
+    double over = moment / (.5 * load * width) - 1.;
+    if (over > 0.)
+        desired = -std::copysign(std::min(5.8, over + .88), flow);
 }
 void restOn(V& p, V& v, double floor, double dt, double grip = 6.) {
     if (p.y > floor)
@@ -433,10 +625,97 @@ double Game::immersed() const {
     V pos = eye();
     return smooth((waterAt(pos) - pos.y + .15) / .42);
 }
+// A time jump must not tunnel through a breaker. Integrate just the
+// shore window, at the fixed tick for a hull in contact and a lower
+// rate for unpiloted debris. No avatar, view, particles or economy steps.
+// A whole orbital wait can cover over a thousand swells. Bound its work
+// to the current encounter, largest high water and last encounter.
+void Game::passBreakers(double elapsed) {
+    if (system != 1 || phase != Phase::Ground || !(elapsed > 0.))
+        return;
+    double start = nightTime(), end = start + elapsed;
+    Tide now = tideAt(start);
+    double first = start + now.until;
+    if (now.centre < 99. && now.centre > -625.)
+        first -= (99. - now.centre) / now.speed + now.until;
+    if (first > end + 4.)
+        return;
+    ripples.stop();
+    water = {};
+    double last = first, tallest = first, high = -1.e9;
+    for (double t = first; t <= end + 4.; t += breakerInterval) {
+        Tide peak = tideAt(t);
+        if (peak.amplitude + peak.height > high) {
+            high = peak.amplitude + peak.height;
+            tallest = t;
+        }
+        last = t;
+    }
+    double previous = start;
+    Sea sea(*this);
+    auto setTime = [&](double t) {
+        sea.t = std::fmod(proper + (t - start), 8192.);
+        sea.tide = tideAt(t);
+    };
+    for (double centre : {first, tallest, last}) {
+        double begin = std::max(previous, centre - 4.), finish = std::min(end, centre + 17.);
+        if (finish <= begin)
+            continue;
+        previous = finish;
+        auto peak = tideAt(centre);
+        if (stage == 5 && (peak.height + peak.amplitude + 2.9 > pad().y || (wash.free && wash.quiet < .71))) {
+            double t = begin;
+            while (t < finish) {
+                bool active = wash.free && wash.quiet < .71;
+                double dt = std::min(finish - t, active ? tick : 1. / 20.);
+                t += dt;
+                setTime(t);
+                landedShip(*this, sea, dt);
+                if (wash.quiet > .71 && sea.tide.centre < -320.)
+                    break;
+            }
+        }
+        for (auto& p : work.pieces) {
+            if (p.site != 1 || !p.root() || p.fixed() || flat(p.p, lookout) > 123.)
+                continue;
+            if (p.p.y - p.foot > peak.height + peak.amplitude + 2.7 && p.rest > .7)
+                continue;
+            double t = begin;
+            while (t < finish) {
+                double dt = std::min(finish - t, 1. / 20.);
+                t += dt;
+                setTime(t);
+                V box = waterBox(p);
+                auto q = sample(sea, p.p, box, p.yaw);
+                double pitch = q.pitch, bank = q.bank;
+                p.wet = q.wet;
+                topple(p, q, q.flow - p.v, pitch, bank);
+                integrate(p.v, q, p.mass(), p.volume, box, dt);
+                p.p += p.v * dt;
+                double half = uprightPrint(p) ? .5 * box.y : p.foot;
+                double y = floorAt(p.p) + half;
+                restOn(p.p, p.v, y, dt, 4.6);
+                if (p.p.y <= y + .003 && !p.wet && length(p.v) < .014)
+                    p.rest += dt;
+                else
+                    p.rest = 0.;
+                double a = 1. - exp(-4.3 * dt);
+                p.pitch += std::clamp((pitch - p.pitch) * a, -7.4 * dt, 7.4 * dt);
+                p.bank += std::clamp((bank - p.bank) * a, -7.4 * dt, 7.4 * dt);
+                if (p.rest > .71 && sea.tide.centre < -320.)
+                    break;
+            }
+        }
+    }
+    placeRig(work.pieces, rack);
+    water = {};
+}
 void Game::groundForces(const Control& in, double dt) {
     const Sea sea(*this);
     water = {};
     nearby.clear();
+    if (sea.site == 1)
+        landedShip(*this, sea, dt);
     if (!sailing())
         moveDeck(dt);
     bool walking = mode == Mode::Foot, driving = mode == Mode::Car;
@@ -581,8 +860,10 @@ void Game::groundForces(const Control& in, double dt) {
             droneCharge = std::min(100., droneCharge + dt * 7.);
         if (!p.root())
             continue;
-        double r = .5 * std::max(p.size.x, p.size.z), half = p.foot;
-        V old = p.p, extent(r, p.size.y * .5, r);
+        auto box = waterBox(p);
+        double r = .5 * std::max(box.x, box.z), half = uprightPrint(p) ? box.y * .5 : p.foot;
+        V old = p.p, extent(r, box.y * .5, r);
+        V before = p.v;
         auto registerGroup = [&]() {
             nearby.add(i, old, p.p, extent);
             V d = p.p - old;
@@ -597,9 +878,12 @@ void Game::groundForces(const Control& in, double dt) {
         // a support still exists there. Static quays need no extra updates.
         if (!sea.site && p.rest > .7 && SeaTraffic::channel(p.p) && p.p.y - half > floorAt(p.p) + .035)
             p.rest = 0.;
-        if (p.fixed() || (!pilot && !ridden && p.rest > .7 &&
-                          (sea.site > 1 || (sea.site == 0 && p.p.y - half > -1.61) ||
-                           (sea.site == 1 && p.p.y - half > sea.tide.height + sea.tide.amplitude + 2.7)))) {
+        if (p.fixed() ||
+            (!pilot && !ridden && p.rest > .7 &&
+             (sea.site > 1 || (sea.site == 0 && p.p.y - half > -1.61) ||
+              (sea.site == 1 && (p.p.y - half > sea.tide.height + sea.tide.amplitude + 2.7 ||
+                                 (p.p.y - half > sea.tide.height + 1.15 &&
+                                  (sea.tide.centre > p.p.z + 225. || sea.tide.centre < -336.))))))) {
             ++water.sleeping;
             registerGroup();
             continue;
@@ -610,7 +894,7 @@ void Game::groundForces(const Control& in, double dt) {
             q = skiffMotion(*this, sea, p, in, dt, viewer, sampledLight, light);
             p.wet = q.wet;
         } else {
-            q = sample(sea, p.p, p.size, p.yaw);
+            q = sample(sea, p.p, box, p.yaw);
             p.wet = q.wet;
             if (pilot) {
                 car.pos = p.p - V(0., half, 0.);
@@ -657,7 +941,7 @@ void Game::groundForces(const Control& in, double dt) {
                 }
             }
             p.wet = q.wet;
-            integrate(p.v, q, p.mass(), litres, p.size, dt, dragArea);
+            integrate(p.v, q, p.mass(), litres, box, dt, dragArea);
         }
         p.p += p.v * dt;
         if (q.wet > .01) {
@@ -695,10 +979,11 @@ void Game::groundForces(const Control& in, double dt) {
                 p.rest = 0.;
         } else
             p.rest = 0.;
+        topple(p, q, q.flow - before, pitch, bank);
         double damp = 1. - exp(-dt * (p.rover() ? 7. : 4.3));
         if (!boat || p.p.y <= ground + .003) {
-            p.pitch += (pitch - p.pitch) * damp;
-            p.bank += (bank - p.bank) * damp;
+            p.pitch += std::clamp((pitch - p.pitch) * damp, -7.4 * dt, 7.4 * dt);
+            p.bank += std::clamp((bank - p.bank) * damp, -7.4 * dt, 7.4 * dt);
             if (boat) {
                 auto& drive = all[p.helm].drive;
                 drive.turn *= exp(-dt * 5.);
@@ -732,16 +1017,17 @@ void Game::groundForces(const Control& in, double dt) {
         }
         const auto& child = all[i];
         auto& p = all[child.base];
+        auto box = waterBox(child);
         return {&p.p,
                 &p.v,
-                std::max(.03, .5 * std::max(child.size.x, child.size.z)),
-                .5 * child.size.y,
+                std::max(.03, .5 * std::max(box.x, box.z)),
+                .5 * box.y,
                 p.fixed() ? 0.
                           : 1. / (p.mass() +
                                   (p.helm >= 0 && all[p.helm].id == work.skipper ? PumpDrive::pilotMass : 0.)),
                 work.pilot == p.id ? forward(p.yaw) * velocity : V{},
                 child.p - p.p,
-                p.foot,
+                uprightPrint(p) ? box.y * .5 : p.foot,
                 child.base};
     };
     for (auto pair : nearby.pairs) {

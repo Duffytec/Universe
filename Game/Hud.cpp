@@ -518,8 +518,20 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                 tile(px, y0 + 2, 1, 3, lineColor);
             prev = h;
         }
-        text(warn ? "大浪接近   留在高处" : "外海浪峰通过观测线", left, ry + 78, 14, warn ? gold : faint);
-        text(fmt("%.1f s", tide.until), right, ry + 78, 18, warn ? gold : white, 1.);
+        double shore = -tide.phaseDistance(pads[1].x, pads[1].z) / tide.speed;
+        if (tide.amplitude > 12. && shore < 5.7 && shore > -3.7) {
+            text(g.wash.tipped() ? "飞船倾覆    留在高处"
+                 : shore > 0.    ? "大浪上岸    留在高处"
+                                 : "回流    留在高处",
+                 left, ry + 78, 14, gold);
+            text(fmt("浪高 %.1f m", tide.level(pads[1].x, pads[1].z) - tide.height), right, ry + 78, 15, gold,
+                 1.);
+        } else if (g.wash.tipped() && !warn) {
+            text("飞船倾覆    R 扶正回收", left, ry + 78, 14, gold);
+        } else {
+            text(warn ? "大浪接近   留在高处" : "下次外海浪峰", left, ry + 78, 14, warn ? gold : faint);
+            text(fmt("%.1f s", tide.until), right, ry + 78, 18, warn ? gold : white, 1.);
+        }
     }
     // Anchor objectives in world space. At long range leave the object itself unobscured.
     if (goal.type != Target::None && (near.type != goal.type || near.id != goal.id)) {

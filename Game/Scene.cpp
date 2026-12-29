@@ -4203,6 +4203,12 @@ void Scene::update(const Game& g, bool exterior) {
     }
     if (system != 3 && g.phase == Phase::Ground && g.stage >= 3 && flat(eye, g.pad()) < 500.) {
         Model hull(moving, g.pad(), g.system ? g.approach.yaw : 0.);
+        if (g.system == 1 && g.wash.free) {
+            hull.u = g.wash.pose.turn(X);
+            hull.v = g.wash.pose.turn(Y);
+            hull.w = g.wash.pose.turn(Z);
+            hull.p += (Y - hull.v) * g.lunarCabin();
+        }
         if (g.outpost() && g.pad().y < -1.99) {
             V p = g.pad();
             double tilt = (g.waterAt(p + X * 1.83) - g.waterAt(p - X * 1.83)) / 3.66;

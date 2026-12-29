@@ -57,6 +57,8 @@ uniform int hasTracks;
 uniform vec2 trackOffset,trackCenter;
 uniform sampler2DArray soilColor,soilSlope;
 uniform float seaLevel;
+uniform vec3 tide;
+#include "swash.glsl"
 uniform vec2 climate,geoShift,habitat;
 uniform vec3 eye,sun;
 #include "lamps.glsl"
@@ -1012,6 +1014,13 @@ void main(){
         float fine=texture(noiseMap,coord*.092).g;
         if(world==1){
             float wet=1.-smoothstep(seaLevel-.1,seaLevel+3.7,P.y+1.2*fine);
+            if(tide.x<371. && tide.x>-619. && dist<193.){
+                float d=wavePhase(rock);
+                float age=d/tide.z;
+                float highWater=seaLevel+tide.y*shelfGain(rock)*pulseEnvelope(min(d,0.));
+                float waterMark=1.-smoothstep(-.71,.86,P.y-highWater+.7*(fine-.72));
+                wet=max(wet,waterMark*(1.-smoothstep(2.,13.6,age))*(1.-smoothstep(100.,193.,dist)));
+            }
             base=mix(vec3(.095,.104,.125),vec3(.337,.31,.296),bands*.52+fine*.46);
             base*=.77+.23*smoothstep(.05,.78,n.y)+.053*sin(19.*P.y+bands*11.);
             // Fine basalt striations. Use the same resident rock sample as

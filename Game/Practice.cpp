@@ -32,7 +32,7 @@ const Activity& activity(Exercise e) {
         {"虫洞穿行", "喉道", "W / S 进退     A / D 横移     Q / E 滚转     F 稳定", ""},
         {"黑洞近轨", "卡冈图雅", "句号 加快时间     X 驾驶     M 星图     H 追踪", ""},
         {"海岛垂降", "夜海", "W / S 推力     G 水平制动     空格 悬停推力", ""},
-        {"迎浪游泳", "夜海", "WASD 游动     空格 上浮     Ctrl 下潜     R 回岸", ""},
+        {"迎浪游泳", "夜海", "1 飞船    2 横舱    3 游泳    4 正舱    R 回收", ""},
         {"跨湾进城", "香港 · 跨海桥", "W 起步    A / D 转向    Tab 驾驶位    N 导航", ""},
         {"桥下航行", "香港 · 内湾", "W 推进    A / D 转向    空格 制动    E 下水", ""},
         {"山城高架", "重庆 · 山谷", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
@@ -625,6 +625,40 @@ void StreetTour::start(Game& g) const {
     }
     g.traffic.neighbourhood(0., g.earth, g.active().pos, g.body.pos, g.car.pos, {}, g.car.yaw, {});
     g.toastTime = 0.;
+}
+void shoreTrial(Game& g, bool broadside, bool capsule) {
+    equipTrial(g);
+    g.system = g.route = 1;
+    g.trips = 1;
+    g.focus = 9;
+    g.proper = 45.;
+    g.earth = g.proper * g.ratio();
+    // Both are ordinary player configurations. No keyframes or prescribed
+    // impacts. Each hull rests on the same low ground.
+    if (broadside || capsule)
+        g.flight.kit.pick[Loadout::Cabin] = 4;
+    if (broadside)
+        g.approach.yaw = pi * .5;
+    g.dock();
+    for (int i = 0; i < 2; ++i) {
+        Order buoy;
+        buoy.scale = 1.55;
+        buoy.socket = i == 0 ? Fixed : Loose;
+        g.body = {{-5.85, 0., i == 0 ? -9. : -4.}, pi, 0.};
+        g.body.pos.y = g.floorAt(g.body.pos);
+        g.print(buoy);
+    }
+    Order post;
+    post.face = 1;
+    post.scale = 1.36;
+    g.body = {{-.7, 0., 5.1}, 0., 0.};
+    g.body.pos.y = g.floorAt(g.body.pos);
+    g.print(post);
+    g.body = {{-15.8, 0., -12.0}, 1.567, -.426};
+    g.body.pos.y = g.floorAt(g.body.pos);
+    g.thirdPerson = false;
+    g.say(broadside ? "侧向停船    退浪后 R 回收    4 同舱迎浪"
+                    : "迎浪停船    近岸浮筒已锚固    2 侧向    3 游泳");
 }
 void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
     if (roadGoal)

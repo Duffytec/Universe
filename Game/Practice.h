@@ -96,6 +96,7 @@ struct StreetTour {
     void start(Game& fresh) const;
 };
 void equipTrial(Game&);
+void shoreTrial(Game&, bool broadside, bool capsule = false);
 void startSurvey(Game&, int region, bool onFoot);
 void startExercise(Game&, Exercise, unsigned visit = 0, V* roadGoal = nullptr);
 } // namespace tide

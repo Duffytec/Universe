@@ -832,6 +832,25 @@ void main() {
                     smoothstep(.44,.82,breaker.y)*smoothstep(7.,29.,tide.y);
     float spray=smoothstep(.72,.98,breaker.y*.46+.38*swash+.36*fil+.072*small.r)*smoothstep(3.,30.,tide.y);
     float froth=saturate(churn*(.28+fil)+crest*(.32+.66*fil)+spray*.73+.58*streak);
+    // Advect torn strands of foam over the flooded basalt. The contact line
+    // follows the same height field as the terrain mesh, including backwash.
+    if(max(abs(p.x),abs(p.y))<252. && dist<238.){
+        float depth=wavePos.y-textureLod(earthRaster,p/514.+.5,0.).r;
+        float ramp=smoothstep(.12,3.72,wavePos.y-seaLevel);
+        float bank=1.-smoothstep(.13,1.43+4.05*ramp,depth+small.y*.55);
+        float lip=1.-smoothstep(.09,.58+ramp*.62,depth+.27*small.x);
+        float breakerFoam=ramp*(1.-smoothstep(17.,61.,p.y))*
+                          (1.-smoothstep(6.,23.,depth))*(1.-smoothstep(22.,53.,abs(p.x)));
+        vec2 u=p*vec2(.223,.115)+vec2(.016,.247)*time+small*.119+vec2(.14,-.37)*bubbles;
+        vec2 ragged=texture(noiseMap,u*.221).gb;
+        float fray=.41*ragged.x+.21*ragged.y+.26*fil+.12*bubbles;
+        float lace=1.-smoothstep(.017,.145,abs(fray-.527));
+        float surge=bank*(.093+.385*ramp)+.384*lip+.555*breakerFoam;
+        float air=smoothstep(.448,.807,fray+.125*surge+.14*small.y);
+        froth=max(froth,saturate((.763*air+.359*lace+.056)*surge+
+                 .085*lip*ramp)*(1.-smoothstep(86.,230.,dist)));
+        color+=vec3(.015,.097,.119)*breakerFoam*(1.-froth);
+    }
     color=mix(color,vec3(.882,.904,.875)*(.54+.48*swash)+vec3(.32,.156,.03)*scatter,froth);
     color+=vec3(1.,.86,.691)*.32*pow(saturate(dot(reflected,sun)),327.);
     color=mix(color,vec3(.205,.237,.265),smoothstep(520.,1930.,dist));

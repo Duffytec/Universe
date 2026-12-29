@@ -45,8 +45,9 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
         if (type == GL_FRAGMENT_SHADER && std::string(vs) == "water.vert")
             s.insert(s.find('\n') + 1, "#define TIDAL_GRID\n");
         for (const std::string include :
-             {"stellar.glsl", "optics.glsl", "waves.glsl", "ocean.glsl", "air.glsl", "throat.glsl", "lola.glsl",
-              "survey.glsl", "facade.glsl", "skyline.glsl", "lamps.glsl", "depth.glsl", "horizon.glsl"}) {
+             {"stellar.glsl", "optics.glsl", "waves.glsl", "swash.glsl", "ocean.glsl", "air.glsl",
+              "throat.glsl", "lola.glsl", "survey.glsl", "facade.glsl", "skyline.glsl", "lamps.glsl",
+              "depth.glsl", "horizon.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -1508,6 +1509,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         pr.set("lightCenter", lightCenter - shift);
         pr.set("shadowExtent", shadowExtent);
         pr.set("seaLevel", float(waterline));
+        if (g.site() == 1 && pr.uniforms.count("tide")) {
+            auto water = g.ocean();
+            pr.set("tide", V(water.centre, water.amplitude, water.speed));
+        }
         if (g.site() == 2 || g.site() == 3)
             pr.set("geoShift", float(shift.x), float(shift.z));
         // The shadow-only link may optimize away all non-depth uniforms.
@@ -2452,6 +2457,10 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
             rippleUpdate = ring.sequence;
             rippleTime = g.proper;
         }
+        // Night Sea's existing height-and-normal map reuses the Earth raster
+        // slot during the water pass. Neither world needs the other map here.
+        if (waterVisible)
+            sample(8, elevation[0]);
         auto& swell = background.ocean(patchVisible);
         viewSky(swell);
         if (patchVisible) {
@@ -2470,8 +2479,10 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         glDrawElements(GL_TRIANGLES, patchVisible ? localIndices : oceanIndices, GL_UNSIGNED_SHORT,
                        patchVisible ? reinterpret_cast<void*>(sizeof(GLushort) * oceanIndices) : nullptr);
         sample(9, spectrum);
-        if (waterVisible)
+        if (waterVisible) {
+            sample(8, atlas);
             sample(5, tex[4]);
+        }
         stats.calls++;
         mark(GpuMarkers::Water);
     }
@@ -2664,18 +2675,24 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }
     mark(GpuMarkers::Sky);
-    if (waterVisible && stats.quality > 0 && tide.amplitude > 8. && tide.centre > 26. && tide.centre < 546.) {
-        bool forwardSheet = v.visible({0., waterline + tide.amplitude, tide.centre}, 303.);
+    if (waterVisible && stats.quality > 0 && tide.amplitude > 8. && tide.centre > -268. && tide.centre < 546.) {
+        bool forwardSheet = v.visible({0., waterline + tide.amplitude, std::max(-29., tide.centre)}, 303.);
         if (forwardSheet) {
             viewSky(mist);
+            bool broken = tide.centre < 104.;
+            if (broken)
+                sample(8, elevation[0]);
             glEnable(GL_BLEND);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-            glDrawArraysInstanced(GL_TRIANGLES, 0, 6, 384);
+            glDrawArraysInstanced(GL_TRIANGLES, 0, 6, broken ? 640 : 384);
+            if (broken)
+                sample(8, atlas);
             glDisable(GL_BLEND);
             ++stats.calls;
         }
     }
-    if ((waterVisible || patchVisible) && g.ripples.bursts && g.ripples.site == g.site()) {
+    if ((waterVisible || patchVisible) && g.ripples.bursts &&
+        (g.ripples.site == g.site() || (g.site() == 1 && !g.ripples.active()))) {
         // Batch the entire near field in one draw. Transfer only origins and
         // launch properties. The GPU reconstructs all trajectories analytically.
         const auto& ring = g.ripples;
@@ -2687,7 +2704,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
             if (!v.visible(burst.p, 3.2))
                 continue;
             V d = burst.p - v.pos;
-            if (d.Dot(d) > 22. * 22.)
+            if (d.Dot(d) > (waterVisible ? 35. * 35. : 22. * 22.))
                 continue;
             auto a = data + 8 * count++;
             a[0] = float(d.x);
@@ -2696,7 +2713,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
             a[3] = float(burst.age * Ripples::interval + ring.time);
             a[4] = float(burst.v.x);
             a[5] = float(burst.v.z);
-            a[6] = burst.amount;
+            a[6] = waterVisible ? burst.amount * 1.42f : burst.amount;
             a[7] = float(burst.seed);
         }
         if (count) {

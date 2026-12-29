@@ -15,7 +15,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 33\n"
+    f << std::setprecision(17) << "FARTIDE 34\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -108,6 +108,14 @@ bool Game::save(const fs::path& path) const {
         vec(drop.seed.r);
         vec(drop.seed.v);
     }
+    f << "\nWASH " << wash.free;
+    if (wash.free) {
+        f << " " << wash.pose.w << " ";
+        vec(wash.pose.v);
+        vec(wash.velocity);
+        vec(wash.spin);
+        f << wash.wet << " " << wash.quiet;
+    }
     f << "\nEND\n";
     f.close();
     if (!f)
@@ -184,7 +192,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 33))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 34))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -462,6 +470,17 @@ bool Game::load(const fs::path& path) {
                 (d.orbital && length(d.seed.r) < 1.))
                 return false;
         }
+    }
+    if (v >= 34) {
+        auto& b = g.wash;
+        if (!(f >> tag >> b.free) || tag != "WASH")
+            return false;
+        if (b.free &&
+            (g.system != 1 || p != 0 || g.stage != 5 || !(f >> b.pose.w) || !vec(b.pose.v, 1.000001) ||
+             !bounded(std::abs(b.pose.w * b.pose.w + b.pose.v.Dot(b.pose.v) - 1.), 1.e-6) ||
+             !vec(b.velocity, 125.) || !vec(b.spin, 32.) || !(f >> b.wet >> b.quiet) ||
+             !bounded(b.wet, 1.000001) || !bounded(b.quiet, 1.)))
+            return false;
     }
     if (!(f >> tag) || tag != "END")
         return false;

@@ -137,7 +137,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         glEnable(GL_RASTERIZER_DISCARD);
         double error = 0.;
         int count = 0;
-        for (double time : {8., 36., 44., 48., 49.74, 52., 58., 65.999, 66.001, tideAt(0).period * .5}) {
+        for (double time : {8., 36., 44., 48., 49.74, 50., 52., 52.3, 53.5, 55.86, 58., 65.999, 66.001, tideAt(0).period * .5}) {
             Tide t = tideAt(time);
             grid.set("seaLevel", float(t.height));
             grid.set("time", float(time));
@@ -2315,7 +2315,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     finalTime.wait = true;
     for (int j = 0; j < 108 && g.lowFlight() && !g.luna.crash; ++j)
         advance(36, finalTime);
-    require(g.phase == Phase::Ground && flat(g.pad(), pads[1]) < .3, "landing at first island");
+    require(g.phase == Phase::Ground && flat(g.pad(), pads[1]) < .3 && g.touchdownHold, "landing at first island");
     advance(1);
     require(r.background.hemisphere && r.background.samples >= 1024, "coastal HDR reflection cache");
     press(GLFW_KEY_R);
@@ -2499,6 +2499,11 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     advance(120, wait);
     require(g.earth - g.proper > 550., "clock differential");
     walk(beacon);
+    if(g.wash.free){
+        if(g.waterAt(pads[1])>-.55) press(GLFW_KEY_Y);
+        press(GLFW_KEY_R);
+        require(!g.wash.free && flat(g.pad(),pads[1])<.001,"recover after accelerated storm");
+    }
     voyage(0);
     walk(fabricator);
     require(g.returned, "delivery");

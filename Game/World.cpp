@@ -475,7 +475,24 @@ Goal Game::interact() const {
         offer(Target::Ship, pad(), "登船", -1, outpost() ? 5.6 : system ? 3.36 : 2.);
     return result;
 }
+bool Game::recoverShore() {
+    if (system != 1 || !wash.free)
+        return false;
+    // Do not reset a hull into a crest. Recovery is an explicit game
+    // action, distinct from the forces that took it off the landing gear.
+    if (waterAt(pads[1]) > -.55)
+        return false;
+    wash = {};
+    approach = {};
+    attach();
+    return true;
+}
 void Game::board() {
+    if (wash.free && (wash.tipped() || wash.wet > .1 || length(wash.velocity) > 1.)) {
+        say("飞船未稳    退浪后按 R 回收");
+        return;
+    }
+    wash = {};
     external = false;
     released = panShip = tiltShip = 0.;
     zoomShip = 1.;
@@ -516,6 +533,7 @@ void Game::board() {
     say("升空序列启动   /   已锁定虫洞坐标");
 }
 void Game::dock() {
+    wash = {};
     flight.lunar = false;
     flight.transferWarp = 0.;
     flight.plan.reset();
@@ -617,6 +635,11 @@ void Game::command(Command c) {
     }
     if (c == Command::Alternate && system && phase == Phase::Ground && mode == Mode::Foot && stage == 5 &&
         length(body.pos - pad()) < 6.61) {
+        if (wash.free && (wash.wet > .1 || wash.up().y < .93 || length(wash.velocity) > .7)) {
+            say("无法垂直起飞    退浪后按 R 回收");
+            return;
+        }
+        wash = {};
         attach();
         startVertical(true);
         return;
@@ -647,18 +670,21 @@ void Game::command(Command c) {
         return;
     }
     if (c == Command::TideWait && system == 1 && mode == Mode::Foot) {
-        if (body.pos.z > 2. || swim.wet > .02) {
-            body.pos = pads[1] + V(0, 0, 6);
+        if (body.pos.y < 4. || swim.wet > .02) {
+            body.pos = lookout;
+            body.yaw = 2.38;
+            body.pitch = .124;
             body.pos.y = floorAt(body.pos);
             vertical = 0.;
             swim = {};
         }
         double interval = nextBreaker(nightTime());
+        passBreakers(interval);
         earth += interval * ratio();
         proper += interval;
         stepSatellites(interval);
-        if (std::abs(wrap(body.yaw - pi)) > .7)
-            body.yaw = pi - .12;
+        if (std::abs(wrap(body.yaw - pi)) > 1.05)
+            body.yaw = 2.38;
         if (std::abs(body.pitch - .29) > .32)
             body.pitch = .29;
         say("大浪将在 12 秒后抵达外海   /   留在高处");
@@ -752,11 +778,16 @@ void Game::command(Command c) {
         mode = Mode::Foot;
         velocity = vertical = 0;
         charge = 100;
-        body = alpine   ? Pilot{{0, 0, 0}, 0, .035}
+        bool recovered = recoverShore();
+        bool ridge = system == 1 && (wash.free || waterAt(pads[1]) > -.55);
+        body = ridge    ? Pilot{lookout, 2.38, .124}
+               : alpine ? Pilot{{0, 0, 0}, 0, .035}
                : system ? Pilot{pad() + V(0, 0, 6), pi, .15}
                         : Pilot{initial};
         body.pos.y = floorAt(body.pos);
-        say("应急回收完成   /   物资已保留");
+        say(ridge       ? "已撤回高地    退浪后按 R 回收飞船"
+            : recovered ? "飞船已扶正并回收到着陆点"
+                        : "应急回收完成   /   物资已保留");
         return;
     }
     if (c == Command::Collect) {
@@ -953,6 +984,16 @@ void Game::moveGround(V diff) {
 }
 bool Game::hullBlocks(V v, double margin) const {
     V d = v - pad();
+    if (system == 1 && wash.free) {
+        // Expand the oriented hull by the vertical half capsule of the actor.
+        double rise = mode == Mode::Drone ? 0. : .82;
+        auto p = wash.pose.local(d + V{0., rise - lunarCabin(), 0.});
+        auto y = wash.pose.local({0., rise, 0.});
+        auto h = flight.kit.body().span * .5;
+        return std::abs(p.x) < h.x * .94 + std::abs(y.x) + margin &&
+               std::abs(p.y) < h.y + std::abs(y.y) + margin &&
+               std::abs(p.z + .094) < h.z + std::abs(y.z) + margin;
+    }
     const double yaw = hullYaw();
     V rel{d.Dot(right(yaw)), d.y, -d.Dot(forward(yaw))};
     const auto& kit = flight.kit;
@@ -994,7 +1035,8 @@ bool Game::clearSurface(V v, V p, Mode mode) const {
             return false;
         if (alpine)
             return true;
-        return (mode == Mode::Drone && v.y - pad().y > std::max(4., flight.kit.body().span.y + .28)) ||
+        return (mode == Mode::Drone && !wash.free &&
+                v.y - pad().y > std::max(4., flight.kit.body().span.y + .28)) ||
                !hullBlocks(v, .4);
     }
     double clearance = mode == Mode::Car ? 1.15 : mode == Mode::Drone ? quad.spec().clearance : .32;
@@ -1131,8 +1173,14 @@ void Game::fly(const Control& in, double dt) {
 }
 void Game::step(const Control& in, double dt) {
     stepHatch(dt);
+    if (!in.wait)
+        touchdownHold = false;
     if (lowFlight()) {
         stepVertical(in, dt);
+        // Holding time warp through touchdown must not immediately skip
+        // 30 seconds per tick of gameplay on the beach. Require release.
+        if (in.wait && phase == Phase::Ground)
+            touchdownHold = true;
         return;
     }
     if (landingMoon()) {
@@ -1164,7 +1212,7 @@ void Game::step(const Control& in, double dt) {
     }
     // Large clock jumps would skip both the docking and the contact surface.
     // On the deck keep steering, hydrostatics and contact at their normal rate.
-    const bool fast = in.wait && mode == Mode::Foot && !ski.on;
+    const bool fast = in.wait && !touchdownHold && mode == Mode::Foot && !ski.on;
     if ((in.wait && sailing()) || (fast && !site() && (ShuttleBoat::atPier(body.pos) || nearFerry(body.pos)))) {
         Control accelerated = in;
         accelerated.wait = false;
@@ -1208,6 +1256,8 @@ void Game::step(const Control& in, double dt) {
         }
     }
     double dilation = ratio();
+    if (fast && system == 1)
+        passBreakers(elapsed);
     proper += elapsed;
     earth += elapsed * dilation;
     stepSatellites(elapsed);
@@ -1221,14 +1271,14 @@ void Game::step(const Control& in, double dt) {
         return;
     }
     if (fast) {
-        if ((system == 1 && (body.pos.z > 0. || body.pos.y < -4.)) || swim.wet > .02) {
+        if ((system == 1 && body.pos.y < 4.) || swim.wet > .02) {
             // A 30-second wait step can skip the crest entirely. Move to
             // the same refuge used by the tide planner before advancing.
             if (outpost() && earthPad.y < -1.99) {
                 say("海上无法等待   /   E 登船    R 回收");
                 return;
             }
-            body.pos = pad() + V(0, 0, 6);
+            body.pos = system == 1 ? lookout : pad() + V(0., 0., 6.);
             swim = {};
             body.pos.y = floorAt(body.pos);
             vertical = 0.;

@@ -151,7 +151,17 @@ int main(int argc, char** argv) {
             CHECK(std::abs((g.earth - g.proper) - before - 3600 * (1. / sqrt(.75) - 1.)) < 1e-6);
             visit(g, beacon);
             CHECK(g.sampled && g.scanned == g.earth - g.proper && g.scanned > 556.9);
-            visit(g, pads[1] + V(0, 0, 2));
+            // The hour crossed several crests. Navigate to the actual landing
+            // gear, or right a capsized ship before boarding.
+            std::cout << "After wait, drift " << flat(g.pad(), pads[1]) << " m, up " << g.wash.up().y
+                      << std::endl;
+            if (g.wash.tipped() || g.wash.wet > .1 || length(g.wash.velocity) > 1.) {
+                if (g.waterAt(pads[1]) > -.55)
+                    g.command(Command::TideWait);
+                g.command(Command::Recall);
+                CHECK(!g.wash.free && flat(g.pad(), pads[1]) < .001);
+            }
+            visit(g, g.pad() + V(0, 0, 2.));
             CHECK(g.phase == Phase::Climbing);
         }
     }

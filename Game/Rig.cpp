@@ -321,8 +321,14 @@ void Game::placeRig(std::vector<Piece>& parts, const Rack& rack) const {
             continue;
         if (p.onboard()) {
             p.site = system;
-            p.p = pad() + yawed(anchor + p.offset, hullYaw());
-            p.v = {};
+            if (system == 1 && wash.free) {
+                V arm = wash.pose.turn(anchor + p.offset - rise * lunarCabin());
+                p.p = pad() + rise * lunarCabin() + arm;
+                p.v = wash.velocity + wash.spin.Cross(arm);
+            } else {
+                p.p = pad() + yawed(anchor + p.offset, hullYaw());
+                p.v = {};
+            }
             p.yaw = p.twist;
             p.pitch = p.bank = 0.;
             continue;

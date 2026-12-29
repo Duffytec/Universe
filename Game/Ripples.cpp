@@ -130,7 +130,8 @@ void Ripples::impulse(V p, V move, double width, double energy, WaterFrame::Sour
         }
 }
 void Ripples::eject(const WaterFrame::Wake& a, unsigned seed) {
-    if (bursts >= capacity || a.surface < -1.e6 || a.level < .21 || flat(a.p, center) > 11.)
+    if (bursts >= capacity || a.surface < -1.e6 || a.level < .21 ||
+        flat(a.p, center) > (a.source == WaterFrame::Bow ? 34. : 11.))
         return;
     const bool nozzle = a.source == WaterFrame::Nozzle;
     V relative(a.speed.x, 0., a.speed.z);
@@ -149,7 +150,7 @@ void Ripples::eject(const WaterFrame::Wake& a, unsigned seed) {
         double sign = sequence % 2 ? 1. : -1.;
         contact += axis * .74 + side * (sign * .439);
         relative = relative * .57 + side * (sign * 2.12);
-        energy *= .76;
+        energy *= a.width > .79 && a.level > .57 ? 1.49 : .76;
     } else {
         contact += axis * std::min(.69, a.width * .56);
         relative *= .29;
@@ -159,23 +160,32 @@ void Ripples::eject(const WaterFrame::Wake& a, unsigned seed) {
         spray[bursts++] = {contact, relative, float(energy), seed, 0};
 }
 void Ripples::update(V eye, int location, const WaterFrame& water, double dt) {
-    if (location > 1 || (site >= 0 && site != location))
+    if (location > 1 || (site >= 0 && site != location) || (bursts && site < 0 && location != 1))
         stop();
     if (location > 1)
         return;
-    bool drive = false;
+    bool drive = false, distant = false;
     for (int i = 0; i < water.count; ++i) {
         const auto& a = water.wakes[i];
+        if (location == 1 && a.source == WaterFrame::Bow && a.level > .21 && flat(eye, a.p) < 33.)
+            distant = true;
         if (a.level > .074 && flat(eye, a.p) < 10.5) {
             drive = true;
             break;
         }
     }
-    if (!drive && (!active() || quiet > 4.)) {
-        stop();
-        return;
-    }
-    centre(eye, location);
+    const bool grid = drive || (active() && quiet <= 4.);
+    if (!grid) {
+        // A player on the ridge still sees a ship hit by the bore. Keep
+        // only ballistic emitters in range. The pressure grid stays asleep.
+        if (!distant && !bursts) {
+            stop();
+            return;
+        }
+        site = -1;
+        center = eye;
+    } else
+        centre(eye, location);
     quiet = drive ? 0. : quiet + dt;
     time = std::min(time + dt, .1);
     while (time + 1.e-9 >= interval) {
@@ -183,14 +193,19 @@ void Ripples::update(V eye, int location, const WaterFrame& water, double dt) {
         for (int i = bursts - 1; i >= 0; --i)
             if (++spray[i].age >= 16)
                 spray[i] = spray[--bursts];
-        if (drive)
+        if (drive || distant)
             for (int j = 0; j < water.count; ++j) {
                 const auto& a = water.wakes[j];
                 if (a.level > .074) {
-                    impulse(a.p, a.speed, a.width, a.level, a.source);
+                    if (drive)
+                        impulse(a.p, a.speed, a.width, a.level, a.source);
                     eject(a, unsigned((sequence * 11 + j) % 1021));
                 }
             }
+        if (!grid) {
+            ++sequence;
+            continue;
+        }
         // c dt / dx = 0.369, safely below 1/sqrt(2) for the five-point
         // stencil. A sponge boundary absorbs waves before the grid edge.
         constexpr float c = 4.15f;

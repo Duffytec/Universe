@@ -81,4 +81,14 @@ int main() {
     need(jet.bursts > 0, "resume");
     jet.centre(at + V(72., 0., 0.), 0);
     need(!jet.bursts, "reset on teleport");
+    WaterFrame strike;
+    strike.add(at, at + V(19., 0., 0.), 1.6, 1.2, {2., -3., 4.}, WaterFrame::Bow, .51);
+    Ripples ridge;
+    for (int j = 0; j < 22; ++j)
+        ridge.update(at, 1, strike, Ripples::interval);
+    need(!ridge.active() && ridge.cells.empty() && ridge.bursts == 16,
+         "distant hull spray without pressure grid");
+    for (int j = 0; j < 18; ++j)
+        ridge.update(at, 1, sources, Ripples::interval);
+    need(!ridge.bursts && !ridge.active(), "distant spray sleeps");
 }
