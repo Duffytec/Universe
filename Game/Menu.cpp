@@ -202,6 +202,10 @@ void Hud::drawTour(const Display& u) {
     text("Enter", edge - 28., y + 5., 15., night, 1.);
     if (u.uiTime - u.tourFail < 3.)
         text("未找到可通行的街道", width * .5, y - 70., 16., amber, .5);
+    else if (!u.search && after + measure(coords, 14.) < width * .5 - 134.) {
+        text(tour.views[tour.ride].changed ? "Home 复位" : "拖动环视", width * .5 - 99., y - 53., 14., muted);
+        action(width * .5 + 18., y - 54., 114., GLFW_KEY_F2, "隐藏", "F2");
+    }
     if (!u.search)
         return;
     // Keep the street visible while choosing a name. In search mode only

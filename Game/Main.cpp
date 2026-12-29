@@ -2837,7 +2837,26 @@ struct Controller {
     int prepared = -1, runningExercise = -1;
     unsigned visits = unsigned(std::chrono::steady_clock::now().time_since_epoch().count());
     bool fromPractice = false, fromTour = false;
+    // A tour is paused. Leave the presented buffers alone until the
+    // viewpoint, text, highlight or drawable changes. No copy of the
+    // framebuffer or persistent view of a second city is needed.
+    bool repaintTour = true, tourWarning = false;
+    int tourWidth = 0, tourHeight = 0;
+    bool tourOpen() const { return ui.title && ui.roaming && !ui.paused; }
+    bool stillTour(int w, int h) const {
+        return tourOpen() && !repaintTour && preview && w == tourWidth && h == tourHeight &&
+               (ui.uiTime - ui.tourFail < 3.) == tourWarning;
+    }
+    void drawTour(Render& r, int w, int h) {
+        r.draw(tourView(), w, h, nullptr, true);
+        tourWidth = w;
+        tourHeight = h;
+        tourWarning = ui.uiTime - ui.tourFail < 3.;
+        repaintTour = r.land.loading();
+    }
     void invalidateView() {
+        repaintTour = true;
+        ui.drag = false;
         ui.actions.clear();
         previewGoal = {};
         preview.reset();
@@ -2901,6 +2920,7 @@ struct Controller {
         if ((!ui.map && !ui.roaming) || !ui.search || code < 32 || code == 127 || code == '/' ||
             code > 0xffff || (code >= 0xd800 && code <= 0xdfff) || ui.query.size() >= 30)
             return;
+        repaintTour = true;
         ui.tourChoice = 0;
         if (code < 128)
             ui.query += char(code);
@@ -3203,6 +3223,9 @@ struct Controller {
         }
     }
     void key(int k) {
+        repaintTour = true;
+        if (tourOpen())
+            ui.drag = false;
         bool old = pointer();
         bool plot = ui.livePlot(game);
         // A subsequent hand motion must never undo an explicit cutoff.
@@ -3334,7 +3357,18 @@ struct Controller {
         }
         int chosen = -1;
         if (ui.title && !ui.paused && ui.roaming) {
+            if (k == GLFW_KEY_F2 || (ui.hidden && k == GLFW_KEY_ESCAPE)) {
+                ui.hidden = !ui.hidden;
+                ui.actions.clear();
+                return;
+            }
+            if (k == GLFW_KEY_HOME) {
+                ui.tour.views[ui.tour.ride] = {};
+                invalidateView();
+                return;
+            }
             if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_BACKSPACE) {
+                ui.hidden = false;
                 ui.roaming = false;
                 ui.titleItem = 3;
                 ui.keyFocus = true;
@@ -3342,6 +3376,7 @@ struct Controller {
                 return;
             }
             if (k == GLFW_KEY_SLASH) {
+                ui.hidden = false;
                 ui.search = true;
                 ui.tourChoice = 0;
                 ui.query.clear();
@@ -4375,6 +4410,14 @@ struct Controller {
                 key(hit);
                 return;
             }
+            if (tourOpen()) {
+                if (!ui.search && preview) {
+                    ui.drag = true;
+                    ui.dragX = lastX;
+                    ui.dragY = lastY;
+                }
+                return;
+            }
             if (flightPointer()) {
                 ui.pad.left = true;
                 return;
@@ -4413,8 +4456,11 @@ struct Controller {
             int w, h;
             glfwGetWindowSize(win, &w, &h);
             if (w > 0 && h > 0) {
+                int lastHit = tourOpen() ? ui.hit() : 0;
                 ui.pointerX = x / w;
                 ui.pointerY = y / h;
+                if (tourOpen() && ui.hit() != lastHit)
+                    repaintTour = true;
                 if (ui.title && !ui.paused && !ui.roaming) {
                     int hit = ui.hit();
                     if (ui.practiceOpen && hit >= practicePick && hit < practicePick + exerciseCount) {
@@ -4444,7 +4490,16 @@ struct Controller {
                     ui.dragY = y;
                 };
                 if (ui.drag) {
-                    if (ui.hangar.active)
+                    if (tourOpen() && !ui.search && preview) {
+                        double yaw = (ui.dragX - x) * (4.46 / w);
+                        double pitch = (y - ui.dragY) * (2.72 / h);
+                        if (yaw || pitch) {
+                            ui.tour.turn(*preview, yaw, pitch);
+                            repaintTour = true;
+                        }
+                        ui.dragX = x;
+                        ui.dragY = y;
+                    } else if (ui.hangar.active)
                         turnModel(ui.hangar);
                     else if (ui.printer.active)
                         turnModel(ui.printer);
@@ -4637,8 +4692,14 @@ struct Controller {
                     ui.zoomChart(g, y);
             }
         });
+        glfwSetWindowRefreshCallback(win, [](GLFWwindow* w) {
+            static_cast<Controller*>(glfwGetWindowUserPointer(w))->repaintTour = true;
+        });
         glfwSetWindowFocusCallback(win, [](GLFWwindow* w, int focused) {
             auto& ctl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
+            ctl.repaintTour = true;
+            if (ctl.tourOpen())
+                ctl.ui.drag = false;
             if (!focused) {
                 ctl.store(false);
                 if (!ctl.menu()) {
@@ -4712,7 +4773,9 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             last = glfwGetTime();
             continue;
         }
-        if (app.menu())
+        if (app.tourOpen() && !app.repaintTour && !app.ui.stick.enabled)
+            glfwWaitEventsTimeout(.095);
+        else if (app.menu())
             glfwWaitEventsTimeout(((app.ui.paused && app.ui.guide == 7) || app.ui.printer.active ||
                                    app.ui.hangar.active || (app.game.factory && app.ui.drag))
                                       ? .016
@@ -4766,11 +4829,13 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
                 std::cerr << "Could not save preferences\n";
             app.ui.preferencesDirty = false;
         }
+        if (app.stillTour(width, height))
+            continue;
         if (!app.menu() || !app.ui.automatic)
             scale.update(r.stats, app.ui);
         r.begin();
-        if (app.ui.title && app.ui.roaming)
-            r.draw(app.tourView(), width, height);
+        if (app.tourOpen())
+            app.drawTour(r, width, height);
         else if (app.ui.title && app.ui.practiceOpen)
             r.draw(app.practiceView(), width, height);
         else if (app.ui.title) {

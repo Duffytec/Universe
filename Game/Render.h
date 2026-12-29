@@ -356,7 +356,7 @@ struct Render {
     void init(const fs::path& assets, const Catalog& catalog, const std::function<void(int)>& progress);
     void begin();
     void finish();
-    void draw(const Game& g, int width, int height, const Pilot* camera = nullptr);
+    void draw(const Game& g, int width, int height, const Pilot* camera = nullptr, bool still = false);
     void geometry(const Game& g, const View& v, int pass);
     ~Render();
 };

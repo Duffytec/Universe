@@ -383,6 +383,7 @@ bool StreetTour::select(int requested, unsigned seed) {
             continue;
         if (tryStreet(id, seed, r, next)) {
             stop = next;
+            views = {};
             place = id;
             return true;
         }
@@ -392,6 +393,18 @@ bool StreetTour::select(int requested, unsigned seed) {
 double StreetTour::hour() const {
     constexpr double times[] = {0., 7.32, 12.27, 17.47, 21.32};
     return light > 0 && light < int(std::size(times)) ? times[light] : stop.hour;
+}
+void StreetTour::turn(Game& g, double yaw, double pitch) {
+    // Reuse the camera limits and car boom from the driving simulation.
+    // Start a hovering aircraft *at* its new heading. Advancing its
+    // controller here would change the pilot's first state on entry.
+    g.look(yaw, pitch);
+    if (ride == Fly) {
+        g.drone.yaw = g.quad.heading;
+        g.quad.start(g.drone);
+    }
+    auto& a = views[ride];
+    a = ride == Drive ? Aim{g.panSurface, g.tiltSurface, true} : Aim{g.active().yaw, g.active().pitch, true};
 }
 void StreetTour::start(Game& g) const {
     equipTrial(g);
@@ -410,6 +423,19 @@ void StreetTour::start(Game& g) const {
         V sight = unit(g.car.pos + dir * 83. + V{0., 11., 0.} - eye);
         g.drone = {eye, azimuth(sight), asin(sight.y)};
         g.quad.start(g.drone);
+    }
+    if (auto a = views[ride]; a.changed) {
+        if (ride == Drive) {
+            g.panSurface = a.yaw;
+            g.tiltSurface = a.pitch;
+        } else if (ride == Fly) {
+            g.drone.yaw = a.yaw;
+            g.drone.pitch = a.pitch;
+            g.quad.start(g.drone);
+        } else {
+            g.body.yaw = a.yaw;
+            g.body.pitch = a.pitch;
+        }
     }
     g.traffic.neighbourhood(0., g.earth, g.active().pos, g.body.pos, g.car.pos, {}, g.car.yaw, {});
     g.toastTime = 0.;

@@ -113,6 +113,7 @@ class Landscape {
     using Upload = std::function<void(int, const Pixels&)>;
     explicit Landscape();
     void update(V eye, const Upload& upload, int site = 0);
+    bool loading() const { return job.valid(); }
     V anchor{};
     std::vector<Tile> cache;
     std::vector<int> active;

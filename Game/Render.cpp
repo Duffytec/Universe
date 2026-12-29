@@ -2064,7 +2064,7 @@ Render::ShoreTest::~ShoreTest() {
     if (handles[0])
         glDeleteQueries(4, handles);
 }
-void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
+void Render::draw(const Game& g, int width, int height, const Pilot* camera, bool still) {
     if (cpuTrace)
         cpuStart = glfwGetTime();
     View v(g, width, height, camera);
@@ -2140,7 +2140,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             streamLand(v, g.site());
             checkpoint(1);
             if (!g.site()) {
-                s.streets(v.pos, stats.quality, streamStreets);
+                s.streets(v.pos, stats.quality, streamStreets && !still);
                 if (NightStreets::power(groundLight.y) > 0.f)
                     projectLights(s.urban);
                 if (g.mode == Mode::Drone && g.quad.live) {

@@ -78,6 +78,12 @@ struct StreetTour {
     StreetStop stop;
     int place = -1, light = 0;
     Ride ride = Walk;
+    struct Aim {
+        double yaw = 0., pitch = 0.;
+        bool changed = false;
+    };
+    std::array<Aim, 3> views{};
+    void turn(Game&, double yaw, double pitch);
     // A negative place samples the globe. Failed searches retain the previous view.
     bool select(int requested, unsigned seed);
     double hour() const;

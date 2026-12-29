@@ -211,8 +211,8 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     auto paint = [&]() {
         r.begin();
         auto offset = r.lunarTiles.offset;
-        if (app.ui.title && app.ui.roaming)
-            r.draw(app.tourView(), width, height);
+        if (app.tourOpen())
+            app.drawTour(r, width, height);
         else if (app.ui.title && app.ui.practiceOpen)
             r.draw(app.practiceView(), width, height);
         else
@@ -357,23 +357,81 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         press(GLFW_KEY_UP);
         clickAction(townResult);
         require(!app.ui.search && app.ui.tour.place == matchPlace("Shanghai").at(0), "choose Shanghai");
+        int ww, hh;
+        glfwGetWindowSize(w, &ww, &hh);
+        auto dragPreview = [&](bool enabled = true) {
+            auto& p = *app.preview;
+            auto before = p.observer();
+            app.mouse(.48 * ww, .46 * hh);
+            app.click(GLFW_PRESS);
+            app.mouse(.615 * ww, .527 * hh);
+            app.click(GLFW_RELEASE);
+            require(!app.ui.drag, "drag remains active");
+            auto after = p.observer();
+            if (enabled) {
+                require(app.repaintTour && std::abs(wrap(after.yaw - before.yaw) + .6021) < .0001 &&
+                            std::abs(after.pitch - before.pitch - .18224) < .0001,
+                        "preview turn");
+            } else
+                require(after.yaw == before.yaw && after.pitch == before.pitch, "search moved camera");
+            paint();
+            return after;
+        };
+        for (int i = 0; i < 8 && r.land.loading(); ++i)
+            paint();
+        require(app.stillTour(width, height) && !app.stillTour(width + 1, height),
+                "frozen tour redraw or stale resize");
+        auto plain = app.preview->observer();
+        dragPreview();
+        press(GLFW_KEY_HOME);
+        require(app.preview->observer().yaw == plain.yaw && app.preview->observer().pitch == plain.pitch,
+                "review reset");
+        press(GLFW_KEY_F2);
+        require(app.ui.hidden && app.ui.actions.empty(), "invisible buttons");
+        auto walkView = dragPreview();
+        press(GLFW_KEY_ESCAPE);
+        require(!app.ui.hidden && app.tourOpen(), "exit photo view");
+        press(GLFW_KEY_SLASH);
+        dragPreview(false);
+        press(GLFW_KEY_ESCAPE);
         auto selected = app.preview->body.pos;
         auto car = app.preview->car.pos;
         auto clock = app.preview->earth;
         clickAction(GLFW_KEY_2);
         require(app.preview->roadSeat() && app.preview->car.pos == car, "choose car");
+        auto nose = app.preview->car.yaw;
+        auto seat = dragPreview();
+        require(app.preview->car.yaw == nose && app.preview->car.pos == car && app.preview->velocity == 0.,
+                "preview changed driving state");
+        press(GLFW_KEY_1);
+        require(app.preview->observer().yaw == walkView.yaw && app.preview->observer().pitch == walkView.pitch,
+                "lost walk angle");
+        press(GLFW_KEY_2);
+        require(app.preview->observer().yaw == seat.yaw && app.preview->observer().pitch == seat.pitch,
+                "lost car angle");
         press(GLFW_KEY_RIGHT);
+        auto flight = dragPreview();
         clickAction(GLFW_KEY_T);
+        require(app.preview->drone.yaw == flight.yaw && app.preview->drone.pitch == flight.pitch &&
+                    app.preview->quad.heading == flight.yaw && app.preview->quad.velocity == V{},
+                "time change moved aircraft");
         require(app.preview->mode == Mode::Drone && app.preview->earth != clock &&
-                app.preview->body.pos == selected, "aerial preview / time");
+                    app.preview->body.pos == selected,
+                "aerial preview / time");
         auto eye = app.preview->drone.pos;
         clickAction(GLFW_KEY_ENTER);
         require(!app.ui.title && app.ui.trial && !app.ui.roaming && g.mode == Mode::Drone &&
-                g.drone.pos == eye && g.body.pos == selected && !g.autoNav, "tour transfer");
+                    g.drone.pos == eye && g.body.pos == selected && !g.autoNav && g.drone.yaw == flight.yaw &&
+                    g.drone.pitch == flight.pitch,
+                "tour transfer");
         advance(3);
+        require(std::abs(wrap(g.drone.yaw - flight.yaw)) < .002, "aircraft jumped on handover");
         press(GLFW_KEY_F6);
+        require(app.preview->drone.yaw == flight.yaw && app.preview->drone.pitch == flight.pitch,
+                "returned to another heading");
         require(app.ui.title && app.ui.roaming && !app.ui.trial && app.preview->drone.pos == eye &&
-                g.body.pos == origin && g.earth == when && !fs::exists(app.path), "tour isolation");
+                    g.body.pos == origin && g.earth == when && !fs::exists(app.path),
+                "tour isolation");
         press(GLFW_KEY_SLASH);
         app.character(U'上');
         app.character(U'海');
@@ -385,7 +443,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         clickAction(GLFW_KEY_1);
         clickAction(GLFW_KEY_ESCAPE);
         require(!app.ui.roaming && !app.preview && app.ui.title && app.ui.titleItem == 3, "tour exit");
-        log << "City tour, name search, same-place transport and return OK\n";
+        log << "City tour, name search, drag on 3 platforms, idle, handover and return OK\n";
     }
     clickAction(GLFW_KEY_TAB);
     require(app.ui.practiceOpen && app.ui.title, "open practice");

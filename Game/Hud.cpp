@@ -743,6 +743,8 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
     panelState = &ui;
     ui.actions.clear();
     ui.roadPins.clear();
+    if (ui.title && ui.roaming && ui.hidden && !ui.paused && !ui.search)
+        return;
     if (ui.hidden && !ui.livePlot(g) && !ui.hangar.active && !ui.curve.active && !g.atPanel() &&
         !ui.printer.active && !ui.title && !ui.paused && !ui.map && !g.factory)
         return;
