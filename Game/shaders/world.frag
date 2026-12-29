@@ -12,7 +12,13 @@ uniform sampler2D pavingMap,rootMap;
 uniform vec3 rootGrid;
 uniform sampler2DArray horizonLeaves;
 uniform vec3 streetGrid;
-uniform vec2 yardGrid;
+uniform vec2 yardGrid,streetPhase;
+vec2 pavementAt(vec2 uv){
+    // Keep the same world-space phase when the atlas rolls forward.
+    // One copied row at either end spans the vertical filtering seam.
+    vec2 p=uv+streetPhase;
+    return textureLod(pavingMap,vec2(p.x,(1.+fract(p.y)*960.)/1538.),0.).rg;
+}
 uint plotSeed(ivec2 cell){
     uvec2 c=uvec2(cell);
     uint a=c.x*1597334677u ^ c.y*3812015801u ^ 0x859a674bu;
@@ -544,7 +550,7 @@ void main(){
             float side=east?-sign(q.x)*q.y:sign(q.y)*q.x;
             int gate=east?(q.x<0.?1:2):(q.y<0.?4:8);
             if(s>3.05 && abs(side)<2.875 && max(abs(cell.x),abs(cell.y))<15.){
-                ivec2 node=ivec2(round(texelFetch(pavingMap,ivec2(cell)+ivec2(592,976),0).rg*255.));
+                ivec2 node=ivec2(round(texelFetch(pavingMap,ivec2(cell)+ivec2(592,978),0).rg*255.));
                 if((node.x&gate)!=0){
                     bool crossing=(node.y&8)!=0;
                     bool through=(node.y&(east?1:2))!=0;
@@ -620,8 +626,8 @@ void main(){
             vec2 offset=(P.xz-streetGrid.xy)*streetGrid.z;
             float extent=max(abs(offset.x),abs(offset.y));
             if(extent<.5){
-                vec2 uv=(offset+.5)*vec2(1.,.625);
-                vec2 info=textureLod(pavingMap,uv,0.).rg;
+                vec2 uv=offset+.5;
+                vec2 info=pavementAt(uv);
                 if(info.r>.018){
                     float fade=smoothstep(44.,126.,dist)*(1.-smoothstep(.40,.496,extent))*smoothstep(.011,.247,info.r);
                     float pavement=smoothstep(.259,.523,info.r);
@@ -629,9 +635,9 @@ void main(){
                     vec3 grass=mix(base,vec3(.198,.252,.149),.66);
                     vec3 yard=mix(grass,vec3(.401,.39,.364),pavement);
                     yard=mix(yard,vec3(.203,.213,.227),lane);
-                    vec2 along=vec2(1.,.625)*streetGrid.z*sun.xz/max(.28,sun.y);
-                    float roof=textureLod(pavingMap,min(uv+along*8.1,vec2(1.,.62466)),0.).g;
-                    float higher=textureLod(pavingMap,min(uv+along*23.6,vec2(1.,.62466)),0.).g;
+                    vec2 along=streetGrid.z*sun.xz/max(.28,sun.y);
+                    float roof=pavementAt(clamp(uv+along*8.1,.000521,.999456)).g;
+                    float higher=pavementAt(clamp(uv+along*23.6,.000521,.999456)).g;
                     float contact=smoothstep(.016,.113,info.g);
                     float shade=max(smoothstep(.031,.115,roof),smoothstep(.146,.228,higher));
                     yard*=(1.-.29*contact-.258*shade*day)*(.94+.29*coarse.r+.41*grain);
@@ -645,7 +651,7 @@ void main(){
         if(streetGrid.z>0. && dist<199. && P.y>.05){
             vec2 yard=P.xz-yardGrid;
             if(max(abs(yard.x),abs(yard.y))<286.5){
-                vec2 uv=(yard+vec2(288.,1248.))/vec2(960.,1536.);
+                vec2 uv=(yard+vec2(288.,1250.))/vec2(960.,1538.);
                 vec2 code=textureLod(pavingMap,uv,0.).rg;
                 if(code.r>.02){
                     float weight=smoothstep(.035,.973,code.r)*(1.-road)*(1.-smoothstep(127.,198.,dist));

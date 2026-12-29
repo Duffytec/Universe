@@ -5,6 +5,7 @@
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
 #include "Scene.h"
+#include "StreetAtlas.h"
 #include "Landscape.h"
 #include <filesystem>
 #include <functional>
@@ -228,6 +229,7 @@ struct Render {
     } cityDraw, quayDraw;
     GLuint neighbourhood = 0;
     static constexpr int streetSpan = 7680;
+    StreetAtlas streetAtlas;
     GLuint streetArea = 0;
     bool surroundings = false, streamStreets = true;
     V streetCentre{}, yardCentre{};

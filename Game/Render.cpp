@@ -1013,13 +1013,14 @@ void Render::shadeStreets(const Scene::Urban& cache, V eye) {
     const bool close = far || stale(yardCentre, 88.);
     if (!close)
         return;
-    constexpr int edge = streetSpan / 8;
-    static_assert(edge == 960 && YardCover::side == 576, "pavingMap UV layout");
+    constexpr int edge = StreetAtlas::edge, base = StreetAtlas::rows;
+    static_assert(edge == streetSpan / 8 && base == 962 && YardCover::side == 576, "pavingMap UV layout");
     glActiveTexture(GL_TEXTURE11);
-    if (!streetArea)
+    if (!streetArea) {
         streetArea =
-            texture(GL_RG8, GL_UNSIGNED_BYTE, GL_RG, edge, edge + YardCover::side, nullptr, false, false);
-    else
+            texture(GL_RG8, GL_UNSIGNED_BYTE, GL_RG, edge, base + YardCover::side, nullptr, false, false);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    } else
         glBindTexture(GL_TEXTURE_2D, streetArea);
     // Lower part of the same texture holds the high-resolution yard
     // plan. An update transfers 648 KiB after crossing the inner belt.
@@ -1040,7 +1041,7 @@ void Render::shadeStreets(const Scene::Urban& cache, V eye) {
                             GL_UNSIGNED_BYTE, data + j * width);
         }
     };
-    rows(edge, YardCover::side, YardCover::side, local.pixels.data());
+    rows(base, YardCover::side, YardCover::side, local.pixels.data());
     if (!far) {
         glActiveTexture(GL_TEXTURE0);
         return;
@@ -1052,44 +1053,12 @@ void Render::shadeStreets(const Scene::Urban& cache, V eye) {
         crossings.project(*page, streetCentre);
     crossings.markings(streetCentre);
     static_assert(YardCover::side + Junctions::side <= edge);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, YardCover::side, edge, Junctions::side, Junctions::side, GL_RG,
+    glTexSubImage2D(GL_TEXTURE_2D, 0, YardCover::side, base, Junctions::side, Junctions::side, GL_RG,
                     GL_UNSIGNED_BYTE, crossings.grid.data());
-    using Sample = std::array<uint8_t, 2>;
-    std::vector<Sample> bits(edge * edge);
-    for (auto& page : cache.pages)
-        for (auto& block : page->blocks) {
-            V p = page->origin(block.cell) - streetCentre;
-            int ix = int(p.x / 8.) + edge / 2, iz = int(p.z / 8.) + edge / 2;
-            if (ix < 6 || iz < 6 || ix + 6 > edge || iz + 6 > edge)
-                continue;
-            unsigned routes = page->edges(block.cell);
-            uint8_t soil = uint8_t(block.layout == 0 ? 137 : 57 + block.seed % 43u);
-            for (int z = -6; z < 6; ++z)
-                for (int x = -6; x < 6; ++x) {
-                    auto& cell = bits[(iz + z) * edge + ix + x];
-                    bool street = (x == -6 && (routes & 1)) || (x == 5 && (routes & 2)) ||
-                                  (z == -6 && (routes & 4)) || (z == 5 && (routes & 8));
-                    cell[0] = street ? 218 : soil;
-                }
-            for (auto& b : block.plots) {
-                if (!b.storeys)
-                    continue;
-                double top = b.storeys * (b.layer < 2   ? 3.16
-                                          : b.layer < 4 ? 4.59
-                                          : b.layer < 6 ? 3.16
-                                                        : 3.72) +
-                             .72;
-                int left = int(floor((b.x - b.width * .5) / 8.)), right = int(ceil((b.x + b.width * .5) / 8.));
-                int front = int(floor((b.z - b.depth * .5) / 8.)), rear = int(ceil((b.z + b.depth * .5) / 8.));
-                for (int z = front; z < rear; ++z)
-                    for (int x = left; x < right; ++x) {
-                        auto& cell = bits[(iz + z) * edge + ix + x];
-                        cell[0] = 149;
-                        cell[1] = uint8_t(std::round(top * 2.));
-                    }
-            }
-        }
-    rows(0, edge, edge, bits.data());
+    streetAtlas.update(cache.pages, streetCentre,
+                       [](int x, int y, int w, int h, const StreetAtlas::Pixel* data) {
+                           glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RG, GL_UNSIGNED_BYTE, data);
+                       });
     glActiveTexture(GL_TEXTURE0);
 }
 // The town map contains roof elevation and a filtered description of streets
@@ -1963,6 +1932,7 @@ void Render::drawLand(const Game& g, const View& v, int pass, V lx, V ly) {
         bool active = !g.site() && surroundings;
         pr.set("streetGrid", active ? V(delta.x, delta.z, 1. / streetSpan) : V{});
         pr.set("yardGrid", float(yardCentre.x - shift.x), float(yardCentre.z - shift.z));
+        pr.set("streetPhase", streetAtlas.phaseX(), streetAtlas.phaseZ());
         sample(11, active ? streetArea : 0);
         V root = grove.rootCentre - shift;
         pr.set("rootGrid", !g.site() && grove.rooted ? V(root.x, root.z, 1. / 64.) : V{});
