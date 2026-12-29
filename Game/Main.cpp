@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1284;
+constexpr int lastScene = 1296;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -55,7 +55,30 @@ Pilot shoreView(Game& g, double seconds, double aspect) {
     V eye = g.body.pos + V(0., .99, 0.) - (z + x * offset - y * .405) * distance;
     return {eye, yaw, pitch};
 }
+// Compare close maps to the existing outdoor views at the same positions.
+constexpr int firstStreetMap = 1285;
+static constexpr struct {
+    int view;
+    double zoom;
+} planViews[] = {{1279, 1.24}, {1280, 3.82}, {1281, 2.69}, {1263, 1.52}, {1263, 6.32}, {1249, 1.399},
+                 {1249, 3.59}, {1249, 8.92}, {1255, 1.2},  {1258, 2.09}, {1260, 1.36}, {1262, 1.28}};
+constexpr int endStreetMap = firstStreetMap + int(std::size(planViews));
+static_assert(endStreetMap <= lastScene + 1);
+constexpr bool isStreetMap(int n) {
+    return n >= firstStreetMap && n < endStreetMap;
+}
+void streetMapView(Display& ui, const Game& g, int n) {
+    ui.title = ui.practiceOpen = false;
+    ui.keyFocus = ui.trial = ui.map = true;
+    ui.exercise = int(Exercise::Backstreet);
+    ui.resetView(g);
+    ui.alternate = true;
+    ui.flatMap = false;
+    ui.zoom = planViews[n - firstStreetMap].zoom;
+}
 Game scene(int n) {
+    if (isStreetMap(n))
+        n = planViews[n - firstStreetMap].view;
     Game g;
     g.proper = 23;
     g.earth = 23;
@@ -4729,6 +4752,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         ui.alternate = n == 42 || n == 141;
         ui.detail = n == 48;
         ui.resetView(g);
+        if (isStreetMap(n))
+            streetMapView(ui, g, n);
         if (g.onMoon()) {
             r.moonMesh.prepare(true, true);
             r.lunarTiles.update(true, true);
@@ -5740,6 +5765,8 @@ int main(int argc, char** argv) {
                             throw std::runtime_error("no route");
                         ui.frameRoute(g);
                     }
+                    if (isStreetMap(i))
+                        streetMapView(ui, g, i);
                     if (i >= 1279 && i <= 1284) {
                         ui.title = ui.practiceOpen = false;
                         ui.keyFocus = ui.trial = true;

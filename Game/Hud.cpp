@@ -1,4 +1,5 @@
 #include "Palette.h"
+#include "RoofDock.h"
 #include <fstream>
 #include <cstdio>
 #include <stdexcept>
@@ -431,7 +432,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             double sx = dx - e.Dot(side) * scale, sy = dy + e.Dot(f) * scale;
             line(sx - 5., sy + 2., sx, sy - 5., 2., white);
             line(sx, sy - 5., sx + 5., sy + 2., 2., white);
-            text(fmt("充电位    %02d", bay + 1), dx, dy - 62., 14., white, .5);
+            text(fmt("充电位    %02d", RoofDock::number(bay)), dx, dy - 62., 14., white, .5);
             text(g.chargingQuad() ? (g.droneCharge < 99.9 ? "补电中" : "已充满")
                                   : fmt("偏移   %.2f m", lateral),
                  dx, dy + 64., 14., color, .5);

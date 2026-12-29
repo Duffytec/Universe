@@ -7,6 +7,7 @@
 #include <set>
 #include "Landscape.h"
 #include "Quarters.h"
+#include "RoofDock.h"
 #include "Roads.h"
 using namespace tide;
 static void check(bool ok, const char* what) {
@@ -31,6 +32,7 @@ void rooftopApproach() {
     V centre;
     check(peak < .17 && touch < 18. && g.quadTouchdown() && !g.quad.stopped, "height control landing");
     check(roofCharger(g.drone.pos, centre) == 50 && flat(g.drone.pos, centre) < .45, "Bangkok pad alignment");
+    check(RoofDock::number(roofCharger(g.drone.pos, centre)) == 51, "Bangkok chart and instruments");
     auto battery = g.droneCharge;
     check(battery < 80. && !g.chargingQuad(), "rotors must stop before charging");
     g.switchMotors();

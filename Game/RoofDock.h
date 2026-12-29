@@ -7,6 +7,9 @@ namespace tide {
 // The cell grid, plot addresses and building footprints never change.
 struct RoofDock {
     int id = -1;
+    // The flight computer stores a zero-based slot. Use this display
+    // number on the chart, in the flight instruments and in prompts.
+    static constexpr int number(int slot) { return slot + 1; }
     V deck{}, bank{};
     static constexpr double half = 2.684, spacing = 2.14;
     static constexpr double width = 2.12, height = .802, depth = 1.157;

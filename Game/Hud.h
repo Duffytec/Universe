@@ -406,6 +406,9 @@ struct Hud {
     GLuint lotMap = 0;
     std::future<DistrictChart> chartJob;
     std::vector<V> routeShape;
+    void mapStroke(V a, V b, double thick, Color color, double pane);
+    // True when the close-range plan also painted the streets.
+    bool neighbourhoodPlan(V origin, double span, double cx, double cy, double pane);
     void roadChart(V origin, double span, double cx, double cy, double pane, const Display& ui, const Game& g,
                    double morph, double globeRadius, V east, V north, V front);
     void roadCue(const Game& g, const RoadPlan& trip);

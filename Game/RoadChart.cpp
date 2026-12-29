@@ -2,6 +2,9 @@
 #include "Suburbs.h"
 #include "Quarters.h"
 #include "Pocket.h"
+#include "Verge.h"
+#include "Forecourt.h"
+#include "RoofDock.h"
 #include "Wharf.h"
 #include "Promenade.h"
 #include <cstdio>
@@ -42,6 +45,331 @@ void Hud::DistrictChart::bakeLots() {
         }
     }
 }
+void Hud::mapStroke(V a, V b, double thick, Color color, double pane) {
+    if (std::min(a.x, b.x) > pane || std::max(a.x, b.x) < 0 || std::min(a.y, b.y) > height - 57. ||
+        std::max(a.y, b.y) < 63.)
+        return;
+    double lo = 0., hi = 1.;
+    auto clip = [&](double p, double q) {
+        if (std::abs(p) < .000001)
+            return q >= 0.;
+        double t = q / p;
+        if (p < 0.)
+            lo = std::max(lo, t);
+        else
+            hi = std::min(hi, t);
+        return hi > lo;
+    };
+    double m = thick * .5;
+    if (!clip(a.x - b.x, a.x - m) || !clip(b.x - a.x, pane - m - a.x) || !clip(a.y - b.y, a.y - 63. - m) ||
+        !clip(b.y - a.y, height - 57. - m - a.y))
+        return;
+    V p = mix(a, b, lo), q = mix(a, b, hi);
+    line(p.x, p.y, q.x, q.y, thick, color);
+}
+// Axis-aligned district parcels can be much larger than the viewport at
+// foot scale. Clip their two edges separately, even with the centre offscreen.
+bool Hud::neighbourhoodPlan(V origin, double span, double cx, double cy, double pane) {
+    double px = height / span;
+    const double alpha = 1. - smooth((span - 1700.) / 1570.);
+    const double blockDetail = 1. - smooth((span - 496.) / 435.);
+    const double near = 1. - smooth((span - 187.) / 275.);
+    double top = 63., bottom = height - 57.;
+    auto project = [&](V p) { return V{cx + (p.x - origin.x) * px, cy + (p.z - origin.z) * px, 0.}; };
+    auto ink = [&](Color c, double opacity) {
+        c.a = float(alpha * opacity);
+        return c;
+    };
+    auto fill = [&](V p, double x, double z, Color c) {
+        V q = project(p);
+        double l = std::max(0., q.x - x * px), r = std::min(pane, q.x + x * px);
+        double t = std::max(top, q.y - z * px), b = std::min(bottom, q.y + z * px);
+        if (r > l && b > t && c.a > .001f)
+            tile(l, t, r - l, b - t, c);
+    };
+    // Half widths in local metres. Most chart geometry is rectilinear
+    // and needs one clipped quad, including each narrow walk or lane.
+    auto slab = [&](V p, V axis, double x, double z, Color c) {
+        if (axis.x == 0.)
+            std::swap(x, z);
+        fill(p, x, z, c);
+    };
+    auto fits = [&](V p, double r) { return p.x > r && p.x < pane - r && p.y > top + r && p.y < bottom - r; };
+    const auto path = ink({.809f, .843f, .796f, 1.f}, blockDetail * .582);
+    const auto curb = ink({.736f, .817f, .775f, 1.f}, blockDetail * .256);
+    const auto dark = ink({.082f, .132f, .154f, 1.f}, blockDetail * .68);
+    const auto green = ink({.301f, .606f, .447f, 1.f}, .85);
+    // One antialiased quad per tree instead of a triangle fan. The
+    // negative second UV selects a disc, independent of the font atlas.
+    auto crown = [&](V p, double h, double tone, int kind) {
+        double radius = std::max(1.27, std::min(2.26, h * (kind == 0 ? .132 : .204)) * px);
+        V q = project(p);
+        if (!fits(q, radius))
+            return;
+        auto c =
+            ink({.142f + .073f * float(tone), .426f + .113f * float(tone), .312f + .052f * float(tone), 1.f},
+                near * .902);
+        double r = radius + 1.;
+        tile(q.x - r, q.y - r, 2 * r, 2 * r, c, -.9f, -.985f, .8f, .95f);
+    };
+    const auto garden = [&](const Pocket& park) {
+        fill(park.p, 9.21, 9.21, green);
+        slab(park.point({0., 0., -8.5}), park.out, 8.5, 1.08, path);
+        if (park.kind == Pocket::Court) {
+            slab(park.p, park.side, 7.5, 7., ink({.817f, .531f, .368f, 1.f}, .853));
+            if (px > .81) {
+                slab(park.point({0., 0., 4.1}), park.out, 2.9, 2.45, green);
+                slab(park.point({0., 0., 6.01}), park.side, .88, .28, path);
+            }
+        } else {
+            slab(park.p, park.side, 7.5, 1.64, path);
+            if (park.kind == Pocket::Play)
+                slab(park.model({0., 0., -.5}), park.turn() & 1 ? park.out : park.side, 4.12, 3.12,
+                     ink({.934f, .749f, .438f, 1.f}, .884));
+            else
+                slab(park.point({0., 0., 3.17}), park.out, 3.17, 2.19, path);
+        }
+        if (near > .012)
+            for (int i = 0; i < park.trees(); ++i) {
+                double h, t, u;
+                int type;
+                V p = park.point(park.tree(i, h, type, t, u));
+                crown(p, h, t, type);
+            }
+    };
+    auto frontage = [&](V centre, const Forecourt& access) {
+        for (int i = 0; i < access.count; ++i) {
+            auto& a = access.pads[i];
+            using Finish = Forecourt::Finish;
+            V c = centre + V{a.x, 0., a.z};
+            bool lot = a.surface == Finish::ParkingX || a.surface == Finish::ParkingZ;
+            auto col = lot || a.surface == Finish::Asphalt                            ? dark
+                       : a.surface == Finish::Paver || a.surface == Finish::Flagstone ? curb
+                                                                                      : path;
+            fill(c, a.hx, a.hz, col);
+            if (!lot || near < .01)
+                continue;
+            bool along = a.surface == Finish::ParkingX;
+            const double w = along ? a.hx : a.hz, d = along ? a.hz : a.hx;
+            V axis = along ? V{1., 0., 0.} : V{0., 0., 1.};
+            constexpr double pitch = 8. / 3.;
+            double start = c.Dot(axis) - w, end = start + 2. * w;
+            // The parking shader uses the absolute 8/3 metre grid.
+            for (double at = std::ceil(start / pitch) * pitch; at <= end; at += pitch)
+                slab(c + axis * (at - c.Dot(axis)), axis, std::max(.056, .389 / px), d * .842,
+                     ink({.941f, .901f, .799f, 1.f}, near * .71));
+        }
+    };
+    auto plan = [&](const CityPage& page, const Quarter& block, V centre) {
+        if (page.garden(block.cell))
+            garden(Pocket(page, block));
+        auto roads = page.edges(block.cell);
+        struct Entry {
+            V p, outward;
+            double half;
+        };
+        Entry doors[4];
+        if (blockDetail > .002) {
+            for (int side = 0; side < 4; ++side) {
+                auto n = Pocket::outward(side);
+                if (roads & (1u << side))
+                    slab(centre + n * 44., n, 1.19, 44., curb);
+                if (near > .015 && block.verge && (roads & (1u << side))) {
+                    Verge v(block, centre, side);
+                    for (int i = 0; i < Verge::count; ++i) {
+                        if (v.trees & (1u << i)) {
+                            double h, t, yaw;
+                            int kind;
+                            V p = v.tree(i, h, t, yaw, kind);
+                            crown(p, h, t, kind);
+                        }
+                    }
+                }
+                if ((side & 1) && (block.courts & (1u << side))) {
+                    Greenway way(page, block.cell, side);
+                    slab(way.centre, way.tangent, 46., 4.15,
+                         ink({.217f, .536f, .359f, 1.f}, blockDetail * .63));
+                    if (near > .015)
+                        for (int i = 0; i < Greenway::count; ++i) {
+                            double h, t, yaw;
+                            int kind;
+                            V p = way.tree(i, h, kind, t, yaw);
+                            if (h > 0.)
+                                crown(p, h, t, kind);
+                        }
+                    V start = project(way.path(-46.));
+                    for (int k = 1; k <= 12; ++k) {
+                        V end = project(way.path(-46. + 92. * k / 12.));
+                        mapStroke(start, end, std::max(1.1, 2.36 * px), path, pane);
+                        start = end;
+                    }
+                }
+            }
+            for (int i = 0; i < 4; ++i)
+                if (block.plots[i].storeys) {
+                    Forecourt access(block, i, roads);
+                    frontage(centre, access);
+                    if (near > .01)
+                        doors[i] = {centre + access.door + access.outward * .514, access.outward,
+                                    access.aisle * .51};
+                }
+        }
+        for (int k = 0; k < 4; ++k) {
+            const auto& b = block.plots[k];
+            if (!b.storeys)
+                continue;
+            const V p = centre + V{double(b.x), 0., double(b.z)};
+            const double x = b.width * .5, z = b.depth * .5;
+            auto q = project(p);
+            if (q.x < -(x + 4.) * px || q.x > pane + (x + 4.) * px || q.y < top - (z + 4.) * px ||
+                q.y > bottom + (z + 4.) * px)
+                continue;
+            auto body =
+                b.layer >= 2 && b.layer < 4 ? Color{.724f, .582f, .445f, 1.f} : Color{.456f, .601f, .637f, 1.f};
+            if (blockDetail <= .002) {
+                fill(p, x, z, ink(body, b.layer >= 2 && b.layer < 4 ? .591 : .656));
+                continue;
+            }
+            auto lot = block.lot(centre, k);
+            // Height cue is a fixed cartographic shadow. The registered
+            // footprint never moves with time of day or camera heading.
+            double shift = std::min(3.45, .182 * lot.size.y);
+            fill(p + V{shift * .514, 0., shift}, x, z, dark);
+            auto roof = body;
+            if (lot.roof.form != RoofSpec::Level) {
+                constexpr Color palette[] = {{.777f, .538f, .439f, 1.f}, {.374f, .487f, .562f, 1.f},
+                                             {.759f, .682f, .526f, 1.f}, {.567f, .594f, .591f, 1.f},
+                                             {.353f, .521f, .638f, 1.f}, {.669f, .456f, .367f, 1.f},
+                                             {.364f, .559f, .516f, 1.f}, {.682f, .715f, .687f, 1.f}};
+                roof = palette[lot.roof.finish];
+            }
+            double mix = blockDetail * .81;
+            body.r += float((roof.r - body.r) * mix);
+            body.g += float((roof.g - body.g) * mix);
+            body.b += float((roof.b - body.b) * mix);
+            fill(p, x, z, ink(body, .656 + .206 * blockDetail));
+            double hair = std::max(.078, .423 / px);
+            fill(p - V{0., 0., z - hair}, x, hair, path);
+            fill(p - V{x - hair, 0., 0.}, hair, z, path);
+            if (lot.roof.form != RoofSpec::Level) {
+                RoofFrame profile(lot);
+                V ridge = profile.turned ? V{0., 0., 1.} : V{1., 0., 0.};
+                V across = profile.turned ? V{-1., 0., 0.} : V{0., 0., 1.};
+                double end = profile.span * .5 - .36;
+                double run = profile.bays == 1 ? profile.run - .38 : profile.run;
+                for (int i = 0; i < profile.bays; ++i) {
+                    auto c = p + across * profile.centre(i);
+                    slab(c + across * (run * .5), ridge, end, run * .5,
+                         ink({.071f, .116f, .162f, 1.f}, blockDetail * .248));
+                    if (near > .012)
+                        slab(c, ridge, end * (profile.hip ? .51 : .967), hair * .85,
+                             ink({.903f, .926f, .893f, 1.f}, near * .707));
+                }
+            } else {
+                auto mass = structure(lot);
+                for (int i = 1; i < mass.count(); ++i) {
+                    auto& a = mass.masses[i];
+                    fill(p + a.base, .5 * a.size.x, .5 * a.size.z,
+                         ink({.729f, .795f, .802f, 1.f}, blockDetail * .472));
+                }
+                if (RoofDock::candidate(lot)) {
+                    RoofDock dock(lot, mass);
+                    if (dock.id >= 0) {
+                        V c = project(p + dock.deck);
+                        double radius = std::max(3.55, RoofDock::half * px * .886);
+                        if (fits(c, radius + 2.)) {
+                            dot(c.x, c.y, radius, dark, 16);
+                            circle(c.x, c.y, radius, ink({.467f, .964f, .823f, 1.f}, blockDetail * .959), 1.56,
+                                   18);
+                            if (radius >= 10.)
+                                text(std::to_string(RoofDock::number(dock.id)), c.x, c.y,
+                                     std::min(15., radius * 1.09), palette::white, .5);
+                        }
+                        if (near > .01)
+                            for (int j = -1; j <= 1; ++j)
+                                fill(p + dock.bank + V{0., 0., j * RoofDock::spacing}, .5 * RoofDock::width,
+                                     .5 * RoofDock::depth, dark);
+                    }
+                }
+            }
+            if (near > .01) {
+                const auto& d = doors[k];
+                slab(d.p, d.outward, .514, d.half, ink({.967f, .837f, .556f, 1.f}, near * .939));
+            }
+        }
+    };
+    // Visit only the grid cells overlapping this clipped viewport. This
+    // avoids walking every block in a 3 km page at the tightest zoom.
+    auto cell = [](double d) { return std::clamp(int(std::floor(d / CityPage::step)), 0, CityPage::columns); };
+    for (auto& page : streets.blocks) {
+        V base = origin - page->corner;
+        int x0 = cell(base.x - cx / px - 9.), x1 = cell(base.x + (pane - cx) / px + 9.) + 1;
+        int z0 = cell(base.z + (top - cy) / px - 9.), z1 = cell(base.z + (bottom - cy) / px + 9.) + 1;
+        for (int z = z0; z < std::min(CityPage::columns, z1); ++z)
+            for (int x = x0; x < std::min(CityPage::columns, x1); ++x) {
+                int bin = x + z * CityPage::columns;
+                if (auto b = page->at(bin))
+                    plan(*page, *b, page->origin(bin));
+            }
+    }
+    if (blockDetail <= .002)
+        return false;
+    auto street = ink({.563f, .717f, .724f, 1.f}, .624 + .269 * blockDetail);
+    for (const auto& link : streets.local) {
+        V v = link.b - link.a;
+        V p = (link.a + link.b) * .5;
+        double d = std::abs(v.x) + std::abs(v.z);
+        slab(p, v, d * .5 + link.width, link.width, street);
+    }
+    if (near <= .01)
+        return true;
+    // Reuse the exact corner connectivity and right-of-way bits from the
+    // surface shader. Only the nearest 96 m grid of cells receives paint.
+    auto spacing = CityPage::step;
+    V centre{std::round(origin.x / spacing) * spacing, 0.,
+             std::round((origin.z - townOffset) / spacing) * spacing + townOffset};
+    Junctions nodes;
+    for (auto& page : streets.blocks)
+        nodes.project(*page, centre);
+    nodes.markings(centre);
+    const auto white = ink({.959f, .958f, .893f, 1.f}, .706 * near);
+    const auto stripe = ink({.988f, .907f, .754f, 1.f}, .79 * near);
+    for (int z = 0; z < nodes.side; ++z)
+        for (int x = 0; x < nodes.side; ++x) {
+            auto signs = nodes.grid[z * nodes.side + x];
+            if (!signs[0])
+                continue;
+            auto p = centre + V{(x - nodes.side / 2) * spacing, 0., (z - nodes.side / 2) * spacing};
+            V q = project(p);
+            if (q.x < -50. * px || q.x > pane + 50. * px || q.y < top - 50. * px || q.y > bottom + 50. * px)
+                continue;
+            for (int j = 0; j < 4; ++j)
+                if (signs[0] & (1u << j)) {
+                    V n = Pocket::outward(j);
+                    V side = V{n.z, 0., -n.x};
+                    bool through = signs[1] & (j < 2 ? 1 : 2), cross = signs[1] & 8,
+                         stop = (signs[1] & 4) && (cross || !through);
+                    if (cross) {
+                        for (int i = -3; i <= 3; ++i)
+                            slab(p + n * 6.06 + side * (.774 * i), n, 1.537, .216, white);
+                    }
+                    if (stop)
+                        slab(p + n * (cross ? 8.68 : 5.44) + side * 1.419, n, std::max(.167, .349 / px), 1.285,
+                             white);
+                    if (through || stop) {
+                        double half = std::max(.062, .316 / px);
+                        double start = stop ? (cross ? 8.68 : 5.44) : 5.44;
+                        if (stop)
+                            slab(p + n * (start + 3.075), n, 3.075, half, stripe);
+                        if (through)
+                            for (int k = stop ? 3 : 1; k < 8; ++k)
+                                slab(p + n * (k * 6.4), n, 1.19, half, stripe);
+                    }
+                }
+        }
+    return true;
+}
+
 void Hud::roadChart(V origin, double span, double cx, double cy, double pane, const Display& ui, const Game& g,
                     double morph, double globeRadius, V east, V north, V front) {
     const auto& trip = ui.road;
@@ -51,28 +379,7 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
     const double visible = std::hypot(std::max(cx, pane - cx), std::max(cy, height - cy)) / pixel;
     const double range = std::min(21900., std::max(570., visible + margin));
     auto project = [&](V p) { return V(cx + (p.x - origin.x) * pixel, cy + (p.z - origin.z) * pixel, 0.); };
-    auto screenLine = [&](V a, V b, double thick, Color color) {
-        if (std::min(a.x, b.x) > pane || std::max(a.x, b.x) < 0 || std::min(a.y, b.y) > height - 57. ||
-            std::max(a.y, b.y) < 67.)
-            return;
-        double lo = 0., hi = 1.;
-        auto clip = [&](double p, double q) {
-            if (std::abs(p) < .000001)
-                return q >= 0.;
-            double t = q / p;
-            if (p < 0.)
-                lo = std::max(lo, t);
-            else
-                hi = std::min(hi, t);
-            return hi > lo;
-        };
-        double m = thick * .5;
-        if (!clip(a.x - b.x, a.x - m) || !clip(b.x - a.x, pane - m - a.x) || !clip(a.y - b.y, a.y - 63. - m) ||
-            !clip(b.y - a.y, height - 57. - m - a.y))
-            return;
-        V p = mix(a, b, lo), q = mix(a, b, hi);
-        line(p.x, p.y, q.x, q.y, thick, color);
-    };
+
     if (span > 17800.) {
         auto projection = [&](V p, V n) {
             V globe(cx + globeRadius * n.Dot(east), cy - globeRadius * n.Dot(north), n.Dot(front));
@@ -208,7 +515,7 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
                     continue;
                 V d = b - a;
                 V over = d * std::min(.42, width * .25 / std::max(.01, std::hypot(d.x, d.y)));
-                screenLine(a - over, b + over, width, width > 4. ? palette::panel : palette::ice);
+                mapStroke(a - over, b + over, width, width > 4. ? palette::panel : palette::ice, pane);
             }
         V dest = routeShape.back();
         if (dest.z > 0. && dest.x > 13. && dest.x < pane - 13. && dest.y > 78. && dest.y < height - 70.) {
@@ -280,64 +587,25 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
         return c;
     };
     auto stroke = [&](V from, V to, double thick, Color color) {
-        screenLine(project(from), project(to), thick, color);
+        mapStroke(project(from), project(to), thick, color, pane);
     };
     if (span < 9950.) {
         double close = 1. - smooth((span - 1700.) / 1570.);
         double broad = 1. - smooth((span - 4570.) / 5380.);
         auto lane = tint(Color{.631f, .786f, .795f, 1.f}, (.329 + .296 * close) * broad);
-        auto residential = tint(Color{.456f, .601f, .637f, 1.f}, .656 * close);
-        auto workshop = tint(Color{.724f, .582f, .445f, 1.f}, .591 * close);
-        if (close > .002)
-            for (auto& page : streets.blocks) {
-                for (auto& block : page->blocks) {
-                    V centre = page->origin(block.cell);
-                    if (std::max(std::abs(centre.x - origin.x), std::abs(centre.z - origin.z)) > visible + 71.)
-                        continue;
-                    if (page->garden(block.cell)) {
-                        const Pocket park(*page, block);
-                        const auto path = tint(Color{.803f, .817f, .716f, 1.f}, close * .754);
-                        const auto green = tint(Color{.265f, .572f, .415f, 1.f}, close * .821);
-                        stroke(park.p - park.side * 9., park.p + park.side * 9., 18. * pixel, green);
-                        stroke(park.point({0., 0., -18.}), park.p, std::max(.74, 2.1 * pixel), path);
-                        if (park.kind == Pocket::Court) {
-                            auto clay = tint(Color{.803f, .539f, .374f, 1.f}, close * .853);
-                            stroke(park.p - park.side * 7.5, park.p + park.side * 7.5, 14. * pixel, clay);
-                            if (pixel > .81) {
-                                stroke(park.point({0., 0., 1.2}), park.point({0., 0., 7.}), 4.91 * pixel,
-                                       green);
-                                stroke(park.point({-.88, 0., 6.01}), park.point({.88, 0., 6.01}), 1., path);
-                            }
-                        } else {
-                            stroke(park.p - park.side * 7.5, park.p + park.side * 7.5, 2.7 * pixel, path);
-                            if (park.kind == Pocket::Play)
-                                stroke(park.model({-4.12, 0., -.5}), park.model({4.12, 0., -.5}), 6.24 * pixel,
-                                       tint(Color{.934f, .749f, .438f, 1.f}, .884 * close));
-                            else
-                                stroke(park.p, park.point({0., 0., 6.4}), 3.3 * pixel, path);
-                        }
-                    }
-                    for (auto& plot : block.plots) {
-                        if (!plot.storeys)
-                            continue;
-                        V p = centre + V{double(plot.x), 0., double(plot.z)}, dx{.5 * plot.width, 0., 0.};
-                        stroke(p - dx, p + dx, plot.depth * pixel,
-                               plot.layer >= 2 && plot.layer < 4 ? workshop : residential);
-                    }
-                }
+        if (close <= .002 || !neighbourhoodPlan(origin, span, cx, cy, pane))
+            for (auto& e : streets.local) {
+                V mid = (e.a + e.b) * .5 - origin;
+                auto weight = 1. - smooth((std::max(std::abs(mid.x), std::abs(mid.z)) - 4780.) / 1530.);
+                double length = std::abs(e.a.x - e.b.x) + std::abs(e.a.z - e.b.z);
+                if (span > 3760. && length < 191.)
+                    weight *= 1. - smooth((span - 3760.) / 2840.);
+                if (weight < .015)
+                    continue;
+                auto tint = lane;
+                tint.a *= float(weight);
+                stroke(e.a, e.b, std::max(.84, 2. * pixel * e.width), tint);
             }
-        for (auto& e : streets.local) {
-            V mid = (e.a + e.b) * .5 - origin;
-            auto weight = 1. - smooth((std::max(std::abs(mid.x), std::abs(mid.z)) - 4780.) / 1530.);
-            double length = std::abs(e.a.x - e.b.x) + std::abs(e.a.z - e.b.z);
-            if (span > 3760. && length < 191.)
-                weight *= 1. - smooth((span - 3760.) / 2840.);
-            if (weight < .015)
-                continue;
-            auto tint = lane;
-            tint.a *= float(weight);
-            stroke(e.a, e.b, std::max(.84, 2. * pixel * e.width), tint);
-        }
     }
     auto terminal = [&](const Berth& b) {
         if (!b.nearby(origin.x, origin.z, visible + 560.))
