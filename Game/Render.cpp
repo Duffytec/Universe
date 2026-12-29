@@ -535,17 +535,15 @@ void Render::design(int k, const Game& g) {
 }
 void Render::init(const fs::path& assets, const Catalog& catalog, const std::function<void(int)>& progress) {
     fs::path path = assets / "shaders";
-    // There is at most one CPU worker during loading. The driver may be
-    // compiling shaders too. On small CPUs the same tasks run on demand.
+    // Finish the weather tables before requesting the home sky so the
+    // shader compiler has at most one other CPU job to contend with.
     const auto policy = std::thread::hardware_concurrency() >= 4 ? std::launch::async | std::launch::deferred
                                                                  : std::launch::deferred;
     struct Tables {
         Sidereal noise, sources, clouds;
-        std::vector<float> rays, bending;
     };
-    auto tables = std::async(policy, [&catalog] {
-        return Tables{waves(512), sharpSources(catalog), cloudCells(), rayAtlas(), opticalTable()};
-    });
+    auto tables =
+        std::async(policy, [&catalog] { return Tables{waves(512), sharpSources(catalog), cloudCells()}; });
     static constexpr const char* skyMode[] = {"SKY_EARTH", "SKY_NIGHT",      "SKY_RED",
                                               "SKY_ORBIT", "SKY_CRUISE",     "SKY_TUNNEL",
                                               "SKY_GLOSS", "SKY_PORT_PATCH", "SKY_TIDE"};
@@ -610,35 +608,11 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         tex[0] = texture(GL_RGBA8, GL_UNSIGNED_BYTE, GL_RGBA, 512, 512, maps.noise.data(), true, true);
         tex[6] = texture(GL_RGBA8, GL_UNSIGNED_BYTE, GL_RGBA, cellCount, cellCount / 2, maps.sources.data(),
                          true, false);
-        nullOrbits = texture(GL_R32F, GL_FLOAT, GL_RED, lensWidth, lensHeight, maps.rays.data(), false, false);
-        tex[3] = texture(GL_R16F, GL_FLOAT, GL_RED, columns, angles + 1, maps.bending.data(), false, false);
         dome.createVolume(maps.clouds);
     }
-    // Refill one staging area between terrain and material uploads. The
-    // worker never calls GL. Its future joins before either vector dies,
-    // including when the player closes the window during startup.
-    Sidereal field, pixels;
-    auto prepareSky = [&](int i) {
-        return std::async(policy, [&, i] {
-            if (i == 0)
-                field = loadSidereal(assets / "data");
-            int w = i == 2 ? 2048 : skyWidth;
-            pixels = celestial(catalog, i, w, w / 2, field, std::move(pixels));
-        });
-    };
-    auto skyJob = prepareSky(0);
-    auto uploadSky = [&](int i) {
-        skyJob.get();
-        int w = i == 2 ? 2048 : skyWidth;
-        tex[i == 2 ? 4 : i + 1] = texture(i ? GL_RGB8 : GL_RGBA8, GL_UNSIGNED_BYTE, i ? GL_RGB : GL_RGBA, w,
-                                          w / 2, pixels.data(), true, false);
-        if (i < 2)
-            skyJob = prepareSky(i + 1);
-        else {
-            Sidereal().swap(pixels);
-            Sidereal().swap(field);
-        }
-    };
+    skyCatalogue = &catalog;
+    skyFolder = assets / "data";
+    loadSky(0, false);
     // All three local landscapes reuse the same indexed patch for depth and colour.
     struct Sample {
         float height;
@@ -733,10 +707,8 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     localIndices = int(sea.size()) - oceanIndices;
     rippleField = texture(GL_RG16F, GL_FLOAT, GL_RG, Ripples::side, Ripples::side, nullptr, false, false);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sea.size() * sizeof(GLushort), sea.data(), GL_STATIC_DRAW);
-    uploadSky(0);
     progress(3);
     planets.init(assets / "data");
-    uploadSky(1);
     surfaceMaterials(assets);
     snow = packedMap(assets / "data" / "snow.bc7", 1024, 1024, 11, true);
     spectrum = texture(GL_RGBA16F, GL_FLOAT, GL_RGBA, thermalSamples, 1, makeSpectrum().data(), false, false);
@@ -771,7 +743,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     verifyMesh(oceanVAO, oceanIndex, oceanIndices + localIndices);
     glBindVertexArray(blank);
     progress(4);
-    uploadSky(2);
+    loadSky(0, true);
     {
         std::vector<uint8_t> land(2048 * 1024);
         std::ifstream src(assets / "data" / "earth.spans", std::ios::binary);
@@ -2106,6 +2078,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     View v(g, width, height, camera);
     int w = std::max(1, int(width * stats.scale)), h = std::max(1, int(height * stats.scale));
     int dim = stats.quality == 2 ? 2048 : stats.quality ? 1024 : 512;
+    selectSky(g, v.sy / h);
     primary.resize(w, h, false, true);
     if (shade.w != dim) {
         shade.resize(dim, dim, true);

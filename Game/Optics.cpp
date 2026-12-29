@@ -97,7 +97,7 @@ Sidereal loadSidereal(const std::filesystem::path& folder) {
         throw std::runtime_error("Invalid Milky Way data");
     return field;
 }
-static void diffuse(const Sidereal& field, int w, int h, uint8_t* pixels, bool luminance) {
+static void diffuse(const Sidereal& field, int w, int h, uint8_t* pixels, bool luminance, int y0, int lines) {
     constexpr int stride = skyWidth / 4;
     auto chroma = reinterpret_cast<const int8_t*>(field.data() + skyWidth * skyHeight);
     auto clip = [](int n) { return uint8_t(std::clamp(n, 0, 255)); };
@@ -109,7 +109,7 @@ static void diffuse(const Sidereal& field, int w, int h, uint8_t* pixels, bool l
         for (int i = 0; i < w; ++i)
             column[i] = (2 * i + 1) * skyWidth / (2 * w);
     }
-    for (int y = 0; y < h; ++y) {
+    for (int y = y0; y < y0 + lines; ++y) {
         int v = (y * 2 + 1) * skyHeight / (2 * h);
         const uint8_t* line = field.data() + v * skyWidth;
         const int8_t* uv = chroma + (v / 4) * stride * 2;
@@ -163,11 +163,12 @@ Sidereal sharpSources(const Catalog& catalog) {
 }
 // Reproject the same catalogue
 // once per observer, including the change in apparent magnitude with distance.
-std::vector<uint8_t> celestial(const Catalog& catalog, int side, int w, int h, const Sidereal& field,
-                               Sidereal pixels) {
-    int channels = side == 0 ? 4 : 3;
-    pixels.resize(w * h * channels);
-    diffuse(field, w, h, pixels.data(), side == 0);
+SkyBands::SkyBands(const Catalog& catalog, int side)
+    : w(side == 2 ? 2048 : skyWidth), channels(side == 0 ? 4 : 3) {
+    static_assert(skyHeight % rows == 0 && 1024 % rows == 0);
+    if (side < 0 || side > 2)
+        throw std::runtime_error("Invalid observer");
+    int h = height();
     for (const Star& s : catalog.stars) {
         V p = V(s.x, s.z, s.y) - V(origin[side].x, origin[side].z, origin[side].y);
         double d = length(p);
@@ -206,13 +207,33 @@ std::vector<uint8_t> celestial(const Catalog& catalog, int side, int w, int h, c
                 double value = lum * (row * core[i] + (halo ? glow * wing[i] : 0.));
                 if (value < 1. / 255.)
                     continue;
-                int k = channels * (j * w + (first + i + w) % w);
+                int k = channels * ((j % rows) * w + (first + i + w) % w);
+                Spot dot{uint32_t(k), {}};
                 for (int m = 0; m < 3; m++)
-                    pixels[k + m] = uint8_t(std::min(255., pixels[k + m] + value * col[m] * 255));
+                    dot.rgb[m] = uint8_t(std::min(255., value * col[m] * 255));
+                dots[j / rows].push_back(dot);
             }
         }
     }
-    return pixels;
+}
+void SkyBands::compose(const Sidereal& field, int band, Sidereal& pixels) const {
+    if (band < 0 || band >= count() || field.size() != skyWidth * skyHeight * 9 / 8)
+        throw std::runtime_error("Invalid star strip");
+    pixels.resize(stride() * rows);
+    diffuse(field, w, height(), pixels.data(), channels == 4, band * rows, rows);
+    // Positive, saturating byte addition is independent of the strip
+    // boundary. All parts of a halo keep the original angular centre.
+    for (auto& dot : dots[band]) {
+        auto p = pixels.data() + dot.offset;
+        for (int c = 0; c < 3; ++c)
+            p[c] = uint8_t(std::min(255, int(p[c]) + dot.rgb[c]));
+    }
+}
+size_t SkyBands::storage() const {
+    size_t sum = sizeof(*this);
+    for (auto& group : dots)
+        sum += sizeof(Spot) * group.capacity();
+    return sum;
 }
 // Fraction of a uniformly lit source left after a circular occultation.
 // Disc overlap in the tangent plane, including total and annular eclipses.

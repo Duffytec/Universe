@@ -345,6 +345,25 @@ struct Render {
         void issue(const View&, int w, int h, GLuint blank, const Program& program, Stats&);
         ~ShoreTest();
     } waterfront;
+    // cat in Main outlives the renderer and every outstanding CPU job.
+    const Catalog* skyCatalogue = nullptr;
+    fs::path skyFolder;
+    struct SkySlot {
+        struct Transfer {
+            SkyBands chart;
+            Sidereal field, pixels;
+            std::vector<float> rays, bending;
+            int strip = 0;
+            Transfer(const Catalog&, const fs::path&, int side);
+        };
+        double lastUse = -1.;
+        std::future<std::unique_ptr<Transfer>> task;
+        std::unique_ptr<Transfer> adding;
+        bool pending() const { return task.valid() || adding != nullptr; }
+    } skies[3];
+    void loadSky(int side, bool required);
+    void selectSky(const Game&, double pixelAngle);
+    void retireSkies(int keep, double now);
     GLuint tex[7]{}, queries[8]{}, nullOrbits = 0;
     bool pending[8]{};
     int current = 0, lastSystem = -1;

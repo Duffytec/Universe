@@ -12,6 +12,62 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         if (!ok)
             throw std::runtime_error(what);
     };
+    {
+        // Use a clean renderer. A street-only visit must not allocate
+        // either off-world sky, the black-hole lens or its orbit atlas.
+        auto empty = [&] {
+            return r.tex[1] && !r.tex[2] && !r.tex[3] && !r.tex[4] && !r.nullOrbits &&
+                   !r.skies[1].pending() && !r.skies[2].pending();
+        };
+        Game viewer;
+        r.selectSky(viewer, .001);
+        require(empty(), "distant skies resident in town");
+        auto field = loadSidereal(base / "data");
+        size_t compared = 0;
+        auto checkSky = [&](int side) {
+            SkyBands bands(cat, side);
+            GLuint id = r.tex[side == 2 ? 4 : side + 1];
+            require(id && !r.skies[side].pending(), "partial sky in frame");
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, id);
+            Sidereal image(size_t(bands.stride()) * bands.height()), strip;
+            glGetTexImage(GL_TEXTURE_2D, 0, side ? GL_RGB : GL_RGBA, GL_UNSIGNED_BYTE, image.data());
+            checkGL("sky readback");
+            for(int i=0;i<bands.count();++i) {
+                bands.compose(field, i, strip);
+                require(std::equal(strip.begin(), strip.end(), image.begin() + i*strip.size()), "wrong sky rows");
+            }
+            compared += image.size();
+        };
+        checkSky(0);
+        viewer.mode = Mode::Ship;
+        viewer.route = 1;
+        r.selectSky(viewer, .001);
+        require(!r.tex[2] && r.skies[1].task.valid(), "sky preparation called GL");
+        auto& black = r.skies[1];
+        black.task.wait();
+        r.selectSky(viewer, .001);
+        require(black.adding && black.adding->strip == 1 && !r.nullOrbits, "preload budget");
+        viewer.phase=Phase::Cruise;
+        viewer.cruisePos=saturnMouth(viewer.earth)+V(mouthKm*50.,0.,0.);
+        r.selectSky(viewer,.001);
+        require(r.tex[3] && r.nullOrbits, "missing orbit lens");
+        checkSky(1);
+        viewer.route=2;
+        viewer.phase=Phase::Transit;
+        r.selectSky(viewer,.001);
+        checkSky(2);
+        r.retireSkies(2,glfwGetTime()+9.);
+        require(!r.tex[2]&&!r.tex[3]&&!r.nullOrbits&&r.tex[4], "old sky retained");
+        r.retireSkies(0,glfwGetTime()+9.);
+        require(empty(), "old texture handles");
+        viewer.system=1;
+        r.selectSky(viewer,.001);
+        checkSky(1);
+        r.retireSkies(0,glfwGetTime()+9.);
+        require(empty(), "return to earth");
+        log<<"Sky readback "<<compared<<" bytes, preflight and direct entry, idle release OK\n";
+    }
     auto finishRoad = [&] {
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (app.roadSearch.busy()) {

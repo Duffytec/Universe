@@ -1,5 +1,6 @@
 #include "Optics.h"
 #include <iostream>
+#include <stdexcept>
 using namespace tide;
 #define CHECK(exp)                                                                                             \
     do {                                                                                                       \
@@ -8,6 +9,21 @@ using namespace tide;
             return 1;                                                                                          \
         }                                                                                                      \
     } while (0)
+// Only this reference test assembles a whole sky on the CPU.
+static Sidereal assemble(const Catalog& cat, int side, const Sidereal& map) {
+    SkyBands layers(cat, side);
+    Sidereal out, strip;
+    out.reserve(layers.stride() * layers.height());
+    for (int i = 0; i < layers.count(); ++i) {
+        layers.compose(map, i, strip);
+        out.insert(out.end(), strip.begin(), strip.end());
+    }
+    size_t scratch = strip.capacity() + layers.storage();
+    if (scratch > 5 * 1024 * 1024 || strip.size() != size_t(layers.stride() * SkyBands::rows))
+        throw std::runtime_error("Excessive sky staging");
+    std::cout << "observer " << side << " rows " << SkyBands::rows << " scratch bytes " << scratch << "\n";
+    return out;
+}
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     Catalog cat;
@@ -44,12 +60,13 @@ int main(int argc, char** argv) {
     for (size_t i = 2; i < stars.size(); i += 4)
         distinct += stars[i] != 0;
     CHECK(distinct >= 35000);
-    auto close = celestial(cat, 0, skyWidth, skyHeight, map);
+    auto close = assemble(cat, 0, map);
     CHECK(close.size() == size_t(skyWidth * skyHeight * 4));
     for (size_t i = 0; i < map.size() / 9 * 8; i++)
         CHECK(close[4 * i + 3] == map[i]);
-    auto remote = celestial(cat, 1, skyWidth, skyHeight, map);
+    auto remote = assemble(cat, 1, map);
     CHECK(remote.size() == size_t(skyWidth * skyHeight * 3));
+    CHECK(assemble(cat, 2, map).size() == size_t(2048 * 1024 * 3));
     int changed = 0;
     for (size_t i = 0; i < remote.size() / 3; i++)
         changed += std::abs(int(close[4 * i]) - int(remote[3 * i])) > 12;

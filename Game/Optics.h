@@ -13,8 +13,27 @@ using Sidereal = std::vector<uint8_t>;
 constexpr int cellCount = 1024;
 Sidereal sharpSources(const Catalog& catalog);
 Sidereal loadSidereal(const std::filesystem::path& folder);
-std::vector<uint8_t> celestial(const Catalog& catalog, int side, int w, int h, const Sidereal& field,
-                               Sidereal pixels = {});
+// Project sparse star contributions once per observer. Composite the
+// diffuse background in 128-row uploads rather than staging 18 MiB.
+class SkyBands {
+  public:
+    static constexpr int rows = 128;
+    explicit SkyBands(const Catalog& catalog, int side);
+    int width() const { return w; }
+    int height() const { return w / 2; }
+    int stride() const { return w * channels; }
+    int count() const { return height() / rows; }
+    void compose(const Sidereal& field, int band, Sidereal& pixels) const;
+    size_t storage() const;
+
+  private:
+    struct Spot {
+        uint32_t offset;
+        uint8_t rgb[3];
+    };
+    int w, channels;
+    std::array<std::vector<Spot>, skyHeight / rows> dots;
+};
 double unobscured(double gap, double light, double screen);
 struct Sunlight {
     V axis;
