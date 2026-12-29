@@ -5,6 +5,7 @@
 #include "Coast.h"
 #include "Viaduct.h"
 #include "Wharf.h"
+#include "Quarters.h"
 
 namespace tide {
 const Activity& activity(Exercise e) {
@@ -34,6 +35,11 @@ const Activity& activity(Exercise e) {
         {"绕船航行", "里斯本 · 港池", "W 推进    A / D 转向    空格 制动    E 下水", ""},
         {"码头步行", "横滨 · 装卸区", "WASD 行走    C 接管汽车    V 无人机    M 地图", ""},
         {"随机港口", "全球 · 生成港区", "W / S 俯仰    Q / E 偏航    F6 换一个港口", ""},
+        {"沿街商铺", "开罗 · 午后", "WASD 步行    C 接管汽车    V 无人机    M 地图", ""},
+        {"街口起步", "东京 · 傍晚", "W 加速    A / D 转向    空格 制动    Tab 驾驶位", ""},
+        {"街区散步", "里斯本 · 住宅街", "WASD 步行    C 接管汽车    V 无人机    M 地图", ""},
+        {"屋顶航拍", "曼谷 · 河岸街区", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
+        {"随机街巷", "全球 · 随机街区", "C 接管汽车    V 无人机    F6 返回后再选可换地点", ""},
         {"海湾航拍", "香港 · 生成海岸", "W / S 俯仰    Q / E 偏航    Ctrl 下降    V 步行", ""},
         {"弯道进城", "上海 · 近郊", "W 起步    A / D 转向    N 导航    M 地图", ""},
         {"沿街散步", "悉尼 · 住宅区", "WASD 行走    C 接管汽车    V 无人机    M 地图", ""},
@@ -254,6 +260,106 @@ void startExercise(Game& g, Exercise e, unsigned visit) {
         }
         startExercise(g, Exercise::Drive);
         return;
+    }
+    case Exercise::Arcades:
+    case Exercise::Crossroads:
+    case Exercise::Esplanade:
+    case Exercise::Rooftops:
+    case Exercise::Backstreet: {
+        // All origins are in ordinary, navigable districts. A visit changes
+        // the street and the local hour, never the world beneath a saved car.
+        struct Stop {
+            V centre;
+            double yaw, hour;
+        };
+        static const Stop samples[]{
+            {{5135424., 0., -6656096.}, -pi * .5, 15.63},
+            {{339744., 0., 1691008.}, 0., 16.53},
+            {{9734016., 0., -4593440.}, -pi * .5, 14.56},
+            {{-1243392., 0., -2634848.}, -pi * .5, 15.75},
+        };
+        const bool random = e == Exercise::Backstreet;
+        Stop entry = random ? samples[0] : samples[int(e) - int(Exercise::Arcades)];
+        int place = -1;
+        if (random) {
+            Random r{0x9340c27du + visit * 0x9e3779b9u};
+            auto& sites = townSites();
+            size_t start = size_t(r.next() * sites.size());
+            for (size_t n = 0, attempts = 0; n < sites.size() && attempts < 9 && place < 0; ++n) {
+                size_t index = (start + n) % sites.size();
+                auto& city = sites[index];
+                if (city.field < 0 || std::abs(city.location.lat) > 1.19)
+                    continue;
+                ++attempts;
+                double angle = r.range(0., 2. * pi);
+                auto pages = cityPages(city.pos + forward(angle) * r.range(1400., 2490.), 30.);
+                for (auto& page : pages) {
+                    auto count = page->blocks.size();
+                    auto first = size_t(r.next() * count);
+                    for (size_t j = 0; j < count; ++j) {
+                        const auto& b = page->blocks[(first + j) % count];
+                        if (!b.verge || b.apron)
+                            continue;
+                        auto roads = page->edges(b.cell);
+                        int k = int(r.next() * 4.);
+                        for (int count = 0; count < 4; ++count, k = (k + 1) % 4) {
+                            if (!(roads & (1u << k)))
+                                continue;
+                            V normal = k < 2 ? V(k ? 1. : -1., 0., 0.) : V(0., 0., k == 3 ? 1. : -1.);
+                            V mid = page->origin(b.cell) + normal * (.5 * CityPage::step);
+                            double yaw = azimuth(normal) - .5 * pi;
+                            V car = mid + normal * 1.335 - forward(yaw) * 22.;
+                            V body = mid + normal * 3.89 - forward(yaw) * 9.;
+                            car.y = earthFloor(car.x, car.z);
+                            body.y = earthFloor(body.x, body.z);
+                            if (!roadSample(car).paved() || districtObstacle(car, 1.14) ||
+                                districtObstacle(body, .48) || body.y < 1.7 || car.y < 1.7)
+                                continue;
+                            entry = {mid, yaw, r.range(8.86, 17.61)};
+                            place = int(index);
+                            break;
+                        }
+                        if (place >= 0)
+                            break;
+                    }
+                    if (place >= 0)
+                        break;
+                }
+            }
+        }
+        auto p = entry.centre;
+        auto f = forward(entry.yaw), r = right(entry.yaw);
+        g.earth = g.proper =
+            std::fmod(86400. + (entry.hour - 7.5 - geography(p).lon * (12. / pi)) * 3600., 86400.);
+        g.car = {p + r * 1.335 - f * (random ? 22. : 41.), entry.yaw};
+        g.car.pos.y = g.floorAt(g.car.pos);
+        g.body = {p + r * (random ? 3.89 : 4.178) - f * (random ? 9. : 13.82),
+                  entry.yaw - (random ? .49 : .301), -.052};
+        if (e == Exercise::Esplanade) {
+            g.body = {p + V(29.68, 0., -4.126), -1.082, -.043};
+        }
+        g.body.pos.y = g.floorAt(g.body.pos);
+        if (e == Exercise::Crossroads) {
+            g.command(Command::Car);
+            g.thirdPerson = true;
+            g.tiltSurface = .102;
+            g.panSurface = -.102;
+            g.distanceFactor = .801;
+        } else if (e == Exercise::Rooftops) {
+            g.command(Command::Drone);
+            V eye = p + V(61., 0., -43.);
+            eye.y = std::max(earthFloor(eye.x, eye.z) + 53., g.floorAt(eye) + 12.);
+            V target = p + V(-44., earthFloor(p.x, p.z) + 4., 28.);
+            auto sight = unit(target - eye);
+            g.drone = {eye, azimuth(sight), asin(sight.y)};
+            g.quad.start(g.drone);
+        }
+        g.traffic.neighbourhood(0., g.earth, g.active().pos, g.body.pos, g.car.pos, {}, g.car.yaw, {});
+        if (place >= 0) {
+            g.say((townSites()[place].name + "    /    C 汽车    V 无人机    M 地图").c_str());
+            return;
+        }
+        break;
     }
     case Exercise::Bay:
     case Exercise::Bends:

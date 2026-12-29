@@ -49,7 +49,10 @@ enum Material {
     RoofTile = 49,
     StandingSeam = 50,
     RoofLight = 51,
-    BoundaryBrick = 52
+    BoundaryBrick = 52,
+    Canvas = 53,
+    CanvasStripe = 54,
+    Guardrail = 55
 };
 enum Shape {
     Box,

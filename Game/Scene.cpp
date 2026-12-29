@@ -1,5 +1,6 @@
 #include "Scene.h"
 #include "Forecourt.h"
+#include "Streetfront.h"
 #include "Greenway.h"
 #include "Verge.h"
 #include "Wharf.h"
@@ -561,6 +562,147 @@ void worksRoof(Model& home, const Parcel& lot, bool detailed, int quality) {
         fan.stockPart(s < 0 ? RoofCooling : RoofVents);
     }
 }
+// Elements on a street elevation. Local -Z points out onto the pavement.
+// The two wings leave the occupied entrance, ramp and porch intact.
+void shopBays(Model& m, const Streetfront& style, double w, double h, bool door, bool close, int quality) {
+    const V dark(.132, .155, .161), sill(.546, .538, .504);
+    const double aisle = door ? 2.48 : .12;
+    const double run = w * .5 - .56 - aisle;
+    if (run < 3.)
+        return;
+    const int bins = std::clamp(int((run + 1.) / 6.9), 1, 3);
+    const double pitch = run / bins;
+    const double head = std::min(2.81, h - .065);
+    m.box({0., head + .061, -.133}, {w + .039, .268, .315}, sill, Concrete);
+    for (int sign : {-1, 1}) {
+        auto stripe = style.enamel(sign > 0 && (style.seed & 64u) ? 1 : 0);
+        for (int j = 0; j < bins; ++j) {
+            const double x = sign * (aisle + (j + .5) * pitch);
+            const double width = pitch - .259;
+            const unsigned key = (style.seed >> (3 * j + (sign > 0 ? 9 : 0))) & 7u;
+            const bool shutters = key < 2;
+            m.box({x, head * .5, -.081}, {width + .194, head, .197}, dark);
+            m.box({x, head * .5 + .045, -.182}, {width, head - .284, .053},
+                  shutters ? mix(sill, stripe, .33) : glass, shutters ? RollerDoor : ShopGlass);
+            if (shutters || key == 2) {
+                m.box({x, head - .12, -.279}, {width + .16, .345, .436}, stripe, Weatherboard);
+            } else {
+                double slope = key < 5 ? .45 : .19;
+                double deep = key < 5 ? 1.48 : 1.23;
+                // Tilt the fabric plane down to the valance. No texture
+                // sheet is needed for the seams or woven stripes.
+                m.put({x, head + .103 - .5 * slope, -deep * .5}, X * (width + .142),
+                      {0., .066, -.066 * slope / deep}, {0., slope, deep}, stripe,
+                      (style.seed & 0x200u) ? CanvasStripe : Canvas, Box);
+                m.box({x, head + .051 - slope, -deep + .037}, {width + .132, .212, .108}, stripe,
+                      (style.seed & 0x200u) ? CanvasStripe : Canvas);
+                if (close && quality > 0)
+                    for (int k : {-1, 1})
+                        m.rod({x + .478 * width * k, head - .643, -.19},
+                              {x + .478 * width * k, head + .076 - slope, -deep + .104}, .044, dark, Metal,
+                              Box);
+            }
+            if (!close || shutters)
+                continue;
+            m.box({x, .193, -.223}, {width + .15, .247, .21}, sill, Concrete);
+            m.box({x, head - .511, -.244}, {width, .085, .112}, dark);
+            int panels = std::clamp(int(width / 1.292), 2, 7);
+            for (int a = 1; a < panels; ++a)
+                m.box({x + width * (a / double(panels) - .5), head * .5, -.242}, {.085, head, .101}, dark);
+        }
+    }
+}
+void streetElevation(Model& house, const Parcel& lot, const Quarter::Plot& plot, const Forecourt& plan,
+                     const Streetfront& style, unsigned edges, double dist, bool close, int quality) {
+    if (plan.cargo || plan.shop || plot.storeys < 2)
+        return;
+    const double height = lot.size.y - ridge(lot);
+    const double band = (height + .32) / std::max(1, int(std::floor((height + .32) / 3.16 + .405)));
+    const V limestone(.729, .697, .633), metal(.186, .209, .212);
+    V trim = mix(limestone, style.enamel(), .34);
+    for (int side = 0; side < 4; ++side) {
+        auto part = style.face(plot, edges, side);
+        if (!part.active)
+            continue;
+        V p = lot.base + part.normal * (.5 * part.depth);
+        double w = part.span;
+        bool door = part.normal.Dot(plan.outward) > .9;
+        Model m(house.list, p, azimuth(part.normal));
+        if (part.retail)
+            shopBays(m, style, w, band, door, close, quality);
+        if (dist > 248. && !close)
+            continue;
+        auto roll = style.seed ^ ((unsigned(side) + 1) * 0xb5297a4du);
+        bool arcade = (roll & 7u) < (style.zone == Quarter::Cold ? 3u : 5u);
+        // Match the integral room pitch used for the window atlas.
+        int rooms = std::max(1, int(std::floor(w / 3.09 + .5)));
+        double pitch = w / rooms;
+        int per = std::clamp(int((w + 3.) / 12.), 1, 5);
+        if (arcade && plot.storeys <= 8) {
+            const bool ribbon = style.zone == Quarter::Humid || (roll & 16u);
+            const double deep = ribbon ? 1.14 : 1.32;
+            const double slab = ribbon ? .139 : .178;
+            const double colour = ((roll >> 3) & 31u) / 31.;
+            const V rail = mix(style.enamel(), limestone, colour * .77);
+            const int n = ribbon ? 1 : per;
+            for (int b = 0; b < n; ++b) {
+                int mid = int((b + .5) * rooms / n);
+                const double span = ribbon ? w - 1.508 : pitch * (rooms / per <= 3 ? 1.13 : 1.84);
+                const double x = ribbon ? 0. : (mid + .5 - .5 * rooms) * pitch;
+                for (int floor = 1; floor < plot.storeys; ++floor) {
+                    double y = band * floor - .32;
+                    if (y + .98 > height - .28)
+                        break;
+                    // Keep the shop canopy below the first balcony.
+                    if (floor == 1 && part.retail && y < 3.18)
+                        continue;
+                    if (floor == 1 && door && std::abs(x) - .5 * span < 2.3 && y < 2.96)
+                        continue;
+                    m.box({x, y, -deep * .5 + .032}, {span, slab, deep + .13}, trim, Concrete);
+                    m.box({x, y + .513, -deep + .017}, {span - .072, .926, .115}, rail, Guardrail);
+                    if (!close || quality == 0)
+                        continue;
+                    for (int k : {-1, 1})
+                        m.box({x + k * (span * .5 - .083), y + .51, -deep * .5}, {.094, .941, deep - .082},
+                              rail, Guardrail);
+                    if (ribbon && quality > 0) {
+                        for (int a = 1; a < per; ++a)
+                            m.box({x + span * (a / double(per) - .5), y + .996, -deep * .47},
+                                  {.102, 1.995, deep * .91}, trim, Weatherboard);
+                    }
+                }
+            }
+        } else if (!part.retail || plot.storeys > 2) {
+            // Not every address has balconies. Thin sills and chimney
+            // returns visually break long double-height end walls.
+            for (int floor = 1; floor < std::min(8, int(plot.storeys)); ++floor) {
+                double y = floor * band - .32;
+                if (y > height - .32 || (part.retail && floor == 1))
+                    continue;
+                m.box({0., y, -.048}, {w + .162, .184, .224}, trim, Concrete);
+            }
+            if (close && quality > 0)
+                for (int a = 1; a < per; ++a) {
+                    double q = std::round(rooms * a / double(per)) * pitch - w * .5;
+                    if (door && std::abs(q) < 2.41)
+                        continue;
+                    double lo = part.retail ? band + .197 : 0.;
+                    m.box({q, (lo + height) * .5, -.086}, {.32, height - lo, .218}, trim, Concrete);
+                    m.box({q + .245, (lo + height) * .5, -.132}, {.113, height - lo, .121}, metal,
+                          Weatherboard);
+                }
+        }
+        if (!close)
+            continue;
+        m.box({0., height - .205, -.022}, {w + .094, .214, .31}, trim, Concrete);
+        if (quality > 0 && (roll & 4u)) {
+            double x = (w * .5 - .383) * ((roll & 64u) ? 1. : -1.);
+            m.box({x, .5 * height, -.144}, {.138, height, .161}, metal, Weatherboard);
+            for (int i = 0; i < 3; ++i)
+                m.box({x, height * (.17 + .337 * i), -.162}, {.198, .068, .175}, trim);
+        }
+    }
+}
 void ledges(Model& m, double w, double h, double d, int layer, V frame, int quality) {
     // A shallow return on each corner, two real materials on the narrow elevations.
     int levels = std::max(1, int(floor(h / (layer >= 6 ? 3.79 : 3.16) + .405)));
@@ -592,7 +734,7 @@ void ledges(Model& m, double w, double h, double d, int layer, V frame, int qual
 // The silhouette and stepped roofline are independent of quality and distance.
 // Furnish the roofs and balconies only where those pieces can be resolved.
 void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame, double distance, double eye,
-               bool near, bool medium, int quality) {
+               bool near, bool medium, int quality, bool district = false) {
     auto shape = structure(lot);
     bool office = lot.use == Use::Business, house = lot.use == Use::House, factory = lot.use == Use::Works;
     for (int k = 0; k < shape.walls; ++k) {
@@ -610,13 +752,13 @@ void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame
         m.box(Y * ((h - extend) * .5), {size.x, h + extend, size.z}, color, wallFinish(cladding));
         if (house || lot.roof.form != RoofSpec::Level) {
             pitchedRoof(m, lot, cap, frame, eye, near, medium, quality);
-            if (!house && !factory && near)
+            if (!house && !factory && near && !(district && cladding < 2))
                 ledges(m, size.x, h, size.z, cladding, frame, quality);
             return;
         }
         if (distance < 739.)
             m.box(Y * (h - .123), {size.x + .316, .251, size.z + .316}, cap, GravelRoof);
-        if (!factory && medium && (near || office))
+        if (!factory && medium && (near || office) && !(district && cladding < 2))
             ledges(m, size.x, h, size.z, cladding, frame, near && quality > 0);
         if (near && k + 1 < shape.walls && quality > 0) {
             const auto& upper = shape.masses[k + 1];
@@ -2910,7 +3052,8 @@ struct CityBuilder {
                     low = std::min(low, lot.base.y);
                     high = std::max(high, lot.base.y + lot.size.y + 4.);
                     Random r{lot.id};
-                    V paint = mineral(b.layer, r);
+                    Streetfront elevation(block, lot.id);
+                    V paint = elevation.render(mineral(b.layer, r), b.layer);
                     Model house(draft, lot.base);
                     double height = lot.size.y;
                     if (dist > 1230.) {
@@ -2927,7 +3070,7 @@ struct CityBuilder {
                         (lot.use == Use::Works || block.climate == Quarter::Dry))
                         cap = mix(cap, roofColour(lot, cap), .62);
                     apartment(house, lot, b.layer, paint, cap, frame, dist, eye.y - lot.base.y, dist < detailed,
-                              dist < middle, quality);
+                              dist < middle, quality, true);
                     if (dist < 710.) {
                         auto size = lot.size;
                         house.box(Y * (-.173), {size.x + 3.25, .447, size.z + 3.25}, V(.438, .44, .429),
@@ -2938,6 +3081,8 @@ struct CityBuilder {
                             bool close = dist < detailed;
                             Model entry(draft, front, azimuth(plan.outward));
                             threshold(entry, plan, lot, frame, close, quality);
+                            streetElevation(house, lot, b, plan, elevation, area->edges(block.cell), dist,
+                                            close, quality);
                             if (b.graded() && std::abs(b.grade()) >= .169)
                                 flightOfSteps(entry, EntrySteps(block, k), close);
                             if (dist < 182.) {

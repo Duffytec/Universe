@@ -312,6 +312,37 @@ void main(){
             base*=1.-.22*smoothstep(w-.124,w+.82,q);
             spec=.038;shine=25.;
         }
+    }else if(kind==53||kind==54){
+        // Solution-dyed canvas. Preserve average colour outside the
+        // resolvable range of the narrow stripes and stitched hems.
+        float x=modelPos.x;
+        float count=max(1.,floor(faceData.x*2.76+.5));
+        float q=x*count/max(.02,faceData.x);
+        float fw=max(.0001,fwidth(q));
+        float area=1.-smoothstep(.33,.91,fw);
+        float strip=1.-smoothstep(.244-.5*fw,.244+.5*fw,abs(fract(q)-.5));
+        float seam=1.-smoothstep(.012-.5*fw,.012+.5*fw,abs(fract(q+.5)-.5));
+        vec2 dust=texture(noiseMap,modelPos.xy*vec2(.61,.393)).rb;
+        if(kind==54)base=mix(base,vec3(.797,.767,.664),mix(.477,strip,area)*.875);
+        base*=.92+.19*dust.x-.12*dust.y-.178*seam*area;
+        spec=.034;
+        shine=12.;
+    }else if(kind==55){
+        // A painted metal rail with pressed panels and square stiles.
+        // One instanced strip instead of a draw item for each upright.
+        vec2 q=modelPos.xy;
+        vec2 fw=max(fwidth(q),vec2(.0002));
+        float x=q.x*max(1.,floor(faceData.x/1.96+.5))/max(.02,faceData.x);
+        float post=lineAA(fract(x+.5)-.5,.017,max(.0001,fwidth(x))*.53);
+        float rib=lineAA(fract(q.x*10.)-.5,.108,.52*fw.x*10.);
+        float cap=1.-smoothstep(.042-fw.y,.053+fw.y,min(q.y,faceData.y-q.y));
+        float gap=1.-smoothstep(.068-fw.y,.079+fw.y,abs(q.y-.81));
+        float shadow=(1.-smoothstep(.078,.174,q.y))*.23;
+        vec3 rail=vec3(.175,.187,.198)*(.91+.181*cap);
+        base*=1.-shadow-.194*rib*(1.-smoothstep(.025,.17,fw.x));
+        base=mix(base,rail,max(max(cap,post),gap*.787));
+        spec=.147;
+        shine=52.;
     }else if(kind==52){
         // Stretcher bond. Brick colour is per unit, the mortar is
         // filtered separately in each direction at grazing angles.
@@ -456,14 +487,14 @@ void main(){
         vec2 slopes=mix(texture(soilSlope,vec3(cliffUV,2.)).rg,texture(soilSlope,vec3(smallUV,0.)).rg,soil)-.5;
         fine.rg+=slopes*1.56;
 #ifdef HEIGHTFIELD
+        float root=0.;
+        if(rootGrid.z>0.&&dist<31.){
+            vec2 offset=P.xz-rootGrid.xy;
+            float margin=max(abs(offset.x),abs(offset.y));
+            root=textureLod(rootMap,.5+offset*rootGrid.z,0.).r*(1.-smoothstep(16.,23.,margin));
+        }
         if(dist<121.&&inset<.28&&soil>.08&&climate.y<.785&&cropCover<.99){
             float landBlend=(1.-smoothstep(.12,.785,climate.y))*soil*(1.-smoothstep(53.,121.,dist));
-            float root=0.;
-            if(rootGrid.z>0.&&dist<31.){
-                vec2 offset=P.xz-rootGrid.xy;
-                float margin=max(abs(offset.x),abs(offset.y));
-                root=textureLod(rootMap,.5+offset*rootGrid.z,0.).r*(1.-smoothstep(16.,23.,margin));
-            }
             // Natural gaps in the leaf litter reveal grass. Scale and rotate
             // the scans independently with exactly periodic world-space UVs.
             vec2 warping=.152*coarse.gb+.227*coarse.br;
@@ -489,12 +520,34 @@ void main(){
             }
             float natural=landBlend*(1.-smoothstep(.68,.93,arid))*(1.-cropCover);
             base=mix(base,living,natural*.877);
-            base*=1.-.792*root;
             fine.rg=mix(fine.rg,bumps*2.09,natural*.76);
         }
 #endif
         float sand=1.-smoothstep(.64,3.9,P.y+grain*1.27);
         base=mix(base,vec3(.664,.583,.423),sand*soil);
+#ifdef HEIGHTFIELD
+        // Sand between buildings is compacted ground, not a field of
+        // regular dune ripples. A second orientation of the gravel and
+        // lawn scans breaks the pattern at eye height. The integer
+        // transforms keep the same texel when the world origin moves.
+        if(dist<94.&&inset<.18&&soil>.09&&cropCover<.8){
+            float prox=(1.-smoothstep(32.,94.,dist))*soil*(1.-cropCover);
+            vec2 offset=mat2(311.,-591.,591.,311.)*P.xz/4096.;
+            vec2 patch=texture(noiseMap,offset+.043*coarse.gb).bg-vec2(.5);
+            float dry=smoothstep(.43,.92,climate.y);
+            float mark=smoothstep(-.097,.181,patch.x+.73*coarse.r+.124*fine.g);
+            vec2 rotate=mat2(2549.,1297.,-1297.,2549.)*P.xz/4096.+.087*coarse.rg;
+            vec3 cover=texture(soilColor,vec3(rotate,dry>.53?2.:5.)).rgb;
+            float flakes=clamp(dot(cover,vec3(.443,1.324,.219)),.41,1.53);
+            vec3 faded=base*(.732+.31*flakes)+vec3(.057,.028,-.009);
+            vec3 grit=vec3(.621,.514,.371)*(.407+1.11*cover+.195*mark);
+            vec3 ground=mix(faded,grit,dry);
+            base=mix(base,ground,prox*mix(.19+.42*mark,.84,dry));
+            base*=1.+prox*(.42*patch.x+.51*patch.y+.181*coarse.g-.51*root);
+            if(dry>.53)fine.rg+=prox*.81*patch;
+        }
+        base*=1.-.69*root;
+#endif
         base*=.96+(.68-.452*arid)*grain;
         base*=.64+.36*smoothstep(-1.96,-.45,P.y+.36*grain);
         float snow=smoothstep(climate.x-5.,climate.x+45.,P.y+coarse.r*59.+fine.g*13.)*smoothstep(.53,.87,n.y+grain*.39);
@@ -619,6 +672,28 @@ void main(){
             walk*=clamp(.28+1.706*texture(soilColor,vec3(walkUV,6.)).rgb,.532,1.489);
             base=mix(base,walk*slab,a*foot);
             base=mix(base,(.513+.27*grain)*walk,a*gutter*.917);
+#ifdef HEIGHTFIELD
+            if(dist<58. && streetGrid.z>0.) {
+                // The tangent is snapped to each projected 96 m edge.
+                // Keep the gratings outside crossings and driveway mouths.
+                vec2 along=P.xz-streetGrid.xy;
+                vec2 lane=along-96.*floor(along/96.+.5);
+                float u=max(abs(lane.x),abs(lane.y));
+                float g=abs(abs(u-24.)-9.);
+                float gravel=smoothstep(-.19,.26,.41*coarse.r+grain+.26*fine.b);
+                float stain=1.-smoothstep(.06,.38,abs(inset+.171));
+                base*=1.-a*(.28*stain+.077)*gravel;
+                float shade=1.-smoothstep(.42-ds,.51+ds,g);
+                if(shade>.004) {
+                    float fw=min(.5,ds*10.);
+                    float slots=1.-smoothstep(.252-fw,.252+fw,abs(fract(g*10.)-.5));
+                    float frame=1.-smoothstep(.136,.171+ds,abs(inset-.021));
+                    float hole=frame*shade*(1.-smoothstep(21.,58.,dist))*a;
+                    base=mix(base,vec3(.168,.17,.173)*(.91-.68*slots+.25*grain),hole);
+                }
+            }
+#endif
+
         }
 #ifdef HEIGHTFIELD
         // A filtered street map survives patches much coarser than a lane.

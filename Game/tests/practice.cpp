@@ -4,10 +4,45 @@
 #include <chrono>
 #include <fstream>
 #include <sstream>
+#include <set>
+#include "Landscape.h"
+#include "Quarters.h"
 using namespace tide;
 static void check(bool ok, const char* what) {
     if (!ok)
         throw std::runtime_error(what);
+}
+void streetVisits(int count) {
+    std::set<std::pair<int, int>> stops;
+    int roads = 0;
+    for (int j = -4; j < count; ++j) {
+        Game g;
+        auto e = j < 0 ? Exercise(int(Exercise::Backstreet) + j) : Exercise::Backstreet;
+        startExercise(g, e, j < 0 ? 0u : unsigned(j));
+        auto p = g.body.pos, q = g.car.pos;
+        if (j >= 0)
+            stops.emplace(int(p.x), int(p.z));
+        check(roadSample(q).paved() && !districtObstacle(q, 1.063) && !districtObstacle(p, .327) && p.y > .3 &&
+                  q.y > .3,
+              "occupied street start");
+        if (g.traffic.used)
+            ++roads;
+        if (g.mode == Mode::Drone)
+            g.command(Command::Drone);
+        if (g.mode != Mode::Car)
+            g.command(Command::Car);
+        check(g.roadSeat(), "switch to nearby car");
+        auto v = g.car.pos;
+        Control c;
+        c.move = 1.;
+        for (int i = 0; i < 330; ++i)
+            g.step(c);
+        check(flat(g.car.pos, v) > 7. && g.water.contacts == 0 && roadSample(g.car.pos).paved(),
+              "obstructed departure");
+    }
+    check(int(stops.size()) * 10 >= count * 9, "repeated street");
+    std::cout << count + 4 << " drives, " << stops.size() << " distinct random streets, " << roads
+              << " with traffic\n";
 }
 int main(int argc, char** argv) {
     check(argc > 1, "missing path");
@@ -29,6 +64,7 @@ int main(int argc, char** argv) {
                 g.step(c);
         };
         switch (e) {
+        case Exercise::Crossroads:
         case Exercise::PortRoad:
         case Exercise::Causeway:
         case Exercise::EastBank:
@@ -43,6 +79,9 @@ int main(int argc, char** argv) {
             check(flat(g.car.pos, p) > 14. && g.velocity > 3., "driven in city");
             break;
         }
+        case Exercise::Arcades:
+        case Exercise::Esplanade:
+        case Exercise::Backstreet:
         case Exercise::HarbourWalk:
         case Exercise::Verge:
         case Exercise::Roam:
@@ -54,6 +93,7 @@ int main(int argc, char** argv) {
             check(g.roadSeat() && flat(g.body.pos, g.car.pos) < 180., "local car");
             break;
         }
+        case Exercise::Rooftops:
         case Exercise::Prairie:
         case Exercise::Forest:
         case Exercise::Dunes:
@@ -213,4 +253,5 @@ int main(int argc, char** argv) {
         }
         std::cout << "ok\n";
     }
+    streetVisits(argc > 2 && std::string(argv[2]) == "--all" ? 512 : 16);
 }

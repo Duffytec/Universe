@@ -94,7 +94,7 @@ void Hud::drawPractice(const Display& u) {
     shadeEdge(wing * .73, 0., wing * .27, height, fade(ink, .78), fade(ink, 0.));
     shadeEdge(0., height - 212., width, 212., fade(ink, 0.), fade(ink, .97), true);
 
-    const char* tabs[exerciseGroups] = {"地表", "航天", "深空", "桥路", "港区", "近郊", "地貌", "城市"};
+    const char* tabs[exerciseGroups] = {"地表", "航天", "深空", "桥路", "港区", "街巷", "近郊", "地貌", "城市"};
     bool home = hotspot(left - 12., 37., 138., 42., GLFW_KEY_ESCAPE);
     for (double d : {-1., 1.})
         line(left, 58, left + 6., 58 + 6 * d, 1.5, home ? white : ice);
@@ -102,11 +102,11 @@ void Hud::drawPractice(const Display& u) {
     text("Esc", left + 89., 58., 13.5, muted);
     double top = mid - 175.;
     for (int j = 0; j < exerciseGroups; j++) {
-        double p = left + 54. * j;
+        double p = left + 49. * j;
         bool active = u.group() == j;
-        bool hover = hotspot(p - 6., top - 27., 54., 52., practiceGroup + j);
+        bool hover = hotspot(p - 6., top - 27., 49., 52., practiceGroup + j);
         text(tabs[j], p, top - 4., 17.5, active ? white : hover ? ice : muted);
-        tile(p, top + 17., 46., active ? 2.3 : 1., active ? ice : hover ? white : rule);
+        tile(p, top + 17., 42., active ? 2.3 : 1., active ? ice : hover ? white : rule);
     }
     for (int j = 0; j < exercisesPerGroup; j++) {
         int index = u.group() * exercisesPerGroup + j;

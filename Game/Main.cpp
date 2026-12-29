@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1185;
+constexpr int lastScene = 1200;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1960,6 +1960,11 @@ Game scene(int n) {
             86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
             86400.);
     }
+    if (n >= 1186 && n <= 1200) {
+        g = Game{};
+        startExercise(g, Exercise(int(Exercise::Arcades) + (n - 1186) % 5));
+        g.toastTime = 0.;
+    }
     if (n >= 1138 && n <= 1185) {
         // Service districts in Shanghai, Cairo, Kuala Lumpur, Moscow, Bangkok,
         // Berlin, Lisbon and Tokyo. Two heights with the same sun and focus.
@@ -2617,7 +2622,7 @@ struct Controller {
         game.say(("公路导航    " + ui.road.destination).c_str());
     }
     int prepared = -1, runningExercise = -1;
-    unsigned visits = 0;
+    unsigned visits = unsigned(std::chrono::steady_clock::now().time_since_epoch().count());
     bool fromPractice = false;
     const Game& practiceView() {
         if (!preview || prepared != ui.exercise) {
@@ -2631,7 +2636,8 @@ struct Controller {
         ui.exercise = chosen;
         practiceView();
         game = std::move(*preview);
-        if (chosen == int(Exercise::Roam) || chosen == int(Exercise::WorldPorts))
+        if (chosen == int(Exercise::Roam) || chosen == int(Exercise::WorldPorts) ||
+            chosen == int(Exercise::Backstreet))
             ++visits;
         preview.reset();
         prepared = -1;
@@ -5522,6 +5528,16 @@ int main(int argc, char** argv) {
                         ui.trial = !ui.title;
                         ui.resetView(g);
                         g.toastTime = 0.;
+                    }
+                    if (i >= 1186 && i <= 1200) {
+                        ui.title = ui.practiceOpen = i >= 1191 && i <= 1195;
+                        ui.keyFocus = true;
+                        ui.exercise = int(Exercise::Arcades) + (i - 1186) % 5;
+                        ui.trial = !ui.title;
+                        ui.map = i >= 1196;
+                        ui.resetView(g);
+                        if (ui.map)
+                            ui.zoom = 2.62;
                     }
                     if (i >= 975 && i < 990) {
                         g = Game{};
