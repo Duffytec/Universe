@@ -17,7 +17,7 @@ V valleyOrigin();
 double valleyDatum();
 double gridNorth(V local);
 double flightDistance(Geo a, Geo b);
-enum class GroundData { Terrain, Streets, Full };
+enum class GroundData { Terrain, Streets, CourtSurvey, Full };
 void loadRelief(const std::filesystem::path& directory, GroundData data = GroundData::Full);
 double relief(Geo place);
 // Immutable after loadRelief, row 0 is the northernmost latitude.

@@ -180,7 +180,7 @@ int main(int argc, char** argv) {
     int samples = 0;
     for (const auto& b : berths()) {
         bool live = b.port == 952 || b.port == 523 || b.port == 972 || b.port == 1051 || b.port == 904 ||
-                    b.port == 1074 || b.port == 1020;
+                    b.port == 1074 || b.port == 1020 || b.port == 821;
         if (!live && !full)
             continue;
         auto way = planRoad(b.start, unit(b.along), {}, true);
@@ -200,7 +200,11 @@ int main(int argc, char** argv) {
             check(way.turns.size() >= 2 && way.turns[0].angle * way.turns[1].angle < 0. &&
                       way.turns[1].offset - way.turns[0].offset < 25.,
                   b, "missed chicane");
-        if (full)
+        // The Pointe-Noire exit lies just past the intersection.
+        // Reversing to the corner can put a normal steering arc off-road.
+        if (b.port == 821 && way.line.size() >= 3)
+            check(flat(way.line[1], way.line[2]) > 2.67, b, "short reverse at oblique ramp");
+        if (full || b.port == 821)
             drive(b, way, false);
         if (live || full) {
             drive(b, way, true);
@@ -210,6 +214,6 @@ int main(int argc, char** argv) {
     std::cout << roundTrips << " round trips, " << routes / 1000. << " km, " << probes << " samples, " << drives
               << " drives (" << samples << " live), " << travelled / 1000. << " km driven, " << turns
               << " turns, peak vertical step " << worst << " m\n";
-    if (samples != (full ? roundTrips : 7) || (full && roundTrips < 193))
+    if (samples != (full ? roundTrips : 8) || (full && roundTrips < 193))
         return 1;
 }

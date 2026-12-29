@@ -20,12 +20,13 @@ struct Quarter {
         bool graded() const { return ramp && ramp != terrace; }
         double grade() const { return graded() ? (int(ramp) - 128) * .004 : 0.; }
     };
-    uint16_t cell = 0;
+    uint16_t cell : 10;
+    uint16_t courts : 4;
     uint8_t layout : 3;
     uint8_t climate : 2;
     uint8_t finish : 3;
     uint8_t gates = 0;
-    Quarter() : layout(0), climate(0), finish(0) {}
+    Quarter() : cell(0), courts(0), layout(0), climate(0), finish(0) {}
     enum Zone { Temperate, Dry, Cold, Humid };
     unsigned approach(int i) const { return (gates >> (i * 2)) & 3u; }
     uint32_t seed = 0;
@@ -67,6 +68,22 @@ struct CityPage {
     }
 };
 void loadFrontages(const std::filesystem::path& root);
+void loadCourts(const std::filesystem::path& root, bool surveying);
+inline uint64_t courtPageKey(V corner) {
+    int x = int(std::lround(corner.x / townPitch + .5));
+    int z = int(std::lround((corner.z - townOffset) / townPitch + .5));
+    return (uint64_t(uint16_t(x)) << 32) | (uint64_t(uint16_t(z)) << 16);
+}
+// Project each street corner and its four possible branches to two bytes.
+// The second byte selects markings. The render atlas has space beside the
+// yard plan, so no additional draw, texture unit or new material is needed.
+struct Junctions {
+    using Node = std::array<uint8_t, 2>;
+    static constexpr int side = 32;
+    std::array<Node, side * side> grid{};
+    void project(const CityPage& page, V origin);
+    void markings(V origin);
+};
 struct StreetEdge {
     bool lane = false, connected = false, bridge = false;
     V landing{};

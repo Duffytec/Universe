@@ -104,6 +104,54 @@ Pavement Quarter::road(V p, unsigned mask) {
         return {};
     return {a < b ? float(u) : 0.f, a < b ? 0.f : float(v), 2.85f, float(std::max(a, b) - 2.85)};
 }
+void Junctions::project(const CityPage& page, V origin) {
+    constexpr int cols = CityPage::columns;
+    int x = int(std::lround((page.corner.x - origin.x) / CityPage::step)) + side / 2;
+    int z = int(std::lround((page.corner.z - origin.z) / CityPage::step)) + side / 2;
+    int left = std::max(0, -x), right = std::min(cols, side - x - 1);
+    int first = std::max(0, -z), last = std::min(cols, side - z - 1);
+    if (left >= right || first >= last)
+        return;
+    for (int j = first; j < last; ++j)
+        for (int i = left; i < right; ++i) {
+            unsigned edges = page.edges(j * cols + i);
+            if (!edges)
+                continue;
+            int nw = (j + z) * side + i + x;
+            // West/east links run north to south, and vice versa.
+            for (int k : {0, 1}) {
+                if (edges & (1u << k)) {
+                    grid[nw + k][0] |= 8;
+                    grid[nw + k + side][0] |= 4;
+                }
+                if (edges & (4u << k)) {
+                    grid[nw + side * k][0] |= 2;
+                    grid[nw + side * k + 1][0] |= 1;
+                }
+            }
+        }
+}
+void Junctions::markings(V origin) {
+    // A through street keeps its centre-line and paint along the run, even
+    // if a streaming window is rebuilt on the other side of the intersection.
+    int x0 = int(std::lround(origin.x / CityPage::step)) - side / 2;
+    int z0 = int(std::lround((origin.z - townOffset) / CityPage::step)) - side / 2;
+    for (int j = 0; j < side; ++j)
+        for (int i = 0; i < side; ++i) {
+            auto& node = grid[j * side + i];
+            if (!node[0])
+                continue;
+            uint32_t x = uint32_t(i + x0) * 0x9e3779b9u;
+            uint32_t z = uint32_t(j + z0) * 0xab4f85b5u;
+            uint32_t code = x ^ (z * 0x7feb352du);
+            code = (code ^ (code >> 16)) * 0x846ca68bu;
+            bool alongX = (z >> 30) == 0, alongZ = (x >> 30) == 0;
+            bool cross = (node[0] & 3) == 3 && (node[0] & 12);
+            bool tee = (node[0] & 12) == 12 && (node[0] & 3);
+            node[1] = uint8_t((alongX ? 1 : 0) | (alongZ ? 2 : 0) | ((cross || tee) ? 4 : 0) |
+                              ((cross || tee) && (alongX || alongZ || code % 5u == 0) ? 8 : 0) | (code & 240));
+        }
+}
 // One segment per uninterrupted frontage, including outer halves on a
 // page boundary. Keep coordinates in metres until the map is projected.
 void CityPage::frontages(std::vector<Link>& out) const {

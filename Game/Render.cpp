@@ -1039,6 +1039,13 @@ void Render::shadeStreets(const Scene::Urban& cache, V eye) {
     }
     streetCentre = {std::round(eye.x / 384.) * 384., 0.,
                     std::round((eye.z - townOffset) / 384.) * 384. + townOffset};
+    Junctions crossings;
+    for (auto& page : cache.pages)
+        crossings.project(*page, streetCentre);
+    crossings.markings(streetCentre);
+    static_assert(YardCover::side + Junctions::side <= edge);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, YardCover::side, edge, Junctions::side, Junctions::side, GL_RG,
+                    GL_UNSIGNED_BYTE, crossings.grid.data());
     using Sample = std::array<uint8_t, 2>;
     std::vector<Sample> bits(edge * edge);
     for (auto& page : cache.pages)

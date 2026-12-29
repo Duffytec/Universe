@@ -2,6 +2,7 @@
 #include "Viaduct.h"
 #include "Quarters.h"
 #include "Forecourt.h"
+#include "Greenway.h"
 #include "Suburbs.h"
 #include "Coast.h"
 #include "Wharf.h"
@@ -1247,7 +1248,7 @@ void completeStreets(Page& out) {
 void gradeEntrances(Page& area) {
     if (!area.city)
         return;
-    for (auto& block : area.city->blocks) {
+    auto gradeBlock = [&](Quarter& block) {
         V centre = area.city->origin(block.cell);
         unsigned mask = area.city->edges(block.cell);
         V midpoint[4], extents[4];
@@ -1363,6 +1364,142 @@ void gradeEntrances(Page& area) {
             unit.ramp = uint8_t(128 + std::round(grade * 250.));
             block.gates |= uint8_t(face << (2 * k));
         }
+    };
+    auto& page = *area.city;
+    constexpr int neighbour[] = {-1, 1, -cells, cells};
+    for (auto& block : page.blocks) {
+        if (!block.courts) {
+            gradeBlock(block);
+            continue;
+        }
+        Quarter original = block;
+        gradeBlock(block);
+        // On a hillside an alternative doorway may only admit a landing.
+        // Restore both halves of the street. Previously graded neighbours
+        // retain their checked entrances, even with this extra connection.
+        for (const auto& unit : block.plots) {
+            if (!unit.storeys || unit.graded())
+                continue;
+            int i = block.cell;
+            for (unsigned side = 0; side < 4; ++side)
+                if (block.courts & (1u << side)) {
+                    int j = i + neighbour[side];
+                    auto& next = page.blocks[(page.index[j] & 2047u) - 1];
+                    next.courts &= ~(1u << (side ^ 1u));
+                }
+            page.connect(i, block.courts);
+            block = original;
+            block.courts = 0;
+            gradeBlock(block);
+            break;
+        }
+    }
+}
+// The survey stores only unfit links (six bytes each). Preserve the old
+// layout when rebuilding the underlying road/port surveys or using old data.
+bool allowCourts = false;
+std::vector<uint64_t> steepLinks;
+void reopenLinks(CityPage& page) {
+    if (steepLinks.empty() || page.blocks.empty())
+        return;
+    uint64_t address = courtPageKey(page.corner);
+    for (auto it = std::lower_bound(steepLinks.begin(), steepLinks.end(), address);
+         it != steepLinks.end() && *it < address + 2048u; ++it) {
+        int segment = int(*it - address);
+        bool vertical = !(segment & 1);
+        int index = segment / 2, next = index + (vertical ? 1 : cells);
+        auto l = page.index[index] & 2047u, r = page.index[next] & 2047u;
+        if (!l || !r)
+            continue;
+        unsigned bit = vertical ? 2u : 8u;
+        auto& block = page.blocks[l - 1];
+        if (!(block.courts & bit))
+            continue;
+        block.courts &= ~bit;
+        page.blocks[r - 1].courts &= ~(bit >> 1);
+        page.connect(index, bit);
+    }
+}
+// Merge adjoining residential/industrial lots without removing an entrance.
+// A candidate road is one side of a complete loop. Lock the three remaining
+// sides so every deletion has a permanent 288 m bypass. Do this on the
+// unshared page before driveway grading, never during a draw or route search.
+void openCourts(Page& a) {
+    if (!a.city || a.city->blocks.empty())
+        return;
+    auto& page = *a.city;
+    std::array<uint8_t, cells * cells> reserved{};
+    for (auto& b : page.blocks) {
+        int i = b.cell;
+        if (!i || i < cells || i >= cells * (cells - 1) || i % cells == 0 || i % cells == cells - 1 ||
+            a.heads[i] || a.estates[i] || page.edges(i) != 15u) {
+            reserved[i] = 15;
+            continue;
+        }
+        if (!a.docks.empty()) {
+            auto p = page.origin(i);
+            for (auto* berth : a.docks)
+                if (berth->nearby(p.x, p.z, 124.))
+                    reserved[i] = 15;
+        }
+    }
+    // Orient each entrance to an unobstructed edge. A walk to a different
+    // street is acceptable only if there is still room for the full drive.
+    auto served = [](const Quarter& block, unsigned mask) {
+        for (int k = 0; k < 4; ++k)
+            if (block.plots[k].storeys) {
+                Forecourt door(block, k, mask);
+                if (!door.through || door.gap > (door.cargo ? 38. : 32.))
+                    return false;
+            }
+        return true;
+    };
+    // Keep frontage completion links intact even if both adjoining
+    // blocks have usable entrances facing away from the link.
+    if (auto extra = additions.find(key(a.i, a.j)); extra != additions.end())
+        for (auto token : extra->second)
+            reserved[token & 1023] |= uint8_t(token >> 12);
+    for (auto& b : page.blocks) {
+        int i = b.cell;
+        if (reserved[i] == 15)
+            continue;
+        unsigned h = mixBits(b.seed ^ 0x17ab0523u);
+        int first = ((b.finish >> 1) ^ (h % 13u == 0u)) & 1u;
+        for (int turn : {first, 1 - first}) {
+            int axis = turn * 2;
+            int j = i + (turn ? cells : 1);
+            unsigned bit = 2u << axis, opposite = bit >> 1;
+            if ((reserved[i] & bit) || (reserved[j] & opposite))
+                continue;
+            auto k = page.index[j] & 2047u;
+            if (!k)
+                continue;
+            auto& next = page.blocks[k - 1];
+            // One of the two cells must still have its original four edges.
+            // Both must retain at least two sides for later access.
+            auto sides = page.edges(i), other = page.edges(j);
+            if ((sides != 15 && other != 15) || !(sides & bit) || !(other & opposite))
+                continue;
+            if (b.courts && (b.courts & (b.courts - 1)))
+                continue;
+            if (next.courts && (next.courts & (next.courts - 1)))
+                continue;
+            // Avoid a four-way pedestrian junction surrounded by roadwork.
+            int along = turn ? 1 : cells;
+            auto connected = [&](int cell) { return (page.edges(cell) & bit) != 0; };
+            if (!connected(i - along) && !connected(i + along))
+                continue;
+            if (((h >> (turn ? 14 : 21)) & 15u) < (turn == first ? 2u : 6u))
+                continue;
+            if (!served(b, sides ^ bit) || !served(next, other ^ opposite))
+                continue;
+            b.courts |= bit;
+            next.courts |= opposite;
+            page.index[i] &= uint16_t(~(bit << 12));
+            page.index[j] &= uint16_t(~(opposite << 12));
+            int lock = sides != 15 ? j : other != 15 ? i : (h & 1u) ? j : i;
+            reserved[lock] = 15;
+        }
     }
 }
 void footings(Page&);
@@ -1401,12 +1538,16 @@ void prepare(Page& out, int ix, int iz) {
     fillQuarters(out);
     footings(out);
     completeStreets(out);
-    gradeEntrances(out);
     // The offline pass excluded plots and through roads. Register the
     // selected lots only after page layout, never during its construction.
     for (auto& b : berths())
         if (out.near(b.edge, b.end, 195.))
             out.docks.push_back(&b);
+    if (allowCourts)
+        openCourts(out);
+    gradeEntrances(out);
+    if (out.city)
+        reopenLinks(*out.city);
 }
 // Fixed-size shared working set. The terrain workers are short lived; they
 // hold a small hot set of immutable pages without locking the sampling loop.
@@ -1581,6 +1722,9 @@ Sample inspect(double x, double z, double level = 1.e6, Sample* upper = nullptr,
         if (auto block = a.city->at(bin)) {
             double y = 0.;
             double amount = block->yard(local, y, s.built);
+            if (block->courts &&
+                (Greenway::touches(*block, local, false, 1.) || Greenway::touches(*block, local, true, 1.)))
+                s.built = true;
             if (amount > s.yard) {
                 s.yard = amount;
                 s.platform = y;
@@ -1755,6 +1899,36 @@ void footings(Page& a) {
 // Broad phase uses the existing 96 m road index. Only a moving root that
 // overlaps a pile asks for per-part tests, never the full visual mesh.
 
+void loadCourts(const std::filesystem::path& root, bool surveying) {
+    allowCourts = surveying;
+    steepLinks.clear();
+    if (surveying)
+        return;
+    std::ifstream f(root / "bypass.bin", std::ios::binary | std::ios::ate);
+    if (!f)
+        return;
+    auto size = std::streamoff(f.tellg());
+    char title[8];
+    f.seekg(0);
+    if (size < 8 || size > 1024 * 1024 || (size - 8) % 6 || !f.read(title, 8) ||
+        std::string(title, 8) != "FTBYP001")
+        throw std::runtime_error("Invalid street survey");
+    steepLinks.reserve(size_t((size - 8) / 6));
+    for (auto i = 8; i < size; i += 6) {
+        unsigned char data[6];
+        if (!f.read(reinterpret_cast<char*>(data), 6))
+            throw std::runtime_error("Truncated street survey");
+        uint64_t addr = 0;
+        for (auto b : data)
+            addr = (addr << 8) | b;
+        int segment = addr & 65535u, block = segment / 2;
+        if (segment >= 2048 || (segment & 1 ? block >= cells * (cells - 1) : block % cells == cells - 1) ||
+            (!steepLinks.empty() && addr <= steepLinks.back()))
+            throw std::runtime_error("Invalid street survey index");
+        steepLinks.push_back(addr);
+    }
+    allowCourts = true;
+}
 void loadFrontages(const std::filesystem::path& root) {
     std::ifstream in(root / "lanes.bin", std::ios::binary);
     if (!in)
@@ -1942,6 +2116,11 @@ bool hardstanding(V p, double margin) {
     V q = p - a.city->origin(i);
     if (Quarter::road(q, a.city->edges(i)).paved(2.1 + margin))
         return true;
+    if (block->courts)
+        for (bool z : {false, true})
+            if (Greenway::touches(*block, q, z, margin) &&
+                Greenway(*a.city, i, Greenway::face(q, z)).paved(p, margin))
+                return true;
     for (int k = 0; k < 4; ++k)
         if (block->plots[k].storeys && Forecourt(*block, k, a.city->edges(i)).sealed(q, margin))
             return true;
@@ -2449,6 +2628,34 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
     if (a.city)
         if (auto quarter = a.city->at(bin)) {
             V origin = a.city->origin(bin);
+            if (quarter->courts)
+                for (bool z : {false, true}) {
+                    auto local = p - origin;
+                    if (!Greenway::touches(*quarter, local, z, .44 + radius))
+                        continue;
+                    Greenway way(*a.city, bin, Greenway::face(local, z));
+                    auto delta = p - way.bench();
+                    auto hit = [&](V v, double height) {
+                        double h = earthFloor(v.x, v.z);
+                        if (h < .2 || p.y < h - .81)
+                            return;
+                        if (landing ? h + height <= p.y + .46 : h + height > p.y)
+                            best = std::max(best, h + height);
+                    };
+                    if (std::abs(delta.Dot(way.tangent)) < .901 + radius &&
+                        std::abs(delta.Dot(way.across)) < .343 + radius)
+                        hit(way.bench(), .918);
+                    double t = (p - way.centre).Dot(way.tangent);
+                    int start = std::max(0, int(std::ceil(4. + (t - radius - 2.) / 8.81)));
+                    int end = std::min(Greenway::count - 1, int(std::floor(4. + (t + radius + 2.) / 8.81)));
+                    for (int k = start; k <= end; ++k) {
+                        double height, tone, turn;
+                        int species;
+                        V centre = way.tree(k, height, species, tone, turn);
+                        if (height > 0. && d2(centre, p) < square(radius + Greenway::trunk(height)))
+                            hit(centre, .743 * height);
+                    }
+                }
             for (int n = 0; n < 4; ++n) {
                 auto& b = quarter->plots[n];
                 if (!b.storeys)

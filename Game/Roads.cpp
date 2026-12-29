@@ -260,8 +260,20 @@ Feeder frontage(V pos, bool target) {
         return f;
     auto grid = streetExit(pos, f.dock ? .32 : 3.88, f.dock ? f.dock->along : V{});
     f.valid = grid.connected();
-    for (auto p : grid.points)
-        append(f.path, p);
+    // An oblique access ramp may end just beyond a grid corner. A
+    // metre of backtracking there creates two contradictory steering
+    // cues. Aim for that corner directly inside the shared pavement.
+    size_t first = 0;
+    if (f.dock && f.path.size() >= 2 && grid.points.size() >= 3) {
+        V pivot = grid.points[1];
+        V before = f.path[f.path.size() - 2];
+        if (flat(before, pos) > 8. && flat(pos, pivot) < 2.67 && planar(pos - before, pivot - pos) < 0.) {
+            f.path.pop_back();
+            first = 1;
+        }
+    }
+    for (size_t k = first; k < grid.points.size(); ++k)
+        append(f.path, grid.points[k]);
     return f;
 }
 std::vector<Seed> approaches(const RoadNetwork& net, V pos, const Feeder& feeder) {

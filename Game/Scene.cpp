@@ -1,5 +1,6 @@
 #include "Scene.h"
 #include "Forecourt.h"
+#include "Greenway.h"
 #include "Wharf.h"
 #include "Promenade.h"
 #include "Suburbs.h"
@@ -2866,6 +2867,38 @@ void Scene::streets(V eye, int quality) {
                             }
                         }
                     }
+                }
+                if (block.courts && dist < (quality == 2 ? 697. : quality == 1 ? 537. : 383.)) {
+                    for (int face : {1, 3})
+                        if (block.courts & (1u << face)) {
+                            Greenway way(*area, block.cell, face);
+                            for (int i = 0; i < Greenway::count; ++i) {
+                                double h, tone, turn;
+                                int kind;
+                                auto v = way.tree(i, h, kind, tone, turn);
+                                if (h == 0.)
+                                    continue;
+                                v.y = earthFloor(v.x, v.z);
+                                if (v.y < .2)
+                                    continue;
+                                plant(v, h, turn, tone, kind);
+                                if (quality && dist < detailed && !way.freight &&
+                                    ((way.seed >> (i + 3)) & 1u)) {
+                                    auto side = v + way.tangent * 1.39;
+                                    side.y = earthFloor(side.x, side.z);
+                                    if (side.y > .2)
+                                        plant(side, .54 + .64 * tone, turn, 1. - tone, 2);
+                                }
+                            }
+                            if (dist < detailed) {
+                                auto bench = way.bench();
+                                bench.y = earthFloor(bench.x, bench.z);
+                                if (bench.y > .2) {
+                                    Model seat(draft, bench, azimuth(-way.across * way.benchSide()));
+                                    seat.stockPart(StreetBench);
+                                }
+                            }
+                        }
                 }
                 V centre = p + Y * ((low + high) * .5);
                 double bounds = std::hypot(68., .5 * (high - low)) + 8.;

@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1153;
+constexpr int lastScene = 1177;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1960,7 +1960,7 @@ Game scene(int n) {
             86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
             86400.);
     }
-    if (n >= 1138 && n <= 1153) {
+    if (n >= 1138 && n <= 1177) {
         // Service districts in Shanghai, Cairo, Kuala Lumpur, Moscow, Bangkok,
         // Berlin, Lisbon and Tokyo. Two heights with the same sun and focus.
         struct Overlook {
@@ -1976,6 +1976,28 @@ Game scene(int n) {
         startExercise(g, Exercise::Bends);
         V eye = a.cell + (n < 1146 ? V(98., 99., 121.) : V(32., 32., 33.));
         V aim = unit(a.cell + V(0., 6., 0.) - eye);
+        if (n >= 1154) {
+            struct Lane {
+                V park;
+                int edge;
+                V road;
+            };
+            const Lane local[] = {{{32640., 0., -47120.}, 1, {32544., 0., -47168.}},
+                                  {{5135760., 0., -6656096.}, 3, {5135424., 0., -6656096.}},
+                                  {{-2435760., 0., -2857088.}, 3, {-2435808., 0., -2857184.}},
+                                  {{6038352., 0., -3277856.}, 3, {6038400., 0., -3277856.}},
+                                  {{-1243536., 0., -2634752.}, 3, {-1243392., 0., -2634848.}},
+                                  {{7625904., 0., -3628928.}, 3, {7625952., 0., -3628928.}},
+                                  {{9733776., 0., -4593344.}, 3, {9734016., 0., -4593440.}},
+                                  {{339840., 0., 1690864.}, 1, {339744., 0., 1691008.}}};
+            auto sample = local[(n - 1154) % 8];
+            auto target = n < 1162 ? sample.park : sample.road;
+            V axis = sample.edge == 1 ? V(0., 0., 1.) : V(1., 0., 0.);
+            eye = target + (n < 1162 ? axis * 28.4 : n < 1170 ? V(16.73, 0., -3.95) : V(18.62, 0., -13.6));
+            eye.y = earthFloor(eye.x, eye.z) + (n < 1170 ? 1.685 : 14.425);
+            target.y = earthFloor(target.x, target.z) + (n < 1162 ? 1.621 : n < 1170 ? .74 : .038);
+            aim = unit(target - eye);
+        }
         g.mode = Mode::Drone;
         g.thirdPerson = false;
         g.toastTime = 0.;

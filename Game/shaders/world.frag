@@ -514,6 +514,51 @@ void main(){
         asphalt=mix(asphalt,vec3(1.,.751,.268),dashed*chalk);
         asphalt+=.019*(1.-smoothstep(.0,.88,abs(inset-.36)));
         if(dist>40.)asphalt=mix(asphalt,vec3(.241,.249,.261),smoothstep(40.,360.,dist)*.48);
+#ifdef HEIGHTFIELD
+        // The nearest junction owns the half-block. Its four physical
+        // branches come from the same street masks as the route planner.
+        if(streetGrid.z>0. && dist<215. && road>.03 && localLane>.02 && P.y>.05){
+            vec2 delta=P.xz-streetGrid.xy;
+            vec2 cell=floor(delta/96.+.5);
+            vec2 q=delta-96.*cell;
+            bool east=abs(q.x)>abs(q.y);
+            float s=east?abs(q.x):abs(q.y);
+            float side=east?-sign(q.x)*q.y:sign(q.y)*q.x;
+            int gate=east?(q.x<0.?1:2):(q.y<0.?4:8);
+            if(s>3.05 && abs(side)<2.875 && max(abs(cell.x),abs(cell.y))<15.){
+                ivec2 node=ivec2(round(texelFetch(pavingMap,ivec2(cell)+ivec2(592,976),0).rg*255.));
+                if((node.x&gate)!=0){
+                    bool crossing=(node.y&8)!=0;
+                    bool through=(node.y&(east?1:2))!=0;
+                    bool stop=(node.y&4)!=0 && (crossing||!through);
+                    float at=crossing?8.68:5.44;
+                    float ink=0.;
+                    if(crossing && s<8.4){
+                        float stripe=abs(fract(side/.774+.5)-.5)*.774;
+                        float edge=max(abs(s-6.06)-1.538,max(abs(side)-2.578,stripe-.216));
+                        ink=(1.-smoothstep(-ds,ds,edge))*min(1.,.401/ds);
+                    }
+                    if(stop){
+                        float edge=max(abs(s-at)-.167,abs(side-1.419)-1.285);
+                        ink=max(ink,(1.-smoothstep(-ds,ds,edge))*min(1.,.334/ds));
+                    }
+                    if((through||stop) && s>at && abs(side)<.55){
+                        // 15 dash periods in a block. The dashed line keeps
+                        // its phase when the nearer endpoint changes.
+                        float gaps=abs(fract(s/6.4+.5)-.5)*6.4-1.19;
+                        if(stop&&s<at+6.15)gaps=-.4;
+                        float edge=max(gaps,abs(side)-.062);
+                        float stripe=(1.-smoothstep(-ds,ds,edge))*min(1.,.12/ds);
+                        ink=max(ink,stripe*(through?1.:1.-smoothstep(at+5.8,at+7.2,s)));
+                    }
+                    float age=.824-.014*float(node.y>>4);
+                    float wear=clamp(age+.415*grain+.456*fine.b+.221*coarse.r,.13,.923);
+                    float visible=localLane*clear*(1.-smoothstep(99.,215.,dist));
+                    asphalt=mix(asphalt,vec3(.86,.847,.781),ink*wear*visible);
+                }
+            }
+        }
+#endif
         if(homePort!=0 && abs(P.x)<408. && abs(P.z)<307. && P.y<2.31){
             // The earth fill between the waterfront foundations is dry
             // hardstanding. It used to inherit the sea-level beach material.

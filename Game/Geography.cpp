@@ -281,8 +281,10 @@ void loadRelief(const std::filesystem::path& directory, GroundData level) {
         loadTerraces(directory);
         if (level != GroundData::Terrain)
             loadFrontages(directory);
-        if (level == GroundData::Full)
+        if (level == GroundData::Full || level == GroundData::CourtSurvey) {
             loadBerths(directory);
+            loadCourts(directory, level == GroundData::CourtSurvey);
+        }
         surface = std::move(cover);
         climateZones = std::move(zones);
         raster = std::move(data);

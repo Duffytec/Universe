@@ -1,4 +1,5 @@
 #include "Forecourt.h"
+#include "Greenway.h"
 #include "Wharf.h"
 #include "Landscape.h"
 namespace tide {
@@ -257,6 +258,31 @@ void YardCover::paint(const CityPage& page) {
                     slab(centre + V{pad.x, 0., pad.z}, pad.hx, pad.hz, pad.surface);
                 }
             }
+            // Evaluate the same curve used by feet and wheels at each
+            // covered metre. Fade just the edge, not the whole path.
+            if (block->courts)
+                for (int face : {1, 3})
+                    if (block->courts & (1u << face)) {
+                        Greenway way(page, i, face);
+                        V p = way.centre - origin;
+                        V rad = way.tangent * 46. + way.across * 3.4;
+                        int x0 = std::max(0, int(floor(p.x - rad.x))),
+                            x1 = std::min(side, int(ceil(p.x + rad.x)));
+                        int z0 = std::max(0, int(floor(p.z - rad.z))),
+                            z1 = std::min(side, int(ceil(p.z + rad.z)));
+                        unsigned material = uint8_t(way.freight        ? Finish::Asphalt
+                                                    : (way.seed & 16u) ? Finish::Paver
+                                                                       : Finish::Concrete);
+                        for (int z = z0; z < z1; ++z)
+                            for (int x = x0; x < x1; ++x) {
+                                V q = V{x + .5, 0., z + .5} - p;
+                                double across = q.Dot(way.across) - way.offset(q.Dot(way.tangent));
+                                double f = saturate(Greenway::halfWidth + .58 - std::abs(across));
+                                auto& pixel = pixels[z * side + x];
+                                if (f * 255 > pixel[0])
+                                    pixel = {uint8_t(round(f * 255)), uint8_t(round(f * material))};
+                            }
+                    }
             // Continuous concrete edge between the plot and the kerb.
             for (int k = 0; k < 4; ++k)
                 if (roads & (1 << k)) {
