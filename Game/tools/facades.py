@@ -155,12 +155,20 @@ def main():
         sources.append(wall(folder/('Facade'+style+'_1K-JPG.zip'), (85,85) if i<2 else (0,0)))
     from elevations import extra_layers
     sources.extend(extra_layers(opts.assets,opts.work))
+    from towers import layers
+    sources.extend(layers())
     if opts.preview:
         sheet=Image.new('RGB',(4*212,((len(sources)+3)//4)*212))
         for i,data in enumerate(sources):
             img=Image.fromarray(data[::-1,:,:3]).resize((208,208),Image.Resampling.LANCZOS)
             sheet.paste(img,((i%4)*212,(i//4)*212))
         sheet.save(folder/'wall.png')
+    blob=encode(sources)
+    (ROOT/'data'/'walls.bin').write_bytes(blob)
+    print(len(blob),'bytes',hashlib.sha256(blob).hexdigest())
+
+
+def encode(sources):
     blob=bytearray(struct.pack('<8sIII',b'FTWALL01',len(sources),512,256))
     for mask,side in [(False,512),(True,256)]:
         mip=[Image.fromarray(q[:,:,3] if mask else q[:,:,:3]).resize((side,side),Image.Resampling.LANCZOS) for q in sources]
@@ -176,8 +184,7 @@ def main():
             side//=2
             if side:
                 mip=[q.resize((side,side),Image.Resampling.BOX) for q in mip]
-    (ROOT/'data'/'walls.bin').write_bytes(blob)
-    print(len(blob),'bytes',hashlib.sha256(blob).hexdigest())
+    return blob
 
 
 if __name__=='__main__':

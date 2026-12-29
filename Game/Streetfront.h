@@ -14,11 +14,48 @@ struct Streetfront {
     // The regional preset biases the choice. Neighbouring lots keep their
     // own fenestration and finishes, even across floating-origin shifts.
     enum : unsigned { Standard = 0, Precast = 1, Stone = 17, Boards = 18, Gables = 19 };
+    // Last five codes have no street-level fitting bits. Neighbouring
+    // buildings can share an era, but change the frame on individual lots.
+    enum : unsigned { Ribbon = 27, Fins = 28, Glazed = 29, Bays = 30, Gallery = 31 };
+    static unsigned tower(uint32_t address, unsigned levels, bool office, unsigned climate, unsigned era,
+                          bool east) {
+        unsigned key = address * 0x9e3779b9u;
+        key ^= key >> 16;
+        unsigned coin = (key >> 8) % 100u;
+        bool hot = climate == Quarter::Humid || climate == Quarter::Dry;
+        if (office) {
+            if (coin < 18u)
+                return Standard;
+            // Repetitive floors suit a ribbon. Sun-facing fins and full
+            // curtain walls are more frequent on the taller core buildings.
+            unsigned form = (key & 7u) < 3u ? era : (key >> 4) & 7u;
+            if (form < 2u || (form == 2u && levels <= 9))
+                return Ribbon;
+            if (form <= 4u || (hot && form == 5u))
+                return Fins;
+            return Glazed;
+        }
+        if (levels < 5 || coin < (east ? 29u : hot ? 36u : 47u))
+            return Standard;
+        unsigned bank = (key & 7u) < 3u ? era : (key >> 18) & 7u;
+        return bank < (hot ? 3u : climate == Quarter::Cold ? 7u : 5u) ? Bays : Gallery;
+    }
     // Four possible row lengths per direction fit in the existing profile.
     static unsigned rowProfile(const Parcel& lot) {
         return Gables + (RoofFrame::houses(lot) - 3) / 2 + (lot.roof.turned ? 4 : 0);
     }
     unsigned facade(const Quarter::Plot& b, unsigned language) const {
+        if (b.layer >= 6 || (b.layer >= 4 && b.storeys >= 5)) {
+            bool eastern = language >= 1 && language <= 7;
+            unsigned type = tower(seed, b.storeys, b.layer >= 6, zone, family, eastern);
+            if (type != Standard || b.layer >= 6)
+                return type;
+        }
+        return streetFinish(b, language);
+    }
+    // The tour scores addresses with the original ground-floor details.
+    // An upper-floor treatment must not reroll the player's starting site.
+    unsigned streetFinish(const Quarter::Plot& b, unsigned language) const {
         if (b.layer >= 6 || b.layer == 2 || b.layer == 3)
             return Standard;
         bool eastern = language >= 1 && language <= 7;

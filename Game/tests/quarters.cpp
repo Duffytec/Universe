@@ -19,6 +19,8 @@ int main(int argc, char** argv) {
     std::array<int, 4> roofCounts{}, climates{};
     size_t crossSections = 0, rows = 0, dwellings = 0, valleys = 0;
     unsigned rowProfiles = 0;
+    std::array<size_t, 5> towers{};
+    size_t ordinaryOffices = 0;
     std::set<std::pair<int, int>> seen;
     for (auto& place : townSites()) {
         if (place.rank < 11 || ((++towns) % 13 && place.rank < 13 && argc <= 2))
@@ -51,6 +53,21 @@ int main(int argc, char** argv) {
                     V pos = a.base;
                     ++total;
                     high += a.floors >= 8;
+                    Streetfront elevation(q, a.id);
+                    const auto& plot = q.plots[i];
+                    auto film = elevation.facade(plot, page->lettering);
+                    if (film >= Streetfront::Ribbon) {
+                        if (film > 31 || ((film < Streetfront::Bays) != (a.use == Use::Business)) ||
+                            (film >= Streetfront::Bays && (a.use != Use::Flats || a.floors < 5)) ||
+                            elevation.dress(film, plot, page->edges(q.cell), {}, 2) != film ||
+                            elevation.dress(film, plot, 15, {582., 71., 0.}, 0) != film)
+                            return 13;
+                        ++towers[film - Streetfront::Ribbon];
+                    } else if (a.use == Use::Business) {
+                        if (film != Streetfront::Standard)
+                            return 14;
+                        ++ordinaryOffices;
+                    }
                     ++roofCounts[a.roof.form];
                     ++climates[q.climate];
                     if (a.roof.form != RoofSpec::Level) {
@@ -203,6 +220,12 @@ int main(int argc, char** argv) {
     std::cout << rows << " terraces, " << dwellings << " houses, " << valleys
               << " valley contacts, profile mask " << rowProfiles << "\n";
     std::cout << open << " open and " << enclosed << " enclosed court groups on pre-existing lanes\n";
+    std::cout << "Existing offices " << ordinaryOffices << ", ribbon / fins / glass / bays / galleries";
+    for (auto n : towers)
+        std::cout << " " << n;
+    std::cout << "\n";
+    if (!ordinaryOffices || *std::min_element(towers.begin(), towers.end()) < 20)
+        return 15;
     if (!open || !enclosed)
         return 12;
     if (!rows || rowProfiles != 255 || valleys < 50)

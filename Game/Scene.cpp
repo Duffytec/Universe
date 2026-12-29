@@ -3174,8 +3174,16 @@ struct CityBuilder {
                         V cap = mix(V(.229, .23, .232), V(.422, .431, .432), r.next());
                         if (house && r.next() > .37)
                             cap = mix(V(.312, .153, .115), V(.612, .332, .185), r.next());
+                        unsigned face = 0;
+                        if (office || use == Use::Flats)
+                            face =
+                                Streetfront::tower(lot.id, lot.floors, office,
+                                                   t.cold            ? Quarter::Cold
+                                                   : t.aridity > .63 ? Quarter::Dry
+                                                                     : Quarter::Temperate,
+                                                   (t.seed >> 11) & 7u, t.lettering >= 1 && t.lettering <= 7);
                         apartment(home, lot, layer, tone, cap, frame, dist, eye.y - lot.base.y, near, medium,
-                                  quality);
+                                  quality, nullptr, face);
                         if (!medium)
                             continue;
                         if (works) {

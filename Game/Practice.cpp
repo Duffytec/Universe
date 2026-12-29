@@ -176,7 +176,7 @@ bool streetWalk(const CityPage& page, size_t first, Random& random, StreetStop& 
                 if (housing && !face.retail && b.approach(i) == unsigned(side) && lot.layer < 2 &&
                     RoofFrame::isRow(b.lot({}, i)))
                     score += 7.;
-                if (style.facade(lot, page.lettering))
+                if (style.streetFinish(lot, page.lettering))
                     score += 1.5;
                 if (forecourt && b.approach(i) == unsigned(side) && face.setback >= 14.4 &&
                     Streetfront::motorCourt(b, i)) {

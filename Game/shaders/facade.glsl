@@ -420,11 +420,16 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     // Integral numbers of window bays per face avoid half rooms at corners.
     bool industrial=slot==2||slot==3;
     float floorM=industrial?4.59:slot>=6?3.79:3.16;
-    int dressed=int(floor(fract(paintedSurface.w)*1024.+.5));
+    // Round before masking so 31.999998 stays an ordinary wall.
+    int dressed=int(floor(paintedSurface.w*1024.+.5))&511;
     int profile=dressed&31;
     bool precast=profile>0&&profile<=16;
     bool cutStone=profile==17, boards=profile==18;
     bool rowHouse=profile>=19&&profile<=26;
+    // An office podium remains stone even when the upper floors are glass.
+    bool tower=profile>=27&&(slot>=6||profile>=30);
+    bool office=tower&&slot>=6;
+    bool gallery=profile==31;
     if(rowHouse) {
         // Several adjoining houses share a construction system. A repair
         // or a repaint can vary by address, not randomly by window.
@@ -432,6 +437,7 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
         boards=id>.812;
     }
     float stepX=precast?6.:boards?2.64:industrial?4.18:slot>=6?3.46:3.09;
+    if(office)stepX=profile==27?6.1:profile==28?3.64:4.64;
     float rooms=max(1.,floor(faceData.x/stepX+.5));
     float levels=max(1.,floor(faceData.y/floorM+.405));
     // A low-rise row keeps its doors and party walls on the same
@@ -448,6 +454,14 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     vec3 uv=vec3(imageUV,cutStone?10.:boards?11.:float(slot));
     vec2 dx=dFdx(bay),dy=dFdy(bay);
     vec2 du=dx/repeat,dv=dy/repeat;
+    if(tower){
+        // Window coverage, reveals and frames are filtered together. The
+        // horizontal pitch is four suites or six residential bays.
+        vec2 period=vec2(office?4.:6.,4.);
+        uv=vec3((bay+vec2(floor(id*period.x),0.))/period,float(profile-14));
+        du=dx/period;
+        dv=dy/period;
+    }
     float horizontal=pos.x;
     int part=0;
     if(precast) {
@@ -490,7 +504,7 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     float soak=.46*exp(-q.y*1.6)+.31*exp(-top*2.4);
     weather*=1.-soak-.156*exp(-q.y*.124)-.19*step(.815,salt)*exp(-top*.551);
     float albedoY=dot(pigment,vec3(.27,.61,.12));
-    vec3 wall=mix(pigment,vec3(albedoY),slot<2?.72:slot<4?.22:.46);
+    vec3 wall=mix(pigment,vec3(albedoY),tower?.182:slot<2?.72:slot<4?.22:.46);
     // Keep pale metal on baked service units from inheriting the full
     // plaster gain. A painted facade can exceed unit gain, an AC box cannot.
     vec3 facePaint=boards?mix(base,vec3(.721),smoothstep(.456,.803,albedoY)):
@@ -555,13 +569,16 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     }
     float room=hash(cell+id*117.);
     float shade=step(.69,room)*smoothstep(.94-room*.613,.984-room*.613,pos.y);
-    float on=smoothstep(.746,.762,room)*(1.-smoothstep(-.12,.273,sun.y));
+    float occupancy=office?.59*room+.41*hash(vec2(cell.y,id+8.25))+.074:room;
+    float on=smoothstep(.746,.762,occupancy)*(1.-smoothstep(-.12,.273,sun.y));
     vec3 field=vec3(.071,.082,.085)+albedoY*.16;
+    vec2 roomPos=pos;
     vec3 tint=mix(vec3(1.,.758,.487),vec3(.906,.952,1.),step(.88,band));
     if(close*glaze>.01){
         vec2 lateral=vec2(-n.z,n.x);
         vec3 sight=vec3(dot(ray.xz,lateral),ray.y,max(.001,-dot(ray,n)));
-        vec3 roomRay=recessed(pos,sight,on,room,tint,day,false);
+        if(gallery)roomPos=clamp(pos+.294*sight.xy/max(.14,sight.z),.002,.998);
+        vec3 roomRay=recessed(roomPos,sight,on,room,tint,day,false);
         field=mix(field,roomRay,close*.666);
     }
     field=mix(field,vec3(.318,.313,.294)*(.84+.34*dust),shade*.718);
@@ -569,6 +586,7 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     // wall reveals the small separation between a curtain and the frame.
     if(close*glaze>.006&&slot<6&&!industrial) {
         vec2 panePos=(pos-.5)/vec2(slot<2?.49:.714,slot<2?.51:.697)+.5;
+        if(gallery)panePos=(roomPos-.5)/vec2(.87,.732)+.5;
         if(boards)panePos=(pos-vec2(.5,.535))/vec2(.391,.389)+.5;
         if(cutStone)panePos=(pos-vec2(.5,.54))/vec2(.398,.539)+.5;
         if(precast){
@@ -602,11 +620,14 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
         field=mix(field,linen*shadow,mask*close);
         field*=1.-.17*smoothstep(.399,.504,max(abs(panePos.x-.5),abs(panePos.y-.5)))*close;
     }
-    float reflectance=(slot>=6?.355:.258)+.575*fres;
+    float reflectance=(office?.518:slot>=6?.355:.258)+.575*fres;
     vec3 sky=surroundings(P,ref,day,warm,insideSkyline(P.xz)?close:0.,id);
     sky=mix(sky,vec3(dot(sky,vec3(.282,.51,.208))),.34);
     vec3 pane=mix(field*(.083+.89*day),sky,reflectance)*(.715+.314*room);
     pane+=tint*on*(.16+.48*albedoY+.239*shade);
+    if(office)
+        pane*=mix(vec3(.633,.867,.987),vec3(.991,.841,.704),smoothstep(-.263,.117,base.r-base.b));
+    if(gallery)pane*=.797;
     base=mix(block,pigment*.201,glaze);
     light+=pane*glaze;
     spec=mix(.026,.66,glaze);

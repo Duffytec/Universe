@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1312;
+constexpr int lastScene = 1336;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -82,14 +82,47 @@ constexpr struct {
     unsigned seed;
     StreetTour::Ride mode;
     int light;
-} tourScenes[] = {{"Shanghai", 27, StreetTour::Walk, 0},  {"Shanghai", 27, StreetTour::Drive, 0},
-                  {"Shanghai", 27, StreetTour::Fly, 0},   {"Shanghai", 27, StreetTour::Fly, 4},
-                  {"Paris", 66, StreetTour::Walk, 0},     {"Lima", 393, StreetTour::Fly, 2},
-                  {"Nairobi", 245, StreetTour::Drive, 0}, {"Cairo", 151, StreetTour::Walk, 3},
-                  {"Suzhou", 159, StreetTour::Fly, 1},    {"New York", 354, StreetTour::Walk, 0},
-                  {"Quito", 27, StreetTour::Fly, 2},      {"Lisbon", 668, StreetTour::Walk, 1},
-                  {"Dispur", 15, StreetTour::Fly, 0},     {"Tokyo", 55, StreetTour::Drive, 4},
-                  {"Bangkok", 101, StreetTour::Fly, 3},   {"London", 331, StreetTour::Walk, 0}};
+    double yaw = 0., pitch = 0.;
+} tourScenes[] = {{"Shanghai", 27, StreetTour::Walk, 0},
+                  {"Shanghai", 27, StreetTour::Drive, 0},
+                  {"Shanghai", 27, StreetTour::Fly, 0},
+                  {"Shanghai", 27, StreetTour::Fly, 4},
+                  {"Paris", 66, StreetTour::Walk, 0},
+                  {"Lima", 393, StreetTour::Fly, 2},
+                  {"Nairobi", 245, StreetTour::Drive, 0},
+                  {"Cairo", 151, StreetTour::Walk, 3},
+                  {"Suzhou", 159, StreetTour::Fly, 1},
+                  {"New York", 354, StreetTour::Walk, 0},
+                  {"Quito", 27, StreetTour::Fly, 2},
+                  {"Lisbon", 668, StreetTour::Walk, 1},
+                  {"Dispur", 15, StreetTour::Fly, 0},
+                  {"Tokyo", 55, StreetTour::Drive, 4},
+                  {"Bangkok", 101, StreetTour::Fly, 3},
+                  {"London", 331, StreetTour::Walk, 0},
+                  {"Shanghai", 27, StreetTour::Fly, 0, 0.62, 0.633},
+                  {"Shanghai", 27, StreetTour::Fly, 3, 1.83, 0.699},
+                  {"Shanghai", 27, StreetTour::Fly, 4, 0.62, 0.633},
+                  {"Tokyo", 55, StreetTour::Fly, 2, -0.64, 0.692},
+                  {"New York", 354, StreetTour::Fly, 2, 0.347, 0.615},
+                  {"Chicago", 38, StreetTour::Fly, 1, -2.19, 0.621},
+                  {"London", 331, StreetTour::Fly, 0, 0.537, 0.551},
+                  {"Bangkok", 101, StreetTour::Fly, 0, 1.2, 0.707},
+                  {"Hong Kong", 54, StreetTour::Fly, 0, 0.38, 0.71},
+                  {"Chongqing", 224, StreetTour::Fly, 2, -0.68, 0.51},
+                  {"Cairo", 151, StreetTour::Fly, 0, 0.577, 0.559},
+                  {"Paris", 66, StreetTour::Fly, 2, -0.42, 0.619},
+                  {"Shanghai", 27, StreetTour::Walk, 0, 0.733, 0.285},
+                  {"Shanghai", 27, StreetTour::Walk, 4, 0.733, 0.285},
+                  {"New York", 354, StreetTour::Walk, 0, 0.89, 0.361},
+                  {"Tokyo", 55, StreetTour::Walk, 1, -0.375, 0.299},
+                  {"Shanghai", 25, StreetTour::Walk, 0, -.30, .213},
+                  {"Shanghai", 25, StreetTour::Walk, 4, -.30, .213},
+                  {"Chongqing", 86, StreetTour::Walk, 0, -.25, .19},
+                  {"Hong Kong", 9, StreetTour::Walk, 0, -.23, .391},
+                  {"Hong Kong", 19, StreetTour::Walk, 0, -.18, .213},
+                  {"New York", 1, StreetTour::Walk, 0, -.48, .13},
+                  {"New York", 45, StreetTour::Walk, 3, -.21, .241},
+                  {"Paris", 69, StreetTour::Walk, 0, .35, .158}};
 constexpr int endTour = firstTour + int(std::size(tourScenes));
 static_assert(endTour <= lastScene + 1);
 void tourScene(Display& ui, Game& g, int n) {
@@ -104,6 +137,8 @@ void tourScene(Display& ui, Game& g, int n) {
     ui.tour.ride = scene.mode;
     ui.tour.light = scene.light;
     ui.tour.start(g);
+    if (scene.yaw != 0. || scene.pitch != 0.)
+        ui.tour.turn(g, scene.yaw, scene.pitch);
     if (n == firstTour + 4 || n == firstTour + 15) {
         ui.search = true;
         ui.query = n == firstTour + 4 ? "Shang" : "Lon";

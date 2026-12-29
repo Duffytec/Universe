@@ -27,6 +27,51 @@ void checkTitle(const std::vector<uint8_t>& image, unsigned code, unsigned row) 
     }
     require(live >= 6, "empty shop name");
 }
+void checkWalls(const std::filesystem::path& root) {
+    ArtInput kit(root / "walls.bin");
+    char magic[8];
+    uint32_t header[3];
+    constexpr unsigned original = 13, layers = 18;
+    require(kit.read(magic, 8) && std::string(magic, 8) == "FTWALL01" &&
+                kit.read(reinterpret_cast<char*>(header), 12) && header[0] == layers && header[1] == 512 &&
+                header[2] == 256,
+            "wall kit header");
+    std::vector<uint8_t> data, rgb;
+    size_t added = 0;
+    for (int channel = 0; channel < 2; ++channel)
+        for (unsigned side = header[channel + 1]; side; side >>= 1) {
+            size_t w = std::max(4u, side), slice = w * w / 2;
+            data.resize(layers * slice);
+            added += (layers - original) * slice;
+            require(bool(kit.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size()))),
+                    "missing facade mip");
+            if (!channel) {
+                unpackBlocks(rgb, data.data(), side, layers);
+                require(rgb.size() == 3 * side * side * layers, "wall fallback");
+            }
+            for (unsigned i = original; i < layers; ++i) {
+                const uint8_t* a = data.data() + i * slice;
+                if (side >= 32)
+                    for (unsigned j = 0; j < i; ++j)
+                        require(std::memcmp(a, data.data() + j * slice, slice) != 0, "duplicate tower surface");
+                if (channel && side == 256) {
+                    int glass = 0, solid = 0;
+                    for (size_t j = 0; j < slice; j += 8) {
+                        glass += a[j] > 125;
+                        solid += a[j + 1] < 20;
+                    }
+                    require(glass > 1000 && solid > 256, "missing glass or mullion");
+                }
+                // BC4 endpoints of the last mip average a whole elevation.
+                // Glazed curtain walls have more glass than the ribbon windows.
+                if (channel && side == 1)
+                    require(a[0] == a[1] && a[0] > 55 && a[0] < 230 && (i == 15) == (a[0] > 174),
+                            "wrong tower glass mask or order");
+            }
+        }
+    require(kit.peek() == EOF && added < 1100000, "tower kit extent");
+    std::cout << layers - original << " tower elevations, BC1 and BC4 " << added << " GPU bytes\n";
+}
 void checkStock(const std::filesystem::path& root) {
     ArtInput shops(root / "arcades.bin");
     char magic[8];
@@ -98,6 +143,7 @@ int main(int argc, char** argv) {
     std::filesystem::path root = argc > 1 ? argv[1] : "Game/data";
     loadRelief(root);
     checkStock(root);
+    checkWalls(root);
     std::ifstream input(root / "shops.bin", std::ios::binary);
     auto count = Signs::header(input);
     require(count == townSites().size(), "lettering order");
