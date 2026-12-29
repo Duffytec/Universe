@@ -129,6 +129,12 @@ int main(int argc, char** argv) {
     verifyIndex(root / "ways.bin", full);
     reference(town("Bremerton"), town("Seattle"));
     reference(town("Tonsberg"), town("Moss"));
+    // Short valley approaches formerly stopped at the last gap. A new
+    // junction should also prevent the coast road from circling a continent.
+    reference(town("Schwyz"), town("Altdorf"));
+    reference(town("Librazhd"), town("Elbasan"));
+    auto coast = itinerary({Access(town("Santiago Ixcuintla"))}, {Access(town("Tepic"))});
+    check(distance(coast.cells) < 90000., "missing coastal link");
     guided(town("Shanghai"), town("Beijing"));
     guided(town("Madrid"), town("Lisbon"));
     guided(town("New York"), town("Los Angeles"));

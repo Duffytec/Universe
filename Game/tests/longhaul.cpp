@@ -127,8 +127,13 @@ int main(int argc, char** argv) {
     trace(dock(972), {1., 0., 0.}, dock(609), full, true);
     if (full) {
         trace(dock(1074), {1., 0., 0.}, dock(760), full, true);
-        for (auto& pair : std::vector<std::pair<std::string, std::string>>{
-                 {"Nanjing", "Suzhou"}, {"Seoul", "Incheon"}, {"London", "Oxford"}, {"Melbourne", "Geelong"}})
+        for (auto& pair : std::vector<std::pair<std::string, std::string>>{{"Nanjing", "Suzhou"},
+                                                                           {"Seoul", "Incheon"},
+                                                                           {"London", "Oxford"},
+                                                                           {"Melbourne", "Geelong"},
+                                                                           {"Stans", "Altdorf"},
+                                                                           {"Santiago Ixcuintla", "Tepic"},
+                                                                           {"Maiquetia", "Caracas"}})
             trace(town(pair.first), {1., 0., 0.}, town(pair.second), true);
     }
     trace(town("Bremerton"), {1., 0., 0.}, town("Seattle"), full);

@@ -906,7 +906,7 @@ Approaches approaches(const Town& a, const Town& b) {
 // Fit a vertical corridor between level intersection tangents. A pass
 // that needs an extreme fill or cuts hundreds of metres of rock cannot
 // invalidate a lower path around the ridge.
-bool permitted(const Town& a, const Town& b, const Approaches& path) {
+template <bool cache = true> bool permitted(const Town& a, const Town& b, const Approaches& path) {
     // The sheltered harbour has its own authored blending zone. Do
     // not use global DSM survey limits to sever its existing approaches.
     if (frontier(a.p.x, a.p.z) < 1. || frontier(b.p.x, b.p.z) < 1.)
@@ -918,7 +918,7 @@ bool permitted(const Town& a, const Town& b, const Approaches& path) {
     thread_local std::array<Memo, 1024> tests;
     auto& m = tests[(a.seed + (b.seed >> 10)) & 1023];
     bool loaded = !index.places.empty();
-    if (m.loaded == loaded && m.x == a.i && m.y == a.j && m.u == b.i && m.v == b.j)
+    if (cache && m.loaded == loaded && m.x == a.i && m.y == a.j && m.u == b.i && m.v == b.j)
         return m.ok;
     auto from = path.from.tip, to = path.to.tip;
     auto cheap = [&]() {
@@ -945,14 +945,16 @@ bool permitted(const Town& a, const Town& b, const Approaches& path) {
         }
         return floor - up <= to.y && to.y <= ceiling + up;
     };
+    if constexpr (!cache)
+        return cheap();
     m = {a.i, a.j, b.i, b.j, loaded, cheap()};
     return m.ok;
 }
-bool canGrade(const Town& a, const Town& b) {
+template <bool cache = true> bool canGrade(const Town& a, const Town& b) {
     if (a.j > b.j || (a.j == b.j && a.i > b.i))
-        return canGrade(b, a);
+        return canGrade<cache>(b, a);
     auto route = approaches(a, b);
-    return route.usable() && permitted(a, b, route);
+    return route.usable() && permitted<cache>(a, b, route);
 }
 bool neighbours(const Town& a, const Town& b) {
     if (!b.exists() || (trunk(a.i, a.j) && trunk(b.i, b.j)))
@@ -2552,7 +2554,9 @@ double gradeLandscape(double x, double z, double natural, Pavement* paint, bool 
 
 bool passable(const Town& a, const Town& b) {
     double r = d2(a.p, b.p);
-    return a.exists() && b.exists() && r >= square(1020.) && r <= square(8280.) && canGrade(a, b);
+    // The offline survey can rotate a proposed village without changing
+    // its cell. Only fixed, installed roads share the in-game memo.
+    return a.exists() && b.exists() && r >= square(1020.) && r <= square(8280.) && canGrade<false>(a, b);
 }
 RoadArc throughRoad(const Town& a, const Town& b) {
     // Build a connection in the same canonical order as Page::prepare.

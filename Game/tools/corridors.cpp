@@ -1,6 +1,7 @@
 #include "Corridors.h"
 #include "Roads.h"
 #include "TownPairs.h"
+#include "Wayfinding.h"
 #include "Landscape.h"
 #include <atomic>
 #include <cmath>
@@ -16,6 +17,7 @@ namespace {
 using namespace tide::survey;
 struct Result {
     std::vector<unsigned> marks;
+    std::vector<unsigned> path;
     int expanded = 0;
     double km = 0.;
     bool exhausted = false;
@@ -23,18 +25,26 @@ struct Result {
 // Keep established settlement footprints, port entrances, bridges and
 // existing roads free of new buildings. Use centreline construction only
 // for potential conflicts, after two cheap bounds tests.
-bool clearSite(const Town& t) {
-    std::array<Town, 25> close;
+bool clearSite(const Town& t, bool extend) {
+    std::array<Town, 49> close;
     int count = 0;
-    for (int j = t.j - 2; j <= t.j + 2; ++j)
-        for (int i = t.i - 2; i <= t.i + 2; ++i) {
+    int radius = extend ? 3 : 2;
+    for (int j = t.j - radius; j <= t.j + radius; ++j)
+        for (int i = t.i - radius; i <= t.i + radius; ++i) {
             auto q = district(i, j);
             if (!q.exists())
                 continue;
             double d = flat(t.p, q.p);
-            if (d < 3350. || (q.place >= 0 && d < 7900.) || (q.field >= 0 && d < 4300.))
+            // Small mountain towns often have only one viable pass, closer
+            // than the original open-country spacing. Keep the entire
+            // mapped urban footprint free of new approaches.
+            if (extend) {
+                if (d < 2190. || (q.field >= 0 && d < 8360.) ||
+                    (q.place >= 0 && townSites()[q.place].field >= 0 && d < 11600.))
+                    return false;
+            } else if (d < 3350. || (q.place >= 0 && d < 7900.) || (q.field >= 0 && d < 4300.))
                 return false;
-            if (d < 6120.)
+            if (d < (extend ? 8050. : 6120.))
                 close[count++] = q;
         }
     for (int u = 0; u < count; ++u)
@@ -47,6 +57,12 @@ bool clearSite(const Town& t) {
                 continue;
             d.y = 0.;
             auto e = t.p - a.p;
+            // A new vertex in the relative neighbourhood of an existing
+            // junction can suppress its original road, even well outside
+            // the physical right of way.
+            if (extend && (a.roadside || b.roadside) &&
+                std::max(norm(a.p - t.p), norm(b.p - t.p)) < .939 * d2 && !throughRoad(a, b).path.empty())
+                return false;
             if (norm(d * std::clamp(e.Dot(d) / d2, 0., 1.) - e) > 1200. * 1200.)
                 continue;
             auto road = throughRoad(a, b);
@@ -63,7 +79,29 @@ struct Cell {
     int parent = -1;
     bool visited = false;
 };
-Result route(const Pair& pair, const Pack& existing) {
+// Search the actual graded graph without relying on the shipping ways
+// index. Keep the first pass intact wherever a short local route exists.
+bool shortRoute(const Pair& pair) {
+    auto town = [](int id) {
+        auto p = townSites()[id].pos;
+        return district(xcell(p), zcell(p));
+    };
+    auto a = town(pair.from), b = town(pair.to);
+    auto path = drive::search({drive::Access(a)}, {drive::Access(b)}, 2048);
+    if (path.cells.empty())
+        return false;
+    double length = 0.;
+    for (size_t i = 1; i < path.cells.size(); ++i) {
+        auto q = path.cells[i];
+        auto t = district(q.i, q.j);
+        length += drive::roadLength(a, t);
+        if (length > pair.length * 2.35)
+            return false;
+        a = t;
+    }
+    return true;
+}
+Result route(const Pair& pair, const Pack& existing, bool extend) {
     Result result;
     const auto& list = townSites();
     auto a = list[pair.from].pos, b = list[pair.to].pos;
@@ -76,10 +114,13 @@ Result route(const Pair& pair, const Pack& existing) {
         if (sea > std::clamp(.21 * pair.length, 18000., 42000.))
             return result;
     }
+    if (extend && shortRoute(pair))
+        return result;
     std::deque<Cell> cells;
     std::unordered_map<unsigned, int> ids;
     ids.reserve(768);
-    const double search = pair.length + std::clamp(pair.length * .38, 25000., 76000.);
+    const double search = pair.length + (extend ? std::clamp(pair.length * .93, 97000., 239000.)
+                                                : std::clamp(pair.length * .38, 25000., 76000.));
     auto offer = [&](int i, int j) {
         unsigned key = trailKey(i, j);
         auto [it, added] = ids.emplace(key, -1);
@@ -94,10 +135,10 @@ Result route(const Pair& pair, const Pack& existing) {
                 return -1;
             auto prior = existing.find(key);
             if (prior != existing.end())
-                t = roadsideSite(i, j, prior->second);
+                t = roadsideSite(i, j, extend ? 0u : prior->second);
             else {
                 t = roadsideSite(i, j, 0);
-                if (!t.exists() || !clearSite(t))
+                if (!t.exists() || !clearSite(t, extend))
                     return -1;
             }
         }
@@ -114,7 +155,8 @@ Result route(const Pair& pair, const Pack& existing) {
     std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> stack;
     cells[start].dist = 0.;
     stack.push({0., start});
-    int limit = std::clamp(int(pair.length / 108.), 370, 1900);
+    int limit = extend ? std::clamp(int(pair.length / 32.), 5700, 9500)
+                       : std::clamp(int(pair.length / 108.), 370, 1900);
     while (!stack.empty()) {
         auto [cost, i] = stack.top();
         stack.pop();
@@ -130,6 +172,8 @@ Result route(const Pair& pair, const Pack& existing) {
             int child = -1;
             while (i >= 0) {
                 auto& t = cells[i].t;
+                if (extend)
+                    result.path.push_back(trailKey(t.i, t.j));
                 int prev = cells[i].parent;
                 if (prev >= 0)
                     result.km += flat(t.p, cells[prev].t.p) / 1000.;
@@ -158,14 +202,80 @@ Result route(const Pair& pair, const Pack& existing) {
                 auto d = flat(t.p, q.p);
                 double extra = q.roadside && !existing.count(trailKey(q.i, q.j)) ? 4430. : 0.;
                 double w = here.dist + d + extra + std::abs(t.p.y - q.p.y) * 3.5;
-                if (w >= cells[v].dist || !passable(t, q))
+                // A grade alone can look possible where a nearby older town
+                // suppresses the edge. Here we can consult the pruned graph.
+                if (w >= cells[v].dist || (extend ? throughRoad(t, q).path.empty() : !passable(t, q)))
                     continue;
                 cells[v].dist = w;
                 cells[v].parent = i;
-                stack.push({w + 1.38 * flat(q.p, b), v});
+                stack.push({w + (extend ? 1.64 : 1.38) * flat(q.p, b), v});
             }
     }
     return result;
+}
+using Turns = std::unordered_map<unsigned, std::vector<unsigned>>;
+// A new junction faces along its road unless doing so shortens the
+// approach too much for a safe grade. The route search used zero yaw.
+// Rotate one site at a time, preserving every required incident grade.
+void setBearings(Pack& pack, const Turns& turns) {
+    auto site = [](unsigned key) { return district(int(key >> 4 & 16383u) - 8192, int(key >> 18) - 8192); };
+    auto proposal = [](unsigned key, unsigned yaw) {
+        return roadsideSite(int(key >> 4 & 16383u) - 8192, int(key >> 18) - 8192, yaw);
+    };
+    std::vector<unsigned> work;
+    for (auto& [key, angle] : pack)
+        if (!site(key).exists()) {
+            work.push_back(key | angle);
+            angle = 0;
+        }
+    std::sort(work.begin(), work.end());
+    for (auto row : work) {
+        unsigned key = row & ~15u;
+        if (!(row & 15u))
+            continue;
+        std::vector<Town> adjacent;
+        for (unsigned edge : turns.at(key)) {
+            auto t = site(edge);
+            adjacent.push_back(t.exists() ? t : proposal(edge, pack.at(edge)));
+        }
+        // Step alternately to either side of the desired bearing.
+        for (int n = 0; n < 16; ++n) {
+            unsigned yaw = (row + unsigned(n & 1 ? -(n + 1) / 2 : n / 2)) & 15u;
+            auto t = proposal(key, yaw);
+            if (std::all_of(adjacent.begin(), adjacent.end(), [&](const Town& q) { return passable(t, q); })) {
+                pack.at(key) = yaw;
+                break;
+            }
+        }
+    }
+}
+// Test both tyre tracks at an existing town's gate. Two branches can
+// share an exit yet require different lengths of level road before one
+// starts climbing. Keep the original grade all the way to the fork.
+bool joinsAtGrade(const Town& stop) {
+    for (int j = stop.j - 2; j <= stop.j + 2; ++j)
+        for (int i = stop.i - 2; i <= stop.i + 2; ++i) {
+            auto existing = district(i, j);
+            if (!existing.exists())
+                continue;
+            auto arc = throughRoad(existing, stop);
+            if (arc.path.empty())
+                continue;
+            auto last = arc.path.front();
+            for (auto p : arc.path) {
+                if (flat(arc.path.front(), p) > 206.)
+                    break;
+                V side{p.z - last.z, 0., last.x - p.x};
+                if (side.Dot(side) > .001) {
+                    side = unit(side) * 1.023;
+                    for (auto q : {p - side, p + side})
+                        if (std::abs(roadLevel(q) - p.y) > .24)
+                            return false;
+                }
+                last = p;
+            }
+        }
+    return true;
 }
 bool writeSet(const std::filesystem::path& path, const std::vector<unsigned>& rows) {
     std::ofstream out(path, std::ios::binary);
@@ -273,12 +383,24 @@ int main(int argc, char** argv) {
         return 1;
     if (argc == 4 && std::string(argv[3]) == "--prune")
         return prune(argv[1], argv[2]);
-    if (argc == 4 && std::string(argv[3]) != "--sample")
-        return 2;
-    loadRelief(argv[1], GroundData::RuralSurvey);
     bool sample = argc == 4 && std::string(argv[3]) == "--sample";
+    bool extend = argc == 4 && std::string(argv[3]) == "--extend";
+    if (argc == 4 && !sample && !extend)
+        return 2;
+    loadRelief(argv[1], extend ? GroundData::Terrain : GroundData::RuralSurvey);
     auto tasks = pairs(sample);
     Pack pack;
+    Turns turns;
+    if (extend) {
+        // loadRelief validated the file. Do not overwrite a missing base.
+        std::ifstream entries(std::filesystem::path(argv[1]) / "corridors.bin", std::ios::binary);
+        entries.seekg(8);
+        for (unsigned row; entries.read(reinterpret_cast<char*>(&row), 4);)
+            pack.emplace(row & ~15u, row & 15u);
+        if (pack.empty() || !entries.eof())
+            return 3;
+        std::cout << pack.size() << " original junctions\n";
+    }
     auto tick = std::chrono::steady_clock::now();
     std::cout << std::unitbuf << tasks.size() << " candidate links\n";
     int ok = 0, already = 0, limited = 0;
@@ -295,7 +417,7 @@ int main(int argc, char** argv) {
         for (int j = 0; j < workers; ++j)
             group.emplace_back([&] {
                 for (size_t q; (q = next.fetch_add(1)) < solutions.size();)
-                    solutions[q] = route(tasks[base + q], pack);
+                    solutions[q] = route(tasks[base + q], pack, extend);
             });
         for (auto& w : group)
             w.join();
@@ -309,6 +431,11 @@ int main(int argc, char** argv) {
             }
             visited += r.expanded;
             limited += r.exhausted;
+            for (size_t n = 1; n < r.path.size(); ++n) {
+                auto a = r.path[n - 1], b = r.path[n];
+                turns[a].push_back(b);
+                turns[b].push_back(a);
+            }
             for (auto code : r.marks)
                 pack.emplace(code & ~15u, code & 15u);
             if (sample)
@@ -322,9 +449,17 @@ int main(int argc, char** argv) {
                       << std::chrono::duration<double>(std::chrono::steady_clock::now() - tick).count()
                       << " s\n";
     }
+    if (extend)
+        setBearings(pack, turns);
     std::vector<unsigned> rows;
-    for (auto [k, h] : pack)
+    for (auto [k, h] : pack) {
+        if (extend) {
+            int i = int(k >> 4 & 16383u) - 8192, j = int(k >> 18) - 8192;
+            if (!district(i, j).roadside && !joinsAtGrade(roadsideSite(i, j, h)))
+                continue;
+        }
         rows.push_back(k | h);
+    }
     std::sort(rows.begin(), rows.end());
-    return ok == 0 || !writeSet(argv[2], rows);
+    return (!extend && ok == 0) || rows.empty() || !writeSet(argv[2], rows);
 }
