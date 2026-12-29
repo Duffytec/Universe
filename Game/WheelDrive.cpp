@@ -1,5 +1,6 @@
 #include "World.h"
 #include "Landscape.h"
+#include "Forecourt.h"
 
 namespace tide {
 namespace {
@@ -113,7 +114,8 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     double follow = 1. - exp(-dt * 10.);
     roadPitch += (grade - roadPitch) * follow;
     roadBank += (bank - roadBank) * follow;
-    bool tarmac = !site() && (roadSample(p).paved() || (p.x >= -6.9 && p.x < 129. && p.z > -114. && p.z < 88.));
+    bool tarmac = !site() && (roadSample(p).paved() ||
+                              (p.x >= -6.9 && p.x < 129. && p.z > -114. && p.z < 88.) || hardstanding(p));
     bool snow = alpine || (!site() && !tarmac && y > regionAt(p.x, p.z).snow);
     double mu = tarmac ? .966 : snow ? (rover ? .44 : .33) : rover ? .818 : .643;
     double gravity = luna.landed ? lunarMu * 1.e9 / std::pow(seleneM + luna.radar.ground, 2.) : 9.80665;

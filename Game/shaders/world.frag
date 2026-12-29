@@ -10,6 +10,7 @@ uniform vec2 holdingOrigin,holdingBase;
 uniform sampler2D pavingMap;
 uniform sampler2DArray horizonLeaves;
 uniform vec3 streetGrid;
+uniform vec2 yardGrid;
 uint plotSeed(ivec2 cell){
     uvec2 c=uvec2(cell);
     uint a=c.x*1597334677u ^ c.y*3812015801u ^ 0x859a674bu;
@@ -318,7 +319,7 @@ void main(){
         base*=.56;
         light+=bulb*(1.-smoothstep(.112-fw,.14+fw,radius))*1.68;
         light+=bulb*exp(-radius*6.23)*(.382-.32*day);
-    }else if(kind>=26&&kind<=40){
+    }else if((kind>=26&&kind<=40)||kind==46||kind==47){
         architecture(base,light,spec,shine,n,ray,ref,dist,fres,day,warm,kind);
     }else if((kind==3||kind==18)&&abs(n.y)<.8){
         curtainWall(base,light,spec,shine,n,ray,ref,dist,fres,day,warm,kind==18);
@@ -437,7 +438,7 @@ void main(){
         // A 6.14 m neighbourhood street gets a flush concrete footway
         // following the measured lane edge, including bends and junctions.
         // No independent strip meshes, terrain offsets or z fighting.
-        float localLane=1.-smoothstep(.104,.326,abs(d+inset-3.07));
+        float localLane=1.-smoothstep(.161,.397,abs(d+inset-2.98));
         edgeLine*=1.-.94*localLane;
         float mainRoute=smoothstep(3.69,4.52,d+inset);
         float dashed=(1.-smoothstep(.044,.117+ds*.63,abs(d-.116)))*min(1.,.117/ds)*clear*mainRoute;
@@ -487,7 +488,7 @@ void main(){
             vec2 offset=(P.xz-streetGrid.xy)*streetGrid.z;
             float extent=max(abs(offset.x),abs(offset.y));
             if(extent<.5){
-                vec2 uv=offset+.5;
+                vec2 uv=(offset+.5)*vec2(1.,.625);
                 vec2 info=textureLod(pavingMap,uv,0.).rg;
                 if(info.r>.018){
                     float fade=smoothstep(44.,126.,dist)*(1.-smoothstep(.40,.496,extent))*smoothstep(.011,.247,info.r);
@@ -496,13 +497,51 @@ void main(){
                     vec3 grass=mix(base,vec3(.198,.252,.149),.66);
                     vec3 yard=mix(grass,vec3(.401,.39,.364),pavement);
                     yard=mix(yard,vec3(.203,.213,.227),lane);
-                    vec2 along=streetGrid.z*sun.xz/max(.28,sun.y);
-                    float roof=textureLod(pavingMap,uv+along*8.1,0.).g;
-                    float higher=textureLod(pavingMap,uv+along*23.6,0.).g;
+                    vec2 along=vec2(1.,.625)*streetGrid.z*sun.xz/max(.28,sun.y);
+                    float roof=textureLod(pavingMap,min(uv+along*8.1,vec2(1.,.62466)),0.).g;
+                    float higher=textureLod(pavingMap,min(uv+along*23.6,vec2(1.,.62466)),0.).g;
                     float contact=smoothstep(.016,.113,info.g);
                     float shade=max(smoothstep(.031,.115,roof),smoothstep(.146,.228,higher));
                     yard*=(1.-.29*contact-.258*shade*day)*(.94+.29*coarse.r+.41*grain);
                     base=mix(base,yard,fade*(1.-.87*road));
+                }
+            }
+        }
+        // Metre-scale yard samples share the road atlas. The red channel
+        // is the sealed fraction and green gives the dry material value.
+        // Preserve painted roads, steep banks, snow and the active shore.
+        if(streetGrid.z>0. && dist<199. && P.y>.05){
+            vec2 yard=P.xz-yardGrid;
+            if(max(abs(yard.x),abs(yard.y))<286.5){
+                vec2 uv=(yard+vec2(288.,1248.))/vec2(960.,1536.);
+                vec2 code=textureLod(pavingMap,uv,0.).rg;
+                if(code.r>.02){
+                    float weight=smoothstep(.035,.973,code.r)*(1.-road)*(1.-smoothstep(127.,198.,dist));
+                    weight*=smoothstep(.79,.973,n.y)*(1.-snow)*smoothstep(.06,.91,P.y);
+                    float value=code.g/code.r;
+                    // Distinct values mark the axis of a parking row. The
+                    // 8/3 m pitch divides a 96 m cell and the 4096 m rebase.
+                    float rowX=1.-smoothstep(.114,.298,value);
+                    float rowZ=smoothstep(.659,.914,value);
+                    float row=max(rowX,rowZ);
+                    value=mix(value,.32157,row);
+                    float cement=smoothstep(.279,.621,value);
+                    vec2 pitch=abs(fract((P.xz+vec2(3.149,1.97))*.25)-.5)*4.;
+                    float joint=(1.-smoothstep(.011,.038+ds,min(pitch.x,pitch.y)))*min(1.,.047/ds);
+                    float stain=smoothstep(.087,.538,coarse.g+fine.g*.32);
+                    float worn=smoothstep(.376,.874,dust*.53+.39*field);
+                    vec3 mineral=mix(vec3(.284,.291,.302),vec3(.466,.451,.413),cement);
+                    mineral*=.743+.504*value+.31*grain+.183*coarse.b-.095*stain;
+                    mineral*=1.-joint*(.129+.192*cement)-.116*(1.-code.r);
+                    vec3 traffic=mix(asphalt*(.86+.21*worn),mineral,.76+.24*cement);
+                    if(row>.001){
+                        float t=rowX>rowZ?P.x:P.z;
+                        float pitch=abs(fract(t*.375+.5)-.5)/.375;
+                        float mark=(1.-smoothstep(.034,.063+ds,pitch))*min(1.,.076/ds);
+                        traffic=mix(traffic,vec3(.789,.761,.658),row*mark*(.817+.23*grain-.24*stain));
+                    }
+                    base=mix(base,traffic,weight);
+                    fine.rg*=1.-weight*.58;
                 }
             }
         }

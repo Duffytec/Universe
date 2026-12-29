@@ -113,7 +113,55 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     vec2 filterM=max(fwidth(q)*.5,vec2(.0001));
     if(abs(n.y)>.7||kind>=34){
         float rain=smoothstep(.48,.85,dust*.71+.44*grain);
-        if(kind==40){
+        if(kind==47){
+            // Use the pane's local origin. World altitude is unrelated to
+            // the floor of a lobby, especially on a hillside.
+            vec2 size=max(vec2(modelPos.z,texCoord.x),vec2(.02));
+            vec2 pane=q/size;
+            vec3 tint=vec3(.978,.779,.554);
+            vec3 room=tint*(.107+.084*day);
+            float nearRoom=pass==0?1.-smoothstep(21.,streetDetail==2?84.:streetDetail==1?58.:33.,dist):0.;
+            if(nearRoom>.001&&size.x>1.){
+                vec2 axis=vec2(-n.z,n.x);
+                vec3 view=vec3(dot(ray.xz,axis)*4.2/size.x,ray.y*3.37/size.y,max(.001,-dot(ray,n)));
+                vec3 inside=recessed(pane,view,.87-.45*day,.34+texCoord.y*.633,tint,day,true);
+                room=mix(room,inside,nearRoom);
+            }
+            vec3 env=surroundings(P,ref,day,warm,insideSkyline(P.xz)?nearRoom:0.,texCoord.y);
+            float rail=lineAA(q.y-1.18,.021,filterM.y);
+            float frosting=1.-smoothstep(.33,.98,pane.y*3.4);
+            float paneCoat=.175+.54*fres;
+            vec3 col=mix(room*.89,env,paneCoat)*vec3(.813,.932,.985);
+            col=mix(col,vec3(.206,.254,.276),.45*frosting+.61*rail);
+            light+=col*(.94+.084*dust);
+            base=vec3(.035,.061,.073);
+            spec=.34;shine=175.;
+            return;
+        }else if(kind==46){
+            // Painted roll-up shutter with pressed ribs, boot scuffs, four
+            // inspection windows and a black compression seal. The ribs
+            // disappear as soon as they become smaller than a screen pixel.
+            float bar=(fract(q.y/.147)-.5)*.147;
+            float close=1.-smoothstep(.012,.071,filterM.y);
+            float seam=lineAA(bar,.009,filterM.y);
+            float crown=lineAA(bar+.017,.007,filterM.y);
+            float edge=min(q.x,modelPos.z-q.x);
+            float reveal=smoothstep(.014,.273,edge);
+            vec2 cell=abs(vec2((fract(q.x/modelPos.z*4.)-.5)*modelPos.z*.25,q.y-2.099));
+            vec2 rect=max(cell-vec2(.238,.08),vec2(0.));
+            float radius=length(rect);
+            float fw=max(filterM.x,filterM.y);
+            float seal=1.-smoothstep(.083-fw,.086+fw,radius);
+            float glass=1.-smoothstep(.047-fw,.052+fw,radius);
+            float rub=(1.-smoothstep(.03,.915,q.y))*(.42+.41*salt);
+            base*=.754+.224*dust+.209*grain-rub*.36+close*(crown*.19-seam*.497);
+            base*=.631+.369*reveal;
+            float cill=1.-smoothstep(.063-filterM.y,.091+filterM.y,q.y);
+            base=mix(base,vec3(.081,.089,.102),max(seal,cill));
+            light+=glass*vec3(.263,.348,.389)*(.67+.52*day);
+            spec=.082+glass*.38;shine=54.;
+            return;
+        }else if(kind==40){
             vec2 cell=vec2(1.01,.97);
             vec2 seam=abs(fract(q/cell+.5)-.5)*cell;
             float panel=max(lineAA(seam.x,.017,filterM.x),lineAA(seam.y,.016,filterM.y));
@@ -157,8 +205,9 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     int slot=kind-26;
     float id=texCoord.y;
     // Integral numbers of window bays per face avoid half rooms at corners.
-    float floorM=slot>=6?3.79:3.16;
-    float rooms=max(1.,floor(modelPos.z/(slot>=6?3.46:3.09)+.5));
+    bool industrial=slot==2||slot==3;
+    float floorM=industrial?4.59:slot>=6?3.79:3.16;
+    float rooms=max(1.,floor(modelPos.z/(industrial?4.18:slot>=6?3.46:3.09)+.5));
     float levels=max(1.,floor(texCoord.x/floorM+.405));
     vec2 bay=q*vec2(rooms/modelPos.z,levels/texCoord.x);
     vec2 pos=fract(bay),cell=floor(bay);

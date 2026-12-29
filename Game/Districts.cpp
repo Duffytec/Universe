@@ -1,6 +1,7 @@
 #include "Roads.h"
 #include "Viaduct.h"
 #include "Quarters.h"
+#include "Forecourt.h"
 #include "Suburbs.h"
 #include "Coast.h"
 #include "Wharf.h"
@@ -1762,6 +1763,31 @@ Pavement roadSample(V p) {
     auto s = inspect(p.x, p.z, p.y);
     return s.opening > 0. && p.y < s.h - .64 ? s.service : s.pavement();
 }
+bool hardstanding(V p) {
+    auto& a = page(p.x, p.z);
+    for (auto b : a.docks) {
+        V q = b->local(p);
+        if (std::abs(q.x) < 108. && q.z > 0. && q.z < 76.)
+            return true;
+        V lane = b->approach(p.x, p.z);
+        if (lane.y > 0. && lane.y < 1. &&
+            lane.x * lane.x + lane.z * lane.z < square(YardCover::apron(lane.y / std::sqrt(b->reciprocal))))
+            return true;
+    }
+    if (!a.city)
+        return false;
+    int i = a.bucket(p.x, p.z);
+    auto block = a.city->at(i);
+    if (!block)
+        return false;
+    V q = p - a.city->origin(i);
+    if (Quarter::road(q, a.city->edges(i)).paved(2.1))
+        return true;
+    for (int k = 0; k < 4; ++k)
+        if (block->plots[k].storeys && Forecourt(*block, k, a.city->edges(i)).sealed(q))
+            return true;
+    return false;
+}
 bool developed(double x, double z, double margin) {
     auto s = inspect(x, z);
     return s.built || s.d < s.width + margin || s.service.paved(margin);
@@ -2236,7 +2262,36 @@ double probe(V p, double radius, bool landing) {
                     continue;
                 auto lot = quarter->lot(origin, n);
                 V q = p - lot.base;
-                if (q.y < -1. || std::abs(q.x) > b.width * .5 + radius || std::abs(q.z) > b.depth * .5 + radius)
+                double border = std::max(std::abs(p.x - origin.x), std::abs(p.z - origin.z));
+                if (b.storeys > 4 && border >= 38.30 - radius && border <= 43.16 + radius) {
+                    Forecourt f(*quarter, n, a.city->edges(bin));
+                    V delta = p - origin - f.parking;
+                    if (f.parking != V{} && std::abs(delta.Dot(f.side)) <= 1.026 + radius &&
+                        std::abs(delta.Dot(f.outward)) <= 2.411 + radius) {
+                        Fixture car;
+                        V up;
+                        if (f.park(origin, lot.id, car, up)) {
+                            double top = car.pos.y + car.dimensions().y;
+                            if (p.y > car.pos.y - .9 && (landing ? top <= p.y + .46 : top > p.y))
+                                best = std::max(best, top);
+                        }
+                    }
+                }
+                double outside = std::max(std::abs(q.x) - b.width * .5, std::abs(q.z) - b.depth * .5);
+                if (q.y < -1. || outside > radius + 1.625)
+                    continue;
+                if (q.y < 2.46 && outside > -.4) {
+                    Fixture item;
+                    if (Forecourt(*quarter, n, a.city->edges(bin)).furniture(lot.id, item)) {
+                        V gap = q - item.pos, box = item.dimensions();
+                        if (std::abs(gap.x) <= box.x * .5 + radius && std::abs(gap.z) <= box.z * .5 + radius) {
+                            double h = lot.base.y + item.pos.y + box.y;
+                            if (landing ? h <= p.y + .46 : h > p.y)
+                                best = std::max(best, h);
+                        }
+                    }
+                }
+                if (outside > radius)
                     continue;
                 auto group = structure(lot);
                 for (int j = 0; j < group.count(); ++j) {

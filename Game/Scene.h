@@ -41,7 +41,9 @@ enum Material {
     BayShade,
     StreetLED,
     ReverseBrake = 43,
-    BridgeDeck = 45
+    BridgeDeck = 45,
+    RollerDoor = 46,
+    ShopGlass = 47
 };
 enum Shape {
     Box,

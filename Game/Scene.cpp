@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "Forecourt.h"
 #include "Wharf.h"
 #include "Suburbs.h"
 #include "Viaduct.h"
@@ -305,6 +306,120 @@ V mineral(int layer, Random& r) {
     if (layer >= 6)
         tone = tone * 1.19;
     return tone * r.range(.79, 1.21);
+}
+// All service pieces use the same instanced boxes, rods and shared street
+// furniture as the central district. The loading face points to a road when
+// there is one. Keep small fittings off low-detail / distant blocks.
+void threshold(Model& m, const Forecourt& plan, const Parcel& lot, V frame, bool detail, int quality) {
+    const V zinc(.473, .494, .508), iron(.117, .144, .159), rubber(.062, .071, .076);
+    const double w = plan.front;
+    const unsigned id = lot.id;
+    if (plan.cargo) {
+        // A closed bay has a full-height recess, rubber contact strips and a
+        // coping above the guide rails. Offset service door at the end bay.
+        int count = std::clamp(int((w - 3.) / 7.25), 1, 4);
+        double dx = std::min(7.68, (w - 2.74) / count);
+        V shutter = mix(V(.402, .467, .487), V(.706, .685, .624), ((id >> 14) & 31u) / 31.);
+        if ((id & 15u) < 5)
+            shutter = V(.214, .374, .438);
+        double h = (id & 512u) ? 3.83 : 4.18;
+        for (int j = 0; j < count; ++j) {
+            double x = (j - (count - 1) * .5) * dx;
+            m.box({x, .5 * h + .136, -.059}, {4.649, h + .258, .264}, rubber);
+            m.box({x, .5 * h + .059, -.194}, {4.044, h, .041}, shutter, RollerDoor);
+            if (!detail)
+                continue;
+            for (double side : {-1., 1.}) {
+                double t = x + side * 2.203;
+                m.box({t, h * .5, -.236}, {.276, h, .346}, iron);
+                m.box({t, .619, -.441}, {.219, 1.142, .236}, V(.923, .621, .113), Paint);
+                if (quality)
+                    m.box({t, .894, -.444}, {.227, .165, .251}, rubber);
+            }
+            m.box({x, h + .174, -.397}, {4.536, .349, .612}, zinc, Weatherboard);
+            m.box({x, h + .277, -1.079}, {1.476, .067, .127}, V(.937, .855, .748), StreetLED);
+        }
+        double run = (count - 1) * dx + 5.78;
+        run = std::min(w - .24, run);
+        m.box({0., h + .376, -.948}, {run, .161, 2.116}, iron, GravelRoof);
+        m.box({0., h + .401, -1.962}, {run + .097, .22, .13}, zinc);
+        if (detail && w > run + 6.4) {
+            double x = (run * .5 + 1.96) * (id & 4u ? -1. : 1.);
+            m.box({x, 1.237, -.066}, {1.53, 2.499, .21}, zinc);
+            m.box({x, 1.16, -.166}, {1.234, 2.266, .096}, iron);
+            m.box({x, 1.679, -.229}, {.604, .674, .021}, glass, Glass);
+            m.box({x, 1.062, -.244}, {1.036, .059, .076}, frame);
+            m.box({-x, 1.852, -.23}, {.734, 1.223, .46}, zinc, Weatherboard);
+        }
+        if (detail && quality) {
+            for (int s : {-1, 1}) {
+                double x = s * (run * .5 - .221);
+                m.rod({x, h - .343, -.12}, {x, h + .299, -1.779}, .055, iron, Metal, Box);
+                m.box({s * (w * .5 - .465), lot.size.y * .498, -.109}, {.146, lot.size.y, .23}, zinc);
+            }
+        }
+        return;
+    }
+    // A low vestibule fits below even the first balcony slab. The wider
+    // commercial version has side glazing and shallow projecting awnings.
+    bool civic = plan.shop, single = lot.floors <= 3 && !civic;
+    double door = civic ? std::min(4.26, w * .37) : single ? 1.334 : 2.381;
+    double bay = civic ? w * .617 : door + .512;
+    double head = single ? 2.392 : civic ? 2.776 : 2.642;
+    V trim = (id & 16u) ? mix(frame, iron, .49) : iron;
+    V canopy = civic ? mix(V(.137, .24, .214), V(.306, .301, .246), ((id >> 8) & 31u) / 31.) : trim;
+    m.box({0., head * .5, -.052}, {bay + .39, head + .162, .197}, trim);
+    m.box({0., head * .5, -.151}, {bay, head - .173, .045}, single ? ink : glass, single ? Metal : ShopGlass);
+    m.box({0., head + .162, -.696}, {bay + .736, .185, 1.536}, canopy, GravelRoof);
+    m.box({0., .091, -.771}, {door + .793, .185, 1.551}, V(.514, .495, .467), PavementSlab);
+    if (!detail)
+        return;
+    m.box({0., head + .103, -1.419}, {bay + .816, .231, .157}, canopy);
+    m.box({0., head + .039, -1.18}, {std::min(door, 1.96), .047, .125}, V(.947, .809, .591), StreetLED);
+    if (single) {
+        m.box({0., head * .64, -.186}, {.858, 1.066, .064}, glass, Glass);
+        m.box({-.473, 1.132, -.266}, {.056, .427, .14}, zinc);
+        m.box({-1.45, 1.327, -.204}, {.57, .812, .434}, frame, Weatherboard);
+    } else {
+        int divisions = civic ? std::clamp(int(bay / 2.12), 4, 10) : 2;
+        for (int j = 0; j <= divisions; ++j) {
+            double x = bay * (double(j) / divisions - .5);
+            m.box({x, head * .5, -.218}, {.096, head, .179}, trim);
+        }
+        m.box({0., head * .816, -.234}, {bay, .103, .117}, trim);
+        m.box({0., .282, -.204}, {bay, .186, .176}, zinc);
+        if (quality)
+            for (double s : {-1., 1.}) {
+                m.box({s * .185, 1.264, -.345}, {.046, .862, .117}, zinc);
+                m.box({s * (bay * .5 + .147), head * .5, -.117}, {.294, head, .532}, frame, Concrete);
+            }
+    }
+    if (quality) {
+        for (double s : {-1., 1.}) {
+            double x = s * bay * .46;
+            m.rod({x, head - .289, 0.}, {x, head + .121, -1.336}, .044, trim, Metal, Box);
+        }
+        m.box({door * .5 + .344, 1.365, -.412}, {.168, .318, .086}, iron);
+    }
+}
+
+void worksRoof(Model& home, const Parcel& lot, bool detailed, int quality) {
+    auto size = lot.size;
+    V cap(.514, .551, .563);
+    int count = std::clamp(int(size.x / 10.), 1, detailed ? 5 : 2);
+    double run = std::min(size.z * .638, 21.);
+    for (int i = 0; i < count; ++i) {
+        V p{size.x * .808 * ((i + .5) / count - .5), size.y + .231, -size.z * .08};
+        home.box(p, {2.614, .487, run}, cap, Weatherboard);
+        home.box(p + Y * .255, {2.34, .078, run - .268}, V(.246, .324, .376), RoofPanel);
+    }
+    if (!quality)
+        return;
+    for (int s : {-1, 1}) {
+        Model fan = home;
+        fan.p += home.axis({size.x * s * .251, size.y + .014, size.z * .356});
+        fan.stockPart(s < 0 ? RoofCooling : RoofVents);
+    }
 }
 void ledges(Model& m, double w, double h, double d, int layer, V frame, int quality) {
     // A shallow return on each corner, two real materials on the narrow elevations.
@@ -791,11 +906,20 @@ void courierEV(Model frame, const Game* g, double advance, double angle, V shade
 }
 // Imported static pieces share the same batches and reduced index streams as
 // the working vehicles. This function is only called when the anchor changes.
+// A grounded car shares the traffic mesh and tyre buffers. All nine
+// bodies draw from the same paint selection as the centre-city car parks.
+void parkedCar(Model item, const Fixture& f, double d) {
+    static const V bodies[] = {{.254, .305, .351}, {.813, .835, .853}, {.623, .634, .646},
+                               {.204, .256, .285}, {.427, .163, .117}, {.731, .709, .629},
+                               {.258, .297, .326}, {.176, .261, .359}, {.377, .229, .198}};
+    courierEV(item, nullptr, 0., 0., bodies[f.variant], false, false, f.variant, d);
+    item.box({0., -.006, 0.}, {2.06, .008, 4.37}, V(.11, .12, .133), BayShade);
+}
+constexpr Shape streetStock[] = {StopFrame,     StreetBench, StreetCycle, StreetVendor,
+                                 StreetHydrant, StreetPost,  StreetBin,   StreetPole};
 void streetItems(Lists& draft, const Town& t, const Block& plan, int i, int j, V eye, int quality) {
     auto street = furnish(t, i, j, plan);
     using K = FixtureKind;
-    constexpr Shape stockShapes[] = {StopFrame,     StreetBench, StreetCycle, StreetVendor,
-                                     StreetHydrant, StreetPost,  StreetBin,   StreetPole};
     for (int n = 0; n < street.count; ++n) {
         const auto& f = street.item[n];
         double d = length(f.pos - eye);
@@ -807,16 +931,9 @@ void streetItems(Lists& draft, const Town& t, const Block& plan, int i, int j, V
             continue;
         Model item(draft, f.pos, t.yaw + f.quarter * pi * .5);
         if (f.kind == K::Car) {
-            // Darker, low-chroma finishes distinguish parked civilian stock.
-            static const V bodies[] = {{.254, .305, .351}, {.813, .835, .853}, {.623, .634, .646},
-                                       {.204, .256, .285}, {.427, .163, .117}, {.731, .709, .629},
-                                       {.258, .297, .326}, {.176, .261, .359}, {.377, .229, .198}};
-            courierEV(item, nullptr, 0., 0., bodies[f.variant], false, false, f.variant, d);
-            // Baked patch in the parking bay. No shadow-caster or physics body
-            // persists on the other side of the streaming boundary.
-            item.box({0., -.006, 0.}, {2.06, .008, 4.37}, V(.11, .12, .133), BayShade);
+            parkedCar(item, f, d);
         } else {
-            item.stockPart(stockShapes[int(f.kind)]);
+            item.stockPart(streetStock[int(f.kind)]);
             if (f.kind == K::Stop)
                 item.stockPart(StopGlass);
             if (f.kind == K::Cycle && quality > 0) {
@@ -2345,20 +2462,41 @@ void Scene::streets(V eye, int quality) {
                         auto size = lot.size;
                         house.box(Y * (-.173), {size.x + 3.25, .447, size.z + 3.25}, V(.438, .44, .429),
                                   PavementSlab);
-                        V front = V(0., .0, k < 2 ? 1. : -1.);
+                        Forecourt plan(block, k, area->edges(block.cell));
+                        V front = lot.base + plan.outward * (plan.depth * .5);
                         if (dist < middle) {
-                            double door = std::min(size.x * .227, 3.7);
-                            house.box(front * (size.z * .5 + .014) + Y * 1.404, {door, 2.72, .092},
-                                      V(.127, .187, .213), Lobby);
-                            house.box(front * (size.z * .5 + .712) + Y * 2.896, {door + .654, .157, 1.48},
-                                      V(.271, .294, .291), Concrete);
-                            house.box(front * (size.z * .5 + 1.03) + Y * .085, {door + .392, .181, 1.8},
-                                      V(.51, .49, .483), Concrete);
+                            bool close = dist < detailed;
+                            Model entry(draft, front, azimuth(plan.outward));
+                            threshold(entry, plan, lot, frame, close, quality);
+                            if (dist < 182.) {
+                                V lamp = front + plan.outward * 1.24 + Y * (plan.cargo ? 4.17 : 2.73);
+                                cache.lights.push_back(floats(lamp - moving.origin));
+                            }
+                            if (plan.cargo && eye.y >= lot.base.y + height - 3.) {
+                                worksRoof(house, lot, close, quality);
+                            }
+                            Fixture f;
+                            if (dist < 194. && plan.parking != V{}) {
+                                V up{};
+                                if (plan.park(p, lot.id, f, up)) {
+                                    Model car(draft, f.pos, f.quarter * pi * .5);
+                                    car.u = unit(up.Cross(car.w));
+                                    car.v = up;
+                                    car.w = car.u.Cross(up);
+                                    parkedCar(car, f, length(eye - f.pos));
+                                }
+                            }
+                            if (close && plan.furniture(lot.id, f)) {
+                                Model item(draft, lot.base + f.pos, f.quarter * pi * .5);
+                                item.stockPart(streetStock[int(f.kind)]);
+                            }
                         }
-                        if ((lot.id & 7u) != 1) {
+                        if (!plan.cargo && (lot.id & 7u) != 1) {
                             for (int s : {-1, 1}) {
-                                auto pos =
-                                    lot.base + front * (size.z * .5 + 1.39) + V(s * (size.x * .45), .068, 0.);
+                                if (plan.shop && (lot.id & 3u) == 2 && s < 0)
+                                    continue;
+                                V pos =
+                                    front + plan.outward * 1.39 + plan.side * (s * plan.front * .45) + Y * .068;
                                 plant(pos, r.range(4.49, 9.56), r.range(0., 6.28), r.next(), 1);
                             }
                         }
@@ -2381,6 +2519,12 @@ void Scene::streets(V eye, int quality) {
                     save(Bevel);
                     for (int k = RoofTanks; k <= RoofVents; ++k)
                         save(k);
+                    if (dist < 194.)
+                        for (int k = Apex; k <= CityCarTyre; ++k)
+                            save(k);
+                    if (dist < detailed)
+                        for (int k = StreetBench; k <= StreetBin; ++k)
+                            save(k);
                 }
             }
     }

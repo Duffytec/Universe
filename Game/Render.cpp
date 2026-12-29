@@ -1,5 +1,7 @@
 #include "Render.h"
 #include "Suburbs.h"
+#include "Wharf.h"
+#include "Forecourt.h"
 #include <cstring>
 #include "Spectrum.h"
 #include "Optics.h"
@@ -977,17 +979,45 @@ void Render::finish() {
 // are rasterised when the camera leaves this half-kilometre neighbourhood.
 // There is no entry per building in the terrain shader.
 void Render::shadeStreets(const Scene::Urban& cache, V eye) {
-    if (cache.pages.empty()) {
+    if (cache.pages.empty() && (!cache.yard[7] || flat(eye, {}) < 3800.)) {
         surroundings = false;
         return;
     }
     surroundings = true;
-    if (streetArea && std::max(std::abs(streetCentre.x - eye.x), std::abs(streetCentre.z - eye.z)) < 471.)
+    auto stale = [&](V p, double extent) {
+        return std::max(std::abs(p.x - eye.x), std::abs(p.z - eye.z)) >= extent;
+    };
+    const bool far = !streetArea || stale(streetCentre, 471.);
+    const bool close = far || stale(yardCentre, 88.);
+    if (!close)
         return;
+    constexpr int edge = streetSpan / 8;
+    static_assert(edge == 960 && YardCover::side == 576, "pavingMap UV layout");
+    glActiveTexture(GL_TEXTURE11);
+    if (!streetArea)
+        streetArea =
+            texture(GL_RG8, GL_UNSIGNED_BYTE, GL_RG, edge, edge + YardCover::side, nullptr, false, false);
+    else
+        glBindTexture(GL_TEXTURE_2D, streetArea);
+    // Lower part of the same texture holds the high-resolution yard
+    // plan. An update transfers 648 KiB after crossing the inner belt.
+    yardCentre = {std::round(eye.x / 64.) * 64., 0., std::round(eye.z / 64.) * 64.};
+    YardCover local;
+    local.reset(yardCentre);
+    for (auto& page : cache.pages)
+        local.paint(*page);
+    for (const auto& berth : berths())
+        if (berth.nearby(eye.x, eye.z, 960.))
+            local.paint(berth);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, edge, YardCover::side, YardCover::side, GL_RG, GL_UNSIGNED_BYTE,
+                    local.pixels.data());
+    if (!far) {
+        glActiveTexture(GL_TEXTURE0);
+        return;
+    }
     streetCentre = {std::round(eye.x / 384.) * 384., 0.,
                     std::round((eye.z - townOffset) / 384.) * 384. + townOffset};
     using Sample = std::array<uint8_t, 2>;
-    constexpr int edge = streetSpan / 8;
     std::vector<Sample> bits(edge * edge);
     for (auto& page : cache.pages)
         for (auto& block : page->blocks) {
@@ -1022,13 +1052,7 @@ void Render::shadeStreets(const Scene::Urban& cache, V eye) {
                     }
             }
         }
-    glActiveTexture(GL_TEXTURE11);
-    if (!streetArea)
-        streetArea = texture(GL_RG8, GL_UNSIGNED_BYTE, GL_RG, edge, edge, bits.data(), false, false);
-    else {
-        glBindTexture(GL_TEXTURE_2D, streetArea);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, edge, edge, GL_RG, GL_UNSIGNED_BYTE, bits.data());
-    }
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, edge, edge, GL_RG, GL_UNSIGNED_BYTE, bits.data());
     glActiveTexture(GL_TEXTURE0);
 }
 // The town map contains roof elevation and a filtered description of streets
@@ -1859,6 +1883,7 @@ void Render::drawLand(const Game& g, const View& v, int pass, V lx, V ly) {
         V delta = streetCentre - shift;
         bool active = !g.site() && surroundings;
         pr.set("streetGrid", active ? V(delta.x, delta.z, 1. / streetSpan) : V{});
+        pr.set("yardGrid", float(yardCentre.x - shift.x), float(yardCentre.z - shift.z));
         sample(11, active ? streetArea : 0);
     }
     if (!g.site() && pass != 2) {

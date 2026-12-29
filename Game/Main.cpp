@@ -2,6 +2,7 @@
 #include "RoadRequest.h"
 #include "Coast.h"
 #include "Wharf.h"
+#include "Forecourt.h"
 #include "Viaduct.h"
 #include "Suburbs.h"
 #include "Sound.h"
@@ -20,7 +21,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1093;
+constexpr int lastScene = 1103;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1959,6 +1960,49 @@ Game scene(int n) {
             86400.);
     }
     // Grade-separated junctions, paired overhead and lower-road views.
+    // Freight access, apartments and mixed commercial frontages. Locate
+    // the same generated lot as the player, with no world overrides.
+    if (n >= 1094 && n <= 1103) {
+        struct Address {
+            int x, z, k;
+            double offset, back, up, hour;
+        };
+        static constexpr Address tests[] = {
+            {30864, -51632, 1, 14., 2., 1.79, 12.5},   {335472, 1689904, 1, -16., 1., 7., 14.09},
+            {333648, 1689904, 2, 8., .0, 1.71, 9.92},  {10875696, 4743568, 1, -4.2, 2., 1.73, 12.1},
+            {31440, -51920, 1, 11., 1.23, 1.72, 8.76}, {333840, 1689904, 2, 8., -4., 1.71, 19.23},
+            {335472, 1690000, 0, 18., 1., 35., 10.37}, {10875888, 4743472, 0, -7., 1., 1.76, 17.42},
+            {30960, -51728, 1, -3., -2., 1.8, 19.17},  {30576, -51824, 0, -10., .0, 3.14, 16.06}};
+        auto a = tests[n - 1094];
+        V p{double(a.x), 0., double(a.z)};
+        g = Game{};
+        startExercise(g, Exercise::Bends);
+        bool seen = false;
+        for (auto& area : cityPages(p, 100.))
+            for (const auto& block : area->blocks) {
+                if (area->origin(block.cell) != p || !block.plots[a.k].storeys)
+                    continue;
+                auto lot = block.lot(p, a.k);
+                Forecourt plan(block, a.k, area->edges(block.cell));
+                V eye = p + plan.door + plan.outward * (plan.gap + 2.76 + a.back) + plan.side * a.offset;
+                eye.y = earthFloor(eye.x, eye.z) + a.up;
+                V look = p + plan.door + V{0., lot.base.y + std::min(5.21, lot.size.y * .295 + .93), 0.};
+                V aim = unit(look - eye);
+                g.mode = Mode::Drone;
+                g.thirdPerson = false;
+                g.toastTime = 0.;
+                g.quad.live = false;
+                g.drone = {eye, azimuth(aim), asin(aim.y)};
+                g.earth = g.proper =
+                    std::fmod(86400. + (a.hour - 7.5 - geography(eye).lon * (12. / pi)) * 3600., 86400.);
+                g.car.pos = eye + plan.side * 34.;
+                g.body.pos = eye + plan.side * 37.;
+                g.traffic.neighbourhood(0., g.earth, eye, g.body.pos, g.car.pos, {}, g.car.yaw, {});
+                seen = true;
+            }
+        if (!seen)
+            throw std::runtime_error("Missing street address");
+    }
     if (n >= 1073 && n <= 1087) {
         g = Game{};
         startExercise(g, Exercise(int(Exercise::DockFlight) + (n - 1073) % 5));
