@@ -43,7 +43,8 @@ enum Material {
     ReverseBrake = 43,
     BridgeDeck = 45,
     RollerDoor = 46,
-    ShopGlass = 47
+    ShopGlass = 47,
+    QuayRoad = 48
 };
 enum Shape {
     Box,

@@ -694,7 +694,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     sample(4, engine->topo.dem);
     sample(5, engine->tex[4]);
     sample(6, engine->tex[5]);
-    sample(7, engine->elevation[0]);
+    sample(7, g.site() ? engine->elevation[0] : engine->skyline);
     sample(8, engine->atlas);
     chart.set("lotGrid", V{});
     if (!g.site() && g.streaming() && (layer == 0 || layer == 1))

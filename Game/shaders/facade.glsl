@@ -1,56 +1,134 @@
+// Average coverage of a glass strip over a pixel. In the distance a
+// storey is often still visible when its vertical fins are subpixel.
+float ribbon(float v,float halfSpan,float band,float fw){
+    float w=min(.5,fw);
+    float lengthM=clamp(v+w-band,0.,2.*halfSpan)-clamp(v-w-band,0.,2.*halfSpan);
+    float wrapped=max(0.,min(.5,w-v)-band)+max(0.,min(.5,v+w-1.)-(1.-band-2.*halfSpan));
+    return mix((lengthM+wrapped)/max(.0001,2.*w),2.*halfSpan,smoothstep(.282,.51,fw));
+}
 void curtainWall(inout vec3 base,inout vec3 light,inout float spec,inout float shine,
                  vec3 n,vec3 ray,vec3 ref,float dist,float fres,float day,float warm,bool lobby){
-    vec2 direction=abs(n.x)>abs(n.z)?vec2(0.,sign(n.x)):vec2(-sign(n.z),0.);
-    // Derive one architectural style per building. Round interpolated
-    // origins to keep the identifier fixed on either side of a triangle.
-    vec2 id=floor(modelPos.xy+.373);
-    float style=hash(id+vec2(1.73,2.73));
-    float face=dot(P.xz,vec2(direction.y,-direction.x));
-    vec2 q=vec2(dot(P.xz-modelPos.xy,direction),P.y);
-    vec2 size=lobby?vec2(4.2,3.37):vec2(4.8,3.62);
-    vec2 a=q/size+vec2(.5,0.);
+    // Local face metres come from the vertices, including on rotated
+    // lots. Fit whole floors, then fit one to four panes to each suite.
+    vec2 direction=vec2(-n.z,n.x);
+    float id=floor(texCoord.y*617.+.5);
+    float style=hash(vec2(id,17.3));
+    float face=floor(1.7*n.x+4.1*n.z+.5);
+    vec2 dims=vec2(modelPos.z,texCoord.x);
+    vec2 rooms=max(vec2(1.),floor(dims/(lobby?vec2(4.2,3.37):vec2(4.8,3.62))+.5));
+    vec2 a=modelPos.xy*rooms/max(vec2(.01),dims);
     vec2 grid=floor(a),cell=fract(a);
-    vec2 s=vec2(.5)-abs(cell-.5);
-    vec2 fw=max(fwidth(a)*.57,vec2(.00018));
-    float seed=hash(grid+id*.31+floor(face+.097)*.061);
-    float lamp=hash(grid+id*.97+31.);
-    float band=hash(vec2(7.+grid.y,id.x+id.y*.531));
-    vec3 tint=mix(vec3(.493,.813,.992),vec3(1.,.75,.443),smoothstep(.34,.64,lamp));
-    float on=smoothstep(lobby?.18:mix(.716,.904,day),lobby?.20:mix(.725,.92,day),seed);
-    float lit=on*(.58+.42*lamp);
-    float beam=lobby?.029:(style<.441?.102:.044);
-    float glaze=smoothstep(.013-fw.x,.013+fw.x,s.x)*smoothstep(beam-fw.y,beam+fw.y,s.y);
-    float mullion=lineAA(cell.x-.5,.0075,fw.x);
-    if(style>.731&&!lobby)mullion=max(mullion,lineAA(abs(cell.x-.5)-.252,.008,fw.x));
-    glaze*=1.-.844*mullion;
-    float far=smoothstep(149.,487.,dist);
-    glaze=mix(glaze,.748,far);
-    float nearLimit=streetDetail==2?103.:streetDetail==1?59.:27.;
-    float fine=pass==0?1.-smoothstep(.53*nearLimit,nearLimit,dist):0.;
-    vec3 color=base;
-    vec3 glassSky=surroundings(P,ref,day,warm,fine,style);
-    vec3 room=vec3(.087,.147,.183)*(.42+.541*day)+tint*lit*(.271+.248*(1.-day));
-    if(fine>.001 && pass==0){
+    vec2 fw=max(fwidth(a)*.55,vec2(.0002));
+    float panels=clamp(floor((dims.x/rooms.x)/(1.318+.306*style)+.5),1.,4.);
+    float paneX=cell.x*panels;
+    float bay=floor(paneX);
+    float width=fw.x*panels;
+    float column=fract(paneX);
+    // Room occupancy clusters by floor and by office suite, with a
+    // shared colour temperature and independent roller shades.
+    float band=hash(vec2(grid.y,id));
+    vec2 row=vec2(id+.927*face,grid.y+style);
+    float unit=hash(row+vec2(floor((grid.x+band*2.)*.52),4.));
+    float suite=hash(row+vec2(grid.x,15.07));
+    float sheet=hash(row+vec2(floor(a.x*panels),2.713));
+    vec3 tint=mix(vec3(1.,.73,.464),vec3(.855,.913,.954),smoothstep(.37,.949,.328*style+.52*band+.152*suite));
+    float work=.488*band+.293*unit+.219*suite;
+    float on=smoothstep(lobby?.232:.55,lobby?.272:.616,work-.116*day);
+    float lit=on*(.364+.434*unit+.202*sheet);
+    float sill=lobby?.026:mix(.103,.212,style);
+    float head=lobby?.954:.897;
+    float vision=ribbon(cell.y,(head-sill)*.5,sill,fw.y);
+    float frame=.018+.014*step(.718,style);
+    float span=ribbon(column,.5-frame,frame,width);
+    float gasket=ribbon(cell.x,.488,.012,fw.x);
+    float glaze=vision*span*gasket;
+    float nearLimit=streetDetail==2?112.:streetDetail==1?66.:31.;
+    float fine=pass==0?1.-smoothstep(.57*nearLimit,nearLimit,dist):0.;
+    float middle=streetDetail>0&&pass==0?1.-smoothstep(nearLimit,nearLimit*4.44,dist):0.;
+    vec3 glassSky=surroundings(P,ref,day,warm,insideSkyline(P.xz)?middle:0.,style);
+    float hem=mix(.35,.99,.159*sheet+.841*unit);
+    float blind=(1.-smoothstep(.36,.684,suite))*smoothstep(hem-fw.y,hem+fw.y,cell.y);
+    float ceiling=ribbon(cell.y,.026,head-.122,fw.y);
+    float weave=1.-smoothstep(.12,.43,fw.y*26.);
+    vec3 shades=mix(vec3(.255,.262,.257)*(.14+.88*day),tint*.527,lit)*(.849+.13*cos(cell.y*164.)*weave);
+    vec3 room=vec3(.129,.157,.168)*(.11+.73*day)+tint*lit*(.139+.256*cell.y+.378*ceiling);
+    if(fine>.001){
         vec3 view=vec3(dot(ray.xz,direction),ray.y,max(.0001,-dot(ray,n)));
-        vec3 inside=recessed(cell,view,lit,seed,tint,day,lobby);
-        float blind=(1.-smoothstep(.39,.52,seed))*smoothstep(.91-.68*band,.947-.68*band,cell.y);
-        float weave=1.-smoothstep(.12,.43,fw.y*26.);
-        vec3 shades=mix(vec3(.185,.233,.259),tint*.393,lit)*(.83+.15*cos(cell.y*164.)*weave);
-        room=mix(room,mix(inside,shades,blind),fine);
+        room=mix(room,recessed(cell,view,lit,suite,tint,day,lobby),fine);
     }
-    float vent=step(.91,style)*(1.-smoothstep(.167,.263,cell.y));
-    float coating=clamp((lobby?.241:.405)+.611*fres+.178*style,.08,.924);
+    room=mix(room,shades,blind);
+    // Metal-coated glazing is reflective even when the office is dark.
+    float coating=clamp((lobby?.231:.498)+.526*fres+.135*style-.213*lit,.118,.936);
     vec3 pane=mix(room,glassSky,coating);
-    pane=mix(pane,pane*vec3(.77,.942,1.12),.49*(1.-band));
-    pane*=mix(vec3(.914,1.,1.04),.503+1.19*color,.56)*(.857+.233*seed);
-    pane+=tint*lit*(.067+.26*(1.-day));
-    float cap=1.-smoothstep(.0,.046+fw.y,abs(s.y-beam));
-    float lip=(1.-smoothstep(.004,.014+fw.x,abs(s.x-.020)))*.087;
-    vec3 trim=mix(vec3(.167,.229,.291),vec3(.579,.598,.566),step(.443,style))*(.644+.253*band+.47*cap);
-    base=mix(trim,vec3(.031,.06,.072),glaze);
-    light+=glaze*pane*(1.-.82*vent)+vec3(lip*day);
-    light+=tint*.098*step(.951,band)*cap*(1.-day);
-    spec=mix(.107,.76,glaze);shine=183.;
+    pane*=mix(vec3(.928,.969,1.),.527+1.27*base,.53)*(.884+.157*sheet+.065*band);
+    pane+=tint*lit*(.072+.211*(1.-day))*(.86+.35*ceiling-.24*blind);
+    float cap=lineAA(cell.y-head,.014,fw.y);
+    float lip=lineAA(column-frame,.011,width);
+    float trim=1.-span*gasket;
+    vec3 beam=mix(vec3(.156,.179,.184),vec3(.426,.417,.39),smoothstep(.41,.819,style));
+    vec3 casing=mix(beam,vec3(.338,.355,.354),trim)*(.838+.133*band+.31*cap+.374*lip);
+    base=mix(casing,vec3(.027,.035,.042),glaze);
+    light+=pane*glaze+.112*glassSky*(1.-vision)*span;
+    spec=mix(.105,.69,glaze);shine=194.;
+}
+
+// Offset to the Esplanade carriageway. Match the swept 9.5 m turns in
+// the wheel/surface solver. All start-basin geometry is local to the port.
+void quayStreet(inout vec3 base,inout vec3 light,inout vec3 n,
+                inout float spec,inout float shine,float dist,float day) {
+    float fw=clamp(length(fwidth(P.xz))*.412,.001,3.);
+    vec2 uv=P.xz;
+    vec2 st=abs(n.y)>.5?uv:vec2(uv.x+uv.y,P.y);
+    vec2 m=mat2(.14,.108,-.108,.14)*st;
+    vec3 micro=texture(noiseMap,st*.135).rgb-.5;
+    vec3 stain=texture(noiseMap,st*.023).rgb-.5;
+    vec3 rock=texture(soilColor,vec3(m,2.)).rgb;
+    float sand=.174*micro.r+.18*stain.b+.12*micro.b;
+    if(n.y<.81){
+        float wet=1.-smoothstep(-2.08,-.874,P.y+.168*micro.g+.219*stain.r);
+        float lip=lineAA(fract(st.x/3.16)-.5,.013,fw*.317);
+        base=(.161+.513*rock+sand)*(1.-.427*wet-.197*lip);
+        spec=.187*wet+.062;shine=48.;
+        return;
+    }
+    vec2 q=vec2(abs(P.x)-152.,-117.1-P.z);
+    float offset=length(max(q,vec2(0.)))+min(0.,max(q.x,q.y))-9.5;
+    float side=abs(offset);
+    float trunk=abs(P.x-14.);
+    float line=min(side-3.16,trunk-5.43);
+    float road=1.-smoothstep(-fw,fw,line);
+    vec3 paving=texture(soilColor,vec3(P.xz*.214,3.)).rgb;
+    float block=hash(floor(P.xz*.876));
+    vec2 joint=abs(fract(P.xz*.876)-.5);
+    float cut=lineAA(.5-max(joint.x,joint.y),.009,fw);
+    vec3 concrete=(vec3(.246,.241,.226)+.39*rock+sand)*(.898+.134*block-.268*cut);
+    float wear=lineAA(line-.134,.036,fw);
+    float gutter=lineAA(line+.045,.099,fw);
+    float track=abs(abs(side-1.521)-.841);
+    float crossing=1.-smoothstep(5.769,7.71,trunk);
+    float clear=1.-smoothstep(3.26,4.63,side);
+    float direction=step(trunk-5.43,side-3.16);
+    float curb=lineAA(line-.094,.091,fw);
+    concrete=mix(concrete,vec3(.499,.479,.441)+sand,curb);
+    concrete*=1.-.351*wear;
+    vec3 surface=vec3(.149,.156,.161)+.234*paving+sand*.643;
+    surface*=.937-.22*gutter-.148*(1.-smoothstep(.067,.512,track))*(1.-crossing);
+    float u=q.x>q.y?P.z:P.x;
+    float dash=1.-smoothstep(1.21-fw,1.22+fw,abs(mod(u+.5,5.)-2.5));
+    float paint=.844+.16*stain.g+.139*micro.g;
+    float edge=lineAA(line+.29,.072,fw);
+    float orange=lineAA(mix(side,trunk,direction),.077,fw)*dash*(1.-crossing*clear);
+    float zebra=1.-smoothstep(.152-fw,.153+fw,abs(fract(u/.83)-.5));
+    zebra*=max((1.-smoothstep(1.015,1.10,abs(side-4.436)))*step(trunk,5.02),
+               (1.-smoothstep(1.44,1.53,abs(trunk-8.46)))*step(side,2.71));
+    surface=mix(surface,vec3(.812,.813,.773),max(edge,zebra*(1.-smoothstep(.141,.407,fw)))*paint);
+    surface=mix(surface,vec3(.929,.714,.342),paint*orange);
+    base=mix(concrete,surface,road);
+    if(dist<87.){
+        vec2 detail=texture(soilSlope,vec3(P.xz*.214,3.)).rg-.5;
+        n=normalize(n+vec3(detail.x,.0,detail.y)*.216*(1.-smoothstep(31.,87.,dist)));
+    }
+    spec=mix(.047,.094,road);shine=52.;
 }
 
 // Rounded rectangle in the x,z plane, tangent to the four straight lanes.

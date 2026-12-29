@@ -1,6 +1,7 @@
 #include "Roads.h"
 #include "Suburbs.h"
 #include "Wharf.h"
+#include "Promenade.h"
 #include "Quarters.h"
 #include <queue>
 
@@ -187,8 +188,48 @@ struct Feeder {
     const Berth* dock = nullptr;
     bool valid = true;
 };
+struct Quayside {
+    int side = 0, segment = 0;
+    V snap{};
+};
+Quayside onQuay(V pos) {
+    using Q = Esplanade;
+    Quayside at{};
+    if (!Q::covers(pos.x, pos.z) && !Q::westAisle(pos.x, pos.z))
+        return at;
+    int side = pos.x < 14. ? -1 : 1;
+    auto line = Q::route(side);
+    double best = std::min(4.87 * 4.87, (pos.x - 14.) * (pos.x - 14.));
+    for (int i = 1; i < int(line.size()); ++i) {
+        V p = mix(line[i - 1], line[i], fraction(pos, line[i - 1], line[i]));
+        if (double d = distance2(pos, p); d < best) {
+            best = d;
+            at = {side, i, p};
+        }
+    }
+    return at;
+}
+void joinQuay(std::vector<V>& points, Quayside from) {
+    append(points, from.snap);
+    auto route = Esplanade::route(from.side);
+    for (int j = from.segment - 1; j >= 0; --j)
+        append(points, route[j]);
+}
 Feeder frontage(V pos, bool target) {
     Feeder f;
+    if (target && flat(pos, Esplanade::cargo()) < 3.) {
+        f.dock = &homeBerth();
+        auto lane = Esplanade::route(-1);
+        f.path.assign(lane.rbegin(), lane.rend());
+        return f;
+    }
+    if (!target) {
+        auto part = onQuay(pos);
+        if (part.side) {
+            joinQuay(f.path, part);
+            return f;
+        }
+    }
     for (const auto& b : berths()) {
         if (!b.nearby(pos.x, pos.z, 657.))
             continue;
@@ -279,10 +320,88 @@ std::vector<Seed> approaches(const RoadNetwork& net, V pos, const Feeder& feeder
     }
     return seeds;
 }
+RoadPlan surveyed(RoadPlan trip) {
+    trip.lengths.resize(trip.line.size());
+    for (size_t k = 1; k < trip.line.size(); ++k)
+        trip.lengths[k] = trip.lengths[k - 1] + flat(trip.line[k], trip.line[k - 1]);
+    if (!trip.active() || trip.lengths.back() < 30.)
+        return {};
+    // A pair of close 90-degree bends can have zero net heading change
+    // across a 98 m window. Keep sharp junctions at their own chainage.
+    // Sample over 3.2 m to ignore the sub-decimetre quantisation of gates.
+    std::vector<RoadPlan::Turn> corners;
+    for (size_t i = 1; i + 1 < trip.line.size(); ++i) {
+        double s = trip.lengths[i];
+        if (s < .6 || s > trip.lengths.back() - .6)
+            continue;
+        V p = trip.line[i];
+        double angle = wrap(azimuth(trip.sample(s + 3.2) - p) - azimuth(p - trip.sample(s - 3.2)));
+        if (std::abs(angle) < pi / 7.)
+            continue;
+        double radius = std::clamp(10. / std::abs(angle), 8., 20.);
+        RoadPlan::Turn t{s, angle, std::sqrt(2.65 * radius)};
+        if (!corners.empty() && s - corners.back().offset < 3.45) {
+            if (std::abs(angle) > std::abs(corners.back().angle))
+                corners.back() = t;
+        } else
+            corners.push_back(t);
+    }
+    // Broader turns can be made of many short segments. Merge only the
+    // peaks of the same bend. Use 2.65 m/s^2 for the advised speed.
+    size_t next = 0;
+    bool sharp = false;
+    for (double s = 6.; s < trip.lengths.back() - 6.; s += 6.) {
+        while (next < corners.size() && corners[next].offset <= s) {
+            trip.turns.push_back(corners[next++]);
+            sharp = true;
+        }
+        if ((next < corners.size() && corners[next].offset - s < 49.) ||
+            (next > 0 && s - corners[next - 1].offset < 49.))
+            continue;
+        V p = trip.sample(s), a = p - trip.sample(s - 49.), b = trip.sample(s + 49.) - p;
+        double angle = wrap(azimuth(b) - azimuth(a));
+        if (std::abs(angle) < pi / 7.)
+            continue;
+        V c = p - trip.sample(s - 14.), d = trip.sample(s + 14.) - p;
+        double tight = std::abs(wrap(azimuth(d) - azimuth(c)));
+        double radius = std::max(8., std::min(49. / std::abs(angle), 14. / std::max(.05, tight)));
+        RoadPlan::Turn turn{s, angle, std::sqrt(2.65 * radius)};
+        if (sharp || trip.turns.empty() || s - trip.turns.back().offset > 92. ||
+            angle * trip.turns.back().angle < 0.)
+            trip.turns.push_back(turn);
+        else if (std::abs(angle) > std::abs(trip.turns.back().angle))
+            trip.turns.back() = turn;
+        sharp = false;
+    }
+    trip.turns.insert(trip.turns.end(), corners.begin() + next, corners.end());
+    return trip;
+}
 } // namespace
 RoadPlan planRoad(V pos, V facing, V goal, bool autoPick) {
     if (!autoPick && flat(goal, pos) > 27000.)
         return {};
+    // The cargo terminal and our car can share a single through-road
+    // segment. Going via a regional town would add two U-turns.
+    if (!autoPick && flat(goal, Esplanade::cargo()) < 3.) {
+        auto here = onQuay(pos);
+        bool spine = std::abs(pos.x - 14.) <= 7. && std::abs(pos.z) <= 382.;
+        if (here.side || spine) {
+            RoadPlan trip;
+            trip.destination = "西岸货运港";
+            auto line = Esplanade::route(-1);
+            int begin = 0;
+            if (here.side < 0) {
+                append(trip.line, here.snap);
+                begin = here.segment;
+            } else if (here.side)
+                joinQuay(trip.line, here);
+            else
+                append(trip.line, {14., 0., pos.z});
+            for (int j = begin; j < int(line.size()); ++j)
+                append(trip.line, line[j]);
+            return surveyed(std::move(trip));
+        }
+    }
     Feeder first = frontage(pos, false), last = autoPick ? Feeder{} : frontage(goal, true);
     if (!first.valid || !last.valid)
         return {};
@@ -371,7 +490,9 @@ RoadPlan planRoad(V pos, V facing, V goal, bool autoPick) {
         return {};
     RoadPlan trip;
     const auto& town = net.towns[target];
-    trip.destination = terminal ? placeName(townSites()[last.dock->place]) + "港区" : townLabel(town);
+    trip.destination = !terminal             ? townLabel(town)
+                       : last.dock->port < 0 ? "西岸货运港"
+                                             : placeName(townSites()[last.dock->place]) + "港区";
     if (trip.destination.empty())
         trip.destination = "街区 " + std::to_string(1000 + town.seed % 9000);
     if (trip.destination.size() > 28)
@@ -400,60 +521,7 @@ RoadPlan planRoad(V pos, V facing, V goal, bool autoPick) {
     if (terminal)
         for (auto it = terminal->points.rbegin(); it != terminal->points.rend(); ++it)
             append(trip.line, *it);
-    trip.lengths.resize(trip.line.size());
-    for (size_t k = 1; k < trip.line.size(); ++k)
-        trip.lengths[k] = trip.lengths[k - 1] + flat(trip.line[k], trip.line[k - 1]);
-    if (!trip.active() || trip.lengths.back() < 30.)
-        return {};
-    // A pair of close 90-degree bends can have zero net heading change
-    // across a 98 m window. Keep sharp junctions at their own chainage.
-    // Sample over 3.2 m to ignore the sub-decimetre quantisation of gates.
-    std::vector<RoadPlan::Turn> corners;
-    for (size_t i = 1; i + 1 < trip.line.size(); ++i) {
-        double s = trip.lengths[i];
-        if (s < .6 || s > trip.lengths.back() - .6)
-            continue;
-        V p = trip.line[i];
-        double angle = wrap(azimuth(trip.sample(s + 3.2) - p) - azimuth(p - trip.sample(s - 3.2)));
-        if (std::abs(angle) < pi / 7.)
-            continue;
-        double radius = std::clamp(10. / std::abs(angle), 8., 20.);
-        RoadPlan::Turn t{s, angle, std::sqrt(2.65 * radius)};
-        if (!corners.empty() && s - corners.back().offset < 3.45) {
-            if (std::abs(angle) > std::abs(corners.back().angle))
-                corners.back() = t;
-        } else
-            corners.push_back(t);
-    }
-    // Broader turns can be made of many short segments. Merge only the
-    // peaks of the same bend. Use 2.65 m/s^2 for the advised speed.
-    size_t next = 0;
-    bool sharp = false;
-    for (double s = 6.; s < trip.lengths.back() - 6.; s += 6.) {
-        while (next < corners.size() && corners[next].offset <= s) {
-            trip.turns.push_back(corners[next++]);
-            sharp = true;
-        }
-        if ((next < corners.size() && corners[next].offset - s < 49.) ||
-            (next > 0 && s - corners[next - 1].offset < 49.))
-            continue;
-        V p = trip.sample(s), a = p - trip.sample(s - 49.), b = trip.sample(s + 49.) - p;
-        double angle = wrap(azimuth(b) - azimuth(a));
-        if (std::abs(angle) < pi / 7.)
-            continue;
-        V c = p - trip.sample(s - 14.), d = trip.sample(s + 14.) - p;
-        double tight = std::abs(wrap(azimuth(d) - azimuth(c)));
-        double radius = std::max(8., std::min(49. / std::abs(angle), 14. / std::max(.05, tight)));
-        RoadPlan::Turn turn{s, angle, std::sqrt(2.65 * radius)};
-        if (sharp || trip.turns.empty() || s - trip.turns.back().offset > 92. ||
-            angle * trip.turns.back().angle < 0.)
-            trip.turns.push_back(turn);
-        else if (std::abs(angle) > std::abs(trip.turns.back().angle))
-            trip.turns.back() = turn;
-        sharp = false;
-    }
-    trip.turns.insert(trip.turns.end(), corners.begin() + next, corners.end());
-    return trip;
+    return surveyed(std::move(trip));
 }
 V RoadPlan::sample(double s) const {
     if (!active())

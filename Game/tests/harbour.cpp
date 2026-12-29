@@ -1,4 +1,6 @@
 #include "Wharf.h"
+#include "Promenade.h"
+#include "Roads.h"
 #include "Landscape.h"
 #include "World.h"
 #include "Practice.h"
@@ -79,6 +81,69 @@ void dock(const Game& g, const Berth& b, bool full) {
         }
     }
 }
+// Replay the same inputs and physics as the player. Exercise both 9.5 m
+// radius curves, the main-road intersection and both directions on the apron.
+void westernBerth() {
+    double driven = 0., verticalStep = 0.;
+    int tries = 4;
+    for (int i = 0; i < tries; i++) {
+        Game g;
+        g.stage = 5;
+        g.mode = Mode::Car;
+        g.car = i == 0   ? Pilot{{14., 0., 11.}, 0.}
+                : i == 1 ? Pilot{{161.5, 0., 181.}, 0.}
+                : i == 2 ? Pilot{Esplanade::cargo(), 0.}
+                         : Pilot{{14., 0., -290.}, pi};
+        g.body = {initial};
+        auto& car = g.car;
+        auto way = planRoad(car.pos, forward(car.yaw), Esplanade::cargo(), i == 2);
+        check(way.active(), homeBerth(), "Missing road from quay");
+        double off = 0., dy = 0., peak = 0., progress = 0.;
+        for (double s = 0; s < way.lengths.back(); s += .12) {
+            V p = way.sample(s);
+            auto q = p;
+            p.y = g.floorAt(p);
+            if (!roadSample(p).paved() || cityObstacle(p, 1.14) || std::abs(p.y - q.y) > .16) {
+                check(false, homeBerth(), "Broken road at western berth");
+            }
+        }
+        double goal = std::min(way.lengths.back() - 1.5, 875.);
+        bool bad = false;
+        int st = 0;
+        for (; st < 120 * 215 && progress < goal; ++st) {
+            auto cue = way.cue(car.pos, forward(car.yaw));
+            double s = cue.progress + 4.68;
+            auto dest = way.sample(s);
+            auto tangent = way.sample(s + .88) - way.sample(s - .77);
+            V aim = dest + right(azimuth(tangent)) * .78;
+            double err = wrap(azimuth(aim - car.pos) - car.yaw);
+            double speed = cue.distance < 27. && cue.angle != 0. ? 4.25 : 8.51;
+            for (auto t : way.turns)
+                if (std::abs(t.offset - cue.progress) < 20.)
+                    speed = 4.22;
+            Control c{};
+            c.strafe = std::clamp(err * 3.86, -1., 1.);
+            c.move = std::clamp((speed - g.velocity) * .49, 0., 1.);
+            c.brake = std::clamp((g.velocity - speed - .16) * .348, .0, .71);
+            auto prev = car.pos;
+            g.step(c);
+            dy = std::max(dy, std::abs(prev.y - car.pos.y));
+            peak = std::max(peak, g.velocity);
+            off = std::max(off, std::abs(cue.off));
+            progress = std::max(progress, cue.progress);
+            if (g.water.contacts || !roadSample(car.pos).paved() || g.mode != Mode::Car) {
+                bad = true;
+                break;
+            }
+        }
+        check(!bad && progress >= goal && off < 2.15 && peak > 6., homeBerth(), "Lost lane on quayside");
+        check(dy < .011, homeBerth(), "Jolt at quay joint");
+        driven += progress;
+        verticalStep = std::max(verticalStep, dy);
+    }
+    std::cout << "Western berth " << tries << " drives " << driven << " m, peak vertical step " << verticalStep
+              << " m\n";
+}
 } // namespace
 int main(int argc, char** argv) {
     loadRelief(argc > 1 ? argv[1] : "Game/data");
@@ -86,6 +151,7 @@ int main(int argc, char** argv) {
     bool full = argc > 2 && std::string(argv[2]) == "--all";
     std::set<int> sites;
     dock(g, homeBerth(), full);
+    westernBerth();
     for (auto& b : berths()) {
         sites.insert(b.place);
         dock(g, b, full);

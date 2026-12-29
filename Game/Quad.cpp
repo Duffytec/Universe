@@ -322,6 +322,43 @@ void Quad::touch(V point, V n, double wet) {
     velocity = clip(velocity + q.turn(impulse) * (1. / craft.mass), 64.);
     omega = clip(omega + craft.inverse(point.Cross(impulse)), 14.);
 }
+namespace {
+// Project the highest rotating contact points onto an overhead deck.
+// The normal impulse uses the same body inertia and lever arms as a
+// landing. Resolve the individual corners only after a broad-phase hit.
+void upperContact(Quad& d, V& p, V previous) {
+    const auto& spec = d.spec();
+    const double reach = spec.clearance + .104;
+    V origin{p.x, previous.y, p.z};
+    if (cityCeiling(origin, reach) > p.y + reach + .05)
+        return;
+    const V normal{0., -1., 0.}, up = d.q.local(-normal);
+    V rim{up.x, 0., up.z};
+    if (length(rim) > .00001)
+        rim = unit(rim) * spec.radius;
+    double depth = 0.;
+    auto test = [&](V local, double shell = 0.) {
+        V off = d.q.turn(local);
+        double roof = cityCeiling({p.x + off.x, previous.y, p.z + off.z}, shell);
+        double intrusion = p.y + off.y + shell - roof;
+        if (intrusion < -.00024)
+            return;
+        depth = std::max(depth, intrusion);
+        d.touch(local + up * shell, normal, 0.);
+    };
+    for (int i = 0; i < 4; ++i) {
+        test(spec.hub(i) + rim, .009 * spec.radius / Quad::standard().radius);
+        test(spec.leg(i));
+    }
+    test(spec.camera, spec.lens);
+    test(spec.crown, .003 * spec.radius / Quad::standard().radius);
+    test({}, spec.bodyRadius);
+    if (depth > .0) {
+        p.y -= depth;
+        d.altitude = std::min(d.altitude, p.y);
+    }
+}
+} // namespace
 void Game::flyQuad(const Control& in, double dt) {
     auto& d = quad;
     const auto& craft = d.spec();
@@ -365,6 +402,8 @@ void Game::flyQuad(const Control& in, double dt) {
             collide(d.velocity.x);
         if (drone.pos.z == initial.z && std::abs(travel.z) > .000001)
             collide(d.velocity.z);
+        if (!site())
+            upperContact(d, drone.pos, initial);
         double floor = floorAt(drone.pos), plane = std::max(floor, waterAt(drone.pos));
         if (near || drone.pos.y < plane + .76) {
             const double wet = plane > floor ? 1. : 0.;

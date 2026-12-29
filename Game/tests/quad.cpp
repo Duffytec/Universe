@@ -3,6 +3,7 @@
 #include "Landscape.h"
 #include <iostream>
 #include <chrono>
+#include <vector>
 
 using namespace tide;
 #define CHECK(q)                                                                                               \
@@ -271,6 +272,84 @@ int main(int argc, char** argv) {
         CHECK(!cityObstacle(probe, .32));
         CHECK(cityObstacle(probe - V(0., .43, 0.), .32));
     }
+    // Service pads and imported shells aren't the only valid landing
+    // targets. Every setback and rooftop fixture must have support in
+    // the same place on the solid grid as on the drawn profile.
+    std::vector<CityLot> port;
+    for (int j = 0; j < 4; ++j)
+        for (int i = -12; i <= 10; ++i)
+            if (auto lot = backLot(i, j); lot.size.x)
+                port.push_back(lot);
+    for (int i = 0; i < 44; ++i)
+        for (int side : {-1, 1})
+            if (auto lot = bankLot(i, side); lot.size.x)
+                port.push_back(lot);
+    for (int i = 0; i < 12; ++i)
+        port.push_back(harbourLot(i));
+    auto rests = [](const Mass& upper, const Mass& lower) {
+        return std::abs(upper.base.y - lower.roof()) < 1.e-6 &&
+               std::abs(upper.base.x - lower.base.x) + upper.size.x * .5 <= lower.size.x * .5 + 1.e-6 &&
+               std::abs(upper.base.z - lower.base.z) + upper.size.z * .5 <= lower.size.z * .5 + 1.e-6;
+    };
+    auto separate = [](const Mass& a, const Mass& b) {
+        return std::abs(a.base.x - b.base.x) >= (a.size.x + b.size.x) * .5 ||
+               std::abs(a.base.z - b.base.z) >= (a.size.z + b.size.z) * .5 || a.base.y >= b.roof() - 1.e-6 ||
+               b.base.y >= a.roof() - 1.e-6;
+    };
+    int forms = 0, roofs = 0;
+    for (const auto& lot : port) {
+        Waterfront line(lot);
+        forms |= 1 << line.form;
+        CHECK(line.count > 0 && line.count <= int(line.parts.size()));
+        auto& last = line.parts[line.count - 1];
+        CHECK(std::abs(last.roof() - lot.size.y) < 1.e-6);
+        auto c = lot.centre;
+        for (int dx : {-1, 0, 1})
+            for (int dz : {-1, 0, 1}) {
+                double y = earthFloor(c.x + dx * lot.size.x * .5, c.z + dz * lot.size.z * .5);
+                CHECK(y > -.6 && y < .41 && y >= c.y - .001);
+            }
+        for (auto& other : port)
+            if (&other != &lot)
+                CHECK(separate({c, lot.size}, {other.centre, other.size}));
+        for (int i = 0; i < line.count; ++i) {
+            const auto& part = line.parts[i];
+            CHECK(std::min({part.size.x, part.size.y, part.size.z}) > 0.);
+            bool sits = i == 0;
+            for (int j = 0; j < i; ++j) {
+                sits |= rests(part, line.parts[j]);
+                CHECK(separate(part, line.parts[j]));
+            }
+            CHECK(sits);
+            auto q = c + part.base + V(0., part.size.y - .19, 0.);
+            CHECK(cityObstacle(q, .01));
+            bool imported = lot.side == CityLot::Workshop || lot.side == CityLot::Highrise;
+            q.y += .19 + (imported ? 0. : Waterfront::coping);
+            CHECK(std::abs(citySupport(q + V(0., .12, 0.)) - q.y) < .0001);
+            ++roofs;
+        }
+        for (auto& mount : {line.lift, line.plant}) {
+            if (!mount.size.y)
+                continue;
+            CHECK(rests(mount, last));
+            V q = c + mount.base + V(0., mount.size.y, 0.);
+            CHECK(cityObstacle(q - V(0., .1, 0.), .01));
+            CHECK(std::abs(citySupport(q + V(0., .12, 0.)) - q.y) < .0001);
+        }
+        if (line.lift.size.x && line.plant.size.x)
+            CHECK(separate(line.lift, line.plant));
+        if (line.antenna > 0.) {
+            V q = c + V(0., last.roof() + line.antenna, 0.);
+            CHECK(!cityObstacle(q + V(0., .18, 0.), .05));
+            CHECK(cityObstacle(q - V(0., .11, 0.), .05));
+            CHECK(std::abs(citySupport(q + V(0., .12, 0.)) - q.y) < .0001);
+        }
+        if (line.landing) {
+            CHECK(rests({{0., last.roof(), 0.}, {lot.size.x * .536 + 1.13, 1., lot.size.z * .62 + .69}}, last));
+        }
+    }
+    CHECK(forms == 127);
+    std::cout << "Harbour buildings " << port.size() << " on seven profiles, " << roofs << " roof surfaces\n";
     auto t = harbourLot(0);
     double h = t.size.y + 1.8;
     g.drone.pos = t.centre + V(0., h + 1.46, 0.);

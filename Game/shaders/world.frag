@@ -324,6 +324,9 @@ void main(){
         architecture(base,light,spec,shine,n,ray,ref,dist,fres,day,warm,kind);
     }else if((kind==3||kind==18)&&abs(n.y)<.8){
         curtainWall(base,light,spec,shine,n,ray,ref,dist,fres,day,warm,kind==18);
+    }else if(kind==48){
+        quayStreet(base,light,n,spec,shine,dist,day);
+        ndl=max(0.,dot(n,sun));ref=reflect(ray,n);
     }else if(kind==19 && n.y>.75){
         street(base,light,n,spec,shine,dist,day,ref);
         ndl=max(0.,dot(n,sun));ref=reflect(ray,n);
@@ -470,6 +473,28 @@ void main(){
         asphalt=mix(asphalt,vec3(1.,.751,.268),dashed*chalk);
         asphalt+=.019*(1.-smoothstep(.0,.88,abs(inset-.36)));
         if(dist>40.)asphalt=mix(asphalt,vec3(.241,.249,.261),smoothstep(40.,360.,dist)*.48);
+        if(homePort!=0 && abs(P.x)<408. && abs(P.z)<307. && P.y<2.31){
+            // The earth fill between the waterfront foundations is dry
+            // hardstanding. It used to inherit the sea-level beach material.
+            vec2 rear=abs(P.xz+vec2(32.,218.))-vec2(370.,85.);
+            vec2 bank=abs(vec2(abs(P.x)-247.,P.z-53.))-vec2(86.,175.);
+            float a=max(rear.x,rear.y),b=max(bank.x,bank.y);
+            float surface=(1.-smoothstep(-1.,4.,min(a,b)))*smoothstep(-1.72,-.16,P.y)*smoothstep(.697,.882,n.y);
+            float rearLane=abs(mod(P.z+193.,41.)-20.5);
+            float bankLane=abs(mod(abs(P.x)-189.,43.)-21.5);
+            float crossStreet=abs(mod(P.z+100.,33.)-16.5);
+            float narrow=a<b?rearLane:min(bankLane,crossStreet*1.245);
+            float width=a<b?2.92:2.47;
+            float sealed=1.-smoothstep(width-.17-ds,width+.19+ds,narrow);
+            vec2 grating=abs(fract(P.xz/vec2(2.25,3.65))-.5);
+            float seam=(1.-smoothstep(.007,.016+ds*.52,min(grating.x,grating.y)))*min(1.,.027/ds);
+            float curb=(1.-smoothstep(.021,.117+ds,abs(narrow-width-.133)))*min(1.,.176/ds);
+            float stain=smoothstep(-.32,.47,coarse.b+fine.g*.21);
+            vec3 yard=(vec3(.34,.337,.309)+.196*bitumen+.22*grain)*(1.-.29*seam-.11*stain);
+            yard=mix(yard,asphalt*.94,sealed);
+            yard*=1.-.362*curb;
+            base=mix(base,yard,surface*(1.-road));
+        }
         base=mix(base,asphalt,road);
         if(localLane>.015 && inset<.391 && inset>-2.55 && dist<244.){
             float a=localLane*(1.-smoothstep(151.,244.,dist));
@@ -700,6 +725,37 @@ void main(){
         vec3 fill=base*(shade*(.524+.25*n.y)+vec3(.461,.139,.058)*warm*(.28+.72*vis*ndl*direct));
         result=mix(fill,result,day);
         result*=vec3(1.,1.-.155*warm,1.-.211*warm);
+        if(homePort!=0&&P.y<7.41&&P.y>-2.31&&max(abs(P.x),abs(P.z))<283.){
+            // Pole centres follow the same 24 metre bays as the deck mesh.
+            // Use the nearest column in each direction, even on distant
+            // paving, without walking a list of lamps per fragment.
+            float x=-149.+24.*clamp(floor((P.x+161.)/24.),0.,12.);
+            float z=-114.+24.*clamp(floor((P.z+126.)/24.),0.,P.x<0.?3.:13.);
+            vec2 side=vec2(abs(P.x)-155.616,P.z-z);
+            vec2 quay=vec2(P.x-x,P.z+122.779);
+            float roll=1.-smoothstep(4.4,7.41,P.y);
+            float height=smoothstep(-2.31,.17,P.y)*roll;
+            float pool=exp(-.039*dot(side,side))+step(12.,abs(x-14.))*exp(-.039*dot(quay,quay));
+            float lanePole=-138.15-25.29*clamp(floor((-P.z-125.505)/25.29),0.,5.);
+            vec2 avenue=vec2(abs(P.x-14.)-6.618,P.z-lanePole);
+            pool+=exp(-.039*dot(avenue,avenue));
+            float strips=exp(-.33*abs(P.z+130.14))*smoothstep(7.9,19.,abs(P.x-14.));
+            strips*=1.-smoothstep(136.,148.,abs(P.x));
+            float rail=exp(-.279*abs(P.z+81.))*(1.-smoothstep(94.,103.,abs(P.x+97.)));
+            float lane=exp(-.05*abs(P.z+126.6))*exp(-.31*abs(P.x-14.));
+            vec3 fill=vec3(1.,.753,.501)*(1.514*pool+.798*strips+.489*lane);
+            fill+=vec3(.69,.773,.895)*(.26*rail);
+            light+=base*fill*(1.-day)*height*(.365+.637*max(.0,n.y));
+        }
+        if(homePort!=0&&P.y>2.4&&P.y<56. && abs(P.z+81.)<10. && abs(P.x+97.)<111.){
+            vec2 delta=vec2(min(abs(P.x+53.),abs(P.x+142.)),abs(P.z+81.)-3.);
+            float cap=exp(-.184*dot(delta,delta));
+            float beams=.163+.737*exp(-.105*abs(P.y-10.));
+            float station=exp(-.278*abs(P.y-9.1))*(1.-smoothstep(2.61,5.69,abs(P.z+81.)));
+            float torch=mod(P.x+197.+10.,20.)-10.;
+            float guides=station*(.174+.522*exp(-.057*torch*torch));
+            light+=base*vec3(.73,.811,.921)*(1.-day)*(beams*cap+guides);
+        }
         if(homePort!=0&&P.y<4.&&abs(P.z)<111.){
             float lamppost=mod(P.z+97.1+8.6,17.2)-8.6;
             vec2 d=vec2(P.x-10.,lamppost);
@@ -719,7 +775,7 @@ void main(){
         }
     }
     if(world==0 && insideSkyline(P.xz) && P.y-skylineOrigin.y<8. && dist<2010. &&
-       (kind==4||kind==19||kind==5||kind==6||kind==15||kind==35||kind==37||kind==12)){
+       (kind==4||kind==19||kind==5||kind==6||kind==15||kind==35||kind==37||kind==48||kind==12)){
         float walls=roofAt(P.xz,2.2);
         float deep=roofAt(P.xz,4.1);
         result*=1.-.235*smoothstep(.12,12.,walls)-.171*smoothstep(1.,21.,deep);
@@ -755,7 +811,7 @@ void main(){
         }
         result+=(base+.048)*pool*(1.-day)*2.69*(1.-smoothstep(56.,87.,dist));
     }
-    if(streetLamps>0 && dist<69. && (kind==45||kind==19||kind==4||kind==5||kind==6||kind==12||kind==15||kind==35||kind==37)){
+    if(streetLamps>0 && dist<69. && (kind==45||kind==19||kind==4||kind==5||kind==6||kind==12||kind==15||kind==35||kind==37||kind==48)){
         vec3 pool=vec3(0.);
         float blocked=0.;
         float dim=1.-smoothstep(-.09,.17,sun.y);

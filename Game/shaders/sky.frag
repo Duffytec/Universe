@@ -428,6 +428,9 @@ vec3 air(vec3 d){
     return mix(vec3(.246,.238,.27),sky,smoothstep(-.002,edge,d.y));
 }
 vec3 mountain(vec3 sky,vec3 d){
+    // The Earth horizon follows the streamed relief. Keep the panoramic
+    // ridges only for sites with their own mountain backdrop.
+    if(world==0&&site==0)return sky;
     float slope=d.y/max(.01,length(d.xz));
     float scale=site==3?mix(.94,.42,smoothstep(74.,479.,eye.y)):world==0?.39:world==2?mix(.71,.40,smoothstep(20.,119.,eye.y)):.23;
     if(world==1)scale*=.23+.76*smoothstep(.24,.96,abs(d.x));
@@ -461,7 +464,6 @@ vec3 mountain(vec3 sky,vec3 d){
         fog+=.34*smoothstep(.51,.758,layer)*(1.-smoothstep(.22,.356,slope));
     }
     if(world==0){
-        if(site==0)m.a*=.58*smoothstep(.014,.131,slope)*(1.-smoothstep(230.,640.,portDistance));
         float warmth=dusk(),day=solarDay();
         vec3 influence=mix(vec3(.148,.221,.341),vec3(1.),day);
         color*=influence+vec3(.842,.233,.046)*(warmth*(.31+.69*light));

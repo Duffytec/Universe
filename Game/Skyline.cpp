@@ -1,5 +1,7 @@
 #include "Landscape.h"
 #include "Workshop.h"
+#include "Viaduct.h"
+#include "Promenade.h"
 #include <vector>
 #include <array>
 #include <cstdint>
@@ -38,70 +40,92 @@ struct Skyline {
             for (int i = std::max(0, col(x - a - halo)); i <= std::min(columns - 1, col(x + a + halo)); ++i)
                 bins[j * columns + i].push_back(id);
     }
-    void tower(CityLot lot, bool podium, bool lobby) {
-        auto s = lot.size, c = lot.centre;
-        for (int i = 0; i < floorTiers(s.y); ++i) {
-            V size = tierSize(s, i);
-            double top = c.y + (i + 1) * size.y;
-            add(c.x, c.z, size.x * .5, size.z * .5, top, c.y + i * size.y);
-            add(c.x, c.z, size.x * .5 + .30, size.z * .5 + .30, top + .055, top - .895);
+    void tower(const CityLot& lot) {
+        const auto& c = lot.centre;
+        const auto& s = lot.size;
+        Waterfront profile(lot);
+        auto solid = [&](const Mass& box) {
+            if (box.size.x > 0.)
+                add(c.x + box.base.x, c.z + box.base.z, box.size.x * .5, box.size.z * .5, c.y + box.roof(),
+                    c.y + box.base.y);
+        };
+        bool imported = lot.side == CityLot::Workshop || lot.side == CityLot::Highrise;
+        for (int i = 0; i < profile.count; ++i) {
+            const auto& part = profile.parts[i];
+            solid(part);
+            if (imported)
+                continue;
+            double top = c.y + part.roof() + Waterfront::coping;
+            add(c.x + part.base.x, c.z + part.base.z, part.size.x * .5 + Waterfront::border,
+                part.size.z * .5 + Waterfront::border, top, top - Waterfront::band);
         }
+        solid(profile.lift);
+        solid(profile.plant);
         double roof = c.y + s.y;
-        add(c.x, c.z, s.x * .22, s.z * .27, roof + 1.8, roof - .2);
-        if (s.y > 70.)
-            add(c.x, c.z, .327, .327, roof + 13.325, roof, true);
-        if (lobby) {
+        if (profile.antenna > 0.) {
+            add(c.x, c.z, .289, .289, roof + profile.antenna, roof, true);
+            add(c.x, c.z, .433, .433, roof + profile.antenna, roof + profile.antenna - .698, true);
+        }
+        if (profile.lobby) {
             add(c.x, c.z, s.x * .5 + .225, s.z * .5 + .225, c.y + 3.35);
             add(c.x, c.z, s.x * .5 + 1., s.z * .5 + 1., c.y + 3.705, c.y + 3.395);
         }
-        if (podium)
+        if (profile.landing)
             for (int side : {-1, 1}) {
                 add(c.x + side * (s.x * .5 + .878), c.z, .755, 2.735, c.y + 3.159, c.y + 3.061);
                 add(c.x, c.z + side * s.z * .31, s.x * .26, .345, roof + .46, roof);
                 add(c.x + side * s.x * .268, c.z, .565, s.z * .225, roof + .957, roof);
             }
     }
-    void spire(CityLot lot) {
-        auto c = lot.centre;
-        double r = lot.size.x, h = lot.size.y, y = c.y;
-        for (int i = 0; i < 18; i++) {
-            double start = y + i * h / 18., rad = r * (1. - .019 * i);
-            add(c.x, c.z, rad, rad, start + h / 18., start, true);
-            double ring = rad + (i % 5 == 4 ? 2. : 1.);
-            add(c.x, c.z, ring, ring, start + (i % 5 == 4 ? 1.18 : .39), start, true);
-        }
-        add(c.x, c.z, r * .36, r * .36, y + h + 6., y + h, true);
-        add(c.x, c.z, .30, .30, y + h + 26., y + h, true);
-        add(c.x, c.z, .56, .56, y + h + 26., y + h + 25., true);
-    }
     Skyline() {
-        for (int k = 0; k < 12; k++) {
-            CityLot t = harbourLot(k);
-            if (k == 5 || k == 8)
-                add(t.centre.x, t.centre.z, t.size.x * .5, t.size.z * .5, t.size.y);
-            else
-                tower(t, true, true);
-        }
+        for (int k = 0; k < 12; k++)
+            tower(harbourLot(k));
         for (int j = 0; j < 4; j++)
-            for (int i = -12; i <= 10; i++) {
-                CityLot t = backLot(i, j);
-                if (!t.size.x)
-                    continue;
-                if (isSpire(i, j))
-                    spire(t);
-                else
-                    tower(t, false, j < 2);
-            }
+            for (int i = -12; i <= 10; i++)
+                if (auto lot = backLot(i, j); lot.size.x)
+                    tower(lot);
         for (int i = 0; i < 44; ++i)
             for (int side : {-1, 1})
                 if (auto lot = bankLot(i, side); lot.size.x)
-                    tower(lot, false, false);
-        for (int j = 0; j < 20; j++) {
-            double x = -162. + j * 11.;
-            if (std::abs(x - 14.) < 10.)
-                continue;
-            add(x, -133., 5.4, 3.75, 3.62);
-            add(x, -133., 5.7, 4.75, 3.88, 3.54);
+                    tower(lot);
+        Esplanade::visit([&](const Esplanade::Part& item) {
+            V size = item.span(), p = item.base;
+            add(p.x, p.z, size.x * .5, size.z * .5, p.y + size.y, p.y,
+                item.kind == Esplanade::Tree || item.kind == Esplanade::Lantern);
+            if (item.kind == Esplanade::Lantern) {
+                // The short outreach points over the walk, clear of traffic.
+                V lamp = p + forward(item.yaw) * .629;
+                bool side = item.yaw != 0.;
+                add(lamp.x, lamp.z, side ? .721 : .185, side ? .185 : .721, lamp.y + 6.07, lamp.y + 5.764);
+            }
+        });
+        // The metro runs on a slab. Keep the navigable space below it
+        // distinct from its upper walking surface and the moving cars.
+        add(-97., -81., 102.5, 3., 8.68, 7.32);
+        add(-97., -81., 102.5, 1.34, 8.791, 8.674);
+        for (int s : {-1, 1})
+            add(-97., -81. + s * 2.9, 102.5, .126, 9.71, 8.62);
+        for (double x : {-198., 4.}) {
+            add(x, -81., .894, 1.353, 6.478, -.817);
+            add(x, -81., 1.339, 2.947, 7.32, 6.323);
+            add(x, -81., .337, 1.226, 9.881, 8.68);
+        }
+        for (double x : {-53., -142.}) {
+            add(x, -81., 1.37, 5.35, .389, -9.);
+            for (int side : {-1, 1})
+                for (int j = 0; j < 9; ++j) {
+                    double h = (54. - .389) / 9.;
+                    double a = .389 + j * h;
+                    double z = 3.64 - 1.77 * (a + .5 * h + 5.) / 59.;
+                    add(x, -81. + side * z, 1.021, 1.117, a + h, a);
+                }
+            add(x, -81., 1.15, 2.935, 54.5, 53.5);
+            add(x, -81., .275, .28, 54.935, 54.465);
+        }
+        for (int j = 0; j <= 10; ++j) {
+            double x = -197. + j * 20.;
+            add(x, -83.83, .075, .081, 15.14, 8.68);
+            add(x, -82.03, .053, 1.816, 14.388, 14.272);
         }
         // Permanent racks outlive any equipment the player recycles.
         const auto& panel = nodes[1];
@@ -177,6 +201,19 @@ int roofCharger(V p, V& centre) {
         return -1;
     centre = spot;
     return id;
+}
+double cityCeiling(V p, double radius) {
+    if (std::abs(p.x) > 412. + radius || std::abs(p.z) > 301. + radius)
+        return bridgeCeiling(p, radius);
+    double h = 1.e6;
+    if (p.y > 237.)
+        return h;
+    skyline().test(p, radius, [&](const Solid& s) {
+        if (s.bottom >= p.y - .002)
+            h = std::min(h, double(s.bottom));
+        return false;
+    });
+    return h;
 }
 double citySupport(V p) {
     double h = -1.e6;

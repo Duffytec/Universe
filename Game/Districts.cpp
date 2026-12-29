@@ -5,6 +5,7 @@
 #include "Suburbs.h"
 #include "Coast.h"
 #include "Wharf.h"
+#include "Promenade.h"
 #include "Landscape.h"
 #include <fstream>
 #include <mutex>
@@ -1881,9 +1882,11 @@ double Town::mainWidth() const {
     return trunk(i, j) ? 5.43 : 5.06;
 }
 Pavement roadSample(double x, double z) {
-    return inspect(x, z).pavement();
+    return Esplanade::road(x, z, inspect(x, z).pavement());
 }
 double roadLevel(V p) {
+    if (Esplanade::covers(p.x, p.z))
+        return Esplanade::height(p.x, p.z);
     auto s = inspect(p.x, p.z, p.y);
     if (s.d > s.width + .18)
         return p.y;
@@ -1891,9 +1894,11 @@ double roadLevel(V p) {
 }
 Pavement roadSample(V p) {
     auto s = inspect(p.x, p.z, p.y);
-    return s.opening > 0. && p.y < s.h - .64 ? s.service : s.pavement();
+    return Esplanade::road(p.x, p.z, s.opening > 0. && p.y < s.h - .64 ? s.service : s.pavement());
 }
 bool hardstanding(V p) {
+    if (Esplanade::covers(p.x, p.z))
+        return true;
     auto& a = page(p.x, p.z);
     for (auto b : a.docks) {
         V q = b->local(p);
@@ -2324,11 +2329,12 @@ Streetside furnish(const Town& t, int i, int j, const Block& plan) {
     return out;
 }
 namespace {
-double probe(V p, double radius, bool landing) {
+template <bool overhead = false> double probe(V p, double radius, bool landing) {
     const auto& a = page(p.x, p.z);
-    double best = -1.e6;
-    for (auto b : a.docks)
-        best = std::max(best, b->probe(p, radius, landing));
+    double best = overhead ? 1.e6 : -1.e6;
+    if constexpr (!overhead)
+        for (auto b : a.docks)
+            best = std::max(best, b->probe(p, radius, landing));
     int bin = a.bucket(p.x, p.z);
     if (!a.spans.empty()) {
         for (auto k = a.heads[bin]; k;) {
@@ -2347,20 +2353,35 @@ double probe(V p, double radius, bool landing) {
             double along = q.Dot(advance);
             double len = lane.axis.Dot(advance);
             if (s.pier() && p.y < s.b.y - .62 && std::abs(along - len) < s.radius + .251 + radius) {
-                if (!landing && p.y > s.b.y - (s.depth > 26. ? 2.32 : 1.93) - radius &&
-                    std::abs(lateral) < s.width * 1.18 + radius)
-                    return s.b.y;
-                if (!landing &&
-                    (flat(p, s.pile(-1)) < radius + s.radius || flat(p, s.pile(1)) < radius + s.radius))
-                    return s.b.y;
-                if (s.ties() && std::abs(along - len) < s.radius * .763 + radius &&
-                    std::abs(lateral) < s.width * .615 + radius) {
-                    for (int k = 1; k <= s.ties(); ++k) {
-                        double y = s.b.y - s.brace(k);
-                        if (landing && p.y >= y + .21)
-                            best = std::max(best, y + .659);
-                        else if (!landing && p.y < y + .659 && p.y + radius > y - .659)
-                            return y + .659;
+                if constexpr (overhead) {
+                    // Pier heads and the transverse ties have their own
+                    // underside, often well below the main slab soffit.
+                    auto beam = [&](double y) {
+                        if (y >= p.y - .002)
+                            best = std::min(best, y);
+                    };
+                    if (std::abs(lateral) < s.width * 1.18 + radius)
+                        beam(s.b.y - (s.depth > 26. ? 2.32 : 1.934));
+                    if (s.depth > 26. && std::abs(along - len) < s.radius * .763 + radius &&
+                        std::abs(lateral) < s.width * .615 + radius)
+                        for (int j = 1; j <= s.ties(); ++j)
+                            beam(s.b.y - s.brace(j) - .659);
+                } else {
+                    if (!landing && p.y > s.b.y - (s.depth > 26. ? 2.32 : 1.93) - radius &&
+                        std::abs(lateral) < s.width * 1.18 + radius)
+                        return s.b.y;
+                    if (!landing &&
+                        (flat(p, s.pile(-1)) < radius + s.radius || flat(p, s.pile(1)) < radius + s.radius))
+                        return s.b.y;
+                    if (s.ties() && std::abs(along - len) < s.radius * .763 + radius &&
+                        std::abs(lateral) < s.width * .615 + radius) {
+                        for (int k = 1; k <= s.ties(); ++k) {
+                            double y = s.b.y - s.brace(k);
+                            if (landing && p.y >= y + .21)
+                                best = std::max(best, y + .659);
+                            else if (!landing && p.y < y + .659 && p.y + radius > y - .659)
+                                return y + .659;
+                        }
                     }
                 }
             }
@@ -2369,6 +2390,19 @@ double probe(V p, double radius, bool landing) {
             if (along < origin - .072 || along > origin + extent + .072)
                 continue;
             double h = s.a.y + lane.axis.y * saturate((along - origin) / extent) + s.top;
+            if constexpr (overhead) {
+                double x = std::abs(lateral);
+                double bottom = h - BridgeSpan::thickness;
+                if (std::abs(x - s.width * .59) < .565 + radius && s.flyover)
+                    bottom = std::min(bottom, h - 1.442);
+                if (std::abs(x - s.width + .392) < .382 + radius)
+                    bottom = std::min(bottom, h - 1.063);
+                if (std::abs(x - s.width * .32) < .219 + radius)
+                    bottom = std::min(bottom, h - 1.046);
+                if (bottom >= p.y - .002)
+                    best = std::min(best, bottom);
+                continue;
+            }
             double dy = p.y - h;
             if (landing) {
                 if (dy >= -.46)
@@ -2383,6 +2417,8 @@ double probe(V p, double radius, bool landing) {
             }
         }
     }
+    if constexpr (overhead)
+        return best;
     if (a.city)
         if (auto quarter = a.city->at(bin)) {
             V origin = a.city->origin(bin);
@@ -2529,6 +2565,9 @@ double probe(V p, double radius, bool landing) {
 } // namespace
 bool districtObstacle(V p, double r) {
     return probe(p, r, false) > -1.e5;
+}
+double bridgeCeiling(V p, double radius) {
+    return probe<true>(p, radius, false);
 }
 double districtSupport(V p) {
     return probe(p, 0., true);

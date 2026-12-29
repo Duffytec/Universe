@@ -184,17 +184,33 @@ vec3 streets(vec2 p,out float coverage){
         float lane=max((1.-smoothstep(4.7,5.,abs(r.x-50.)))*step(r.y,90.),
                        (1.-smoothstep(4.7,5.,abs(r.y-90.)))*step(r.x,52.));
         col=mix(col,vec3(.259,.396,.414),lane);
-        vec2 blocks=mod(delta-vec2(35.,-77.)+vec2(14.5,21.5),vec2(29.,43.))-vec2(14.5,21.5);
-        if(r.x<42. && r.y<85.){
-            float roof=bar(blocks*localScale,vec2(10.,15.)*localScale);
-            col=mix(col,vec3(.066,.092,.116),bar((blocks-vec2(1.,1.7))*localScale,vec2(10.,15.)*localScale));
-            col=mix(col,vec3(.277,.377,.382)+.075*fb(floor(delta/29.)*.01),roof);
-            col+=.086*bar((blocks+vec2(0.,14.))*localScale,vec2(9.5,.64)*localScale);
-        }
+        // On Earth the elevation slot carries the same roof atlas used by
+        // glass and ambient shadow. The port needs no second map buffer.
+        vec2 quay=abs(delta-vec2(.0,-132.5))-vec2(169.,11.5);
+        float south=x<0.?-6.8:219.;
+        vec2 banks=abs(vec2(abs(x)-161.1,z-(south-121.)*.5))-vec2(7.9,(south+121.)*.5);
+        float promenade=min(max(quay.x,quay.y),max(banks.x,banks.y));
+        float ext=max(abs(z+220.)-85.,abs(x)-399.);
+        float west=max(abs(z-54.)-179.,abs(abs(x)-248.)-86.);
+        float front=min(ext,west);
+        float fw=clamp(.59/localScale,.28,8.);
+        float district=1.-smoothstep(-1.,4.+fw,front);
+        col=mix(col,vec3(.122,.215,.217),district*.852);
+        col=mix(col,vec3(.197,.288,.301),1.-smoothstep(-fw,fw,promenade));
+        col+=vec3(.14,.28,.302)*(1.-smoothstep(.0,fw*1.42,abs(promenade)));
+        float lod=clamp(log2(.5/localScale),.0,2.6);
+        float built=255.*textureLod(elevation,absolute/1024.+.5,lod).r;
+        float roof=255.*textureLod(elevation,(absolute-vec2(1.6,2.4))/1024.+.5,lod).r;
+        float weight=1.-smoothstep(1270.,3980.,span);
+        float dark=smoothstep(.0,5.,roof)*weight;
+        vec3 tint=mix(vec3(.284,.408,.418),vec3(.551,.632,.658),smoothstep(.0,109.,built));
+        col=mix(col,vec3(.052,.092,.12),dark*.821);
+        col=mix(col,tint,weight*smoothstep(1.16,4.2,built));
+        col+=weight*.107*max(.0,smoothstep(1.8,18.,built-roof));
         if(x<6.&&x>-6.&&r.y<96.)col+=vec3(.13,.14,.136);
         float rails=bar((delta-vec2(-97.,-81.))*localScale,vec2(103.,3.)*localScale);
         col=mix(col,vec3(.576,.608,.592),rails);
-        if(abs(z+81.)<.62&&x<6.)col*=.42;
+        if(abs(z+81.)<.62&&x<6.&&x>-200.)col*=.42;
         col+=.148*bar((delta-vec2(0.,-32.))*localScale,vec2(6.,6.)*localScale);
         }
         }

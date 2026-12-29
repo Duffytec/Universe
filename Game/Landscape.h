@@ -16,22 +16,34 @@ V overflightTint(double x, double z, double h);
 bool portDeck(double x, double z);
 bool fieldObstacle(V p, double radius);
 struct CityLot {
+    enum Side { Quay, Basin, Railway, Landmark, Workshop, Highrise };
     V centre, size;
+    Side side = Quay;
 };
 CityLot backLot(int i, int j);
 CityLot harbourLot(int slot);
 CityLot bankLot(int i, int side);
-inline bool isSpire(int i, int j) {
-    return j == 1 && i == -2;
-}
-inline int floorTiers(double h) {
-    return h > 70 ? 3 : h > 25 ? 2 : 1;
-}
-inline V tierSize(V s, int i) {
-    return {s.x * (1. - .13 * i), s.y / floorTiers(s.y), s.z * (1. - .08 * i)};
-}
+// One compact plan describes both the silhouette and the solid surfaces
+// probed by the drone, including the occupied roof of an offset tower.
+// All dimensions are local to the plot, with Y measured from its footing.
+struct Waterfront {
+    enum Kit : uint8_t { None, Cooling, Vents, Cistern, Handler, Aerial };
+    enum Form : uint8_t { Shed, WalkUp, Arcade, Terrace, Slab, Wing, Exchange };
+    static constexpr double coping = .055, border = .197, band = .36;
+    Form form = WalkUp;
+    Kit kit = None;
+    uint32_t seed = 0;
+    std::array<Mass, 4> parts{};
+    int count = 0;
+    Mass lift{}, plant{};
+    double antenna = 0.;
+    bool landing = false, lobby = false;
+    explicit Waterfront(const CityLot&);
+};
 // Highest physical landing surface at a probe, excluding decks overhead.
 double citySupport(V);
+// Nearest underside at or above this level. Empty sky returns 1e6 m.
+double cityCeiling(V p, double radius);
 int roofCharger(V p, V& centre);
 bool cityObstacle(V p, double radius);
 struct Prop {

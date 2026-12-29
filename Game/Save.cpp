@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Landscape.h"
 #include <fstream>
 #include <iomanip>
 #ifdef _WIN32
@@ -118,6 +119,59 @@ bool Game::save(const fs::path& path) const {
     return !ec;
 #endif
 }
+namespace {
+// Regenerated shorelines may put a saved vehicle inside a building. Touch
+// only points embedded in the replaced blocks, never unobstructed saves,
+// other towns, the live ferry or the player's printed assemblies.
+void unstickWaterfront(Game& g) {
+    auto embedded = [](V p) {
+        if (p.x < -407. || p.x > 347. || p.z < -302. || p.z > 249. || (p.z > -120. && std::abs(p.x) < 151.))
+            return false;
+        if (p.x < -151. && p.x > -231. && p.z >= -6.8 && p.z <= 210.)
+            return false;
+        return cityObstacle(p, 0.) || p.y + .36 < earthFloor(p.x, p.z);
+    };
+    auto& d = g.quad;
+    V& fly = g.drone.pos;
+    if (d.live && embedded(fly)) {
+        double highest = std::max(earthFloor(fly.x, fly.z), citySupport({fly.x, 232., fly.z}));
+        // The skids and rotor envelope need clearance from the edge of
+        // a lift house even if the centre itself is on a lower roof.
+        for (int i = 0; i < 8; ++i) {
+            V q = fly + right(i * pi * .25) * d.spec().clearance;
+            highest = std::max(highest, citySupport({q.x, 232., q.z}));
+        }
+        fly.y = highest + d.spec().skids + .001;
+        d.altitude = fly.y;
+        d.velocity.y = 0.;
+    }
+    auto place = [&](V& p, Mode mode) {
+        if (!embedded(p))
+            return false;
+        // At most 32 metres to exit the largest podium. Test nearby
+        // ground before trying an adjacent street. Only run on restore.
+        for (int i = 0; i <= 64; ++i)
+            for (int j = 0; j < (i == 0 ? 1 : 32); ++j) {
+                V q = p + right(j * pi / 16.) * (.5 * i);
+                q.y = earthFloor(q.x, q.z);
+                if (q.y < -.93 || !g.clearSurface(q, q, mode))
+                    continue;
+                p = q;
+                return true;
+            }
+        return false;
+    };
+    if (!g.work.stripped && !g.work.pilot && place(g.car.pos, Mode::Car)) {
+        g.streetSpeed = {};
+        if (g.mode == Mode::Car) {
+            g.velocity = g.vertical = 0.;
+            g.motion.initialized = false;
+        }
+    }
+    if (!g.sailing() && place(g.body.pos, Mode::Foot) && g.mode == Mode::Foot)
+        g.vertical = 0.;
+}
+} // namespace
 bool Game::load(const fs::path& path) {
     std::error_code error;
     if (fs::file_size(path, error) > 16000000 || error)
@@ -449,6 +503,7 @@ bool Game::load(const fs::path& path) {
             g.leaveSkiff();
     }
     if (g.phase == Phase::Ground && !g.site()) {
+        unstickWaterfront(g);
         // Town traffic is a bounded, seeded view of the current time and
         // position. Rebuild it before the first render of a resumed game.
         const auto& ev = g.work.pilot && g.mode != Mode::Car ? g.roadCar : g.car;

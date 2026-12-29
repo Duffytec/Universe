@@ -112,8 +112,7 @@ void main(){
     trim=painted;
     if(material.w==14.)modelPos=local*2.;
     if(material.w==20.)modelPos=vec3(P.x-center.x,P.z-center.z,center.y);
-    if(material.w==3.||material.w==18.)modelPos=vec3(center.x,center.z,ay.y);
-    if(material.w>=26.){
+    if(material.w==3.||material.w==18.||material.w>=26.){
         // Local metres on the actual face, even on rotated plots 10000 km from home.
         float w=abs(normal.x)>.5?length(az):length(ax);
         float u=abs(normal.x)>.5?local.z*sign(normal.x):-local.x*sign(normal.z);

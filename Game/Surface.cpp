@@ -1,5 +1,6 @@
 #include "Scenery.h"
 #include "Landscape.h"
+#include "Promenade.h"
 namespace tide {
 namespace {
 double hash(int x, int z) {
@@ -137,6 +138,8 @@ double cycle() {
 double sampledHeight(int site, double x, double z, bool bed) {
     if (!site && portDeck(x, z))
         return 0.;
+    if (!site && Esplanade::covers(x, z))
+        return Esplanade::height(x, z);
     double a = spacing * floor(x / spacing), b = spacing * floor(z / spacing);
     double u = (x - a) / spacing, v = (z - b) / spacing;
     if (u == 0. && v == 0.)
@@ -280,8 +283,6 @@ double Game::floorAt(V p) const {
             h = std::max(h, ShuttleBoat::pierHeight(p.x));
         if (auto boat = nearFerry(p))
             h = std::max(h, boat->surface(p));
-        if (p.y >= 6.5 && p.x >= -199.5 && p.x <= 5.5 && std::abs(p.z + 81.) < 3.)
-            h = std::max(h, 8.68);
         if (p.y > .024 || (p.x > -9. && p.x < 52. && p.z > -88. && p.z < 38.))
             h = std::max(h, citySupport(p));
         if (p.y > .36) {

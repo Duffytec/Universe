@@ -1,6 +1,7 @@
 #include "Scene.h"
 #include "Forecourt.h"
 #include "Wharf.h"
+#include "Promenade.h"
 #include "Suburbs.h"
 #include "Viaduct.h"
 #include "Scenery.h"
@@ -132,8 +133,8 @@ void bridgeModel(Lists& draft, const BridgeSpan& s, double dist, double ground, 
     double wide = s.width + s.lip, top = s.top;
     // Pack the two joint slopes in the colour attribute. No dedicated
     // vertex buffer. Re-use the same instanced box for every deck.
-    m.put((s.a + s.b) * .5 + Y * (top - .295), u * (wide * 2.), Y * .59, axis, {s.startSkew, s.endSkew, s.lip},
-          BridgeDeck, Box);
+    m.put((s.a + s.b) * .5 + Y * (top - s.thickness * .5), u * (wide * 2.), Y * s.thickness, axis,
+          {s.startSkew, s.endSkew, s.lip}, BridgeDeck, Box);
     auto beam = [&](double x, double y, double dx, double dy, V tint, Material finish) {
         V a = s.edge(x, 0.), b = s.edge(x, 1.);
         m.put((a + b) * .5 + Y * (top + y), u * dx, Y * dy, b - a, tint, finish, Box);
@@ -560,36 +561,120 @@ void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame
     }
 }
 
-void tower(Model& m, double w, double h, double d, Random& rng, bool far) {
-    bool service = !far && std::abs(m.p.x - 64.) < 67. && std::abs(m.p.z + 10.) < 90.;
-    double style = rng.next();
-    V frame = mix(V(.281, .267, .249), V(.825, .796, .725), rng.range(.18, .91));
-    int layer = h > 69.   ? 6 + int(style > .454)
-                : h > 39. ? 4 + int(style * 4.)
-                : h > 22. ? int(style * 2.) + 4 * int(style > .5)
-                          : int(style * 4.);
+void portExchange(Model& m, const Waterfront& plan, int i) {
+    const V stone(.744, .705, .618), mullion(.388, .417, .421), bronze(.302, .275, .224);
+    auto& part = plan.parts[i];
+    const double w = part.size.x, h = part.size.y, d = part.size.z;
+    if (i == 0) {
+        // Two taller public floors at the quayside and a recessed loading
+        // elevation facing the railway.
+        m.box({0., 6.44, d * .5 + .055}, {w * .897, 6.72, .16}, glass, Lobby);
+        for (int j = -4; j <= 4; ++j)
+            m.box({j * w * .11, 6.355, d * .5 + .119}, {.603, 6.61, .233}, stone, Concrete);
+        m.box({0., 9.87, d * .5 + .093}, {w + .28, .386, .367}, bronze, Metal);
+        m.box({0., 15.35, 0.}, {w + .246, 1.094, d + .221}, bronze, Weatherboard);
+        return;
+    }
+    if (i == 3) {
+        // The screened upper storey is smaller and set back from the
+        // office floor. Its dark slots break up the lit upper edge.
+        for (int j = 0; j < 5; ++j)
+            m.box({0., .792 + 1.338 * j, 0.}, {w + .19, .424, d + .19}, ink, Weatherboard);
+        return;
+    }
+    for (int s : {-1, 1}) {
+        double a = s * (d * .5 + .071);
+        for (int k = -2; k <= 2; ++k) {
+            double x = (w - .612) * k * .248;
+            m.box({x, h * .5, a}, {k == -2 || k == 2 ? .46 : .188, h, .219}, i == 1 ? mullion : stone,
+                  Concrete);
+        }
+        m.box({s * (w * .5 + .061), h * .5, -d * .31}, {.216, h, d * .202}, i == 1 ? bronze : mullion,
+              Weatherboard);
+        m.box({s * (w * .5 + .079), h * .5, d * .413}, {.25, h, .511}, stone, Concrete);
+    }
+    for (double y = 31.; y < h - 4.; y += 34.02) {
+        m.box({0., y, 0.}, {w + .206, 2.31, d + .201}, bronze, Weatherboard);
+        m.box({0., y - 1.092, 0.}, {w + .35, .165, d + .35}, mullion, Concrete);
+    }
+}
+void tower(Model& m, const CityLot& lot, Random& sequence) {
+    Waterfront plan(lot);
+    const double w = lot.size.x, h = lot.size.y, d = lot.size.z;
+    const bool service = plan.landing, landmark = plan.form == Waterfront::Exchange;
+    // The street trees use the original per-block sequence. Local detail
+    // draws from the lot's own stable seed.
+    if (!landmark)
+        for (int k = 0; k < 4; ++k)
+            sequence.next();
+    Random rng{plan.seed};
+    V frame = mix(V(.266, .267, .259), V(.814, .791, .738), rng.range(.222, .864));
+    int layer = plan.form == Waterfront::Shed ? 2 + int((plan.seed >> 3) & 1u)
+                : h > 64.                     ? 6 + int((plan.seed >> 5) & 1u)
+                : h > 29.                     ? 4 + int((plan.seed >> 5) % 4u)
+                                              : int((plan.seed >> 3) % 2u);
     if (service && m.p.x < 46.)
         layer = m.p.z < -50. ? 2 : m.p.z < -17. ? 1 : m.p.z < 22. ? 4 : 0;
     V tone = mineral(layer, rng);
-    int tiers = floorTiers(h);
-    double y0 = 0.;
-    for (int i = 0; i < tiers; ++i) {
-        double y1 = h * (i + 1) / tiers;
-        auto size = tierSize({w, h, d}, i);
-        double a = size.x, b = size.z;
-        m.box({0., (y0 + y1) * .5, 0.}, {a, y1 - y0, b}, tone, wallFinish(layer));
-        m.box({0., y1 - .42, 0.}, {a + .6, .95, b + .6}, frame, GravelRoof);
-        if (!far || (i == 0 && h > 70.)) {
-            Model trim = m;
-            trim.p += Y * y0;
-            ledges(trim, a, y1 - y0, b, layer, frame, service);
-            if (service || h > 59.)
-                m.box({0., y1 - .71, 0.}, {a + .637, .125, b + .637}, ink, Metal);
+    V chalk(.731, .701, .622), slate(.242, .266, .275), panel(.368, .396, .413);
+    for (int i = 0; i < plan.count; ++i) {
+        const auto& part = plan.parts[i];
+        Model wall = m;
+        wall.p += m.axis(part.base);
+        V size = part.size;
+        double a = size.x, b = size.z, y = size.y;
+        bool plinth = !i && plan.count > 1;
+        bool wing = plan.form == Waterfront::Wing && i == 1;
+        int finish = plinth ? (h > 34. ? 5 : 4) : wing ? int((plan.seed >> 2) & 1u) : layer;
+        bool curtain = landmark ? i == 2
+                                : !plinth && !wing && h > 53. &&
+                                      ((plan.seed >> 5) % 5u == 0 || plan.form == Waterfront::Slab);
+        V paint = plinth ? mix(tone, V(1.45, 1.289, 1.135), .541) : wing ? tone * .784 : tone;
+        if (curtain)
+            paint = mix(V(.209, .263, .282), V(.319, .327, .331), rng.next());
+        Material surf = curtain ? Windows : wallFinish(finish);
+        if (landmark && !curtain) {
+            surf = i == 3 ? Weatherboard : wallFinish(i == 1 ? 6 : 4);
+            paint = i == 3 ? panel : V(1.54, 1.485, 1.384);
         }
-        y0 = y1;
+        wall.box(Y * (y * .5), size, paint, surf);
+        wall.box(Y * (y + Waterfront::coping - Waterfront::band * .5),
+                 {a + 2. * Waterfront::border, Waterfront::band, b + 2. * Waterfront::border},
+                 plinth ? slate : frame, GravelRoof);
+        if (landmark) {
+            portExchange(wall, plan, i);
+        } else if (plan.lobby || (!i && h > 72.)) {
+            ledges(wall, a, y, b, finish, frame, service);
+            if (service || h > 59.)
+                wall.box(Y * (y - .431), {a + .302, .102, b + .302}, ink, Metal);
+        }
+        if (!landmark && i && h > 41. && ((plan.seed >> 4) % 4u) != 2u) {
+            // Precast stair return and a narrow strip of shaded glazing.
+            // The returns stay inside the coping overhang.
+            double x = ((plan.seed & 32u) ? 1. : -1.) * a * .313;
+            double z = ((plan.seed & 4u) ? 1. : -1.) * (b * .5 + .059);
+            wall.box({x, y * .5, z}, {std::min(a * .255, 4.3), y, .188}, curtain ? chalk : frame, Concrete);
+            wall.box({x + a * .030, y * .5, z * 1.008}, {std::min(a * .094, 1.05), y - .5, .117}, slate,
+                     Windows);
+        }
+        if (!landmark && (plinth || h > 62.) && ((plan.seed >> 5) & 1u)) {
+            double rise = plinth ? 1.08 : 1.66;
+            wall.box(Y * (y - rise * .5 - .346), {a + .138, rise, b + .149}, panel, Weatherboard);
+        }
     }
-    m.box({0, h + .8, 0}, {w * .44, 2., d * .54}, service ? V(.421, .427, .418) : frame * .67,
-          service ? Dock : GravelRoof);
+    if (plan.lift.size.y > 0.) {
+        const auto& room = plan.lift;
+        m.box(room.base + Y * ((room.size.y - .2) * .5), room.size + Y * .2,
+              service ? V(.421, .427, .418) : frame * .756, service ? Dock : Weatherboard);
+        if (!service && (plan.seed & 3u) == 0u)
+            m.box(room.base + Y * (room.size.y - .084), {room.size.x + .18, .169, room.size.z + .174}, slate,
+                  GravelRoof);
+    }
+    if (plan.kit != Waterfront::None) {
+        static constexpr Shape kits[] = {Box, RoofCooling, RoofVents, RoofTanks, RoofHandler, RoofDish};
+        auto& p = plan.plant;
+        m.box(p.base + Y * (p.size.y * .5), p.size, V(1.), Finish, kits[int(plan.kit)]);
+    }
     if (service) {
         for (int i : {-1, 1})
             for (int j : {-1, 1}) {
@@ -597,11 +682,16 @@ void tower(Model& m, double w, double h, double d, Random& rng, bool far) {
                 m.box({i * (w * .22 - .37), h + 1.813, j * (d * .27 - .18)}, {.48, .022, .11}, sand, Paint);
             }
     }
-    if (h > 70.) {
-        m.rod({0, h, 0}, {0, h + 13, 0}, .18, ink);
-        m.box({0, h + 13, 0}, {.32, .41, .32}, red, Light);
+    if (plan.antenna > 0.) {
+        const double tip = h + plan.antenna;
+        m.rod(Y * h, Y * tip, .237, slate);
+        if (landmark) {
+            for (int j = 0; j < 4; ++j)
+                m.rod(Y * (tip - 17.6 + j * 4.), Y * (tip - 15.6 + j * 4.), .27, red, Paint);
+        }
+        m.rod(Y * (tip - .698), Y * tip, .433, red, Light);
     }
-    if (!far) {
+    if (plan.lobby) {
         m.box({0, 1.7, 0}, {w + .45, 3.3, d + .45}, glass, Lobby);
         if (service)
             podium(m, w, h, d, frame);
@@ -612,31 +702,6 @@ void tower(Model& m, double w, double h, double d, Random& rng, bool far) {
                 m.box({s * (w * .5 + .18), 1.71, k * d * .204}, {.42, 3.38, .38}, frame, Concrete);
         }
     }
-}
-
-void spire(Model& t, double h, double r) {
-    // Concrete service core and a recessed run of glazing. The circular
-    // footprint and the mast match the stepped collision hull.
-    V chalk(.691, .674, .612), slate(.221, .236, .241);
-    t.rod({}, Y * h, r * .491, slate);
-    for (int i = 0; i < 18; ++i) {
-        double y = i * h / 18., rad = r * (1. - .019 * i);
-        bool band = (i == 0 || i == 6 || i == 14 || i == 17);
-        t.rod(Y * y, Y * (y + h / 18.), rad, band ? slate : V(.18, .196, .173), band ? Weatherboard : Windows);
-        double height = i % 5 == 4 ? 1.18 : .39;
-        t.rod(Y * y, Y * (y + height), rad + (i % 5 == 4 ? 2. : 1.), band ? slate : chalk, Concrete);
-        int bays = band ? 8 : 16;
-        for (int j = 0; j < bays; ++j) {
-            double a = j * pi * 2. / bays;
-            t.box(Y * (y + h / 36.) + right(a) * (rad + .134), {.448, h / 18., band ? .58 : 1.46},
-                  band ? ink : chalk, Concrete, Box, a);
-        }
-    }
-    t.rod(Y * h, Y * (h + 6.), r * .36, slate);
-    t.rod(Y * h, Y * (h + 26.), .29, ink);
-    for (int i = 0; i < 4; ++i)
-        t.rod(Y * (h + 9. + 4. * i), Y * (h + 11. + 4. * i), .32, red, Paint);
-    t.rod(Y * (h + 25), Y * (h + 26.), .56, red, Light);
 }
 // Same 8 m centre radius and tangency points as the autonomous outer lane.
 // Paint and slab lines are evaluated in metres on the road material.
@@ -668,6 +733,144 @@ void boulevard(Model& m) {
         }
     }
 }
+// Continuous pavement, a small terminal, and a planted embankment. This
+// geometry is compiled into the normal static distance bins exactly once.
+void promenade(Lists& all, std::vector<Plant>& avenue) {
+    using Q = Esplanade;
+    Model m(all);
+    const V stone(.427, .411, .38), zinc(.378, .387, .383), pipe(.159, .181, .197), whitewash(.72, .71, .68),
+        steel(.161, .212, .219), brassRail(.824, .568, .124);
+    for (auto d : Q::decks) {
+        double x = (d.x0 + d.x1) * .5;
+        double a = Q::height(x, d.z0), b = Q::height(x, d.z1);
+        V middle(x, .5 * (a + b), (d.z0 + d.z1) * .5);
+        V across = X * (d.x1 - d.x0), along(0., b - a, d.z1 - d.z0);
+        // Give the mesh a square vertical face at both ends of the grade.
+        m.put(middle - Y * 3., across, Y * 6., along, stone, QuayRoad, Box);
+    }
+    // Capped retaining walls, mooring fenders, zinc facing plates.
+    auto wall = [&](int side, double start, double end) {
+        V a(side ? side * Q::edge : start, Q::level, side ? start : Q::north);
+        double length = end - start;
+        Model f(all, a, pi * .5 * side);
+        double c = length * .5 * double(side == -1 ? -1 : 1);
+        f.box({c, -.213, 0.}, {length, .477, .323}, stone, Concrete);
+        f.box({c, -1.441, -.018}, {length, 1.99, .086}, zinc, Concrete);
+        for (int j = 0; j < int(length / 12.4); ++j) {
+            double u = 6.2 + j * 12.4;
+            if (!side && std::abs(start + u - 14.) < 8.6)
+                continue;
+            double rise = side == -1 ? Q::height(-Q::edge, start + u) - Q::level : 0.;
+            double x = side == -1 ? -u : u;
+            f.box({x, -1.679 + rise, .139}, {.767, 3.06, .566}, black, Tread);
+            f.box({x, -.34 + rise, .448}, {.545, .215, .072}, brassRail, Paint);
+            f.box({x, -.12 + rise, .154}, {2.31, .161, .106}, steel, Metal);
+        }
+    };
+    wall(0, -Q::edge, Q::edge);
+    wall(-1, Q::north, Q::toe);
+    wall(1, Q::north, Q::end);
+    Random r{0xc72381fu};
+    Q::visit([&](const Q::Part& a) {
+        Model f(all, a.base, a.yaw);
+        V s = a.size;
+        int k = a.variant;
+        switch (a.kind) {
+        case Q::Hut: {
+            const V tones[] = {{.321, .25, .187}, {.724, .697, .632}, {.226, .286, .287}, {.345, .319, .274}};
+            f.box(Y * (s.y * .5), s, tones[k], k == 0 ? Weatherboard : Concrete);
+            double w = s.x - .69;
+            int bays = std::max(3, int(w / 3.75));
+            double step = w / bays;
+            // A regular, shadowed colonnade with full-height ticket halls,
+            // loading doors on the sheds and a glazed clerestory.
+            for (int j = 0; j < bays; ++j) {
+                double x = (j + .5) * step - w * .5;
+                bool roller = k == 3 || (k == 1 && (j == 1 || j == 2));
+                double y = roller ? 3.24 : 3.62;
+                f.box({x, y * .5, s.z * .5 + .044}, {step - .175, y, .127}, roller ? pipe : V(.224, .264, .27),
+                      roller ? RollerDoor : Lobby);
+                f.box({x - step * .5, s.y * .5, s.z * .5 + .065}, {.235, s.y, .31}, k == 1 ? stone : whitewash,
+                      Concrete);
+                if (k == 0 || k == 2) {
+                    double rise = s.y - 4.15;
+                    f.box({x, s.y - .311 - rise * .5, s.z * .5 + .055}, {step - .262, rise, .155}, glass,
+                          Lobby);
+                }
+            }
+            f.box({.5 * w, .5 * s.y, s.z * .5 + .065}, {.235, s.y, .31}, whitewash, Concrete);
+            f.box({0., 3.742, s.z * .5 + .48}, {s.x + .12, .184, 1.28}, steel, Metal);
+            f.box({0., 3.619, s.z * .5 + .951}, {s.x - .38, .077, .149}, V(1., .841, .615), StreetLED);
+            break;
+        }
+        case Q::Canopy: {
+            f.box(Y * (s.y * .5), s, k == 2 ? zinc : stone, GravelRoof);
+            f.box({0., s.y * .35, s.z * .5 + .022}, {s.x, .158, .077}, k == 1 ? brassRail : pipe);
+            break;
+        }
+        case Q::Skylight:
+            f.box(Y * (s.y * .5), s, glass, Windows);
+            f.box(Y * (s.y - .064), {s.x + .113, .128, s.z + .18}, pipe, Metal);
+            break;
+        case Q::Lantern:
+            f.rod({}, Y * 5.93, .094, pipe);
+            f.rod(Y * .015, Y * .491, .136, zinc);
+            f.rod(Y * 5.33, Y * 5.907 - Z * .649, .041, zinc, Metal, Box);
+            f.box({0., 5.947, -.651}, {.331, .169, 1.352}, pipe);
+            f.box({0., 5.826, -.976}, {.293, .094, .643}, V(1., .832, .581), StreetLED);
+            break;
+        case Q::Rail:
+            for (auto h : {.33, .711, 1.088})
+                f.box({0., h, 0.}, {s.x, h > 1. ? .089 : .038, .085}, h > 1. ? zinc : pipe);
+            for (int j = -2; j <= 1; ++j)
+                f.box({j * 2. + .023, .545, 0.}, {.069, 1.104, .108}, pipe);
+            break;
+        case Q::Tree: {
+            double angle = r.range(.0, pi * 2.);
+            double height = r.range(4.956, 8.185);
+            f.box(Y * .013, {1.068, .032, 1.042}, ink, Panel);
+            avenue.push_back({floats(f.p), float(height), float(cos(angle)), float(sin(angle)),
+                              float(r.range(.104, .802)), 1.f});
+            break;
+        }
+        case Q::Planter: {
+            f.box(Y * (s.y * .5), s, stone, Concrete);
+            f.box(Y * (s.y + .009), {2.32, .021, 1.08}, pipe, Panel);
+            for (double x : {-.77, .77}) {
+                double angle = r.next() * pi * 2.;
+                avenue.push_back({floats(f.p + f.axis({x, s.y, 0.})), .91f, float(cos(angle)),
+                                  float(sin(angle)), float(r.next()), 2.f});
+            }
+            break;
+        }
+        case Q::Bollard:
+            f.rod({}, Y * .61, .148, brassRail, Paint);
+            f.box(Y * .599, {.367, .108, .467}, brassRail, Paint);
+            f.box(Y * .053, {.472, .103, .459}, pipe);
+            break;
+        case Q::Seat:
+            f.stockPart(StreetBench);
+            break;
+        case Q::Stop:
+            f.stockPart(StopFrame);
+            f.stockPart(StopGlass);
+            break;
+        case Q::Cycle:
+            f.stockPart(StreetCycle);
+            break;
+        case Q::Bin:
+            f.stockPart(StreetBin);
+            break;
+        case Q::Kiosk:
+            f.stockPart(StreetVendor);
+            break;
+        case Q::Standpipe:
+            f.stockPart(StreetHydrant);
+            break;
+        }
+    });
+}
+
 void lamp(Model& m) {
     m.rod({}, Y * .66, .19, white);
     m.rod(Y * .15, Y * 5.9, .082, ink);
@@ -1622,7 +1825,7 @@ void Scene::build(int id) {
             else if (j == 5)
                 t.box({0, height * .5, 0}, lot.size, V(.87, .91, .98), Metal, HighRise);
             else
-                tower(t, lot.size.x, height, lot.size.z, rng, false);
+                tower(t, lot, rng);
         }
         for (int j = 0; j < 4; j++) {
             for (int i = -12; i < 11; i++) {
@@ -1630,10 +1833,8 @@ void Scene::build(int id) {
                 if (!lot.size.x)
                     continue;
                 Model t(all, lot.centre);
-                if (isSpire(i, j))
-                    spire(t, lot.size.y, lot.size.x);
-                else
-                    tower(t, lot.size.x, lot.size.y, lot.size.z, rng, j > 1);
+                Random infill{0x17295adc};
+                tower(t, lot, i == 0 || i == 1 ? infill : rng);
             }
         }
         for (int i = 0; i < 44; ++i) {
@@ -1642,23 +1843,13 @@ void Scene::build(int id) {
                 if (!lot.size.x)
                     continue;
                 Model t(all, lot.centre);
-                tower(t, lot.size.x, lot.size.y, lot.size.z, rng, true);
+                tower(t, lot, rng);
             }
         }
         for (int side : {-1, 1})
             m.box({side * 295., -8, 50}, {240, 13, 375}, pewter, Concrete);
         m.box({0, -8, -211}, {820, 13, 157}, pewter, Concrete);
-        // Dry quay walls and a low ferry terminal in front of the opposite skyline.
-        m.box({-88, -2.057, -147}, {338, 3.4, 36}, ink, Concrete);
-        m.box({-188, -2.057, 13}, {39, 3.4, 283}, pewter, Concrete);
-        for (int j = 0; j < 20; j++) {
-            double x = -162. + j * 11;
-            if (std::abs(x - 14.) < 10.)
-                continue;
-            m.box({x, 1.62, -133}, {10.8, 4., 7.5}, glass, Lobby);
-            m.box({x, 3.71, -133}, {11.4, .34, 9.5}, white);
-            m.box({x, 3.54, -129.23}, {10., .19, .22}, j % 4 ? ink : amber, Paint);
-        }
+        promenade(all, avenue);
         for (int i = 0; i < 22; i++) {
             double z = i * 8.6 - 101;
             // Real leaf clusters close to the player, directional cutouts in
@@ -1765,16 +1956,21 @@ void Scene::build(int id) {
             double end = s < 0 ? -110. : 90.;
             for (int j = 0; j < 44; ++j) {
                 double z = end + s * (j + .5) * 6.;
+                // The new quayside replaces the old straight viaduct here.
+                if (s < 0 && j >= 2 && j < 6)
+                    continue;
+                const double run = s < 0 && j == 1 ? 5. : 6.;
+                z -= s * (6. - run) * .5;
                 if (j < 6) {
-                    m.box({14, -.24, z}, {12.9, .48, 6.}, pewter, Concrete);
-                    m.box({14, .016, z}, {10.66, .032, 6.}, V(.11, .132, .151), Asphalt);
+                    m.box({14, -.24, z}, {12.9, .48, run}, pewter, Concrete);
+                    m.box({14, .016, z}, {10.66, .032, run}, V(.153, .162, .174), Asphalt);
                     m.box({14, .039, z}, {.14, .016, 3.1}, amber, Paint);
                 }
                 for (double a : {-1., 1.}) {
                     V p(14 + a * 5.56, 0, z);
                     if (j < 6) {
                         m.box(p + Y * .34, {.11, .68, .11}, ink);
-                        m.box(p + Y * .66, {.16, .24, 6.}, pewter);
+                        m.box(p + Y * .66, {.16, .24, run}, pewter);
                     } else if (j % 3 == 0) {
                         m.box(p + Y * .41, {.099, .86, .105}, white);
                         m.box(p + Y * .76, {.10, .14, .116}, amber, Light);
@@ -1806,12 +2002,24 @@ void Scene::build(int id) {
                 m.box({x, 9.42, -81. + s * 2.9}, {.057, .65, .057}, pewter);
         }
         for (double x : {-198., 4.}) {
+            // Bearings carry the deck onto the shore abutments. Leave
+            // the maintenance corridor below the terminal clear.
+            m.box({x, 2.827, -81.}, {1.788, 7.301, 2.706}, V(.455, .442, .417), Concrete);
+            m.box({x, 6.671, -81.}, {2.678, .696, 5.893}, pewter, Concrete);
+            for (int side : {-1, 1}) {
+                m.box({x, 7.123, -81. + side * 1.734}, {1.694, .402, 1.024}, ink);
+                m.box({x, 6.401, -81. + side * 2.063}, {1.375, .113, 1.004}, V(.92, .842, .677), StreetLED);
+            }
             m.box({x, 9.266, -81.}, {.67, 1.12, 2.44}, ink);
             for (int s : {-1, 1})
                 m.box({x, 9.87, -81. + s * .86}, {.184, .07, .35}, red, Light);
         }
         for (int i = 0; i < 2; i++) {
             double x = -53 - 89 * i;
+            m.box({x, -4.294, -81.}, {2.74, 9.366, 10.7}, V(.367, .376, .369), Concrete);
+            m.box({x, .181, -81.}, {2.874, .416, 10.91}, pewter, Concrete);
+            for (int side : {-1, 1})
+                m.box({x, .414, -81. + side * 4.812}, {1.209, .067, .371}, V(.829, .758, .635), StreetLED);
             for (int s : {-1, 1}) {
                 V top(x, 54, -81. + s * 1.87);
                 m.rod({x, -5, -81. + s * 3.64}, top, 1.02, white, Concrete, Box);
@@ -1866,6 +2074,10 @@ void Scene::build(int id) {
         for (auto& a : all[k]) {
             double span = std::max({a.x.GetLength(), a.y.GetLength(), a.z.GetLength()});
             int far = span < 1 ? 90 : span < 6 ? 320 : span < 22 ? 670 : 2200;
+            if (k >= StreetBench && k <= StreetBin)
+                far = std::min(far, 135);
+            if (k == StopFrame || k == StopGlass)
+                far = 245;
             double size = far < 300 ? 24 : far <= 670 ? 72 : 180;
             cells[{k, far, int(floor(a.center.x / size)), int(floor(a.center.z / size))}].push_back(a);
         }
@@ -1894,21 +2106,25 @@ void Scene::build(int id) {
 std::vector<uint8_t> Scene::skyline() const {
     constexpr int edge = 512;
     std::vector<uint8_t> heights(edge * edge, 0);
-    for (auto& a : staticObjects) {
-        if (a.mat != float(Windows) && a.mat != float(Lobby) &&
-            (a.mat < float(Masonry) || a.mat >= float(GravelRoof)))
-            continue;
-        double x = a.center.x, z = a.center.z;
-        int h = int(std::round(a.center.y + .5 * a.y.y));
-        double r = a.x.GetLength() * .5, b = a.z.GetLength() * .5;
-        auto grid = [](double p) { return std::clamp(int(round(p * .5 + 256.)), 0, 512); };
-        int low = grid(x - r), high = grid(x + r);
-        int first = grid(z - b), last = grid(z + b);
-        for (int j = first; j < last; ++j)
-            for (int i = low; i < high; ++i) {
-                auto& value = heights[j * edge + i];
-                value = uint8_t(std::clamp(h, int(value), 255));
-            }
+    for (const auto& chunk : chunks) {
+        const bool shell = chunk.shape == Mill || chunk.shape == HighRise;
+        for (int index = chunk.first; index < chunk.first + chunk.count; ++index) {
+            const auto& a = staticObjects[index];
+            if (!shell && a.mat != float(Windows) && a.mat != float(Lobby) &&
+                (a.mat < float(Masonry) || a.mat > float(GravelRoof)))
+                continue;
+            double x = a.center.x, z = a.center.z;
+            int h = int(std::round(a.center.y + .5 * a.y.y));
+            double r = a.x.GetLength() * .5, b = a.z.GetLength() * .5;
+            auto grid = [](double p) { return std::clamp(int(round(p * .5 + 256.)), 0, 512); };
+            int low = grid(x - r), high = grid(x + r);
+            int first = grid(z - b), last = grid(z + b);
+            for (int j = first; j < last; ++j)
+                for (int i = low; i < high; ++i) {
+                    auto& value = heights[j * edge + i];
+                    value = uint8_t(std::clamp(h, int(value), 255));
+                }
+        }
     }
     return heights;
 }
@@ -2753,8 +2969,9 @@ void Scene::update(const Game& g, bool exterior) {
             }
         }
     if (!system && flat(eye, initial) < 600.) {
-        if (flat(eye, initial) < 276.)
-            plants.insert(plants.end(), avenue.begin(), avenue.end());
+        for (const auto& p : avenue)
+            if (std::abs(eye.x - p.base.x) < 329. && std::abs(eye.z - p.base.z) < 329.)
+                plants.push_back(p);
         for (int i = 0; i < int(nodes.size()); i++)
             if (!(g.taken >> i & 1)) {
                 Model donor(moving, nodes[i].pos + Y * nodes[i].base, nodes[i].yaw);

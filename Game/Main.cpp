@@ -2,6 +2,7 @@
 #include "RoadRequest.h"
 #include "Coast.h"
 #include "Wharf.h"
+#include "Promenade.h"
 #include "Forecourt.h"
 #include "Viaduct.h"
 #include "Suburbs.h"
@@ -21,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1123;
+constexpr int lastScene = 1137;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1959,6 +1960,29 @@ Game scene(int n) {
             86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
             86400.);
     }
+    if (n >= 1124 && n <= 1135) {
+        // Inspect both the kerb and the roof line, with the same camera in
+        // daylight and at night. All eyes are in the playable space.
+        struct View {
+            V eye, focus;
+        };
+        constexpr double h = 1.681;
+        const View views[] = {{{-161.51, h + .211, -22.}, {-162.5, 2.13, -62.}},
+                              {{-119., 6.57, -105.}, {-92., 4.7, -133.}},
+                              {{-46.8, h, -124.2}, {-83., 2.23, -130.5}},
+                              {{-36., 74., -17.}, {-108., 2.1, -112.}},
+                              {{96., 37., 116.}, {172., 9.4, -61.}},
+                              {{14., 2.31, -109.}, {3.4, .296, -128.}}};
+        g = Game{};
+        const auto& view = views[(n - 1124) % 6];
+        V look = unit(view.focus - view.eye);
+        g.mode = Mode::Drone;
+        g.thirdPerson = false;
+        g.toastTime = 0.;
+        g.quad.live = false;
+        g.drone = {view.eye, azimuth(look), asin(look.y)};
+        g.earth = g.proper = (n < 1130 ? 21.816 : 3.112) * 3600.;
+    }
     if (n >= 1112 && n <= 1123) {
         // Same eye, multiple cloud fronts. All hours are elapsed Earth
         // time. Include a grazing view, zenith, backlight and night.
@@ -2492,6 +2516,8 @@ struct Controller {
         const auto& pilot = game.active();
         V cursor = pin >= 0 ? ui.roadPins[pin] : onMap ? game.mapPoint(ui.destination(game)) : pilot.pos;
         bool pick = pin < 0 && flat(pilot.pos, cursor) < 260.;
+        if (pick && onMap && ui.pointAway && flat(cursor, Esplanade::cargo()) < 3.)
+            pick = false;
         if (pick && onMap && ui.pointAway)
             for (const auto& b : berths())
                 if (flat(b.start, cursor) < 3.) {
@@ -5346,6 +5372,25 @@ int main(int argc, char** argv) {
                             g.car.pos.y = g.floorAt(g.car.pos);
                             g.velocity = 14.;
                         }
+                    }
+                    if (i == 1136 || i == 1137) {
+                        g = Game{};
+                        g.stage = 5;
+                        g.mode = Mode::Car;
+                        if (i == 1137)
+                            g.car = {{161.5, 0., 181.}, 0.};
+                        g.toastTime = 0.;
+                        ui.title = ui.practiceOpen = ui.trial = false;
+                        ui.map = true;
+                        ui.resetView(g);
+                        ui.road = planRoad(g.car.pos, forward(g.car.yaw), Esplanade::cargo(), false);
+                        if (!ui.road.active())
+                            throw std::runtime_error("No road to western berth");
+                        ui.pointAway = true;
+                        auto geo = g.mapGeo(i == 1136 ? V{-69., 0., -59.} : V{0., 0., 27.});
+                        ui.angle = geo.lon;
+                        ui.incline = geo.lat;
+                        ui.zoom = i == 1136 ? 2.79 : 2.55;
                     }
                     if (i >= 1088 && i <= 1093) {
                         g = Game{};

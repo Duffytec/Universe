@@ -82,11 +82,11 @@ vec3 surroundings(vec3 pos,vec3 refl,float day,float warm,float fine,float varia
     // Trace a few footprints of the reflected ray through successively
     // coarser roof levels. The depth cue remains stable while strafing.
     float up=clamp(refl.y,0.,1.);
-    vec3 cloud=mix(vec3(.612,.772,.861),vec3(.106,.348,.606),sqrt(up));
+    vec3 cloud=mix(vec3(.61,.705,.767),vec3(.189,.337,.467),sqrt(up));
     float haze=airMass.y*airMass.w;
     cloud=mix(cloud,vec3(.728,.743,.764)-.226*up,haze);
     cloud=mix(cloud,vec3(.886,.488,.249),warm*exp(-5.*up)*(1.-.71*haze));
-    vec3 color=mix(vec3(.027,.067,.139),cloud,day);
+    vec3 color=mix(vec3(.025,.037,.064),cloud,day);
     vec3 road=mix(vec3(.015,.037,.063),vec3(.222,.277,.315),day);
     color=mix(road,color,smoothstep(-.297,.085,refl.y));
     if(fine>.01&&streetDetail>0){
@@ -104,10 +104,10 @@ vec3 surroundings(vec3 pos,vec3 refl,float day,float warm,float fine,float varia
             shade+=lit*wall*(1.-occ);
             occ+=wall*(1.-occ);
         }
-        vec3 buildings=vec3(.087,.144,.18)*occ+shade*vec3(.37,.475,.563);
+        vec3 buildings=vec3(.093,.102,.108)*occ+shade*vec3(.497,.519,.523);
         color=mix(color,buildings*mix(.19,.83,day),occ*.89*fine);
     }
     color+=(1.-.91*obscured)*(.115*day+.13*warm)*vec3(1.,.79,.61)*pow(max(dot(sun,refl),0.),24.);
-    return color*mix(vec3(.761,.923,1.),vec3(.992,.896,.797),variant*.42);
+    return color*mix(vec3(.817,.904,.952),vec3(.951,.91,.836),variant*.67);
 }
 #endif

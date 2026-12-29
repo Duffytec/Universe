@@ -1,5 +1,6 @@
 #include "Landscape.h"
 #include "Coast.h"
+#include "Promenade.h"
 #include "World.h"
 #include <chrono>
 #include <stdexcept>
@@ -174,6 +175,14 @@ double naturalElevation(double x, double z) {
         double edge = boundary + 16. * noise(x * .018, z * .018);
         base += (wild - base) * smooth((edge + 3.) / 74.);
     }
+    if (x > -425. && x < 368. && z > -321. && z < 268.) {
+        // The final rows also have dry foundations. Blend to the regional
+        // slope beyond the last building, including the rough western end.
+        double street =
+            std::min(box(x + 34., z + 217., 371., 84.), box(std::abs(x) - 254., z - 59., 89., 188.));
+        if (street < 18.)
+            base += (-.27 - base) * (1. - smooth(street / 18.));
+    }
     return base;
 }
 CityLot backLot(int i, int j) {
@@ -186,17 +195,39 @@ CityLot backLot(int i, int j) {
     if (j >= 2 && i % 5 == 0)
         height += r.range(24., 56.);
     if (j == 1 && i == -2) {
-        width = depth = 16;
+        // Port exchange. Keep the broad pedestal and the existing
+        // 137 metre roof and aerial clearance above the railway.
+        width = 29.4;
+        depth = 30.4;
         height = 137;
+    }
+    if (j >= 2) {
+        // Groups of related heights, with one taller bookend. Keep the
+        // corridor along the water open instead of a fence of towers.
+        double hub = std::max(0., 1. - std::abs(i + 5.5) * .295);
+        double offices = std::max(0., 1. - std::abs(i - 3.5) * .332);
+        height = std::max(height, 8. + 3.61 * std::floor((hub + offices) * r.range(19., 32.)));
     }
     if (j == 0 && i == -4) {
         width = 25.8;
         depth = 23.4;
         height = 23.26;
     }
+    // Narrow infill along the through road, with the same pavement
+    // clearance on both sides. The tower retains its deep foundations.
+    if (i == 0 || i == 1) {
+        x = i ? 37.1 : -5.56;
+        width = std::min(width, i ? 18.42 : 16.78);
+        depth = std::min(depth, 23.7);
+    }
     if (std::abs(x - 14.) < 9. + width * .5)
         width = 0.;
-    return {{x, -3., z}, {width, height, depth}};
+    double base = i == -2 && j == 1 ? -3. : -.396;
+    return {{x, base, z},
+            {width, height - (3. + base), depth},
+            i == -2 && j == 1 ? CityLot::Landmark
+            : j < 2           ? CityLot::Railway
+                              : CityLot::Basin};
 }
 CityLot bankLot(int i, int side) {
     Random rng{hash2(i + 1150, side)};
@@ -206,16 +237,124 @@ CityLot bankLot(int i, int side) {
     double x = side * (189. + row * 43. + rng.range(-4., 4.)), z = 33. * (i / 4) - 100. + rng.range(-1.2, 1.2);
     double width = rng.range(22., 34.), depth = rng.range(19., 28.);
     double height = 6.6 + 3.25 * floor(rng.range(1., 4. + row * 4.6));
-    if (row == 3 && (i / 4 + (side < 0)) % 3 == 1)
-        height = rng.range(110., 162.);
-    if (row == 2 && i / 4 == 6)
-        height = 94.;
-    return {{x, -3., z}, {width, height, depth}};
+    if (side < 0 && !row && i == 4)
+        depth = std::min(depth, 2. * (z + 81. - 4.69));
+    if (row >= 2) {
+        double street = double(i / 4);
+        double district = std::max(0., 1. - std::abs(street - (side > 0 ? 2.35 : 6.17)) * .261);
+        double docks = std::max(0., 1. - std::abs(street - (side > 0 ? 8.94 : .24)) * .399);
+        double prime = std::max(district, docks);
+        double scale = row == 3 ? rng.range(.794, 1.167) : rng.range(.427, .883);
+        height = std::max(height, 6.6 + 3.62 * std::floor((6. + prime * 34.) * scale));
+    }
+    return {{x, -.396, z}, {width, height - 2.604, depth}, CityLot::Basin};
 }
 CityLot harbourLot(int slot) {
     constexpr double height[] = {17.7472, 14.5058, 43.8052, 15.8158, 18.4445, 75,
                                  25.3093, 59.1966, 20.6,    26.5703, 44.4992, 53.013};
-    return {{35. + (slot % 3) * 29., 0., -77. + (slot / 3) * 43.}, {slot == 5 ? 22. : 20., height[slot], 30.}};
+    return {{35. + (slot % 3) * 29., 0., -77. + (slot / 3) * 43.},
+            {slot == 5 ? 22. : 20., height[slot], 30.},
+            slot == 5   ? CityLot::Highrise
+            : slot == 8 ? CityLot::Workshop
+                        : CityLot::Quay};
+}
+Waterfront::Waterfront(const CityLot& lot) {
+    const auto& c = lot.centre;
+    const double w = lot.size.x, h = lot.size.y, d = lot.size.z;
+    if (w <= 0. || h <= 0. || d <= 0.)
+        return;
+    seed = hash2(int(std::floor(c.x * 13.)), int(std::floor(c.z * 7.)));
+    Random rng{seed ^ 0x7eaf77a9u};
+    landing = lot.side == CityLot::Quay;
+    auto level = [&](double bottom, double top, double width, double depth, double x = 0., double z = 0.) {
+        parts[count++] = {{x, bottom, z}, {width, top - bottom, depth}};
+    };
+    if (lot.side == CityLot::Workshop || lot.side == CityLot::Highrise) {
+        form = lot.side == CityLot::Workshop ? Shed : Slab;
+        level(0., h, w, d);
+        return;
+    }
+    double side = (seed & 8u) ? 1. : -1.;
+    int type = int((seed >> 8) % 11u);
+    bool business = lot.side == CityLot::Railway;
+    lobby = landing || business;
+    if (lot.side == CityLot::Landmark) {
+        // A limestone plinth and a glazed harbour-facing hall, with a
+        // secondary office wing stopping below the mechanical crown.
+        form = Exchange;
+        level(0., 16.52, w, d);
+        level(16.52, 95.82, 8.3, 21., -9.41, -1.81);
+        level(16.52, 129.4, 18.62, 25.6, 4.32, .61);
+        level(129.4, h, 15.3, 21.68, 3.9, -.94);
+        lift = {{1.27, h, -1.04}, {7.85, 6., 10.53}};
+        antenna = 26.;
+        return;
+    }
+    if (h < 22.) {
+        form = business || type < 4 ? Shed : WalkUp;
+        level(0., h, w, d);
+    } else {
+        double unit = h > 57. ? 3.78 : 3.19;
+        // A change in frontage belongs between floors.
+        auto storey = [&](double f) { return std::clamp(std::round(h * f / unit) * unit, 7.64, h - 6.); };
+        if (!landing && type <= 2 && w > 21.8 && h >= 33.) {
+            form = Wing;
+            double base = storey(.238);
+            level(0., base, w, d);
+            double bay = w * rng.range(.234, .32);
+            double main = w - bay - 1.16;
+            level(base, storey(rng.range(.553, .798)), bay, d * .732, side * (w * .5 - bay * .5 - .33),
+                  -d * .064);
+            level(base, h, main, d * .923, -side * (w * .5 - main * .5 - .31), d * .021);
+        } else if ((type == 3 || type == 4 || type == 5) && h > 36.) {
+            form = Terrace;
+            double a = storey(.256), b = storey(.776);
+            level(0., a, w, d);
+            level(a, b, w * .898, d * .96, -side * w * .036, 0.);
+            level(b, h, w * .794, d * .841, -side * w * .044, side * d * .034);
+        } else if (type == 6 || type == 7 || type == 8 || h >= 63.) {
+            form = Slab;
+            double base = storey(rng.range(.128, .273));
+            level(0., base, w, d);
+            double x = rng.range(landing ? .816 : .697, .954);
+            double z = rng.range(landing ? .831 : .742, .979);
+            level(base, h, w * x, d * z, side * w * (1. - x) * .393, -side * d * (1. - z) * .319);
+        } else {
+            form = Arcade;
+            double base = storey(rng.range(.385, .646));
+            level(0., base, w, d);
+            level(base, h, w * .957, d * .841, 0., side * d * .062);
+        }
+    }
+    if (landing) {
+        // The pre-existing 1.8 m maintenance deck, charging pad, donor
+        // parts and their stored positions must survive a skyline change.
+        lift = {{0., h, 0.}, {w * .44, 1.8, d * .54}};
+        return;
+    }
+    const Mass& top = parts[count - 1];
+    const V span = top.size;
+    V mid{top.base.x, h, top.base.z};
+    if (form != Shed || type == 3) {
+        double u = rng.range(.195, .388), v = rng.range(.178, .366);
+        lift = {mid + V{side * span.x * .193, 0., -span.z * .168},
+                {span.x * u, rng.range(1.31, 1.913), span.z * v}};
+    }
+    if (h > 83. && (seed & 3u) == 0)
+        antenna = rng.range(4.85, 11.75);
+    if ((seed >> 3) % 5u == 1u || (business && ((seed >> 2) % 3u == 0))) {
+        // Physical footprints follow the small shared roof meshes.
+        static constexpr std::array<Kit, 8> inventory{Handler, Vents,  Cistern, Handler,
+                                                      Cooling, Aerial, Cooling, Vents};
+        kit = inventory[(seed >> 13) & 7u];
+        const V sizes[] = {{},
+                           {2.8, 1.2, 1.8},
+                           {1.84, 2.43, .84},
+                           {3.598, 4.924, 2.645},
+                           {3.3, 1.62, 2.28},
+                           {1.18, 1.406, 1.30}};
+        plant = {mid + V{-side * span.x * .27, 0., span.z * .189}, sizes[kit]};
+    }
 }
 Prop vegetation(int i, int j) {
     Random rng{hash2(i, j)};
@@ -361,6 +500,12 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
                                                      : step > 64      ? terrainOnly(u, v)
                                                      : portDeck(u, v) ? -.14
                                                                       : earthKnot(u, v, &road, true));
+            if (!site && v > Esplanade::back && Esplanade::covers(u, v)) {
+                // Keep fill behind the retaining wall below the concrete,
+                // with the far seam meeting the through-road at grade.
+                float& fill = height[(j + 1) * stride + i + 1];
+                fill = std::min(fill, float(Esplanade::height(u, v) - .118));
+            }
             if (i < 0 || i >= samples || j < 0 || j >= samples)
                 continue;
             // Signed distances around the centreline preserve a subpixel stripe.

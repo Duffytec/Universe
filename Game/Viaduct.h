@@ -20,6 +20,7 @@ struct BridgeSpan {
     static constexpr double rail = 1.87;
     static constexpr double kerb = .094;
     static constexpr double top = .045;
+    static constexpr double thickness = .59;
     V across() const {
         V d = b - a;
         return unit(V{d.z, 0., -d.x});
@@ -36,6 +37,7 @@ struct BridgeSpan {
         return smooth((near * flat(a, b) - 1.1) / 8.9);
     }
 };
+double bridgeCeiling(V centre, double radius);
 struct Pier {
     V centre;
     double radius;

@@ -2,6 +2,7 @@
 #include "Suburbs.h"
 #include "Quarters.h"
 #include "Wharf.h"
+#include "Promenade.h"
 #include <cstdio>
 
 namespace tide {
@@ -188,18 +189,25 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
                     }
             }
         }
-        if (span > 1430. || b.port >= 0) {
-            V p = project(b.port >= 0 ? b.point(0., 32.) : b.edge);
+        if (b.port < 0 && span < 5350.) {
+            for (int side : {-1, 1}) {
+                auto road = Esplanade::route(side);
+                for (int j = 1; j < int(road.size()); ++j)
+                    stroke(road[j - 1], road[j], std::max(1.23, 2. * Esplanade::half * pixel), spur);
+            }
+        }
+        {
+            V p = project(b.port >= 0 ? b.point(0., 32.) : Esplanade::cargo());
             if (p.x < 16. || p.x > pane - 16. || p.y < 81. || p.y > height - 72.)
                 return;
             bool hot = false;
             bool close = span < 1430.;
-            if (b.port >= 0 && opacity > .18 && ui.roadMode(g) && !ui.search) {
+            if (opacity > .18 && ui.roadMode(g) && !ui.search) {
                 hot = hotspot(p.x - 17., p.y - 17., 34., 34., townPin + int(ui.roadPins.size()));
-                ui.roadPins.push_back(b.start);
+                ui.roadPins.push_back(b.port >= 0 ? b.start : Esplanade::cargo());
             }
             if (hot) {
-                auto label = placeName(townSites()[b.place]) + "港区";
+                auto label = b.port < 0 ? "西岸货运港" : placeName(townSites()[b.place]) + "港区";
                 auto w = measure(label, 14.);
                 double x = std::clamp(p.x, 10. + w * .5, std::max(10. + w * .5, pane - 10. - w * .5));
                 double y = p.y < 111. ? p.y + 26. : p.y - 26.;

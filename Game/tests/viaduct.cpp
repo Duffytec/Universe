@@ -7,7 +7,73 @@
 #include <chrono>
 using namespace tide;
 
+// Run each rigid body through a level and a banked collision. The
+// free passage, retreat and landing use normal player controls.
+bool underpass(V p, V across, double top, double ceiling) {
+    double smallestGap = 99., landing = 0.;
+    for (int type = 0; type < Quad::Count; ++type)
+        for (int test = 0; test < 5; ++test) {
+            Game g;
+            startExercise(g, Exercise::Quad);
+            V start = p;
+            start.y = ceiling - 1.52;
+            if (test == 2)
+                start.y = top + .573;
+            if (test == 3)
+                start.y = ceiling - .84;
+            if (test == 4) {
+                start -= across * 9.;
+                start.y = ceiling - 1.62;
+            }
+            g.drone = {start, azimuth(across)};
+            auto& q = g.quad;
+            q.type = Quad::Platform(type);
+            q.start(g.drone);
+            q.select(test < 3 ? Quad::Rates : Quad::Height, g.drone);
+            if (test == 1)
+                q.q = Quaternion::axis({0., 0., 1.02});
+            if (test < 2 || test == 3)
+                q.velocity.y = 6.76;
+            Control c;
+            c.collective = test == 2 ? .047 : .47;
+            if (test == 4)
+                c.move = .454;
+            double peak = 0.;
+            const auto& spec = q.spec();
+            int ticks = test < 2 ? 53 : test == 4 ? 1200 : 240;
+            for (int i = 0; i < ticks; ++i) {
+                if (test == 3 && i > 44)
+                    c.lift = -.31;
+                g.step(c);
+                V pos = g.drone.pos;
+                peak = std::max(peak, q.impact);
+                if (test == 4 && (pos - start).Dot(across) > 19.)
+                    break;
+                if (test < 2) {
+                    V up = q.q.local({0., 1., 0.});
+                    double tip = spec.radius * std::hypot(up.x, up.z);
+                    double highest = spec.crown.Dot(up);
+                    for (int blade = 0; blade < 4; ++blade)
+                        highest = std::max(highest, spec.hub(blade).Dot(up) + tip);
+                    smallestGap = std::min(smallestGap, ceiling - pos.y - highest);
+                }
+            }
+            V end = g.drone.pos;
+            if (test == 2)
+                landing = std::max(landing, std::abs(end.y - top - spec.skids));
+            if ((test < 2 && peak < .18) || (test == 2 && length(q.velocity) > .08) ||
+                (test == 3 && (peak < .18 || end.y > start.y - .33)) ||
+                (test == 4 && (peak > .01 || (end - start).Dot(across) < 18.95)))
+                return false;
+        }
+    std::cout << "Overhead contact, 3 aircraft, 15 runs, minimum clearance " << smallestGap
+              << " m, peak skid error " << landing << " m\n";
+    return smallestGap >= -.0001 && landing < .002;
+}
+
 bool exerciseChannel() {
+    if (!underpass({-99., 0., -81.}, {0., 0., 1.}, 8.791, 7.32))
+        return false;
     for (int mode = 0; mode < 3; ++mode) {
         Game g;
         startExercise(g, Exercise::Channel);
@@ -20,6 +86,11 @@ bool exerciseChannel() {
         if (spans.size() != 1)
             return false;
         auto& span = spans.front();
+        if (mode == 0) {
+            V p = span.edge(0., .51);
+            if (!underpass(p, span.across(), p.y + span.top, p.y + span.top - span.thickness))
+                return false;
+        }
         V pier = span.pile(1);
         if (mode == 1) {
             hull.p = pier - axis * 10.;
