@@ -1,3 +1,4 @@
+#include "ArtInput.h"
 #include "Landscape.h"
 #include "BlockTexture.h"
 #include "Forecourt.h"
@@ -163,14 +164,14 @@ void atlas(std::filesystem::path data) {
     }
     const auto path = data / "grove.bin";
     require(std::filesystem::file_size(path) < 5200000, "vegetation disk budget");
-    std::ifstream f(path, std::ios::binary);
+    ArtInput f(path);
     char header[8];
     require(f.read(header, 8) && std::string(header, 8) == "FTTREE02", "tree header");
     for (int i = 0; i < 4; ++i) {
         uint32_t counts[2];
         f.read((char*)counts, 8);
         require(counts[0] > 0 && counts[0] < 65536 && counts[1] > 0 && counts[1] <= 60000, "mesh bounds");
-        f.seekg(16 * counts[0] + 2 * counts[1], std::ios::cur);
+        f.ignore(16 * counts[0] + 2 * counts[1]);
     }
     std::array<uint8_t, 63 * 4> rect{};
     f.read((char*)rect.data(), rect.size());

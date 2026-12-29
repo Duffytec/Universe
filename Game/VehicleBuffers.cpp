@@ -1,3 +1,4 @@
+#include "ArtInput.h"
 #include "Render.h"
 #include "Signs.h"
 #include "BlockTexture.h"
@@ -8,7 +9,7 @@
 
 namespace tide {
 void Render::loadWalls(const fs::path& assets) {
-    std::ifstream input(assets / "data" / "walls.bin", std::ios::binary);
+    ArtInput input(assets / "data" / "walls.bin");
     char tag[8];
     uint32_t header[3];
     if (!input.read(tag, 8) || std::string(tag, 8) != "FTWALL01" ||
@@ -18,7 +19,7 @@ void Render::loadWalls(const fs::path& assets) {
     std::ifstream board(assets / "data" / "shops.bin", std::ios::binary);
     // Eight shop elevations use the same two samplers and mip layout.
     // Appending both arrays keeps the lettering index relative to wallColor.
-    std::ifstream shops(assets / "data" / "arcades.bin", std::ios::binary);
+    ArtInput shops(assets / "data" / "arcades.bin");
     if (!shops.read(tag, 8) || std::string(tag, 8) != "FTDELI01")
         throw std::runtime_error("Missing or invalid arcades.bin");
     const auto places = Signs::header(board);
@@ -76,7 +77,7 @@ void Render::loadWalls(const fs::path& assets) {
     checkGL("building materials");
 }
 void Render::loadVehicles(const fs::path& assets) {
-    std::ifstream input(assets / "data" / "vehicles.bin", std::ios::binary);
+    ArtInput input(assets / "data" / "vehicles.bin");
     auto expect = [](bool ok) {
         if (!ok)
             throw std::runtime_error("Missing or invalid vehicles.bin");

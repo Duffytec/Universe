@@ -1,3 +1,4 @@
+#include "ArtInput.h"
 #include "Palette.h"
 #include "RoofDock.h"
 #include <fstream>
@@ -38,7 +39,7 @@ uint32_t codepoint(std::string_view& s) {
 } // namespace
 void Hud::init(const fs::path& assets, Render& render) {
     engine = &render;
-    std::ifstream f(assets / "data" / "glyphs.bin", std::ios::binary);
+    ArtInput f(assets / "data" / "glyphs.bin");
     auto read = [&](auto& a) { f.read(reinterpret_cast<char*>(&a), sizeof(a)); };
     uint32_t w, h, n;
     read(w);
@@ -57,8 +58,8 @@ void Hud::init(const fs::path& assets, Render& render) {
     }
     std::vector<char> pixels(w * h);
     f.read(pixels.data(), w * h);
-    if (!f)
-        throw std::runtime_error("Short font atlas");
+    if (!f || f.peek() != EOF)
+        throw std::runtime_error("Incorrect font atlas size");
     atlas = texture(GL_R8, GL_UNSIGNED_BYTE, GL_RED, w, h, pixels.data(), false, true);
     program.init(assets / "shaders", "hud.vert", "hud.frag");
     program.use();

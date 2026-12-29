@@ -1,3 +1,4 @@
+#include "ArtInput.h"
 #include "Districts.h"
 #include "Signs.h"
 #include "BlockTexture.h"
@@ -27,7 +28,7 @@ void checkTitle(const std::vector<uint8_t>& image, unsigned code, unsigned row) 
     require(live >= 6, "empty shop name");
 }
 void checkStock(const std::filesystem::path& root) {
-    std::ifstream shops(root / "arcades.bin", std::ios::binary);
+    ArtInput shops(root / "arcades.bin");
     char magic[8];
     require(shops.read(magic, 8) && std::string(magic, 8) == "FTDELI01", "shop materials header");
     std::vector<uint8_t> data, rgb;

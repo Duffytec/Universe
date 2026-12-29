@@ -1,3 +1,4 @@
+#include "ArtInput.h"
 #include "Render.h"
 #include "BlockTexture.h"
 #include "NightStreets.h"
@@ -196,7 +197,7 @@ void PlanetMaps::assign(const Program& program) {
 void PlanetMaps::init(const fs::path& data) {
     // Slots 10..12 stay bound for the lifetime of the renderer. Each array
     // shares one mip chain across the chart and the flight programs.
-    std::ifstream in(data / "planets.bin", std::ios::binary);
+    ArtInput in(data / "planets.bin");
     auto read = [&](void* to, size_t count) {
         if (!in.read(static_cast<char*>(to), std::streamsize(count)))
             throw std::runtime_error("Missing or incomplete planets.bin");
@@ -247,7 +248,7 @@ void PlanetMaps::init(const fs::path& data) {
     // Share the same RGTC1 storage across charts, cruise, air and lunar views.
     // Upload one image at a time. No second full 4K staging area.
     constexpr GLenum target = GL_TEXTURE_2D_ARRAY;
-    std::ifstream lights(data / "night.bin", std::ios::binary);
+    ArtInput lights(data / "night.bin");
     std::ifstream clouds(data / "clouds.bin", std::ios::binary);
     glActiveTexture(GL_TEXTURE14);
     glGenTextures(1, &resources[3]);
@@ -262,7 +263,8 @@ void PlanetMaps::init(const fs::path& data) {
         buffer.resize(size);
         glCompressedTexImage3D(target, i, GL_COMPRESSED_RED_RGTC1, w, h, 2, 0, 2 * size, nullptr);
         for (int layer = 0; layer < 2; ++layer) {
-            auto& source = layer ? clouds : lights;
+            std::istream& source =
+                layer ? static_cast<std::istream&>(clouds) : static_cast<std::istream&>(lights);
             if (!source.read(reinterpret_cast<char*>(buffer.data()), size))
                 throw std::runtime_error(layer ? "Missing or incomplete clouds.bin"
                                                : "Missing or incomplete night.bin");
@@ -485,7 +487,7 @@ void Render::surfaceMaterials(const fs::path& assets) {
     checkGL("surface materials");
 }
 void Render::loadFleet(const fs::path& assets) {
-    std::ifstream f(assets / "data" / "fleet.bin", std::ios::binary);
+    ArtInput f(assets / "data" / "fleet.bin");
     char header[4];
     uint32_t count = 0;
     auto read = [&](uint32_t& n) { return bool(f.read(reinterpret_cast<char*>(&n), 4)); };

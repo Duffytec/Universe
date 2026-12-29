@@ -1,3 +1,4 @@
+#include "ArtInput.h"
 #include "Optics.h"
 #include <fstream>
 #include <stdexcept>
@@ -89,7 +90,7 @@ std::vector<float> rayAtlas() {
 // The Gaia background can be shared by all three paths at this resolution.
 // The orbital views keep their own nearby star colours and parallax.
 Sidereal loadSidereal(const std::filesystem::path& folder) {
-    std::ifstream src(folder / "milky.bin", std::ios::binary);
+    ArtInput src(folder / "milky.bin");
     Sidereal field(skyWidth * skyHeight * 9 / 8);
     if (!src.read(reinterpret_cast<char*>(field.data()), field.size()) ||
         src.peek() != std::char_traits<char>::eof())

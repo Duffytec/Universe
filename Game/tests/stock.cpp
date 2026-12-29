@@ -1,3 +1,4 @@
+#include "ArtInput.h"
 #include "Stock.h"
 #include "Scene.h"
 #include <chrono>
@@ -23,7 +24,7 @@ bool rejects(const std::string& record) {
 int main(int argc, char** argv) {
     auto path =
         (argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("Game/data")) / "vehicles.bin";
-    std::ifstream in(path, std::ios::binary);
+    ArtInput in(path);
     stockmesh::Reader r;
     auto start = std::chrono::steady_clock::now();
     r.open(in);
@@ -47,11 +48,12 @@ int main(int argc, char** argv) {
         maximum = std::max(maximum, r.vertices.capacity() + r.indices.capacity() * 2 + r.scratch.capacity());
     }
     auto time = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
-    if (size_t(in.tellg()) + r.file.textureBytes() != std::filesystem::file_size(path))
+    if (!in.ignore(std::streamsize(r.file.textureBytes())) || size_t(in.gcount()) != r.file.textureBytes() ||
+        in.peek() != EOF)
         return 4;
-    in.seekg(0);
+    ArtInput records(path);
     std::string bytes(first, '\0');
-    in.read(bytes.data(), std::streamsize(first));
+    records.read(bytes.data(), std::streamsize(first));
     for (size_t i : {size_t(0), sizeof(stockmesh::Header), first - 1})
         if (!rejects(bytes.substr(0, i)))
             return 5;

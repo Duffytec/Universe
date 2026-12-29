@@ -1,3 +1,4 @@
+#include "ArtInput.h"
 #include "Render.h"
 #include "BlockTexture.h"
 #include <fstream>
@@ -5,7 +6,7 @@
 
 namespace tide {
 void Grove::init(const fs::path& data, bool compressed) {
-    std::ifstream file(data / "grove.bin", std::ios::binary);
+    ArtInput file(data / "grove.bin");
     auto read = [&](void* dst, size_t bytes) {
         if (!file.read(static_cast<char*>(dst), bytes))
             throw std::runtime_error("Invalid grove.bin");

@@ -2,6 +2,8 @@
 
 Gameplay only reads the shipped `Game/data/vehicles.bin` and generated `Game/Vehicles.inc`, `Game/Roofs.inc`, `Game/Mooring.inc` and `Game/RobotJoints.inc`. Run these steps only to rebuild them. See [vehicle credits](../../data/NOTICE.md#imported-vehicles) and each upstream licence before redistributing anything. The raw artwork and build tools are separate from the game.
 
+After any rebuild, [pack the regenerated intermediate artwork](../../data/NOTICE.md#streaming-artwork) for distribution. All of the tools below can be used independently.
+
 ## Rebuild
 
 From the repository root with Python 3.12, a C++17 compiler, Blender 4.5.18 and the listed Python dependencies available, choose scratch directories for the third-party sources (`assets`) and object cache (`obj`).

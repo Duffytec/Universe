@@ -1,3 +1,9 @@
+## Streaming artwork
+
+The release stores `arcades`, `fleet`, `glyphs`, `grove`, `milky`, `night`, `planets`, `vehicles` and `walls` in independent lossless 64 KiB blocks. A block is empty, literal or compressed with [LZ4](https://github.com/lz4/lz4/tree/v1.10.0/lib). Original asset licences and credits below still apply. LZ4 for the player is from the upstream v1.10.0 release, distributed with [its BSD licence](https://github.com/lz4/lz4/blob/v1.10.0/lib/LICENSE) in `licenses/LZ4.txt`. The archive at `https://codeload.github.com/lz4/lz4/tar.gz/refs/tags/v1.10.0` has SHA-256 `537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b`.
+
+The individual tools below export the original intermediate formats. Both compressed and intermediate files load in the player. To pack after regenerating the art, run `python Game/tools/compact.py` with `imagecodecs==2026.11.11`. To update just one file, e.g. after adding menu glyphs, run `python Game/tools/compact.py glyphs`. The packer compares the decoded bytes before replacing each output. Pass `--check` to inspect an existing distribution and `--compare original/data` to also compare with a directory of intermediate files. The C++ `art_test` takes the packed and optional reference directories as positional arguments. Decoding takes place at load time, before the existing mesh and GPU texture readers.
+
 ## Star catalogue
 
 hyg41.bin and hyg41.txt are a filtered and repacked version of the [HYG Database v4.1 by David Nash / Astronomy Nexus](https://github.com/astronexus/HYG-Database/tree/c7f7f883fe678cc7680169a50ccd7dcc49b060ce/hyg/CURRENT).
