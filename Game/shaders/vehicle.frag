@@ -11,6 +11,7 @@ uniform sampler2D noiseMap;
 uniform sampler2DShadow shadow;
 uniform int pass, world,ascending,pilotCar;
 uniform int poleCount;
+uniform float lantern;
 uniform vec3 streetPoles[10];
 uniform vec3 eye,sun,cabinLight,ram,dial,planetDirection;
 uniform float planetFlux;
@@ -171,7 +172,7 @@ void main(){
             vec3 l=gap*inversesqrt(sq+.01);
             float irradiance=max(0.,dot(n,l));
             float coat=pow(max(0.,dot(reflect(-l,n),normalize(E-P))),46.);
-            result+=vec3(1.,.797,.601)*(.58*base*irradiance+.371*coat)*(1.-daylight)/(1.+.033*sq);
+            result+=vec3(1.,.797,.601)*(.58*base*irradiance+.371*coat)*lantern/(1.+.033*sq);
         }
     }
     if(yardLight[1].w>.5) result+=(base+.035)*yardPool(P,n)*(1.-daylight)*.94;

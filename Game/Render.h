@@ -231,7 +231,10 @@ struct Render {
     GLuint neighbourhood = 0;
     static constexpr int streetSpan = 7680;
     StreetAtlas streetAtlas;
-    GLuint streetArea = 0;
+    GLuint streetArea = 0, nightAtlas = 0;
+    V nightCorner{};
+    uint64_t nightSerial = 0;
+    void projectLights(const Scene::Urban&);
     bool surroundings = false, streamStreets = true;
     YardWindow yardAtlas;
     V streetCentre{};

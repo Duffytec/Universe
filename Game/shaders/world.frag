@@ -65,6 +65,9 @@ uniform float clearance,draft;
 uniform vec4 contacts[16];
 uniform int footprints,streetLamps,poleCount;
 uniform vec3 streetPoles[10];
+uniform sampler2D streetGlow;
+uniform vec4 lampGrid;
+uniform float lantern;
 uniform float crossingTime;
 uniform vec4 streetCars[10];
 out vec4 pixel;
@@ -1191,7 +1194,21 @@ void main(){
         result*=1.-ao*(1.-smoothstep(29.,42.,dist));
     }
     if(yardLight[1].w>.5 && kind!=1) result+=(base+.035)*yardPool(P,n)*(1.-day)*.867;
-    if(poleCount>0 && dist<87. && kind!=1){
+    // Nearby walls and the car use the live 3D lights. On horizontal
+    // street surfaces one filtered sample replaces the distant lamp loop.
+    float pooled=0.;
+    if(lampGrid.w>0. && dist>26. && n.y>.36 && (kind==15 || kind==19 || kind==5 || kind==35 ||
+       kind==37 || kind==45 || kind==48 || kind==6)){
+        pooled=smoothstep(26.,54.,dist);
+        vec2 uv=(P.xz-lampGrid.xy)*lampGrid.z;
+        float r=length(P.xz-eye.xz)/lampGrid.w;
+        if (r<1.){
+            float flux=3.2*textureLod(streetGlow,uv,0.).r;
+            float fall=1.-smoothstep(.663,1.,r);
+            result+=(base+.048)*vec3(1.,.802,.619)*(flux*lantern*fall*pooled*n.y);
+        }
+    }
+    if(poleCount>0 && dist<87. && kind!=1 && pooled<1.){
         vec3 pool=vec3(0.);
         for(int i=0;i<poleCount;++i){
             vec3 gap=streetPoles[i]-P;
@@ -1199,7 +1216,7 @@ void main(){
             float focus=max(.0,dot(n,gap))*inversesqrt(sq+.01);
             pool+=vec3(1.,.802,.619)*(focus*smoothstep(-.1,4.,gap.y)/(1.+.0194*sq))*(1.-smoothstep(236.,513.,sq));
         }
-        result+=(base+.048)*pool*(1.-day)*2.69*(1.-smoothstep(56.,87.,dist));
+        result+=(base+.048)*pool*lantern*2.69*(1.-smoothstep(56.,87.,dist))*(1.-pooled);
     }
     if(streetLamps>0 && dist<69. && (kind==45||kind==19||kind==4||kind==5||kind==6||kind==12||kind==15||kind==35||kind==37||kind==48)){
         vec3 pool=vec3(0.);
@@ -1246,7 +1263,7 @@ void main(){
         }
     }
     if(kind==1)result=mat.rgb*1.21+.12;
-    if(kind==42)result=mix(result,mat.rgb*1.21+.12,1.-smoothstep(-.127,.041,sun.y));
+    if(kind==42)result=mix(result,mat.rgb*1.21+.12,lantern);
 #ifndef HEIGHTFIELD
     if(kind==20 && n.y>.83){
         vec2 p=modelPos.xy;

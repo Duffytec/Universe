@@ -1,5 +1,6 @@
 #include "Render.h"
 #include "BlockTexture.h"
+#include "NightStreets.h"
 #include "Suburbs.h"
 #include "Wharf.h"
 #include "Forecourt.h"
@@ -812,6 +813,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     terrainProgram.set("rootMap", 9);
     for (auto* p : {&world, &terrainProgram}) {
         p->use();
+        p->set("streetGlow", 10);
         p->set("soilColor", 13);
         p->set("soilSlope", 14);
     }
@@ -1364,8 +1366,11 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     // No full-scene light pass for traffic, and no draw lists for far cars.
     std::array<float, 40> motors{};
     int numPoles = 0;
+    float lantern = !g.site() && g.streaming() ? NightStreets::power(light.y) : 0.f;
+    bool streetGlow =
+        lantern > 0.f && !pass && !s.urban.lights.empty() && nightAtlas && nightSerial == s.urban.serial;
     std::array<F, 10> lights;
-    if (!g.site() && g.streaming() && !pass && light.y < .18) {
+    if (!pass && lantern > 0.f) {
         F observer = floats(v.pos - shift);
         std::array<float, 10> ranks{};
         int limit = stats.quality == 2 ? 10 : stats.quality == 1 ? 6 : 3;
@@ -1534,6 +1539,13 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 static const std::array<float, 8> dark{};
                 auto& spot = !g.site() && g.streaming() && pass < 2 && light.y < .178 ? s.urban.yard : dark;
                 glUniform4fv(pr.get("yardLight[0]"), 2, spot.data());
+                if (&pr != &vehicle) {
+                    V delta = nightCorner - shift;
+                    constexpr double span = NightStreets::side * NightStreets::step;
+                    glUniform4f(pr.get("lampGrid"), float(delta.x), float(delta.z), float(1. / span),
+                                streetGlow ? float(NightStreets::reach(s.urban.quality)) : 0.f);
+                }
+                pr.set("lantern", lantern);
                 pr.set("poleCount", numPoles);
                 if (numPoles)
                     glUniform3fv(pr.get("streetPoles[0]"), numPoles, &lights[0].x);
@@ -1566,6 +1578,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         sample(1, shade.tex);
         sample(3, snow);
         sample(5, localMap && districtShade.tex ? districtShade.tex : shade.tex);
+        if (streetGlow)
+            sample(10, nightAtlas);
         sample(6, localMap ? neighbourhood : skyline);
     }
     for (auto& b : batch)
@@ -1879,6 +1893,23 @@ void Render::syncSnow(const SnowField& field, V shift, const Program& surface) {
     surface.set("trackOffset", float(std::remainder(shift.x, double(S::span))),
                 float(std::remainder(shift.z, double(S::span))));
 }
+void Render::projectLights(const Scene::Urban& city) {
+    if (city.lights.empty() || (nightAtlas && city.serial == nightSerial))
+        return;
+    NightStreets field(city.lights, city.centre, city.origin);
+    constexpr int side = NightStreets::side;
+    glActiveTexture(GL_TEXTURE10);
+    if (!nightAtlas)
+        nightAtlas = texture(GL_R8, GL_UNSIGNED_BYTE, GL_RED, side, side, field.image.data(), false, false);
+    else {
+        glBindTexture(GL_TEXTURE_2D, nightAtlas);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, side, side, GL_RED, GL_UNSIGNED_BYTE, field.image.data());
+    }
+    glActiveTexture(GL_TEXTURE0);
+    nightCorner = field.corner;
+    nightSerial = city.serial;
+}
+
 void Render::streamLand(const View& v, int site) {
     sample(2, landAtlas);
     constexpr int d = Landscape::samples;
@@ -2098,6 +2129,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             checkpoint(1);
             if (!g.site()) {
                 s.streets(v.pos, stats.quality, streamStreets);
+                if (NightStreets::power(groundLight.y) > 0.f)
+                    projectLights(s.urban);
                 if (g.mode == Mode::Drone && g.quad.live) {
                     // Only advertise one pad in the camera cone. This uses
                     // the published street batch, never a second town query.
@@ -2844,6 +2877,7 @@ Render::~Render() {
     glDeleteTextures(1, elevation);
     glDeleteTextures(1, &skins);
     glDeleteTextures(2, masonry);
+    glDeleteTextures(1, &nightAtlas);
     glDeleteTextures(1, &streetArea);
     glDeleteTextures(1, &skyline);
     glDeleteTextures(1, &neighbourhood);

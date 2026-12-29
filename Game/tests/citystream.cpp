@@ -1,6 +1,7 @@
 #include "Scene.h"
 #include "Practice.h"
 #include "PowerWay.h"
+#include "NightStreets.h"
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -417,13 +418,82 @@ void checkFittings() {
     require(sides == 15 && flights == 3, "insufficient contact coverage");
     std::cout << contacts << " fittings, " << flights << " underside, rail and landing runs\n";
 }
+void checkStreetGlow() {
+    using N = NightStreets;
+    static_assert(N::cells == 144 * 1024);
+    require(N::power(.17767) == 0.f && N::power(.041) == 0.f && N::power(-.127) == 1.f && N::power(0.) > 0.f &&
+                N::power(0.) < N::power(-.01),
+            "shared street light clock");
+    V focus(12782763.03, 62., -870001.782);
+    V origin = shift(focus);
+    std::vector<F> lights;
+    NightStreets off(lights, focus, origin);
+    require(std::all_of(off.image.begin(), off.image.end(), [](auto x) { return x == 0; }), "unlit road");
+    for (int z = 0; z < 4; ++z)
+        for (int x = 0; x < 4; ++x)
+            lights.push_back(floats(off.corner + V{235.5 + 69.75 * x, 6.37, 268.5 + 72.75 * z} - origin));
+    NightStreets a(lights, focus, origin);
+    // A floating origin shift must not move the projected light patterns.
+    V s{4096., 0., -4096.};
+    for (auto& f : lights)
+        f -= floats(s);
+    NightStreets b(lights, focus, origin + s);
+    require(a.image == b.image && a.corner == b.corner, "street lighting rebase");
+    double error = 0.;
+    int probes = 0;
+    for (auto l : lights) {
+        auto d = origin + s - a.corner;
+        double x = l.x + d.x, z = l.z + d.z;
+        for (int r = int(z / N::step) - 7; r <= int(z / N::step) + 7; ++r)
+            for (int c = int(x / N::step) - 7; c <= int(x / N::step) + 7; ++c) {
+                double dx = (c + .5) * N::step - x, dz = (r + .5) * N::step - z;
+                double sq = dx * dx + dz * dz + 6.37 * 6.37;
+                double power = 2.69 * 6.37 / sqrt(sq) * (1. - smooth((sq - 236.) / 277.)) / (1. + .0194 * sq);
+                error = std::max(error, std::abs(power - a.image[r * N::side + c] * N::peak / 255.));
+                ++probes;
+            }
+    }
+    require(error < .0064, "street light footprint filter");
+    lights.clear();
+    for (double x : {-600., -1., 0., 1152., 1278.})
+        for (double z : {-1000., -1., 0., 1152., 1630.})
+            for (int n = 0; n < 8; ++n)
+                lights.push_back(floats(a.corner + V{x, 5., z} - origin));
+    NightStreets clipped(lights, focus, origin);
+    require(clipped.image.front() == 255 && clipped.image.back() == 255 &&
+                clipped.image[N::side * 10 + 13] == 0,
+            "clipped or overflowing lamp");
+    Scene town;
+    StreetTour tour;
+    require(tour.select(matchPlace("Shanghai").front(), 27), "Shanghai tour");
+    tour.ride = StreetTour::Fly;
+    Game g;
+    tour.start(g);
+    visit(town, g.drone.pos, 2, false);
+    auto& batch = town.urban;
+    NightStreets field(batch.lights, batch.centre, batch.origin);
+    int remote = 0;
+    for (int r = 0; r < N::side; ++r)
+        for (int c = 0; c < N::side; ++c) {
+            if (field.image[r * N::side + c] < 18)
+                continue;
+            auto p = field.corner + V{(c + .5) * N::step, 0., (r + .5) * N::step};
+            if (flat(p, batch.centre) > 186. && flat(p, batch.centre) < 371.)
+                ++remote;
+        }
+    require(remote > 1100, "missing aerial street lighting");
+    std::cout << "Night lamps " << batch.lights.size() << ", " << remote << " lit samples beyond 186 m, "
+              << probes << " kernel probes, max flux error " << error << "\n";
+}
 void await(Scene& s) {
     require(s.cityJob.valid() && s.cityJob.wait_for(std::chrono::seconds(8)) == std::future_status::ready,
             "worker did not finish");
 }
 } // namespace
 int main(int argc, char** argv) {
+    loadLunarStates(argc > 1 ? argv[1] : "Game/data");
     loadRelief(argc > 1 ? argv[1] : "Game/data");
+    checkStreetGlow();
     checkParks();
     checkDistribution();
     checkDocks();

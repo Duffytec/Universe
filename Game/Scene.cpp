@@ -1525,8 +1525,13 @@ void vergeModel(Lists& draft, Scene::Urban& cache, PlantFn& plant, const Quarter
                 if (Verge::ground(pos))
                     plant(pos, h, turn, tone, kind);
             }
-            if (dist >= mid)
+            if (dist >= mid) {
+                // The distant footprint needs the arm tip, not another
+                // post, power line, ground query or collision body.
+                if (v.lamps & bit)
+                    cache.lights.push_back(floats(v.position(k, v.lampLine + 2.) - draft.origin));
                 continue;
+            }
             if (v.lamps & bit) {
                 V pos = v.position(k, v.lampLine);
                 if (Verge::ground(pos)) {
@@ -1539,8 +1544,7 @@ void vergeModel(Lists& draft, Scene::Urban& cache, PlantFn& plant, const Quarter
                         mast.u = Y.Cross(mast.w);
                         mast.stockPart(GridMast);
                         mast.box({0., 5.071, -1.088}, {.177, .031, .317}, V(.94, .903, .726), StreetLED);
-                        if (dist < 182.)
-                            cache.lights.push_back(floats(pos + mast.axis({0., 5.046, -1.088}) - draft.origin));
+                        cache.lights.push_back(floats(pos + mast.axis({0., 5.046, -1.088}) - draft.origin));
                     } else if (close)
                         lamp(pole);
                     else {
@@ -1548,7 +1552,7 @@ void vergeModel(Lists& draft, Scene::Urban& cache, PlantFn& plant, const Quarter
                         pole.rod(Y * 5.337, Y * 6.43 + X * 2., .065, pewter, Metal, Box);
                         pole.box({2., 6.41, 0.}, {1.215, .096, .204}, V(.89, .826, .741), StreetLED);
                     }
-                    if (!(way.slots & bit) && dist < 182.)
+                    if (!(way.slots & bit))
                         cache.lights.push_back(floats(pos + pole.axis({2., 6.37, 0.}) - draft.origin));
                 }
             }
@@ -2946,7 +2950,7 @@ struct CityBuilder {
                 continue;
             double ground = span.b.y - span.depth;
             bridgeModel(draft, span, dist, ground, detailed, middle);
-            if (dist < 160.) {
+            if (dist < 532.) {
                 int side = (span.index & 1) ? 1 : -1;
                 V lamp = span.edge(side * (span.width + span.rail), .032) + Y * 8.198 -
                          span.across() * (side * 1.571);
@@ -3202,18 +3206,19 @@ struct CityBuilder {
                                 if ((medium || u == 0 || (i + j) % 2 == 0) && (t.aridity < .74 || u == 0))
                                     plant(p, height + u * .461, i + j * 3.11 + u, .44 + .146 * u, 1);
                             }
-                            if (dist < 214.) {
-                                auto streetLight = [&](V point, double azimuth) {
+                            if (dist < 571.) {
+                                auto streetLight = [&](V point, double azimuth, bool render = true) {
                                     V p = centre + block.axis(point);
                                     Model pole(draft, p, t.yaw + azimuth);
-                                    lamp(pole);
+                                    if (render && dist < 214.)
+                                        lamp(pole);
                                     cache.lights.push_back(floats(p + pole.axis({2., 6.37, 0.}) - shift));
                                 };
                                 streetLight(verge + Z * (l * d * .21), l < 0 ? pi : 0.);
                                 streetLight(middlePoint + V(-l * w * .23, .113, l * (d * .5 - 1.52)),
                                             l * pi * .5);
-                                if (near && (i == 0 || i == -1))
-                                    streetLight(verge - Z * (l * d * .21), l < 0 ? pi : 0.);
+                                if (i == 0 || i == -1)
+                                    streetLight(verge - Z * (l * d * .21), l < 0 ? pi : 0., near);
                             }
                         }
                     }
@@ -3461,6 +3466,10 @@ struct CityBuilder {
                                   PavementSlab);
                         Forecourt plan(block, k, area->edges(block.cell));
                         V front = lot.base + plan.outward * (plan.depth * .5);
+                        if (dist < 571.) {
+                            V lamp = front + plan.outward * 1.24 + Y * (plan.cargo ? 4.17 : 2.73);
+                            cache.lights.push_back(floats(lamp - shift));
+                        }
                         if (dist < middle) {
                             bool close = dist < detailed;
                             Model entry(draft, front, azimuth(plan.outward));
@@ -3478,10 +3487,6 @@ struct CityBuilder {
                             }
                             if (b.graded() && std::abs(b.grade()) >= .169)
                                 flightOfSteps(entry, EntrySteps(block, k), close);
-                            if (dist < 182.) {
-                                V lamp = front + plan.outward * 1.24 + Y * (plan.cargo ? 4.17 : 2.73);
-                                cache.lights.push_back(floats(lamp - shift));
-                            }
                             if (plan.cargo && lot.roof.form == RoofSpec::Level &&
                                 eye.y >= lot.base.y + height - 3.) {
                                 worksRoof(house, lot, close, quality);
