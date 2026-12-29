@@ -1,55 +1,66 @@
 # Universe
 
-## 远潮 · 地月航行与潮汐
+## 远潮 · 轨道工坊
 
-人类消失后，昼岸港的列车还在发车。你可以去雪岭等日落，也可以回收物资，接管无人车，造出自己的飞船。穿过虫洞，在黑洞旁等一场大潮，把两只钟的记录带回地球。
+人类消失后，昼岸港的列车还在发车。开车穿过夜里的城市，去码头拆回一台旧电机。它能变成无人机上的一块支架，也能随你飞过土星，在黑洞旁边的海滩上等一场浪。
 
-![驾驶舱内穿越虫洞](docs/deep-tide/transit.jpg)
+![从夜海岸边看黑洞](docs/orbital-foundry/horizon.jpg)
 
-### 开始玩
+**Windows** 解压完整目录，双击 `far_tide.exe`。**Ubuntu** 在解压目录运行 `./far_tide`。保留同目录的 `data` 和 `shaders`。游戏离线运行。
 
-Windows 解压后双击 `far_tide.exe`。Linux 运行 `./far_tide`。完整保留 `data` 和 `shaders`，无需联网。
+[快速开始](Game/START.txt) · [全部操作和 60 个练习起点](Game/PLAY.md) · [画面与玩法](docs/OrbitalFoundry.md) · [性能实测](docs/OrbitalFoundry-performance.md) · [数据、模型与许可](Game/data/NOTICE.md)
 
-| 想做什么 | 操作 |
+### 第一次试玩
+
+| 想做什么 | 从主菜单出发 |
 |---|---|
-| 直接看穿越和巨浪 | 主菜单 **F10**。约 49 秒后自动交还控制。**F6** 返回原进度 |
-| 从港口出发 | **Enter** 开始或继续，靠近物资箱、制造台或飞船按 **E**。地球步行时 **P** 往返雪岭，按住 **T** 看昼夜 |
-| 看太阳、月球与行星 | **F6** 试飞，**M** 开星图。**G** 地月系，**Z** 距离比例，**Tab** 恒星图。选中天体后 **Enter** 近看，**F** 领航 |
-| 体验相对论飞行 | 深空 **W/S** 调速，**空格** 刹车，**X** 后视，右键环视，**R** 回到地球或当地行星 |
-| 看夜海的潮汐预报 | **F6 → F** 过虫洞，出洞后再按 **F** 着陆。**M → H** 发射卫星，完成测绘后按 **G**。拖动曲线，**Enter** 等待 |
-| 去比邻星 b | 试飞时在地球近轨按 **M → 2 → F**。正式进度需要先交回夜海记录 |
+| 开车穿过八车道 | **Tab → 车流 → 1** 进上海，**3** 看北京夜景。**W** 起步，**Tab** 进驾驶位。**M** 选目的地，**J** 自动驾驶。转向、踩油门或刹车接管 |
+| 去一座熟悉的城市 | **R → /** 搜索地名，**Enter** 预览。**1 / 2 / 3** 选步行、汽车、无人机。按 **Tab** 规划城际路线 |
+| 试试自己的零件 | **F12** 进入打印与装配。按 **B** 看示例，也可拖入可信的封闭模型。游戏按体积和所选材料扣除元素 |
+| 手动发射火箭 | **F7** 上发射台，**PgUp / PgDn** 换场，**U** 组装，**O** 设俯仰表。**空格** 待命，**Z** 满推，**空格** 分级 |
+| 设计轨道或穿过虫洞 | **F6** 进近地轨道，**O** 设计机动，**M** 打开星图。**Tab → 深空 → 2** 直接练穿越，**W / S** 进退，**A / D** 横移 |
+| 看浪把飞船掀翻 | **Tab → 深空 → 5**。进入后按 **2** 把返回舱横放，约八秒后看浪冲上岸。按 **4** 改为正对海浪，**3** 下水 |
+| 到外星地表 | **Tab → 远征**。**2** 飞过比邻星 b 的晨昏线，**3** 驾驶勘探车，**4** 看背面星空，**5** 去夜海 |
+| 开始生存 | **Enter** 开始或继续。在港口按 **E** 拆解、制造，**K** 采集，**I** 打印。**P** 往返雪岭 |
 
-[完整操作与存档](Game/PLAY.md) · [地图和物理模型](docs/DeepTide.md) · [性能实测](docs/DeepTide-performance.md) · [数据与许可](Game/data/NOTICE.md)
+**F6** 离开试玩，回到之前的进度。**Esc** 查看操作和设置。**F2** 隐藏界面，**F3** 查看性能。不同构建可能共用第三版存档，切回旧版前请先看[存档说明](Game/PLAY.md#存档与性能)。
 
-| 港口入夜 | 雪岭山谷 |
+| 上海的街区与公园 | 夜间车流 |
 |---|---|
-| ![港口](docs/deep-tide/harbour.jpg) | ![雪岭](docs/deep-tide/alpine.jpg) |
-| 地球地图 | 太阳系轨道 |
-| ![世界地图](docs/deep-tide/earth.jpg) | ![太阳系](docs/deep-tide/solar.jpg) |
-| 黑洞下的涌浪 | 潮汐预报 |
-| ![大浪](docs/deep-tide/tide.jpg) | ![预报](docs/deep-tide/forecast.jpg) |
+| ![上海街区](docs/orbital-foundry/ramps.jpg) | ![北京夜间驾驶](docs/orbital-foundry/traffic.jpg) |
+| **海上发射台** | **上升段** |
+| ![火箭仪表与分级](docs/orbital-foundry/launch.jpg) | ![进入大气稀薄区域](docs/orbital-foundry/ascent.jpg) |
+| **比邻星 b 的晨昏线** | **赤原上的勘探车** |
+| ![低空飞行](docs/orbital-foundry/twilight.jpg) | ![太阳能勘探车](docs/orbital-foundry/rover.jpg) |
 
 ### 自行构建
 
-游戏使用 C++17、CMake 3.16+ 与桌面 OpenGL 3.3。Linux 采用 X11，可安装 `pkg-config libpulse-dev` 启用音效。仓库内包含打包后的星表、地月星历、地形和贴图，构建无需 Python。下方原版说明列有基础系统依赖。
+游戏目标名为 `far_tide`，下方的 `universe` 是原版行星浏览器。游戏需要 C++17、CMake 3.16+ 和桌面 OpenGL 3.3。仓库内含转换后的资源、GLFW 和 GLEW。构建和普通游玩无需 Python。Linux 使用 X11，基础依赖见下方说明。安装 `pkg-config` 和 `libpulse-dev` 可启用 PulseAudio 音效。
+
+在仓库根目录执行以下命令。Windows 可使用 LLVM-MinGW 和 Ninja，在配置命令末尾添加 `-G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++`。
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build --target far_tide -j 4
-cmake --install build --prefix dist/DeepTide --component FarTide
+cmake --install build --prefix dist/OrbitalFoundry --component FarTide
 ```
 
-若要运行测试，继续构建测试程序。图形流程检查需要已登录的图形桌面，在当前目录写入 `run.log` 并使用临时进度。Windows 可用同目录的 `Benchmark.cmd` 测试 21 个视角。
+运行测试前先构建测试程序。图形检查需要已登录的图形桌面，使用临时进度，在当前目录写入 `run.log`。Windows 请给下方游戏文件名加上 `.exe`。
 
 ```sh
-cmake --build build --target mixer_test cosmos_test navigation_test relay_test flight_test -j 4
-ctest --test-dir build --output-on-failure
-./dist/DeepTide/far_tide --verify --width 1280 --height 720
+cmake --build build -j 4
+cd build
+ctest --output-on-failure -j 4
+../dist/OrbitalFoundry/far_tide --verify --width 1280 --height 720
 ```
 
-当前为离线单人原型。地球、夜海、赤原提供四个有限范围的地面区域。星表可浏览，飞船可在三个星系内巡航。外星地形、虫洞和回声星域是虚构设定。行星贴图改编自 [Solar System Scope / INOVE](https://www.solarsystemscope.com/textures/)，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。恒星目录改编自 [David Nash 的 HYG](https://github.com/astronexus/HYG-Database)，遵循 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。
+### 世界与数据
 
-第一版存档和交付目录单独保留。历史资料可查阅[原型设计](docs/FarTide.md)和[第一版性能记录](docs/Performance.md)。
+当前是离线单人原型。地球采用真实高程、气候和建成区数据，近景道路、港口与建筑按地点生成。可在地球、月球、夜海与赤原着陆。虫洞、回声星域、黑洞旁的着陆区和比邻星 b 的地貌均为游戏设定。太阳系其他行星可近航观测。
+
+行星贴图改编自 [Solar System Scope / INOVE](https://www.solarsystemscope.com/textures/)，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。星表改编自 [David Nash 的 HYG](https://github.com/astronexus/HYG-Database)，遵循 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。其余数据和模型的来源、改动与许可逐项列在[资源说明](Game/data/NOTICE.md)。
+
+早期版本可查阅[地月航行与潮汐](docs/DeepTide.md)、[第二版性能记录](docs/DeepTide-performance.md)、[第一版设计](docs/FarTide.md)和[第一版性能记录](docs/Performance.md)。
 
 ## 原版行星浏览器
 
