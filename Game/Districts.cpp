@@ -4,6 +4,7 @@
 #include "Viaduct.h"
 #include "Quarters.h"
 #include "Forecourt.h"
+#include "FittingContact.h"
 #include "Greenway.h"
 #include "Verge.h"
 #include "Suburbs.h"
@@ -2831,8 +2832,27 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
             }
         }
     }
-    if constexpr (overhead)
+    if constexpr (overhead) {
+        if (a.city) {
+            if (auto block = a.city->at(bin)) {
+                V origin = a.city->origin(bin);
+                for (int n = 0; n < 4; ++n) {
+                    auto& b = block->plots[n];
+                    if (b.storeys < 2 || b.storeys > 4)
+                        continue;
+                    V q = p - origin - V(b.x, b.altitude * .25, b.z);
+                    if (q.y > b.storeys * 3.16 + .73)
+                        continue;
+                    double outside = FittingContact::outside(q, b);
+                    if (outside < -radius || outside > radius + 1.36)
+                        continue;
+                    FittingContact::test<true>(best, *a.city, *block, b, block->lot(origin, n), q, radius,
+                                               false);
+                }
+            }
+        }
         return best;
+    }
     if (a.city)
         if (auto quarter = a.city->at(bin)) {
             V origin = a.city->origin(bin);
@@ -2913,7 +2933,7 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
                         }
                     }
                 }
-                double outside = std::max(std::abs(q.x) - b.width * .5, std::abs(q.z) - b.depth * .5);
+                double outside = FittingContact::outside(q, b);
                 if (q.y < -1. || outside > radius + 1.625)
                     continue;
                 if (q.y < 2.46 && outside > -.4) {
@@ -2927,6 +2947,9 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
                         }
                     }
                 }
+                if (q.y > 1.83 && b.storeys >= 2 && b.storeys <= 4 && outside >= -radius &&
+                    outside <= radius + 1.36)
+                    FittingContact::test<false>(best, *a.city, *quarter, b, lot, q, radius, landing);
                 if (outside > radius)
                     continue;
                 auto group = structure(lot);

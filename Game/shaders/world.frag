@@ -346,7 +346,7 @@ void main(){
             vec2 t=vec2(.5,.125);
             vec2 uvDx=dFdx(uv)*t,uvDy=dFdy(uv)*t;
             vec2 inner=clamp(uv,vec2(.022,.09),vec2(.978,.91));
-            vec3 address=vec3(start+inner*t,8.+float(page));
+            vec3 address=vec3(start+inner*t,float(textureSize(wallColor,0).z+page));
             float ink=textureGrad(wallGlass,address,uvDx,uvDy).r;
             float visible=(1.-smoothstep(.055,.196,fw.y/dim.y))*(1.-smoothstep(59.,105.,dist));
             ink*=visible*(1.-smoothstep(.476,.501,abs(uv.x-.5)));

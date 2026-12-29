@@ -12,7 +12,7 @@ void Render::loadWalls(const fs::path& assets) {
     char tag[8];
     uint32_t header[3];
     if (!input.read(tag, 8) || std::string(tag, 8) != "FTWALL01" ||
-        !input.read(reinterpret_cast<char*>(header), 12) || header[0] != 8 || header[1] != 512 ||
+        !input.read(reinterpret_cast<char*>(header), 12) || header[0] != 13 || header[1] != 512 ||
         header[2] != 256)
         throw std::runtime_error("Missing or invalid walls.bin");
     std::ifstream board(assets / "data" / "shops.bin", std::ios::binary);

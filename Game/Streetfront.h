@@ -11,6 +11,58 @@ struct Streetfront {
         : seed(id * 0x27d4eb2du), zone(block.climate), family(block.finish) {
         seed ^= seed >> 15;
     }
+    // The regional preset biases the choice. Neighbouring lots keep their
+    // own fenestration and finishes, even across floating-origin shifts.
+    enum : unsigned { Standard = 0, Precast = 1, Stone = 17, Boards = 18 };
+    unsigned facade(const Quarter::Plot& b, unsigned language) const {
+        if (b.layer >= 6 || b.layer == 2 || b.layer == 3)
+            return Standard;
+        bool eastern = language >= 1 && language <= 7;
+        bool southern = language == 8 || zone == Quarter::Dry;
+        bool historic = (language >= 9 && language <= 13) || language == 15;
+        unsigned roll = (seed >> 15) % 100u;
+        if (!historic && b.storeys >= 2 && b.storeys <= 4 &&
+            roll < (eastern                  ? 77u
+                    : southern               ? 48u
+                    : zone == Quarter::Humid ? 42u
+                                             : 6u))
+            return Precast + ((seed >> 5) & 15u);
+        if (b.layer < 2 && b.storeys <= 3 && !southern && !eastern && language != 12 &&
+            roll >= (zone == Quarter::Cold ? 46u
+                     : historic            ? 85u
+                                           : 71u))
+            return Boards;
+        if (b.storeys >= 2 && !eastern && roll < (historic ? 53u : southern ? 73u : 37u))
+            return Stone;
+        return Standard;
+    }
+    static bool modular(unsigned profile) { return profile >= Precast && profile < Stone; }
+    // Paired with the column and storey selection in facade.glsl.
+    // Vertical service risers stay in one stack, never in the ground-floor doorway.
+    static unsigned unit(unsigned key, int column, int level) {
+        if (level == 0)
+            return 0;
+        int stack = (column * 5 + int(key) * 3) % 11;
+        if (stack == 5 && level > 1)
+            return 3;
+        if ((stack == 2 || stack == 6 || stack == 8) && level > 1)
+            return 2;
+        return (stack + level * 3 + int(key)) % 7 < 2 ? 1 : 0;
+    }
+    // Feet of a storey refer to the finished floor. The plinth continues
+    // 32 cm below grade. Keep this fit in sync with facade.glsl.
+    struct Elevation {
+        double height, band;
+        int levels;
+        explicit Elevation(const Parcel& lot) {
+            height = structure(lot).masses[0].size.y - ridge(lot);
+            levels = std::max(1, int(std::floor((height + .32) / 3.16 + .405)));
+            band = (height + .32) / levels;
+        }
+        static int columns(double span) { return std::max(1, int(std::floor(span / 6. + .5))); }
+        double foot(int level) const { return band * level - .32; }
+        static constexpr double offset = .009;
+    };
     V render(V tone, int layer) const {
         if (layer > 5 || layer == 2 || layer == 3)
             return tone;
@@ -52,6 +104,29 @@ struct Streetfront {
                     plot.ramp != Quarter::Plot::terrace && (!plot.graded() || std::abs(plot.grade()) < .082) &&
                     (plot.layer < 2 || plot.layer == 4 || plot.layer == 5) && ((hash >> 17) & 15u) < chance;
         return {normal, w, d, gap, active, shop};
+    }
+    // Low five bits select a cladding. Four more tell the shader which
+    // faces have real fittings. The rest use an orthographic projection.
+    unsigned dress(unsigned profile, const Quarter::Plot& plot, unsigned edges, V delta, int quality) const {
+        if (!modular(profile))
+            return profile;
+        // Include the largest stale-centre radius of the moving cache so
+        // even economy settings show the geometry beside the player.
+        const double range = quality == 2 ? 117. : quality == 1 ? 89. : 68.;
+        if (std::abs(delta.x) > range + .5 * plot.width || std::abs(delta.z) > range + .5 * plot.depth ||
+            delta.y > range + plot.storeys * 3.16 || delta.y < -range)
+            return profile;
+        unsigned code = profile;
+        for (int side = 0; side < 4; ++side) {
+            auto f = face(plot, edges, side);
+            if (!f.active)
+                continue;
+            double front = delta.Dot(f.normal) - .5 * f.depth;
+            double beside = std::max(0., std::abs(delta.z * f.normal.x - delta.x * f.normal.z) - .5 * f.span);
+            if (front * front + beside * beside <= range * range)
+                code |= 32u << side;
+        }
+        return code;
     }
 };
 } // namespace tide

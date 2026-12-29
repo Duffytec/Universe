@@ -655,13 +655,32 @@ void shopBays(Model& m, const Streetfront& style, double w, double h, bool door,
         }
     }
 }
+// Fittings are shared instances, never cut into a second building mesh.
+void windowFittings(Model& m, unsigned profile, double w, const Streetfront::Elevation& floors) {
+    const int bays = floors.columns(w);
+    const double width = w / bays;
+    static constexpr Shape models[]{WindowCooler, WindowCage, WindowTerrace, WindowPlant};
+    for (int k = 0; k < bays; ++k) {
+        double x = (k + .5) * width - w * .5;
+        for (int floor = 1; floor < floors.levels; ++floor) {
+            auto type = models[Streetfront::unit(profile, k, floor)];
+            const auto& part = stock(type);
+            const double scaleX = width / 6., scaleY = floors.band / 3.;
+            V pivot(x + part.centre.x * scaleX, floors.foot(floor) + part.centre.y * scaleY,
+                    part.centre.z - floors.offset);
+            V span(part.span.x * scaleX, part.span.y * scaleY, part.span.z);
+            m.box(pivot, span, V(.923 + .049 * ((profile + k) % 4)), Finish, type);
+        }
+    }
+}
 void streetElevation(Model& house, const Parcel& lot, const Quarter::Plot& plot, const Forecourt& plan,
                      const Streetfront& style, unsigned edges, double dist, bool close, int quality,
-                     unsigned language) {
+                     unsigned language, unsigned dressed) {
     if (plan.cargo || plan.shop || plot.storeys < 2)
         return;
-    const double height = lot.size.y - ridge(lot);
-    const double band = (height + .32) / std::max(1, int(std::floor((height + .32) / 3.16 + .405)));
+    const unsigned profile = dressed & 31u;
+    Streetfront::Elevation floors(lot);
+    const double height = floors.height, band = floors.band;
     const V limestone(.729, .697, .633), metal(.186, .209, .212);
     V trim = mix(limestone, style.enamel(), .34);
     for (int side = 0; side < 4; ++side) {
@@ -674,12 +693,19 @@ void streetElevation(Model& house, const Parcel& lot, const Quarter::Plot& plot,
         Model m(house.list, p, azimuth(part.normal));
         if (part.retail)
             shopBays(m, style, w, band, door, close, quality, language);
+        if (Streetfront::modular(profile)) {
+            if (dressed & (32u << side))
+                windowFittings(m, profile, w, floors);
+            if (close && quality > 0)
+                m.box({0., height - .135, -.071}, {w + .105, .146, .187}, trim, Concrete);
+            continue;
+        }
         if (dist > 248. && !close)
             continue;
         auto roll = style.seed ^ ((unsigned(side) + 1) * 0xb5297a4du);
-        bool arcade = (roll & 7u) < (style.zone == Quarter::Cold ? 3u : 5u);
+        bool arcade = profile != Streetfront::Boards && (roll & 7u) < (style.zone == Quarter::Cold ? 3u : 5u);
         // Match the integral room pitch used for the window atlas.
-        int rooms = std::max(1, int(std::floor(w / 3.09 + .5)));
+        int rooms = std::max(1, int(std::floor(w / (profile == Streetfront::Boards ? 2.64 : 3.09) + .5)));
         double pitch = w / rooms;
         int per = std::clamp(int((w + 3.) / 12.), 1, 5);
         if (arcade && plot.storeys <= 8) {
@@ -821,7 +847,7 @@ void ledges(Model& m, double w, double h, double d, int layer, V frame, int qual
 // The silhouette and stepped roofline are independent of quality and distance.
 // Furnish the roofs and balconies only where those pieces can be resolved.
 void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame, double distance, double eye,
-               bool near, bool medium, int quality, bool district = false) {
+               bool near, bool medium, int quality, bool district = false, unsigned facade = 0) {
     auto shape = structure(lot);
     bool office = lot.use == Use::Business, house = lot.use == Use::House, factory = lot.use == Use::Works;
     for (int k = 0; k < shape.walls; ++k) {
@@ -837,6 +863,7 @@ void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame
         V color = podium ? mix(tone, V(1.24, 1.198, 1.14), .67) : tone * (k && office ? .932 + .027 * k : 1.);
         double h = size.y;
         m.box(Y * ((h - extend) * .5), {size.x, h + extend, size.z}, color, wallFinish(cladding));
+        m.list[Box].back().mat += float(k ? (facade & 31u) : facade) / 1024.f;
         if (house || lot.roof.form != RoofSpec::Level) {
             pitchedRoof(m, lot, cap, frame, eye, near, medium, quality);
             if (!house && !factory && near && !(district && cladding < 2))
@@ -3182,13 +3209,19 @@ struct CityBuilder {
                     high = std::max(high, lot.base.y + lot.size.y + 4.);
                     Random r{lot.id};
                     Streetfront elevation(block, lot.id);
+                    unsigned profile = elevation.facade(b, area->lettering);
                     V paint = elevation.render(mineral(b.layer, r), b.layer);
+                    if (Streetfront::modular(profile))
+                        paint = mix(paint, V(1.32, 1.34, 1.31), .751);
+                    else if (profile == Streetfront::Boards)
+                        paint = mix(paint, V(1.286, 1.271, 1.25), .31);
                     Model house(draft, lot.base);
                     double height = lot.size.y;
                     if (dist > 1230.) {
                         double skirt = dist < 1920. ? 2.2 : 8.;
                         house.box(Y * ((height - skirt) * .5), {lot.size.x, height + skirt, lot.size.z}, paint,
                                   wallFinish(b.layer));
+                        house.list[Box].back().mat += float(profile) / 1024.f;
                         continue;
                     }
                     V frame = mix(V(.34, .32, .29), V(.81, .79, .755), r.next());
@@ -3198,8 +3231,10 @@ struct CityBuilder {
                     if (lot.roof.form == RoofSpec::Level &&
                         (lot.use == Use::Works || block.climate == Quarter::Dry))
                         cap = mix(cap, roofColour(lot, cap), .62);
+                    unsigned dressed =
+                        elevation.dress(profile, b, area->edges(block.cell), eye - lot.base, quality);
                     apartment(house, lot, b.layer, paint, cap, frame, dist, eye.y - lot.base.y, dist < detailed,
-                              dist < middle, quality, true);
+                              dist < middle, quality, true, dressed);
                     if (dist < 710.) {
                         auto size = lot.size;
                         house.box(Y * (-.173), {size.x + 3.25, .447, size.z + 3.25}, V(.438, .44, .429),
@@ -3211,7 +3246,7 @@ struct CityBuilder {
                             Model entry(draft, front, azimuth(plan.outward));
                             threshold(entry, plan, lot, frame, close, quality);
                             streetElevation(house, lot, b, plan, elevation, area->edges(block.cell), dist,
-                                            close, quality, area->lettering);
+                                            close, quality, area->lettering, dressed);
                             if (close && plan.shop && plan.front > 7.54)
                                 nameplate(entry, {0., 3.148, -1.393}, std::min(6.24, plan.front * .519), .687,
                                           elevation.enamel(), area->lettering, (lot.id >> 10));
@@ -3315,9 +3350,12 @@ struct CityBuilder {
                     if (dist < 194.)
                         for (int k = Apex; k <= CityCarTyre; ++k)
                             save(k);
-                    if (dist < detailed)
+                    if (dist < detailed) {
                         for (int k = StreetBench; k <= StreetBin; ++k)
                             save(k);
+                    }
+                    for (int k = WindowCooler; k <= WindowPlant; ++k)
+                        save(k);
                 }
             }
     }

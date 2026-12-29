@@ -73,7 +73,7 @@ void main(){
     vec3 paint=trim*albedo;
     if(effect==1)paint=paintedSurface.rgb;
     if(effect==16)paint*=paintedSurface.rgb;
-    bool building=effect==12||effect==13||effect==15||panel||tile||effect==84;
+    bool building=effect==12||effect==13||effect==15||effect==18||panel||tile||effect==84;
     if(building)paint*=paintedSurface.rgb;
     int lamps=int(paintedSurface.w+.5);
     float metallic=finish.y,rough=max(.09,finish.x);

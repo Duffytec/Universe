@@ -239,6 +239,8 @@ def main():
         robots(bank,root,work)
         from quay import quay
         quay(bank,root,work,components)
+        from fittings import fittings
+        fittings(bank,root)
         bank.finish(work)
         packed=work/"vehicles.bin"
         subprocess.run([str(opts.pack.resolve(strict=True)),str(work/"data"/"vehicles.bin"),str(packed)],

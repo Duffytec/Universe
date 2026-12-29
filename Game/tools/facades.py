@@ -135,7 +135,10 @@ def main():
     args=argparse.ArgumentParser(description=__doc__)
     args.add_argument('cache',type=Path)
     args.add_argument('--preview',action='store_true')
-    folder=args.parse_args().cache
+    args.add_argument('--assets',type=Path,required=True)
+    args.add_argument('--work',type=Path,required=True)
+    opts=args.parse_args()
+    folder=opts.cache
     fetch(folder)
     a,b=Kit(folder/'apt'),Kit(folder/'mill')
     small='centered_small_01'
@@ -150,8 +153,10 @@ def main():
     ]
     for i,style in enumerate(['018A','020A','022A','025A']):
         sources.append(wall(folder/('Facade'+style+'_1K-JPG.zip'), (85,85) if i<2 else (0,0)))
-    if args.parse_args().preview:
-        sheet=Image.new('RGB',(4*212,2*212))
+    from elevations import extra_layers
+    sources.extend(extra_layers(opts.assets,opts.work))
+    if opts.preview:
+        sheet=Image.new('RGB',(4*212,((len(sources)+3)//4)*212))
         for i,data in enumerate(sources):
             img=Image.fromarray(data[::-1,:,:3]).resize((208,208),Image.Resampling.LANCZOS)
             sheet.paste(img,((i%4)*212,(i//4)*212))

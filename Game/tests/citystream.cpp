@@ -65,6 +65,96 @@ void verify(const Scene& s) {
     for (size_t k = 0; k < 8; ++k)
         require(std::abs(a.yard[k] - b.yard[k]) < .00086, "quay light drift");
 }
+void checkFittings() {
+    // Start at the rendered transform, not at the procedural collision
+    // shape. A missing batch, the wrong face or a flipped bay must fail.
+    Scene s;
+    unsigned seen[4]{}, sides = 0, contacts = 0, flights = 0;
+    auto wide = [](F v) { return V(v.x, v.y, v.z); };
+    for (V pos : {V{32356., 4., -46568.}, V{-1242926., 5., -2637627.}, V{336676., 17., 1691692.},
+                  V{31743., 5., -45924.}}) {
+        for (int quality : {0, 1, 2}) {
+            visit(s, pos, quality, false);
+            auto previous = contacts;
+            const auto& city = s.urban;
+            for (auto& block : city.blocks) {
+                if (block.shape < WindowCooler || block.shape > WindowPlant)
+                    continue;
+                unsigned k = unsigned(block.shape - WindowCooler);
+                auto& model = stock(block.shape);
+                for (int i = 0; i < block.count; ++i) {
+                    auto& part = city.parts[block.first + i];
+                    V x = wide(part.x) / model.span.x, y = wide(part.y) / model.span.y,
+                      z = wide(part.z) / model.span.z;
+                    V base = wide(part.center) + city.origin - x * model.centre.x - y * model.centre.y -
+                             z * model.centre.z;
+                    auto at = [&](double u, double h, double w) { return base + x * u + y * h - z * w; };
+                    int side = z.x > .5 ? 0 : z.x < -.5 ? 1 : z.z > .5 ? 2 : 3;
+                    sides |= 1u << side;
+                    ++seen[k];
+                    V target[] = {at(-1.42, .54, .211), at(.0, 1.36, .62), at(1.38, .65, 1.29),
+                                  at(.46, .745, .29)};
+                    require(cityObstacle(target[k], .003), "rendered window fitting missed");
+                    ++contacts;
+                    if (k != 2)
+                        continue;
+                    // The canopy over a lower window can project 77 cm.
+                    // Approach the slab ahead of it and behind the railing.
+                    V bottom = at(1.35, 0., 1.017), deck = at(1.35, .22, 1.017);
+                    V below = bottom - V(0., .31, 0.);
+                    require(!cityObstacle(below, .03), "solid under balcony");
+                    require(std::abs(cityCeiling(below, .01) - bottom.y) < .001, "missing underside");
+                    require(citySupport(below) < below.y, "support through balcony");
+                    require(std::abs(citySupport(deck) - deck.y) < .001, "missing deck");
+                    require(!cityObstacle(deck + V(0., .154, 0.), .082), "closed balcony");
+                    if (flights < 3) {
+                        Game game;
+                        game.mode = Mode::Drone;
+                        game.drone.pos = below;
+                        game.quad.type = Quad::Platform(flights);
+                        game.quad.start(game.drone);
+                        game.quad.velocity = {0., 4.5, 0.};
+                        double peak = -1.e5;
+                        for (int frame = 0; frame < 18; ++frame) {
+                            game.flyQuad({}, tick);
+                            peak = std::max(peak, game.drone.pos.y);
+                        }
+                        require(peak > below.y + .081 && peak < bottom.y && game.quad.impact > .0,
+                                "rotor/soffit response");
+                        // Approach the front rail horizontally and descend
+                        // into the open half of the same bay from above.
+                        auto& d = game.quad;
+                        V rail = at(1.15, .617, 1.315);
+                        game.drone.pos = rail - z * (d.spec().clearance + .16);
+                        d.start(game.drone);
+                        d.velocity = z * 4.;
+                        for (int frame = 0; frame < 12; ++frame)
+                            game.flyQuad({}, tick);
+                        require((rail - game.drone.pos).Dot(z) >= d.spec().clearance - .001 && d.impact > .0,
+                                "rail clearance");
+                        V pad = at(1.35, .22, .656);
+                        game.drone.pos = pad + V(0., d.spec().skids + .31, 0.);
+                        d.start(game.drone);
+                        d.velocity = {0., -3.1, 0.};
+                        double low = 1.e6;
+                        for (int frame = 0; frame < 21; ++frame) {
+                            game.flyQuad({}, tick);
+                            low = std::min(low, game.drone.pos.y - pad.y);
+                        }
+                        require(low >= d.spec().skids - .007 && low < d.spec().skids + .01 && d.impact > .0,
+                                "balcony deck descent");
+                        ++flights;
+                    }
+                }
+            }
+            require(contacts > previous, "empty fitting list");
+        }
+    }
+    for (unsigned n : seen)
+        require(n > 0, "missing fitting type");
+    require(sides == 15 && flights == 3, "insufficient contact coverage");
+    std::cout << contacts << " fittings, " << flights << " underside, rail and landing runs\n";
+}
 void await(Scene& s) {
     require(s.cityJob.valid() && s.cityJob.wait_for(std::chrono::seconds(8)) == std::future_status::ready,
             "worker did not finish");
@@ -72,6 +162,7 @@ void await(Scene& s) {
 } // namespace
 int main(int argc, char** argv) {
     loadRelief(argc > 1 ? argv[1] : "Game/data");
+    checkFittings();
     const V sh{32592., 15., -47120.}, bk{-1243536., 25., -2634704.}, x{1., 0., 0.}, z{0., 0., 1.};
     for (V p : {sh, bk, V{.0, 2., .0}, V{339792., 24., 1690960.}}) {
         Scene s;

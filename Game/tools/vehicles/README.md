@@ -23,6 +23,12 @@ python Game/tools/vehicles/assemble.py assets obj ./reduce Game --pack build/Gam
 
 On Windows pass the full path of `reduce.exe`. Run from a trusted working directory. `readers.py` supports only the layouts in this manifest. User uploads use the game's separate printer pipeline. Cached meshes in `obj` are keyed by their source attributes, material parameters, build settings and reducer bytes. `obj/report.json` includes each resulting triangle count, local pivot, size, byte count and pack digest.
 
+## Residential windows
+
+After the asset fetch and codec setup, run `python Game/tools/facades.py build/wall-sources --assets assets --work obj --preview` to rebuild `Game/data/walls.bin` and inspect `build/wall-sources/wall.png`. The vehicle pack and the walls are a matched pair. Both tools use the same four six-metre modules in `fittings.py`. The colour and glass arrays are in mip-major order. Layers 8 and 9 contain the near projections without the projecting parts. Layer 12 combines the four more distant views, with hardware. The stone and timber elevations are in layers 10 and 11.
+
+In the stock pack effect 18 uses the existing colour bytes instead of allocating model textures. When changing source meshes, check projecting dimensions in `FittingContact.h` and run `ctest --test-dir build -R 'buffered_city|stock_geometry'`. The city test derives its contact probes from the transforms that feed the renderer.
+
 ## Town kit
 
 `streets.py` keeps whole connected architectural parts, labels glazing before texture filtering, and replaces narrow balcony spindles with two-sided strips at their original positions. Fourteen building types share four close-view atlases. Tiling textures have independent wrapped borders. Thirteen street and roof accessories share a fifth atlas. The shelter frame and glass are separate for transparency. Each roof projection uses a 24 × 24 grid with nine downward samples per cell. `silhouette.py` samples five orthographic views of the original meshes. Two more BC1 pages hold distant walls, roofs, and a folded mask of the original window lights in their unused strip. The lower detail meshes keep closed walls even when the original walls consist of independent slats. All views use the same metre-space parcel and support grid. Regenerate `overflight.bin` with the `overflight` target after updating the building footprints or roof profiles.
