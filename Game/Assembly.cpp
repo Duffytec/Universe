@@ -2,6 +2,7 @@
 #include "Landscape.h"
 #include <cstdio>
 
+#include "RangeDeck.h"
 namespace tide {
 const Piece* Game::closestPart(bool rootsOnly, bool roversOnly, double distance) const {
     const Piece* best = nullptr;
@@ -189,7 +190,8 @@ void Game::collect() {
     double floor = floorAt(p);
     bool water = waterAt(p) > floor + .32 && body.pos.y < waterAt(p) + 1.;
     if (!site() && !water &&
-        ((p.x > -7. && p.x < 126. && p.z > -111. && p.z < 91.) || roadSample(p).paved(.15))) {
+        (RangeDeck::near(p) || (p.x > -7. && p.x < 126. && p.z > -111. && p.z < 91.) ||
+         roadSample(p).paved(.15))) {
         say("铺装地面   /   拆解退役设备或到野外采矿");
         return;
     }

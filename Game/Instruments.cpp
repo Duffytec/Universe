@@ -1,4 +1,5 @@
 #include "Palette.h"
+#include "RangeDeck.h"
 #include <cstdio>
 
 namespace tide {
@@ -94,6 +95,9 @@ void Hud::drawDeck(const Game& g, const View& v, const Display& ui, bool regiona
                                                          : "地球   /   昼岸港");
     std::string place =
         regional && !space && !g.site() && g.streaming() ? regionLabel(g.active().pos) : std::string{};
+    if (regional && !space && !g.site())
+        if (int id = RangeDeck::near(g.active().pos, 230.))
+            place = std::string(spaceport(id).name) + "发射场";
     if (place.empty())
         text(site, 67, 36, 20, white);
     else

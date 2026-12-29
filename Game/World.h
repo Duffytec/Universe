@@ -430,6 +430,10 @@ struct Game {
     Quaternion vessel() const {
         return deep() && !flight.valid ? Quaternion::view(ship.yaw, ship.pitch) : flight.attitude;
     }
+    int selectedRange() const { return launch.rangeId ? launch.rangeId : 1; }
+    double rangeTime(int index) const;
+    bool chooseRange(int index);
+    void moveStack(int index);
     void startLaunch(bool guided = false);
     void syncLaunch();
     void stepLaunch(const Control&, double dt);
@@ -465,7 +469,7 @@ struct Game {
             auto s = lunarState(earth, parkingEpoch());
             return unit(s.r.Cross(s.v));
         }
-        return system ? V(-1., 0., 0.) : unit(groundSpin());
+        return system ? V(-1., 0., 0.) : unit(powered() ? launch.port().spin : groundSpin());
     }
     double tiltToPrimary(V normal) const { return acos(std::clamp(normal.Dot(orbitPole()), -1., 1.)); }
     KeplerState orbitState(double time = -1.) const;
@@ -482,6 +486,11 @@ struct Game {
     void coast(const Control&, double dt);
     void manualAttitude(const Control&, double dt);
     bool orbitContact(V prev, V q, bool managed);
+    EarthFrame flightFrame() const {
+        if (powered())
+            return earthFrame(parkingEpoch(), launch.port().place, launch.port().north);
+        return earthFrame(parkingEpoch());
+    }
     double parkingEpoch() const {
         return (phase == Phase::Space || powered() || entering()) && flight.valid ? flight.epoch : earth;
     }
@@ -611,6 +620,8 @@ struct Game {
         return system ? V{} : groundPoint(p);
     }
     Geo location() const {
+        if (powered())
+            return launch.port().place;
         if (onMoon())
             return moonGeo(landingMoon() ? luna.radar.normal
                                          : MoonGround(luna.anchor).normal(active().pos.x, active().pos.z));

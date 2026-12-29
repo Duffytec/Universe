@@ -1,5 +1,6 @@
 #pragma once
 #include "Orbit.h"
+#include "Geography.h"
 namespace tide {
 struct Air {
     double density, pressure, sound;
@@ -7,8 +8,22 @@ struct Air {
 // SI atmosphere with a cut-off high in the mesosphere.
 Air atmosphere(double metres);
 V groundSpin();
+struct Spaceport {
+    const char* name;
+    const char* code;
+    Geo place;
+    V deck;
+    double north;
+    V spin;
+    // Transform vectors in the pad tangent frame to the common Earth
+    // orbit axes at ignition. Body angular rates stay in body coordinates.
+    Quaternion toOrbit;
+};
+constexpr int spaceports = 5;
+// Index 0 exists only to finish ascents already in flight in older saves.
+const Spaceport& spaceport(int index);
 // A launch begins in the inertial frame whose axes coincide with the
-// rotating harbour at ignition. p uses the orbital integrator's km, km/s.
+// rotating launch site at ignition. p uses the orbital integrator's km, km/s.
 // UI angles, target altitude and the force model use degrees, km and SI.
 struct TurnProgram {
     static constexpr int count = 11;
@@ -74,6 +89,14 @@ struct Ascent {
     double power() const { return running && fuel > 1.e-7 ? throttle : 0.; }
     void rotate(const Control&, double dt, double mass, double thrust, V air);
     void selectHold(int lock);
+    int rangeId = 0;
+    const Spaceport& port() const { return spaceport(rangeId); }
+    // Launch position already includes the site's radial direction. A
+    // map projection offset must never be interpreted as orbital height.
+    V cameraKm(V mountMetres) const {
+        mountMetres.y += port().deck.y;
+        return p.r + Quaternion::axis(port().spin * age).turn(mountMetres) * .001;
+    }
     KeplerState p{};
     Loadout kit;
     const Loadout::Stage& stage() const { return kit.stack(level); }

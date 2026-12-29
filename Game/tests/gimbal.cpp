@@ -217,8 +217,10 @@ int main() {
         std::istringstream broken("GIMBAL 1 0 0 0 0 1 1 0 0 0 2 0 0 0 0");
         REQUIRE(!s.axes.load(broken));
     }
-    {
+    for (int id = 1; id <= spaceports; ++id) {
         Game g = pad();
+        if (id != g.selectedRange())
+            REQUIRE(g.chooseRange(id));
         g.fireStage();
         auto& l = g.launch;
         l.axes.fine = true;
@@ -231,7 +233,7 @@ int main() {
             Control c;
             c.bodyAxes = true;
             c.sprint = l.axes.fine;
-            c.tilt = pitchDownAtTick(tick) ? -1. : 0.;
+            c.tilt = pitchDownAtTick(tick, id) ? -1. : 0.;
             g.step(c);
             if (l.level && l.cutoff() < 0.)
                 break;
@@ -240,8 +242,8 @@ int main() {
         l.setPower(0.);
         g.fireStage();
         auto e = elements(g.orbitState(), gravityKm(0));
-        std::cout << "Body axes keyboard " << e.low - 6371. << " x " << e.high - 6371. << " km, " << l.age
-                  << " s, max Q " << l.maxQ << " Pa, " << l.fuel << " kg\n";
+        std::cout << l.port().code << " body axes keyboard " << e.low - 6371. << " x " << e.high - 6371.
+                  << " km, " << l.age << " s, max Q " << l.maxQ << " Pa, " << l.fuel << " kg\n";
         REQUIRE(g.phase == Phase::Space && e.closed && e.low > 6661. && e.high < 6681.);
     }
 }

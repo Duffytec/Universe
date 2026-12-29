@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1423;
+constexpr int lastScene = 1461;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -3879,6 +3879,27 @@ struct Controller {
             }
             return;
         }
+        if (!ui.paused && !game.system && !game.alpine && game.stage == 5 &&
+            (game.powered() || (game.phase == Phase::Ground && ui.map)) &&
+            (k == GLFW_KEY_PAGE_UP || k == GLFW_KEY_PAGE_DOWN ||
+             (k > portMark && k <= portMark + spaceports))) {
+            int index = k > portMark
+                            ? k - portMark
+                            : 1 + (game.selectedRange() - 1 + (k == GLFW_KEY_PAGE_UP ? spaceports - 1 : 1)) %
+                                      spaceports;
+            if (!game.chooseRange(index) && game.powered() && (game.launch.running || game.launch.armed))
+                game.say("点火后不可换场");
+            if (ui.map) {
+                const auto& p = spaceport(index);
+                ui.angle = p.place.lon;
+                ui.incline = p.place.lat;
+                ui.zoom = 1.27;
+                ui.panX = ui.panZ = ui.wheel = 0.;
+                ui.pointAway = true;
+                ui.actions.clear();
+            }
+            return;
+        }
         if (!ui.paused && game.system == 1 && (game.deep() || (ui.map && ui.layer(game) == 2)) &&
             (k == GLFW_KEY_PAGE_DOWN || k == GLFW_KEY_PAGE_UP)) {
             game.chooseRing(k == GLFW_KEY_PAGE_DOWN ? -1 : 1);
@@ -6203,6 +6224,79 @@ int main(int argc, char** argv) {
                         ui.resetView(g);
                         if (i == 685)
                             ui.incline = 1.1;
+                    }
+                    if (i >= 1452 && i <= 1461) {
+                        g = Game{};
+                        ui.title = ui.map = ui.roaming = ui.search = false;
+                        ui.trial = true;
+                        g.stage = 5;
+                        int id = i == 1455 || i == 1457 ? 4 : i == 1459 ? 5 : 1;
+                        const V deck = spaceport(id).deck;
+                        if (!g.expedition(spaceport(id).place))
+                            throw std::runtime_error("apron");
+                        if (i == 1453 || i == 1457) {
+                            g.body.pos = {deck.x + 32., g.pad().y, deck.z + 8.5};
+                            g.body.yaw = azimuth(V(-32., 0., -12.));
+                            g.body.pitch = .34;
+                        } else if (i == 1454 || i == 1455 || i == 1456 || i == 1459) {
+                            auto offset = i == 1456 ? V(43., .7, 48.) : V(76., 35., 83.);
+                            auto at = i == 1456 ? V(44., -1., 11.) : V(16., 17., 0.);
+                            V dir = unit(at - offset);
+                            g.mode = Mode::Drone;
+                            g.drone = {deck + offset, azimuth(dir), asin(dir.y)};
+                            ui.hidden = true;
+                        } else if (i == 1458 || i >= 1460) {
+                            ui.resetView(g);
+                            ui.map = ui.pointAway = true;
+                            ui.alternate = i == 1460;
+                            ui.flatMap = i == 1461;
+                            ui.zoom = i == 1460 ? 1.94 : i == 1461 ? 1.54 : 1.19;
+                            ui.angle = spaceport(id).place.lon;
+                            ui.incline = spaceport(id).place.lat;
+                        }
+                    }
+                    if (i >= 1439 && i <= 1451) {
+                        g = Game{};
+                        ui.title = ui.map = ui.roaming = ui.search = false;
+                        ui.trial = true;
+                        g.stage = 5;
+                        g.chooseRange(i == 1450 ? 3 : i == 1451 ? 5 : 1);
+                        g.startLaunch(true);
+                        if (i < 1450) {
+                            // The same time of day and site from deck to space.
+                            g.fireStage();
+                            int ticks[] = {51, 663, 1219, 1480, 1804, 2804, 4600, 7200, 10512, 15628, 22131};
+                            for (int j = 0; j < ticks[i - 1439]; ++j)
+                                g.step({});
+                        } else {
+                            ui.plot.open = true;
+                            ui.plot.zoom = 1.;
+                        }
+                    }
+                    if (i >= 1424 && i <= 1438) {
+                        g = Game{};
+                        ui.title = ui.map = ui.roaming = ui.search = false;
+                        ui.trial = true;
+                        g.body.pos = pads[0] + V(0, 0, 3.37);
+                        g.stage = 5;
+                        int id = (i - 1424) % 5 + 1;
+                        g.chooseRange(id);
+                        ui.resetView(g);
+                        if (i >= 1434) {
+                            ui.map = true;
+                            ui.pointAway = true;
+                            ui.zoom = i == 1438 ? 2.15 : 1.19;
+                            ui.angle = spaceport(id).place.lon;
+                            ui.incline = spaceport(id).place.lat;
+                        } else {
+                            g.startLaunch(i >= 1429);
+                            if (i >= 1429) {
+                                g.fireStage();
+                                int ticks[] = {1083, 2814, 5611, 15321, 21803};
+                                for (int j = 0; j < ticks[i - 1429]; ++j)
+                                    g.step({});
+                            }
+                        }
                     }
                     if (i >= 1414 && i <= 1423) {
                         g = Game{};

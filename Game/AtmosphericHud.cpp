@@ -238,10 +238,30 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
                         : muted,
              .5);
     }
-    text(ui.trial ? "F6    返回原进度" : "地球    /    发射", left, 59., 14., ui.trial ? amber : muted);
-    bool limited = warp != Ascent::rate[l.warp];
-    text(limited ? fmt("当前  %.1f×", warp) : "按住 T 快进    ,  . 调速", left + 153., 59., 13.5,
-         limited ? amber : muted);
+    if (!l.running) {
+        bool switchable = !l.armed;
+        int id = g.selectedRange(), prev = (id + spaceports - 2) % spaceports + 1, next = (id % spaceports) + 1;
+        auto button = [&](double x, int k, int to, const char* symbol) {
+            auto info = fmt("%s    转运至%s    %.0f min", symbol, spaceport(to).name, g.rangeTime(to) / 60.);
+            padButton(x, 48., 37., 26., symbol, switchable ? k : 0, info.c_str());
+        };
+        if (switchable)
+            button(left, GLFW_KEY_PAGE_UP, prev, "‹");
+        tile(left + 38., 48., 188., 26., glass);
+        const auto& site = l.port();
+        text(fmt("%s    %s    %.2f°%s", site.code, site.name, std::abs(site.place.lat) * 180. / pi,
+                 site.place.lat < 0. ? "S" : "N"),
+             left + 132., 60., 14., ice, .5);
+        if (switchable)
+            button(left + 227., GLFW_KEY_PAGE_DOWN, next, "›");
+        if (width > 1280. && switchable)
+            text("PgUp  /  PgDn", left + 276., 61., 13., muted);
+    } else {
+        text(l.port().name, left, 59., 14., ice);
+        bool limited = warp != Ascent::rate[l.warp];
+        text(limited ? fmt("当前  %.1f×", warp) : "按住 T 快进    ,  . 调速", left + 82., 59., 13.5,
+             limited ? amber : muted);
+    }
     text(l.mode(), right, 30., 20., accent, 1.);
     text(l.running ? (l.level ? "二级" : "一级") : (l.armed ? "点火待命" : "发射台"), right - 114., 30., 18.,
          white, 1.);

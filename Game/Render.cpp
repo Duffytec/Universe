@@ -15,6 +15,7 @@
 #include <sstream>
 #include <thread>
 
+#include "RangeDeck.h"
 namespace tide {
 void checkGL(const char* where) {
     auto e = glGetError();
@@ -47,7 +48,7 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
         for (const std::string include :
              {"stellar.glsl", "optics.glsl", "waves.glsl", "swash.glsl", "ocean.glsl", "air.glsl",
               "throat.glsl", "lola.glsl", "survey.glsl", "facade.glsl", "skyline.glsl", "lamps.glsl",
-              "depth.glsl", "horizon.glsl"}) {
+              "depth.glsl", "horizon.glsl", "gantry.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -1610,6 +1611,18 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 glActiveTexture(GL_TEXTURE0);
             }
             pr.set("sun", light);
+            if ((&pr == &world || &pr == &vehicle) && pass < 2) {
+                V p = g.powered() ? g.launch.port().deck - shift : V{};
+                float on = g.powered() ? float((1. - smooth((light.y + .091) / .276)) *
+                                               (1. - smooth((g.launch.altitude() - .04) / .04)))
+                                       : 0.f;
+                if (!g.site() && g.phase == Phase::Ground && light.y < .185)
+                    if (int id = RangeDeck::near(v.pos, 150.)) {
+                        p = spaceport(id).deck - shift;
+                        on = float(1. - smooth((light.y + .091) / .276));
+                    }
+                glUniform4f(pr.get("padLight"), float(p.x), float(p.y), float(p.z), on);
+            }
             if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle || &pr == &leaves) {
                 pr.atmosphere(weather);
                 pr.set("homePort", int(!g.site() && std::abs(shift.x) < 1. && std::abs(shift.z) < 1.));
@@ -2176,7 +2189,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     if (!g.system && g.streaming() && (g.entering() || g.phase == Phase::Ground))
         earth = earthFrame(g.earth, g.location(), gridNorth(g.alpine ? valleyOrigin() + v.pos : v.pos));
     if (earthView && !g.system && (g.powered() || g.phase == Phase::Space) && g.flight.valid) {
-        auto inertial = earthFrame(g.parkingEpoch());
+        auto inertial = g.flightFrame();
         earth.x = inertial.x;
         earth.y = inertial.y;
         earth.z = inertial.z;
@@ -2560,11 +2573,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     }
     V localCamera(0, level * orbitEntry, 0);
     if (g.powered())
-        localCamera =
-            core +
-            (g.launch.p.r +
-             Quaternion::axis(groundSpin() * g.launch.age).turn(v.pos - g.ship.pos + launchDeck) * .001) /
-                orbitalScale(0);
+        localCamera = core + g.launch.cameraKm(v.pos - g.ship.pos) / orbitalScale(0);
     if (g.phase == Phase::Descending)
         localCamera = mix(landing + g.entryNormal * landingRange, localCamera, smooth(g.duration / 2.17));
     if (g.entering())

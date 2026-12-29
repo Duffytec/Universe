@@ -14,6 +14,7 @@
 #include "Scenery.h"
 #include <map>
 #include <tuple>
+#include "RangeDeck.h"
 namespace tide {
 namespace {
 const V white(.86, .87, .84), pewter(.42, .49, .52), ink(.084, .117, .15), black(.028, .047, .067),
@@ -45,6 +46,140 @@ struct Model {
         rod(pos - X * (width * .5), pos + X * (width * .5), r, col, Tread);
     }
 };
+
+void serviceApron(Lists& moving, int id, V eye) {
+    V p = spaceport(id).deck;
+    p.y = RangeDeck::top;
+    Model m(moving, p);
+    bool close = flat(eye, p) < 350.;
+    V stripe[] = {white,
+                  V(.082, .356, .536),
+                  V(.857, .264, .123),
+                  V(.207, .354, .356),
+                  V(.174, .304, .479),
+                  V(.192, .48, .34)};
+    V color = stripe[id], paint(.74, .739, .682), hull(.104, .141, .171);
+    // A service pontoon with a short loading bridge and a swimming ramp.
+    const double x = RangeDeck::apronX, z = RangeDeck::apronZ, b = RangeDeck::bridgeZ;
+    m.gem({x, -3.46, z}, {RangeDeck::halfX * 2., 6.18, RangeDeck::halfZ * 2.}, hull);
+    m.box({x, -.225, z}, {RangeDeck::halfX * 2., .45, RangeDeck::halfZ * 2.}, pewter, ServiceDeck);
+    m.box({20.625, -.24, b}, {15.75, .48, 4.4}, hull);
+    auto ramp = m;
+    ramp.p = p + V(RangeDeck::rampX, -RangeDeck::rampRise * .5, z + RangeDeck::halfZ + RangeDeck::rampRun * .5);
+    ramp.w = unit(V(0., -RangeDeck::rampRise, RangeDeck::rampRun));
+    ramp.v = ramp.w.Cross(X);
+    ramp.box({0., -.12, 0.}, {4.4, .24, hypot(RangeDeck::rampRise, RangeDeck::rampRun)}, pewter);
+    for (double side : {-1., 1.}) {
+        double y = b + side * 2.16;
+        m.rod({12.72, 1., y}, {28.58, 1., y}, .065, amber);
+        m.box({x + side * 18.46, -.94, z}, {.16, .56, 35.64}, color);
+        m.box({x, -.94, z + side * 17.97}, {36.74, .56, .16}, color);
+    }
+    // Insulated transfer tanks stand outside the cargo corridor.
+    for (double q : {-7.09, -.91}) {
+        V a(33., 0., q);
+        m.rod(a, a + Y * 4.68, 2.91, paint);
+        m.gem(a + Y * 4.68, {5.36, 1.57, 5.36}, paint);
+        m.rod(a + Y * 3.32, a + Y * 3.86, 2.938, color);
+        m.rod(a + Y * 5.09, a + Y * 5.51, .74, ink);
+    }
+    // Raised operations room and louvred plant below.
+    m.box({60., 2.11, -4.}, {6.88, 4.22, 12.81}, paint, Concrete);
+    m.box({60., 5.04, -4.}, {7.13, 1.77, 12.94}, V(.087, .139, .172), Panel);
+    m.box({60., 6.05, -4.}, {7.32, .32, 13.08}, paint);
+    auto dish = Model(moving, p + V(59., 6.21, -1.8), -1.38 + id * .33);
+    dish.u *= 1.91;
+    dish.w *= 1.91;
+    dish.v *= 1.91;
+    dish.stockPart(RoofDish);
+    V mast(61., 6.21, -8.);
+    m.gem(mast + Y * .88, {2.32, 1.76, 2.07}, hull);
+    m.rod(mast, mast + Y * 6.62, .182, pewter);
+    m.rod(mast + Y * 6.62, mast + Y * 8.82, .075, ink);
+    m.gem(mast + Y * 8.86, {.21, .28, .21}, red, Light);
+    m.box({60., 3.744, 2.61}, {7.4, .127, .92}, color);
+    if (!close)
+        return;
+    for (double h : {3., 5., 6.42}) {
+        V t = mast + Y * h;
+        m.rod(t - X * 1.23, t + X * 1.23, .073, paint);
+        m.rod(t - X * 1.23, t - X * 1.23 + Y * .67, .041, white);
+    }
+    // Fender posts sit below the top course and drain lines fall overboard.
+    for (auto r : RangeDeck::rails) {
+        V a{r.x, 0., r.z}, span{r.dx, 0., r.dz};
+        m.rod(a + Y * 1.11, a + span + Y * 1.11, .054, amber);
+        m.rod(a + Y * .58, a + span + Y * .58, .036, paint);
+        int n = int(ceil(length(span) / 2.85));
+        for (int j = 0; j <= n; ++j) {
+            V at = a + span * (double(j) / n);
+            m.rod(at, at + Y * 1.14, .058, hull);
+            if (j % 2)
+                continue;
+            V d = at - V(x, 0., z);
+            V outside = r.dx == 0. ? X * std::copysign(.348, d.x) : Z * std::copysign(.41, d.z);
+            m.gem(at + outside - Y * 1.963, {.63, 2.78, .63}, V(.058, .075, .091), Tread);
+            m.box(at + outside - Y * .887, {.652, .225, .652}, paint);
+            m.box(at + outside - Y * 1.265, {.652, .225, .652}, amber);
+        }
+    }
+    // Embarkation ramp handrails, striped posts and a light above the door.
+    for (double side : {-1., 1.}) {
+        V hand{side * 2.09, 1.02, 0.};
+        ramp.rod(hand - Z * 7.32, hand + Z * 6.93, .063, amber);
+        for (int j = 0; j < 6; ++j) {
+            V foot{side * 2.09, 0., 2.84 * j - 7.22};
+            ramp.rod(foot, foot + Y * 1.04, .062, paint);
+        }
+        m.rod({60. + side * 3.24, 0., 2.55}, {60. + side * 3.24, 4.18, 2.55}, .128, pewter);
+        m.box({60. + side * 2.2, 1.779, 2.449}, {1.34, 1.372, .151}, hull, Louvre);
+        m.gem({60. + side * 1.91, 3.289, 2.499}, {.877, .159, .192}, V(.941, .817, .562), Light);
+    }
+    for (int i = 0; i < 2; ++i) {
+        double tx = 59.548 + .904 * i;
+        m.box({tx, 1.18, 2.46}, {.897, 2.36, .126}, ink);
+        m.box({tx, 1.18, 2.562}, {.817, 2.248, .079}, color);
+        m.box({tx, 1.732, 2.636}, {.548, .551, .056}, glass, Glass);
+        m.box({tx, 1.032, 2.675}, {.592, .048, .128}, white);
+    }
+    for (double side : {-1., 1.}) {
+        double h = side < 0. ? -10.24 : 2.24;
+        m.rod({32., .47, h}, {34., .47, h}, .226, hull);
+        m.gem({33., .926, h}, {1.216, 1.851, .25}, color);
+        for (double a : {-.42, .42})
+            m.rod({33. + a, .9, h}, {33. + a, 3.29, h}, .117, white);
+    }
+    for (double side : {-1., 1.}) {
+        double y = b + side * 2.16;
+        m.box({20.63, .012, b + side * 1.87}, {15.75, .024, .158}, white, Paint);
+        m.rod({12.72, .53, y}, {28.58, .53, y}, .037, white);
+        for (int k = 0; k <= 7; ++k) {
+            double x0 = 12.72 + 2.263 * k;
+            m.rod({x0, 0., y}, {x0, 1.06, y}, .058, pewter);
+        }
+        for (double dir : {-1., 1.}) {
+            V foot(x + side * 17., 0., z + dir * 16.6);
+            m.rod(foot, foot + Y * 3.36, .11, white);
+            m.gem(foot + Y * 3.47, {.24, .33, .24}, amber, Light);
+        }
+
+        m.rod({33. + 2.89 * side, .39, -8.79}, {33. + 2.89 * side, .39, 2.68}, .194, pewter);
+    }
+    for (int j = 0; j < 9; j++) {
+        m.box({56.418, 5.016, -9.65 + 1.412 * j}, {.074, 1.65, .119}, paint);
+    }
+    m.box({60., 4.97, 2.524}, {7.08, 1.67, .032}, color, Paint);
+    for (int j = 0; j < 6; j++)
+        m.box({56.51, 1.03 + .286 * j, -4.}, {.091, .132, 9.14}, hull);
+    for (int j = 0; j < 7; ++j)
+        m.box({56.439, 4.981, -9.41 + j * 1.648}, {.048, .142, 1.298},
+              j % 4 ? V(.981, .726, .36) : V(.337, .521, .608), Light);
+    // Range ID repeated as a set of short deck bars.
+    for (int j = 0; j < id; j++)
+        m.box({30.19 + .667 * j, .017, 8.5}, {.36, .034, 3.8}, white, Paint);
+    for (int j = 0; j < 10; j++)
+        ramp.box({0., .017, 6.45 - 1.43 * j}, {4.31, .034, .107}, amber, Paint);
+}
 
 // A terminal is a small set of instanced shared meshes. Railings, ropes,
 // painted bays and fenders drop out as the eye leaves the immediate shore.
@@ -4020,9 +4155,13 @@ void Scene::update(const Game& g, bool exterior) {
         return;
     if (g.padStack())
         vehicleView(g);
-    if (g.powered() && g.launch.altitude() < 2.) {
-        // A mobile launch barge appears only for a staged departure.
-        Model rig(moving, launchDeck);
+    const int visiting = !system && g.phase == Phase::Ground ? RangeDeck::near(eye, 1150.) : 0;
+    if (visiting || (g.powered() && g.launch.altitude() < 2.)) {
+        const int range = visiting ? visiting : g.launch.rangeId;
+        const V deck = spaceport(range).deck;
+        if (range)
+            serviceApron(moving, range, eye);
+        Model rig(moving, deck);
         rig.gem({0., -6.62, 0.}, {25., 7.34, 34.}, ink);
         rig.box({0., -3.21, 0.}, {25.5, .73, 34.5}, pewter);
         rig.box({0., -2.815, 0.}, {13., .17, 15.}, black);
@@ -4034,32 +4173,67 @@ void Scene::update(const Game& g, bool exterior) {
                 rig.rod({s * 2.85, -2.3, i * 2.2}, {s * 1.88, 2.08, i * 1.47}, .19, pewter);
             }
             for (int j = -6; j <= 6; j++) {
+                // Leave a real opening for the gangway on the service side.
+                if (range && s > 0 && j == 4)
+                    continue;
                 V p(s * 12.47, -2.82, j * 2.2);
                 rig.rod(p, p + Y * 1.05, .041, ink);
-                if (j < 6)
+                if (j < 6 && !(range && s > 0 && j == 3))
                     rig.rod(p + Y * 1.05, p + Y * 1.05 + Z * 2.2, .038, amber);
             }
         }
-        const auto& k = g.launch.kit;
+        const auto& k = visiting ? g.flight.kit : g.launch.kit;
         auto mount = rig;
         mount.p -= Y * 2.752;
         mount.v = Y * 1.158;
         mount.stockPart(HoldDown);
         // A scaled launch tower faces the vehicle from the far end of the
         // barge. The hinge follows the selected upper and booster lengths.
-        Model tower(moving, launchDeck + V(0., -2.814, -4.291), pi);
+        Model tower(moving, deck + V(0., -2.814, -4.291), pi);
         tower.w = -Z * .68;
         tower.u = -X * .832;
         tower.v = Y * ((k.stackHeight(0) + k.stackShift()) * .0207);
         tower.stockPart(PadTower);
         V armPivot = tower.p + tower.axis({.8, 50., 7.});
-        double swing = 1.514 * smooth(g.launch.age / 1.709);
+        double swing = 1.514 * (visiting ? 1. : smooth(g.launch.age / 1.709));
         Model arm(moving, armPivot, pi - swing);
         arm.w *= std::clamp((9.051 - k.body().span.y * .5 - .32) / 4.31, 1.22, 1.692);
         arm.u *= .86;
         arm.v *= .72;
         arm.stockPart(WhiteRoom);
-        if (flat(eye, launchDeck) < 330.) {
+        // Hinged service lights, catwalks, and aviation obstruction beacons.
+        for (int s : {-1, 1}) {
+            V foot(s * 11.4, -2.8, 12.5);
+            rig.gem(foot + Y * .5, {1.42, 1., 1.42}, ink);
+            rig.rod(foot, foot + Y * 10.8, .174, pewter);
+            rig.rod(foot + Y * .6, foot + V(0., 4.51, -1.2), .079, white);
+            V head = foot + Y * 10.8;
+            rig.box(head, {1.52, .91, .35}, ink);
+            for (int i = -1; i <= 1; i++)
+                rig.box(head + V(.489 * i, .054, -.192), {.396, .726, .079},
+                        s > 0 ? V(.87, .936, 1.) : V(1., .836, .59), Light);
+            for (int i = 0; i < 4; i++) {
+                double level = 7. + i * 14.1;
+                V rim(s * 2.85, level, -5.41);
+                if (flat(eye, deck) < 413.) {
+                    // Outriggers tie each light platform back to the tower truss.
+                    V root = rim - Z * 5.09;
+                    rig.box(rim - Z * 3.1, {1.34, .181, 4.35}, pewter);
+                    for (int side : {-1, 1}) {
+                        V a = X * (side * .597);
+                        rig.rod(root + a - Y * 2.57, rim + a, .119, ink);
+                        rig.rod(root + a + Y * .931, rim + a + Y * .931, .053, amber);
+                        rig.rod(rim + a, rim + a + Y * .931, .053, pewter);
+                    }
+                }
+                rig.box(rim, {1.89, .19, 2.83}, pewter);
+                rig.box(rim + Y * .454, {.621, .45, .381}, ink);
+                rig.box(rim + V(-s * .032, .465, .19), {.564, .349, .057}, V(.77, .875, 1.), Light);
+                rig.rod(rim + V(0., 0., 1.), rim + V(0., 1.24, 1.), .051, pewter);
+                rig.gem(rim + V(0., 1.27, 1.), {.218, .27, .218}, V(1., .068, .014), Light);
+            }
+        }
+        if (flat(eye, deck) < 330.) {
             rig.rod({-8.8, -2.568, -14.}, {-8.8, -2.568, 9.}, .235, pewter);
             rig.rod({-8.8, -2.568, 9.}, {0., -2.568, 9.}, .235, pewter);
             for (int i = 0; i <= 5; i++) {

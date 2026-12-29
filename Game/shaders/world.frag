@@ -63,6 +63,7 @@ uniform vec2 climate,geoShift,habitat;
 uniform vec3 eye,sun;
 #include "lamps.glsl"
 uniform int pass,world,ascending,homePort;
+#include "gantry.glsl"
 uniform float clearance,draft;
 uniform vec4 contacts[16];
 uniform int footprints,streetLamps,poleCount;
@@ -374,6 +375,35 @@ void main(){
         float rail=lineAA(p.y-.49*faceData.y,.042,fw.y);
         base*=1.04+.23*wear+inset*(1.-rail)*(-.299+blade*(1.-smoothstep(.015,.056,fw.y)));
         spec=.029;shine=19.;
+    }else if(kind==61&&n.y>.68){
+        // Brushed non-slip steel panels. Use the same plate coordinates on
+        // both sides of the date line without world-space precision loss.
+        vec2 p=modelPos.xz;
+        vec2 dw=max(.5*fwidth(p),vec2(.0007));
+        float aa=max(dw.x,dw.y);
+        vec2 dim=vec2(2.4,1.8);
+        vec2 edge=abs(fract(p/dim)-.5)*dim;
+        float seam=max(lineAA(edge.x,.009,dw.x),lineAA(edge.y,.009,dw.y));
+        float bolt=1.-smoothstep(.016-aa,.018+aa,length(edge-.058));
+        vec3 wear=texture(noiseMap,p*.168).rgb;
+        float grit=texture(noiseMap,p*2.87).g;
+        float patch=texture(noiseMap,(floor(p/dim+.5)+.5)*.017).r;
+        base*=.762+.201*grit+.222*wear.g+.114*patch-.38*seam*(1.-smoothstep(.017,.13,aa))-.52*bolt*(1.-smoothstep(.015,.06,aa));
+        vec2 a=abs(p);
+        float r=length(p);
+        float circle=lineAA(r-6.52,.118,aa);
+        float bars=lineAA(min(a.x,a.y),.14,aa)*step(5.93,max(a.x,a.y))*step(max(a.x,a.y),7.98);
+        float hazard=abs(max(a.x,a.y)-8.94);
+        float band=1.-smoothstep(.304-aa,.304+aa,hazard);
+        float diag=smoothstep(.45-aa,.52+aa,fract(.874*(p.x+p.y)));
+        vec3 warn=mix(vec3(.119,.133,.157),vec3(.934,.689,.164),diag);
+        base=mix(base,warn,band*(.56+.4*grit)*(1.-smoothstep(.24,.61,aa)));
+        base=mix(base,vec3(.91,.88,.774),max(circle,bars)*(.55+.44*grit)*(1.-smoothstep(.17,.411,aa)));
+        // Two tank seats and the partial shadow at the base of the cabin.
+        float pipes=length(vec2(p.x+14.,abs(p.y+10.)-3.09))-2.91;
+        float wall=max(abs(p.x-13.)-3.45,abs(p.y+10.)-6.42);
+        base*=.51+.49*smoothstep(-.03,.75,min(pipes,wall));
+        spec=.113;shine=28.;
     }else if(kind==60){
         // A single antialiased playing surface, laid out in metres from
         // the baseline. Two colours, a lane and weathered court paint.
@@ -1179,7 +1209,7 @@ void main(){
     }
     if(world==0&&kind==15)result*=.935-.103*smoothstep(.73,1.,max(result.r,result.g));
     result+=light+vis*key*spec*pow(max(0.,dot(sun,ref)),shine)*(terra?smoothstep(.0,.18,sun.y):1.);
-    if(footprints>0 && dist<44. && n.y>.48 && (kind==45 || kind==15 || kind==4 || kind==5 || kind==19 || kind==12 || kind==7)){
+    if(footprints>0 && dist<44. && n.y>.48 && (kind==61 || kind==45 || kind==15 || kind==4 || kind==5 || kind==19 || kind==12 || kind==7)){
         float ao=0.;
         for (int k=0;k<footprints;k++) {
             vec4 c=contacts[2*k];
@@ -1271,6 +1301,7 @@ void main(){
             result+=vec3(.009,.011,.023)*max(.0,n.y);
         }
     }
+    if(padLight.w>0.&&pass<2)result+=(base+.071)*serviceLight(P,n,-ray);
     if(kind==1)result=mat.rgb*1.21+.12;
     if(kind==42)result=mix(result,mat.rgb*1.21+.12,lantern);
 #ifndef HEIGHTFIELD

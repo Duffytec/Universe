@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <utility>
+#include "RangeDeck.h"
 namespace tide {
 namespace {
 using Color = Hud::Color;
@@ -402,6 +403,37 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
         text(name, xx + 7, p.y, 14, c);
     };
     if (!g.site()) {
+        if (int id = RangeDeck::near(origin, 2200.)) {
+            const auto& port = spaceport(id);
+            auto box = [&](double x, double z, double w, double l, Color c) {
+                auto p = pt(port.deck + V(x, 0., z));
+                double x0 = std::max(4., p.x - .5 * w * scale), x1 = std::min(pane - 4., p.x + .5 * w * scale);
+                double y0 = std::max(78., p.y - .5 * l * scale),
+                       y1 = std::min(height - 56., p.y + .5 * l * scale);
+                if (x1 > x0 && y1 > y0)
+                    tile(x0, y0, x1 - x0, y1 - y0, c);
+            };
+            auto deck = alpha(muted, .86), edge = alpha(paper, .88);
+            box(0, 0, 25.5, 34.5, edge);
+            box(0, 0, 24.8, 33.8, deck);
+            box(47., 6., 37., 36., edge);
+            box(47., 6., 36.3, 35.3, deck);
+            box(20.625, 8.5, 16.05, 4.4, edge);
+            box(41., 31., 4.4, 14., mint);
+            box(60., -4., 7.13, 12.94, dark);
+            box(-.65, -10.65, 11.7, 12.22, navy);
+            for (double z : {-.91, -7.09})
+                box(33., z, 5.84, 5.84, dark);
+            if (scale > 1.78) {
+                V d = pt(RangeDeck::cradle(id));
+                if (d.x > 7. * scale && d.x < pane - 7. * scale && d.y > 78. + 7. * scale &&
+                    d.y < height - 55. - 7. * scale)
+                    circle(d.x, d.y, 6.52 * scale, edge, 1.61);
+                symbol(port.deck, "发射架", gold);
+                if (scale > 1.95)
+                    symbol(port.deck + V(41., 0., 34.), "下水坡道", mint, false);
+            }
+        }
         if (u.zoom < 3.) {
             for (int i = 0; i < g.traffic.total(); ++i) {
                 auto car = g.traffic.pose(i);
@@ -809,6 +841,14 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         if (!settlement.empty() && settlement.size() < 17)
             surfaceName = settlement.c_str();
     }
+    const bool ports = !g.site() && !g.alpine && (groundChart || (layer == 6 && !g.orbit()));
+    int berth = ports ? RangeDeck::near(g.active().pos, 230.) : 0;
+    std::string station;
+    int choice = ports ? RangeDeck::target(u.destination(g)) : 0;
+    if (choice || berth) {
+        station = std::string(spaceport(choice ? choice : berth).name) + "发射场";
+        surfaceName = station.c_str();
+    }
     if (layer == 7) {
         const double fraction = u.fraction, delay = present.period * fraction;
         const double elapsedHours = delay / 3600., periodHours = present.period / 3600.;
@@ -942,6 +982,47 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                     text(z.name, q.x, q.y, 16.5, paper, .5);
                 }
             }
+            if (ports && (layer == 0 || layer == 6)) {
+                for (int j = 1; j <= spaceports; j++) {
+                    const auto& port = spaceport(j);
+                    V normal = port.place.normal(), mark;
+                    if (layer == 6)
+                        mark = V(cx + flatWidth * wrap(port.place.lon - u.angle) / (2. * pi),
+                                 cy - flatWidth * (port.place.lat - u.incline) / (2. * pi), 0.);
+                    else {
+                        if (normal.Dot(front) <= 0.)
+                            continue;
+                        mark = V(cx + globeRadius * normal.Dot(gridEast), cy - globeRadius * normal.Dot(gridUp),
+                                 0.);
+                        if (regionalDetail && morph > 0.) {
+                            V local = port.deck - origin;
+                            mark = mix(mark, {cx + local.x * height / span, cy + local.z * height / span, 0.},
+                                       morph);
+                        }
+                    }
+                    if ((span < 393. && morph > .99) || !inBounds(mark) ||
+                        hypot(p.x - mark.x, p.y - mark.y) < 21.)
+                        continue;
+                    bool picked = g.stage == 5 && j == g.selectedRange();
+                    auto c = picked ? gold : paper;
+                    double x = mark.x, y = mark.y;
+                    dot(x, y, 10., navy);
+                    line(x - 5., y + 4., x, y - 5., 1.6, c);
+                    line(x, y - 5., x + 5., y + 4., 1.6, c);
+                    line(x, y + 1., x, y + 6., 1.6, c);
+                    if (picked)
+                        circle(x, y, 13., gold, 1.3);
+                    bool over = g.stage == 5 && hotspot(x - 14., y - 14., 28., 28., portMark + j);
+                    if (over || picked || span < 1960000.) {
+                        double w = measure(port.name, 14.) + 16.;
+                        double tx = x + 22. + w < pane ? x + 18. + w * .5 : x - 18. - w * .5;
+                        tile(tx - .5 * w, y - 12., w, 24., navy);
+                        text(port.name, tx, y, 14., c, .5);
+                        if (g.stage == 5)
+                            hotspot(tx - .5 * w, y - 12., w, 24., portMark + j);
+                    }
+                }
+            }
             if (layer == 0 && !g.site() && groundChart && span < 22000. && inBounds(p)) {
                 headingMarker(p, g.active().yaw);
                 hotspot(p.x - 18., p.y - 18., 36., 36., switchB);
@@ -954,8 +1035,12 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                 line(p.x + dir * 9, p.y + (yy < p.y ? -9 : 9), p.x + dir * 37, yy, 1.4, gold);
                 double tx = p.x + dir * 93;
                 tile(tx - 56, yy - 18, 112, 36, navy);
-                std::string tag = surfaceName;
-                if (!g.site() && groundChart && (span < 2250000. || u.road.active())) {
+                std::string tag = !berth && choice
+                                      ? (flat(g.active().pos, initial) < 420. ? "昼岸港" : "当前位置")
+                                      : surfaceName;
+                if (berth)
+                    tag = spaceport(berth).name;
+                else if (!g.site() && groundChart && (span < 2250000. || u.road.active())) {
                     tag = regionLabel(g.active().pos);
                     if (flat(g.active().pos, initial) < 420.)
                         tag = "昼岸港";
@@ -1098,10 +1183,13 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                     auto detail = coastalSurvey(point.x, point.z);
                     sea += (detail.elevation - sea) * detail.strength;
                 }
-                pair(313, local ? "地形高度" : "区域高程",
-                     f("%+.0f m", local ? surfaceHeight(g.site(), origin.x, origin.z) + 2. +
-                                              (g.alpine ? valleyDatum() : 0.)
-                                        : sea));
+                if (choice)
+                    pair(313, "甲板离海面", f("%.2f m", RangeDeck::top + 2.));
+                else
+                    pair(313, local ? "地形高度" : "区域高程",
+                         f("%+.0f m", local ? surfaceHeight(g.site(), origin.x, origin.z) + 2. +
+                                                  (g.alpine ? valleyDatum() : 0.)
+                                            : sea));
                 pair(350, "距当前位置", metres > 5000. ? f("%.1f km", metres * .001) : f("%.0f m", metres));
             }
             rule(383);
@@ -1124,8 +1212,11 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                     circle(cx, cy, 10., mint, 1.5);
                 }
                 if (can) {
+                    int base = g.stage == 5 ? choice : 0;
                     button(x0, 401, 269, 42,
-                           settlement.empty() || g.work.stripped || length(g.streetSpeed) > .2 ||
+                           base && base == berth && RangeDeck::near(g.earthPad) == base ? "L    返回飞船泊位"
+                           : base ? f("L    人船转运至%s", spaceport(base).name)
+                           : settlement.empty() || g.work.stripped || length(g.streetSpeed) > .2 ||
                                    flat(origin, g.car.pos) < 350.
                                ? "L    接驳舱前往准星"
                                : "L    携车接驳至街区",
@@ -1137,9 +1228,13 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                         text("公路    " + u.road.destination, x0, 467., 14., mint);
                     else if (u.uiTime - u.refusedAt < 3.)
                         text("水域或陡坡，请移动准星", x0, 467, 14, gold);
+                    else if (base)
+                        text("海上发射场    PgUp PgDn 换场", x0, 467, 14, gold);
                     else
-                        text(g.alpine ? "区域高程来自 ETOPO，雪道由程序生成" : "拖动地图选点，滚轮查看地表", x0,
-                             467, 14, muted);
+                        text(g.alpine       ? "区域高程来自 ETOPO，雪道由程序生成"
+                             : g.stage == 5 ? "PgUp PgDn 选发射场    L 出发"
+                                            : "拖动地图选点，滚轮查看地表",
+                             x0, 467, 14, muted);
                 } else if (g.mode != Mode::Car && !u.scoutMap(g))
                     text(g.stage < 2 ? "解锁无人机后可在全球选点" : "断开遥控后可以乘车", x0, 434, 14, muted);
                 if (u.roadMode(g) && (layer == 0 || layer == 1)) {

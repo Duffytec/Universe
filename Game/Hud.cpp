@@ -1,6 +1,7 @@
 #include "ArtInput.h"
 #include "Palette.h"
 #include "RoofDock.h"
+#include "RangeDeck.h"
 #include <fstream>
 #include <cstdio>
 #include <stdexcept>
@@ -638,9 +639,10 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         } else if (near.type == Target::Station)
             hint = g.stage < 5 ? "使用制造台" : g.sampled && !g.returned ? "提交观测记录" : "补充生命维持";
         else if (near.type == Target::Ship)
-            hint = g.outpost() ? "登船返回轨道    R   回收至港区"
-                   : g.system  ? "快速升空    G 手动起飞"
-                               : "快速升空    G 分级发射    U 装配";
+            hint = g.outpost() && RangeDeck::near(g.body.pos) ? "制导发射    G 手动发射    R 回港"
+                   : g.outpost()                              ? "转运制导    G 手动发射    R 回港"
+                   : g.system                                 ? "快速升空    G 手动起飞"
+                                                              : "制导发射    G 手动发射    U 装配";
         else if (near.type == Target::Beacon)
             hint = "记录两地时差";
         double w = measure(hint, 16) + 68;

@@ -1,6 +1,7 @@
 #include "Scenery.h"
 #include "Landscape.h"
 #include "Promenade.h"
+#include "RangeDeck.h"
 namespace tide {
 namespace {
 double hash(int x, int z) {
@@ -299,7 +300,7 @@ double Game::floorAt(V p) const {
                     h = top;
             }
         }
-        return h;
+        return RangeDeck::surface(p, h);
     }
     double y = surfaceHeight(site(), p.x, p.z);
     return std::max(std::abs(p.x), std::abs(p.z)) > 272. ? y : siteScenery(site()).support(p.x, p.z, y);
@@ -477,6 +478,31 @@ bool Game::expedition(Geo destination) {
         std::abs(destination.lat) > pi * .5 || !std::isfinite(destination.lon + destination.lat))
         return false;
     V p = groundPoint(destination);
+    if (stage == 5 && !alpine) {
+        if (int id = RangeDeck::target(destination)) {
+            const auto& port = spaceport(id);
+            double trip = 134. + std::max(flightDistance(location(), port.place),
+                                          flightDistance(geography(earthPad), port.place)) /
+                                     1650.;
+            launch.rangeId = id;
+            earthPad = RangeDeck::cradle(id);
+            ship.pos = earthPad;
+            body = {earthPad + V(-6., 0, 5.), azimuth(V(6, 0, -5)), .07};
+            swim = {};
+            water = {};
+            ripples.stop();
+            ski = {};
+            snowField.clear();
+            panSurface = tiltSurface = vertical = velocity = 0.;
+            charge = 100.;
+            proper += trip;
+            earth += trip;
+            stepSatellites(trip);
+            attach();
+            say("发射场甲板    E 引导起飞    G 手动起飞");
+            return true;
+        }
+    }
     // Dispatch from the surviving transport network. Search a bounded
     // area for clear, walkable footing, never deliver into open water.
     for (int i = 0; i < 72; ++i) {

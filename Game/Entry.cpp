@@ -41,7 +41,8 @@ void Game::startEntry(KeplerState p) {
 // during entry and the inertial frame during ascent.
 Game::AirAxes Game::airAxes() const {
     auto& p = powered() ? launch.p : descent.p;
-    V wind = p.v - groundSpin().Cross(p.r), pole = unit(groundSpin());
+    V spin = powered() ? launch.port().spin : groundSpin();
+    V wind = p.v - spin.Cross(p.r), pole = unit(spin);
     if (powered())
         return {unit(p.r), pole, wind};
     auto current = earthFrame(earth, location(), gridNorth(ship.pos));
@@ -238,7 +239,7 @@ void Game::touchDown() {
     flight.reset();
     external = false;
     attach();
-    say(sea ? "海面溅落   /   E 重新登船   R 回收" : "着陆完成   /   I 卸货   R 回收");
+    say(sea ? "海面溅落   /   E 转运至发射场   R 回收" : "着陆完成   /   I 卸货   R 回收");
 }
 void Game::returnPad() {
     if (outpost()) {

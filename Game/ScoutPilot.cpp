@@ -4,6 +4,7 @@
 #include "Wharf.h"
 #include "Viaduct.h"
 
+#include "RangeDeck.h"
 namespace tide {
 namespace {
 double summit(const Game& g, V p) {
@@ -11,6 +12,8 @@ double summit(const Game& g, V p) {
     // above it. Keep the roof query inside
     // that range, even at towns two kilometres above sea level.
     if (!g.site()) {
+        if (RangeDeck::near(p, 15.))
+            return 117.;
         auto h = earthFloor(p.x, p.z);
         p.y = h + 190.;
         // Trees and power lines are obstructions, not landing floors.

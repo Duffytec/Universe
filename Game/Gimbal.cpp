@@ -16,7 +16,7 @@ bool Ascent::inertial() const {
     return axes.reference == 2 || (!axes.reference && altitude() >= 52.);
 }
 V Ascent::indicator() const {
-    return inertial() ? p.v : p.v - groundSpin().Cross(p.r);
+    return inertial() ? p.v : p.v - port().spin.Cross(p.r);
 }
 V Ascent::referenceDirection() const {
     V up = unit(p.r), drift = indicator();

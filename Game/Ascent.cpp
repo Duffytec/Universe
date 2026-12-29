@@ -2,6 +2,7 @@
 #include "Landscape.h"
 #include <istream>
 #include <ostream>
+#include "RangeDeck.h"
 namespace tide {
 namespace {
 constexpr double g0 = 9.80665, rad = pi / 180., cap = 37.;
@@ -13,6 +14,33 @@ double bearing(double a) {
     return a - 360. * std::floor(a / 360.);
 }
 } // namespace
+const Spaceport& spaceport(int index) {
+    // Original offshore facilities in the five coastal launch regions.
+    // Deck centres fall on open water in the shipped terrain grid.
+    static const auto ports = [] {
+        std::array<Spaceport, spaceports + 1> data{};
+        auto put = [&](int id, const char* name, const char* code, double lon, double lat) {
+            Geo place = id ? Geo{lon * rad, lat * rad} : harbour;
+            V deck = id ? groundPoint(place) : launchDeck;
+            deck.y = 4.;
+            double angle = id ? gridNorth(deck) : gridAngle;
+            V spin = V(sin(angle) * cos(place.lat), sin(place.lat), -cos(angle) * cos(place.lat)) * turnRate;
+            Quaternion q = Quaternion::axis({0., -gridAngle, 0.}) * Quaternion::axis({harbour.lat, 0., 0.}) *
+                           Quaternion::axis({0., 0., harbour.lon - place.lon}) *
+                           Quaternion::axis({-place.lat, 0., 0.}) * Quaternion::axis({0., angle, 0.});
+            q.normalize();
+            data[id] = {name, code, place, deck, angle, spin, id ? q : Quaternion{}};
+        };
+        put(0, "昼岸旧港", "00", 0., 0.);
+        put(1, "文昌", "WC", 110.97326, 19.59702);
+        put(2, "种子岛", "TN", 130.97483, 30.39832);
+        put(3, "马希亚", "MH", 177.8994, -39.27906);
+        put(4, "肯尼迪", "KC", -80.58354, 28.60894);
+        put(5, "库鲁", "KR", -52.67756, 5.32971);
+        return data;
+    }();
+    return ports.at(index);
+}
 V groundSpin() {
     double c = cos(harbour.lat);
     return V(sin(gridAngle) * c, sin(harbour.lat), -cos(gridAngle) * c) * turnRate;
@@ -319,7 +347,7 @@ double Ascent::reserve(double orbiter) const {
 }
 V Ascent::along() const {
     V up = unit(p.r);
-    const V plane = tangent(forward(gridAngle + heading * rad));
+    const V plane = tangent(forward(port().north + heading * rad));
     V dir = plane.Cross(up);
     return length(dir) > .01 ? unit(dir) : rtn(p).along;
 }
@@ -330,13 +358,15 @@ V Ascent::direction() const {
 }
 void Ascent::setup(double orbiter, double km, double az) {
     auto stock = kit;
+    int savedRange = rangeId;
     *this = Ascent{};
+    rangeId = savedRange;
     kit = stock;
     fuel = kit.stack(0).loadedFuel;
     target = std::clamp(km, 180., 500.);
     heading = bearing(az);
     p.r = {0., bodies[3].radiusKm, 0.};
-    p.v = groundSpin().Cross(p.r);
+    p.v = port().spin.Cross(p.r);
     Ascent sim = *this;
     sim.running = true;
     Result result = Flying;
@@ -365,7 +395,7 @@ Ascent::Result Ascent::integrate(const Control& in, double dt, double orbiter) {
     if (!running || dt <= 0.)
         return Flying;
     const double mu = gravityKm(0), R = bodies[3].radiusKm, goal = R + target;
-    V up = unit(p.r), spin = groundSpin(), rel = (p.v - spin.Cross(p.r)) * 1000.;
+    V up = unit(p.r), spin = port().spin, rel = (p.v - spin.Cross(p.r)) * 1000.;
     double r = length(p.r), h = (r - R) * 1000., vr = p.v.Dot(up) * 1000.;
     double m = mass(orbiter);
     Air air = atmosphere(h);
@@ -498,8 +528,37 @@ bool Ascent::load(std::istream& f) {
            (running || (!level && age == 0. && length(p.r - V(0., bodies[3].radiusKm, 0.)) < 1e-5));
 }
 
+double Game::rangeTime(int index) const {
+    if (!powered() && index && RangeDeck::near(earthPad) == index)
+        return 42.;
+    Geo start = powered() ? launch.port().place : outpost() ? geography(earthPad) : harbour;
+    return 110. + flightDistance(start, spaceport(index).place) / 1650.;
+}
+void Game::moveStack(int index) {
+    double elapsed = rangeTime(index);
+    earth += elapsed;
+    proper += elapsed;
+    stepSatellites(elapsed);
+    launch.rangeId = index;
+}
+bool Game::chooseRange(int index) {
+    if (system || alpine || index < 1 || index > spaceports || index == launch.rangeId)
+        return false;
+    if (phase == Phase::Ground) {
+        launch.rangeId = index;
+        say(launch.port().name);
+        return true;
+    }
+    if (!powered() || launch.running || launch.armed)
+        return false;
+    moveStack(index);
+    flight.epoch = earth;
+    launch.configure(flight.mass(), launch.target, launch.heading);
+    syncLaunch();
+    return true;
+}
 void Game::startLaunch(bool guided) {
-    if (system || alpine || outpost() || stage < 5 || phase != Phase::Ground || mode != Mode::Foot)
+    if (system || alpine || stage < 5 || phase != Phase::Ground || mode != Mode::Foot)
         return;
     attach();
     if (work.payload() > 22000.) {
@@ -508,6 +567,8 @@ void Game::startLaunch(bool guided) {
     }
     hatchOpen = false;
     hatch = 0.;
+    moveStack(selectedRange());
+    earthPad = pads[0];
     board();
     external = true;
     launch.running = false;
@@ -523,9 +584,9 @@ void Game::startLaunch(bool guided) {
 void Game::syncLaunch() {
     flight.attitude = launch.attitude();
     syncAttitude();
-    ship.pos =
-        launchDeck +
-        (Quaternion::axis(groundSpin() * -launch.age).turn(launch.p.r) - V(0., bodies[3].radiusKm, 0.)) * 1000.;
+    ship.pos = launch.port().deck + (Quaternion::axis(launch.port().spin * -launch.age).turn(launch.p.r) -
+                                     V(0., bodies[3].radiusKm, 0.)) *
+                                        1000.;
     velocity = length(launch.p.v);
     flight.velocity = launch.p.v;
 }
@@ -538,9 +599,14 @@ void Game::releaseStage() {
     }
     syncLaunch();
     released = 2.4;
+    const auto& port = launch.port();
     flight.omega = launch.axes.active ? launch.axes.omega : V{};
+    flight.attitude = port.toOrbit * flight.attitude;
+    flight.attitude.normalize();
+    flight.velocity = port.toOrbit.turn(launch.p.v);
     phase = Phase::Space;
-    ship.pos = core + launch.p.r / orbitalScale(0);
+    ship.pos = core + port.toOrbit.turn(launch.p.r) / orbitalScale(0);
+    syncAttitude();
     autoNav = false;
     flight.hold = launch.axes.hold ? 1 : 0;
     flight.warp = 0;

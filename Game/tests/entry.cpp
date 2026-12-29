@@ -1,4 +1,5 @@
 #include "World.h"
+#include "RangeDeck.h"
 #include <iostream>
 #include <stdexcept>
 #include <chrono>
@@ -51,6 +52,43 @@ static Game restored(const Game& g) {
 int main(int argc, char** argv) {
     if (argc > 1)
         loadRelief(argv[1]);
+    for (int i = 1; i <= spaceports; ++i) {
+        const auto& port = spaceport(i);
+        Game g;
+        g.stage = 5;
+        auto point = port.place;
+        need(g.expedition(point) && g.outpost() && g.launch.rangeId == i, "transfer to port");
+        need(g.interact().type == Target::Ship, "in reach of airlock");
+        need(fabs(g.floorAt(g.body.pos) - RangeDeck::top) < .001, "deck support");
+        need(restored(g).pad() == g.pad(), "restore pontoon berth");
+        Game pilot = g;
+        double now = pilot.earth;
+        pilot.command(Command::Alternate);
+        need(pilot.powered() && !pilot.launch.guided && fabs(pilot.earth - now - 42.) < 1.e-6,
+             "local manual launch");
+        g.body.pos = V(port.deck.x + 36., RangeDeck::top, port.deck.z + 8.5);
+        g.body.yaw = -pi * .5;
+        Control walk;
+        walk.move = 1.;
+        for (int j = 0; j < 2400 && g.body.pos.x > port.deck.x + 10.; ++j) {
+            g.step(walk);
+            need(std::abs(g.body.pos.y - RangeDeck::top) < .052 && g.swim.wet < .05, "walk service gangway");
+        }
+        need(g.body.pos.x < port.deck.x + 11., "reached launch tower");
+        need(!g.clearSurface(port.deck, g.body.pos, Mode::Foot), "solid clamp");
+        g.body = {{port.deck.x + 41., RangeDeck::top, port.deck.z + 22.}, pi};
+        for (int k = 0; k < 1440 && g.body.pos.z < port.deck.z + 40.; ++k)
+            g.step(walk);
+        need(g.swim.wet > .62 && g.body.pos.z > port.deck.z + 39., "swim off the sea ramp");
+        walk.move = -1.;
+        for (int k = 0; k < 1620 && g.body.pos.z > port.deck.z + 22.; ++k)
+            g.step(walk);
+        need(g.swim.wet < .04 && g.body.pos.z < port.deck.z + 22.1, "reboard the pontoon");
+        for (int n = 0; n <= 20; ++n) {
+            V q = port.deck + V(41., -3., 24. + .7 * n);
+            need(std::abs(g.floorAt(q) - (RangeDeck::top - .22 * n)) < .002, "boarding ramp");
+        }
+    }
     double worst = 0., duration = 0., peak = 0., chute = 0.;
     int sea = 0, land = 0;
     for (int n = 0; n < 6; ++n) {
@@ -128,15 +166,20 @@ int main(int argc, char** argv) {
         need(g.outpost() && flightDistance(landing, geography(g.pad())) < .1 &&
                  g.interact().type == Target::Ship,
              "landed save");
-        double fuel = g.flight.propellant;
+        auto arrival = g.earth;
+        double delay = g.rangeTime(g.selectedRange());
         Game recovered = g;
         recovered.command(Command::Recall);
         need(!recovered.outpost() && recovered.mode == Mode::Foot && flat(recovered.body.pos, initial) < .1,
              "rescue");
         g.command(Command::Use);
-        need(g.phase == Phase::Space && g.flight.propellant == fuel && g.flight.valid, "reboard");
-        V now = earthFrame(g.earth).geographic(earthFrame(g.flight.epoch).global(unit(g.orbitState().r)));
-        need(length(now - landing.normal()) < 1.e-5, "launch position");
+        need(g.powered() && !g.launch.running && g.launch.guided && g.flight.valid && !g.outpost(),
+             "return to pad");
+        need(std::abs(g.earth - arrival - delay) < 1.e-4, "transport time");
+        V now = earthFrame(g.earth).geographic(g.flightFrame().global(unit(g.orbitState().r)));
+        need(length(now - g.launch.port().place.normal()) < 1.e-5 &&
+                 length(g.ship.pos - g.launch.port().deck) < .01,
+             "launch position");
     }
     std::cout << "sea " << sea << " land " << land << "; largest miss " << worst << "m and " << duration
               << "s; nominal peak " << peak << "g, chute " << chute << "g" << std::endl;

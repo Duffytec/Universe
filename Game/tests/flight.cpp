@@ -43,6 +43,14 @@ static void visit(Game& g, V target) {
     if (donor >= 0)
         CHECK((g.taken >> donor) & 1u);
 }
+static void inject(Game& g) {
+    CHECK(g.powered() && g.launch.guided && !g.launch.running);
+    g.fireStage();
+    g.launch.warp = 3;
+    for (int i = 0; i < 18000 && g.powered(); ++i)
+        g.step({});
+    CHECK(g.phase == Phase::Space && g.launch.level == 1 && g.flight.valid && g.toGate);
+}
 static void approach(Game& g) {
     if (g.deep())
         g.drive.warp = 4;
@@ -131,7 +139,7 @@ int main(int argc, char** argv) {
     g.command(Command::BoostBuild);
     CHECK(g.stage == 5 && g.boost);
     visit(g, pads[0] + V(0, 0, 2));
-    CHECK(g.phase == Phase::Climbing);
+    inject(g);
     for (int k = 0; k < 2; k++) {
         run(g, 6.2);
         CHECK(g.orbit() && g.toGate);
@@ -169,6 +177,7 @@ int main(int argc, char** argv) {
     CHECK(g.returned);
     CHECK(g.selectRoute(2) && g.route == 2);
     visit(g, pads[0] + V(0, 0, 2));
+    inject(g);
     run(g, 6.1);
     g.command(Command::Pilot);
     approach(g);

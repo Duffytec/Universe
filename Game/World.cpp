@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "RangeDeck.h"
 namespace tide {
 namespace {
 struct Alias {
@@ -488,6 +489,11 @@ bool Game::recoverShore() {
     return true;
 }
 void Game::board() {
+    if (outpost()) {
+        if (length(body.pos - pad()) < 9.)
+            startLaunch(true);
+        return;
+    }
     if (wash.free && (wash.tipped() || wash.wet > .1 || length(wash.velocity) > 1.)) {
         say("飞船未稳    退浪后按 R 回收");
         return;
@@ -512,24 +518,6 @@ void Game::board() {
     autoNav = false;
     velocity = 0;
     factory = false;
-    if (outpost()) {
-        // A transfer service keeps the current position under the orbit.
-        // Only the harbour fills tanks for free.
-        auto location = geography(earthPad);
-        V up = earthFrame(earth).local(earthFrame(earth, location, gridAngle).y);
-        V east = unit(groundSpin().Cross(up));
-        if (length(east) < .5)
-            east = unit(up.Cross({0., 0., 1.}));
-        phase = Phase::Space;
-        ship = {core + up * (radius + orbitEntry), azimuth(east), asin(std::clamp(east.y, -1., 1.))};
-        setParking();
-        flight.velocity = east * sqrt(gravityKm(0) / (orbitalScale(0) * (radius + orbitEntry)));
-        velocity = length(flight.velocity);
-        earthPad = pads[0];
-        attach();
-        say("轨道接驳完成   /   O 规划变轨");
-        return;
-    }
     say("升空序列启动   /   已锁定虫洞坐标");
 }
 void Game::dock() {
@@ -644,8 +632,8 @@ void Game::command(Command c) {
         startVertical(true);
         return;
     }
-    if (c == Command::Alternate && !system && !outpost() && stage == 5 && mode == Mode::Foot && !alpine &&
-        flat(body.pos, pads[0]) < 6.) {
+    if (c == Command::Alternate && !system && stage == 5 && mode == Mode::Foot && !alpine &&
+        length(body.pos - pad()) < (outpost() ? 9. : 6.)) {
         startLaunch();
         return;
     }
@@ -930,7 +918,10 @@ void Game::command(Command c) {
         say("I 查看与装配   /   X 回收打印件");
         break;
     case Target::Ship:
-        board();
+        if (system)
+            board();
+        else
+            startLaunch(true);
         break;
     default:
         say("请靠近标记点");
@@ -1040,6 +1031,8 @@ bool Game::clearSurface(V v, V p, Mode mode) const {
                !hullBlocks(v, .4);
     }
     double clearance = mode == Mode::Car ? 1.15 : mode == Mode::Drone ? quad.spec().clearance : .32;
+    if (RangeDeck::blocks(v, clearance, 104.))
+        return false;
     if ((outpost() || (stage == 5 && flight.kit.imported())) &&
         (mode != Mode::Drone || v.y < earthPad.y + std::max(4., flight.kit.body().span.y + .28)) &&
         hullBlocks(v, clearance))

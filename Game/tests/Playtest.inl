@@ -1108,7 +1108,28 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         press(GLFW_KEY_F6);
     }
     press(GLFW_KEY_F7);
+    g.dock();
+    press(GLFW_KEY_M);
+    press(GLFW_KEY_PAGE_DOWN);
+    paint();
+    clickAction(GLFW_KEY_L);
+    require(!app.ui.map&&g.outpost()&&g.launch.rangeId==2&&flat(g.pad(),spaceport(2).deck)<54.,"chart to pontoon");
+    advance(12);
+    press(GLFW_KEY_G);
+    require(g.powered()&&!g.launch.guided&&g.launch.rangeId==2,"local manual stack");
+    press(GLFW_KEY_F6);
+    press(GLFW_KEY_F7);
     require(g.powered() && g.tracking() && !g.launch.running && app.ui.trial, "open staged launch");
+    {
+        auto t=g.earth;
+        auto deck=g.launch.port().deck;
+        clickAction(GLFW_KEY_PAGE_DOWN);
+        require(g.launch.rangeId==2&&g.earth>t&&length(g.ship.pos-deck)>10000.&&!g.launch.running,
+                "move stack from the pad control");
+        press(GLFW_KEY_PAGE_UP);
+        require(g.launch.rangeId==1&&length(g.ship.pos-deck)<.001,"select range with keyboard");
+        paint();
+    }
     {
         // Run a complete pad interaction on the actual HUD with mouse input.
         // All positions stay in logical canvas units at every window aspect.
@@ -1278,7 +1299,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         for (int i = 0; i < 520 * 120 && g.powered(); i++) {
             if (l.level == 0 && l.fuel < 1.e-6)
                 press(GLFW_KEY_SPACE);
-            app.advance(pitchDownAtTick(i) ? sample({GLFW_KEY_W}) : sample({}));
+            app.advance(pitchDownAtTick(i, l.rangeId) ? sample({GLFW_KEY_W}) : sample({}));
             if (i % 2400 == 0)
                 paint();
             if (l.level && l.cutoff() < 0.)
@@ -1360,7 +1381,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     auto parking = elements(g.orbitState(), gravityKm(0));
     log << "Staged flight ap/pe " << parking.high - 6371. << " " << parking.low - 6371. << " km, i "
         << parking.inclination * 180 / pi << " deg, q " << g.launch.maxQ << " Pa\n";
-    require(fabs(parking.inclination * 180 / pi - 31.) < .1 && fabs(parking.low - 6671.) < 3., "coast plane");
+    require(fabs(parking.inclination - fabs(g.launch.port().place.lat)) < .0001 && fabs(parking.low - 6671.) < 3., "coast plane");
     press(GLFW_KEY_O);
     require(app.ui.planning, "insertion planner");
     clickAction(GLFW_KEY_G);
@@ -1408,7 +1429,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     log << "Glide and splashdown " << g.descent.age << "s, " << g.descent.peakLoad << "g peak, "
         << g.descent.speed << "m/s. Miss " << length(site - geography(g.pad()).normal()) * sphereM << "m\n";
     press(GLFW_KEY_E);
-    require(g.phase == Phase::Space, "splashdown recovery");
+    require(g.powered() && !g.launch.running && g.launch.guided && length(g.ship.pos-g.launch.port().deck)<.01, "splashdown transfer to launch pad");
     press(GLFW_KEY_F6);
     require(app.ui.title && !fs::exists(app.path), "staged flight isolation");
     press(GLFW_KEY_F12);
@@ -2429,6 +2450,16 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     log << "manufacturing and both remotes OK\n";
     auto voyage = [&](int target) {
         walk(pads[g.system] + V(0, 0, 2));
+        if(!g.system){
+            require(g.powered()&&g.launch.guided&&!g.launch.running,"ground transfer");
+            press(GLFW_KEY_SPACE);
+            for(int i=0;i<3;i++)press(GLFW_KEY_PERIOD);
+            for(int j=0;j<18000&&g.powered();++j){
+                app.advance({});
+                if(j%180==0)paint();
+            }
+            require(g.launch.level==1,"upper stage reached on voyage");
+        }
         advance(745);
         require(g.orbit(), "takeoff");
         if (target == 2) {

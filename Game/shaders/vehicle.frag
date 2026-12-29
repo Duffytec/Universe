@@ -10,6 +10,7 @@ uniform sampler2DArray skin;
 uniform sampler2D noiseMap;
 uniform sampler2DShadow shadow;
 uniform int pass, world,ascending,pilotCar;
+#include "gantry.glsl"
 uniform int poleCount;
 uniform float lantern;
 uniform vec3 streetPoles[10];
@@ -165,6 +166,7 @@ void main(){
     vec3 illumination=key*(nl*vis*daylight);
     vec3 result=base*(1.-.75*metallic)*(ambient+illumination*.81);
     result+=F*(D*V)*illumination;
+    if(padLight.w>0.&&pass<2)result+=(base+.049)*serviceLight(P,n,v);
     if(world==0&&pass==0&&poleCount>0&&dist<95.){
         for(int i=0;i<poleCount;++i){
             vec3 gap=streetPoles[i]-P;

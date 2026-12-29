@@ -15,7 +15,7 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    f << std::setprecision(17) << "FARTIDE 34\n"
+    f << std::setprecision(17) << "FARTIDE 35\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
       << '\n'
@@ -116,7 +116,7 @@ bool Game::save(const fs::path& path) const {
         vec(wash.spin);
         f << wash.wet << " " << wash.quiet;
     }
-    f << "\nEND\n";
+    f << "\nPORT " << launch.rangeId << "\nEND\n";
     f.close();
     if (!f)
         return false;
@@ -192,7 +192,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 34))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 35))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -387,8 +387,6 @@ bool Game::load(const fs::path& path) {
     }
     if (v >= 16 && !g.launch.loadPilot(f))
         return false;
-    if (p == 6 && !g.launch.running)
-        g.launch.forecast = g.launch.predictTurn(g.flight.mass(), g.launch.turn);
     if (v >= 18 && (!(f >> tag >> g.drive.gear >> g.drive.warp >> g.drive.gateTarget) || tag != "DRIVE" ||
                     !bounded(g.drive.gear, 3) || !bounded(g.drive.warp, 4) ||
                     (v >= 28 && (!(f >> g.drive.ring) || !bounded(g.drive.ring, ringCount - 1))) ||
@@ -450,7 +448,6 @@ bool Game::load(const fs::path& path) {
             }
         } else
             g.launch.axes.classic = true;
-        g.syncLaunch();
     }
     if (v >= 30 && (!(f >> tag >> g.coach) || tag != "COACH" || !bounded(g.coach, Game::coachCount - 1)))
         return false;
@@ -481,6 +478,16 @@ bool Game::load(const fs::path& path) {
              !vec(b.velocity, 125.) || !vec(b.spin, 32.) || !(f >> b.wet >> b.quiet) ||
              !bounded(b.wet, 1.000001) || !bounded(b.quiet, 1.)))
             return false;
+    }
+    if (v >= 35 && (!(f >> tag >> g.launch.rangeId) || tag != "PORT" || !bounded(g.launch.rangeId, spaceports)))
+        return false;
+    if (p == 6) {
+        if (!g.launch.running) {
+            if (length(g.launch.port().spin.Cross(g.launch.p.r) - g.launch.p.v) > 1.e-6)
+                return false;
+            g.launch.forecast = g.launch.predictTurn(g.flight.mass(), g.launch.turn);
+        }
+        g.syncLaunch();
     }
     if (!(f >> tag) || tag != "END")
         return false;

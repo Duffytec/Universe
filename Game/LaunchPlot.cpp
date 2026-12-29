@@ -57,7 +57,7 @@ void Hud::drawLaunchPlot(const Game& g, const Display& ui) {
     chart.set("diskPhase", float(fmod(g.earth / 65536., 1.)));
     chart.set("selected", 3);
     chart.set("site", 0);
-    auto now = earthFrame(g.earth), frame = earthFrame(g.parkingEpoch());
+    auto now = earthFrame(g.earth), frame = g.flightFrame();
     auto globe = [&](V a) { return now.geographic(frame.global(a)); };
     chart.frame("basis", globe(ex), globe(ey), globe(front));
     chart.set("noon", now.geographic(unit(-positionOf(3, g.earth))));
@@ -101,7 +101,10 @@ void Hud::drawLaunchPlot(const Game& g, const Display& ui) {
     // 80 ms and refresh earlier on staging, warp, attitude or throttle changes.
     const int duration[] = {10, 30, 60};
     const int future = duration[plot.horizon];
-    int mode = (l.guided ? 1 : l.program ? 2 : 0) + 4 * l.axes.hold + 32 * l.axes.gas + 64 * l.axes.locked;
+    int mode = (l.guided    ? 1
+                : l.program ? 2
+                            : 0) +
+               4 * l.axes.hold + 32 * l.axes.gas + 64 * l.axes.locked + 128 * l.rangeId;
     bool prediction = l.running && (l.guided || l.power() > .0001);
     auto& pending = burnPrediction;
     if (prediction && (pending.at < 0. || pending.at > ui.uiTime || ui.uiTime - pending.at > .08 ||
@@ -228,7 +231,7 @@ void Hud::drawLaunchPlot(const Game& g, const Display& ui) {
         text(name, col, y + 27 * j, 14., muted);
         text(value, edge, y + 27 * j, 16., c, 1.);
     };
-    item(0, "轨道倾角", fmt("%.2f°", orbital.inclination * 180. / pi), white);
+    item(0, "轨道倾角", fmt("%.2f°", g.tiltToPrimary(orbital.normal) * 180. / pi), white);
     item(1, "偏心率", fmt("%.5f", orbital.eccentricity), white);
     if (prediction && !pending.failed) {
         auto plan = elements(pending.p, gravityKm(0));
