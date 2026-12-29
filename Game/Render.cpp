@@ -962,6 +962,7 @@ Render::GpuMarkers::~GpuMarkers() {
 }
 void Render::begin() {
     cityDraw.represented = cityDraw.uploaded = 0;
+    quayDraw.represented = quayDraw.uploaded = 0;
     if (topo.dem || topo.layers)
         topo.releaseCold(glfwGetTime());
     if (pending[current]) {
@@ -1237,12 +1238,12 @@ void Render::shadeTown(const Town& t) {
 }
 // One compact list of ranges per view. A street, its reflection and
 // the sun each see different blocks but use the same instance storage.
-bool Render::DistrictDraw::prepare(const Scene::Urban& urban, GLuint mesh) {
+bool Render::DistrictDraw::prepare(const Instance* parts, size_t count, uint64_t serial, GLuint mesh) {
     submitted = 0;
     ranges.clear();
-    if (!enabled || urban.parts.size() < 1190 || urban.parts.size() > 49152)
+    if (!enabled || count < 1190 || count > 49152)
         return false;
-    if (generation == urban.serial && data)
+    if (generation == serial && data)
         return true;
     if (!data) {
         glGenVertexArrays(1, &array);
@@ -1264,14 +1265,14 @@ bool Render::DistrictDraw::prepare(const Scene::Urban& urban, GLuint mesh) {
         }
     }
     glBindBuffer(GL_ARRAY_BUFFER, data);
-    const auto n = urban.parts.size() * sizeof(Instance);
-    glBufferData(GL_ARRAY_BUFFER, n, urban.parts.data(), GL_STATIC_DRAW);
+    const auto n = count * sizeof(Instance);
+    glBufferData(GL_ARRAY_BUFFER, n, parts, GL_STATIC_DRAW);
     uploaded += n;
-    generation = urban.serial;
+    generation = serial;
     return true;
 }
-void Render::DistrictDraw::submit(const Chunk& chunk, int vertices) {
-    unsigned first = unsigned(chunk.first), count = unsigned(chunk.count);
+void Render::DistrictDraw::submit(int start, int size, int vertices) {
+    unsigned first = unsigned(start), count = unsigned(size);
     if (!ranges.empty() && ranges.back().offset + ranges.back().items == first)
         ranges.back().items += count;
     else
@@ -1584,16 +1585,26 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         }
         batch[k].push_back(obj);
     };
-    if (pass != 3)
+    // The starting quay is immutable. One copy serves all cameras,
+    // while the selected offsets still follow the per-object culler.
+    // Rebased views and GL 3.3 drivers use the original direct batch.
+    const V origin = pass == 2 ? lightCenter : v.pos;
+    const double limit = pass == 2 ? s.staticRadius + 1.74 * shadowExtent.x : s.staticReach;
+    const bool nearby = pass != 3 && origin.x * origin.x + origin.z * origin.z <= limit * limit;
+    const bool port = nearby && !g.site() && shift == V{} &&
+                      quayDraw.prepare(s.staticObjects.data(), s.staticBoxes, 1, mesh[Box]);
+    if (nearby)
         for (auto& chunk : s.chunks) {
             auto c = chunk.center;
             if (pass == 2) {
-                if (length(c - lightCenter) > chunk.radius + 1.74 * shadowExtent.x)
+                const double extent = chunk.radius + 1.74 * shadowExtent.x;
+                if ((c - lightCenter).GetSquaredLength() > extent * extent)
                     continue;
             } else {
                 if (pass == 1)
                     c.y = 2. * waterline - c.y;
-                if (length(c - v.pos) > chunk.limit + chunk.radius || !v.visible(c, chunk.radius))
+                const double extent = chunk.limit + chunk.radius;
+                if ((c - v.pos).GetSquaredLength() > extent * extent || !v.visible(c, chunk.radius))
                     continue;
             }
             for (int i = chunk.first; i < chunk.first + chunk.count; i++) {
@@ -1613,6 +1624,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                     if ((p - v.pos).GetSquaredLength() > maxD * maxD)
                         continue;
                 }
+                if (port && chunk.shape == Box) {
+                    quayDraw.submit(i, 1, meshCount[Box]);
+                    continue;
+                }
                 auto obj = s.staticObjects[i];
                 obj.center -= floats(shift);
                 submit(chunk.shape, obj, p, bound.radius);
@@ -1620,7 +1635,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         }
     bool staticCity = false;
     if (!g.site() && g.streaming() && pass != 3) {
-        staticCity = flat(v.pos, initial) > 718. && cityDraw.prepare(s.urban, mesh[Box]);
+        staticCity = flat(v.pos, initial) > 718. &&
+                     cityDraw.prepare(s.urban.parts.data(), s.urban.parts.size(), s.urban.serial, mesh[Box]);
         for (auto& block : s.urban.blocks) {
             auto c = block.center;
             if (pass == 2) {
@@ -1633,7 +1649,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                     continue;
             }
             if (staticCity && block.shape == Box) {
-                cityDraw.submit(block, meshCount[Box]);
+                cityDraw.submit(block.first, block.count, meshCount[Box]);
                 continue;
             }
             const auto first = s.urban.parts.begin() + block.first;
@@ -1667,6 +1683,11 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         if (pass < 2 && cityDraw.submitted >= 176)
             bindPass(shadow);
         cityDraw.dispatch(*this, pass);
+    }
+    if (port && quayDraw.submitted) {
+        if (pass < 2 && quayDraw.submitted >= 176)
+            bindPass(shadow);
+        quayDraw.dispatch(*this, pass);
     }
     bool models = false, glass = false;
     for (int k : drawOrder) {

@@ -216,11 +216,11 @@ struct Render {
         size_t uploaded = 0, represented = 0;
         unsigned submitted = 0;
         std::vector<Range> ranges;
-        bool prepare(const Scene::Urban&, GLuint mesh);
-        void submit(const Chunk&, int vertices);
+        bool prepare(const Instance*, size_t count, uint64_t serial, GLuint mesh);
+        void submit(int first, int count, int vertices);
         void dispatch(Render&, int pass);
         ~DistrictDraw();
-    } cityDraw;
+    } cityDraw, quayDraw;
     GLuint neighbourhood = 0;
     static constexpr int streetSpan = 7680;
     GLuint streetArea = 0;

@@ -168,6 +168,8 @@ static_assert(sizeof(Plant) == 32);
 struct Scene {
     std::vector<Instance> staticObjects;
     std::vector<Chunk> chunks;
+    size_t staticBoxes = 0;
+    double staticRadius = 0., staticReach = 0.;
     std::vector<Bounds> bounds;
     Lists moving;
     std::vector<Plant> plants, avenue;

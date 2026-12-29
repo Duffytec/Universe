@@ -4776,8 +4776,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                                  r.stats.visible,
                                  r.stats.calls,
                                  detail,
-                                 r.cityDraw.uploaded,
-                                 r.cityDraw.represented};
+                                 r.cityDraw.uploaded + r.quayDraw.uploaded,
+                                 r.cityDraw.represented + r.quayDraw.represented};
                 present.push_back(1000 * (now - submitted));
                 times.push_back(1000 * (now - last));
                 last = now;
@@ -5011,6 +5011,7 @@ int main(int argc, char** argv) {
             r.waterfront.enabled = !fullMirrors;
             r.cityDraw.enabled = !directStreets && (GLEW_VERSION_4_3 || GLEW_ARB_multi_draw_indirect) &&
                                  (GLEW_VERSION_4_2 || GLEW_ARB_base_instance) && glMultiDrawArraysIndirect;
+            r.quayDraw.enabled = r.cityDraw.enabled;
             log << "Street instances " << (r.cityDraw.enabled ? "resident" : "direct") << "\n";
             r.init(base, cat, startup);
             startup(6);

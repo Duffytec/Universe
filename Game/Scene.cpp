@@ -2081,6 +2081,10 @@ void Scene::build(int id) {
             double size = far < 300 ? 24 : far <= 670 ? 72 : 180;
             cells[{k, far, int(floor(a.center.x / size)), int(floor(a.center.z / size))}].push_back(a);
         }
+    // std::map orders by shape first, so the resident boxes are a prefix.
+    static_assert(Box == 0);
+    staticBoxes = all[Box].size();
+    staticRadius = staticReach = 0.;
     for (auto& pair : cells) {
         auto& items = pair.second;
         V lo(1e6), hi(-1e6);
@@ -2092,6 +2096,10 @@ void Scene::build(int id) {
             }
         chunks.push_back({(hi + lo) * .5, length(hi - lo) * .5, double(std::get<1>(pair.first)),
                           int(staticObjects.size()), int(items.size()), Shape(std::get<0>(pair.first))});
+        const auto& chunk = chunks.back();
+        const double rim = hypot(chunk.center.x, chunk.center.z) + chunk.radius;
+        staticRadius = std::max(staticRadius, rim);
+        staticReach = std::max(staticReach, rim + chunk.limit);
         staticObjects.insert(staticObjects.end(), items.begin(), items.end());
         for (auto& a : items)
             bounds.push_back({a.center, .5f * sqrtf(a.x.Dot(a.x) + a.y.Dot(a.y) + a.z.Dot(a.z))});
