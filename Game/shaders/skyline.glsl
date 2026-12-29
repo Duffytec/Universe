@@ -23,8 +23,8 @@ float cityLight(vec3 pos,float cosine){
     float limit=max(edge.x,edge.y);
     if(limit>=.499)return 1.;
     float level=.5-(q.y+.24+1.29*(1.-cosine))/768.;
-    float cast=texture(sunBlocks,vec3(uv,level));
-    return mix(cast,1.,smoothstep(.476,.499,limit));
+    float sampleVisibility=texture(sunBlocks,vec3(uv,level));
+    return mix(sampleVisibility,1.,smoothstep(.476,.499,limit));
 }
 float urbanHaze(float dist, float h){
     // Suppress overexposure through the short view distance on clear days.

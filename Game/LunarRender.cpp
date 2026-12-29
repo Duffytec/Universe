@@ -139,7 +139,7 @@ void Render::drawSelene(const Game& g, const View& v) {
     pr.frame("lightFrame", lx, ly, -groundLight);
     pr.set("lightCenter", lightCenter);
     pr.set("shadowExtent", shadowExtent);
-    pr.set("cast", int(lastSystem == 4));
+    pr.set("lunarShadows", int(lastSystem == 4));
     pr.set("shadow", 1);
     syncSnow(g.snowField, {}, pr);
     pr.set("trackField", 6);

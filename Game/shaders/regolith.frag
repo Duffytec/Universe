@@ -8,7 +8,7 @@ uniform vec2 trackCenter;
 uniform sampler2D trackField,noiseTex;
 uniform sampler2DArray sourceTex,rock,slope;
 uniform sampler2DShadow shadow;
-uniform int cast,hasTracks,detail;
+uniform int lunarShadows,hasTracks,detail;
 in vec3 pos,geo;
 in float loft;
 out vec4 pixel;
@@ -16,7 +16,7 @@ const float PI=3.141592654;
 float shade(vec3 p) {
     vec3 q=(transpose(lightFrame)*(p-lightCenter)/shadowExtent)*.5+.5;
     float e=max(abs(q.x-.5),abs(q.y-.5));
-    if(cast==0 || e>.496 || q.z>.999 || q.z<.001)return 1.;
+    if(lunarShadows==0 || e>.496 || q.z>.999 || q.z<.001)return 1.;
     q.z-=.00041;
     float v=texture(shadow,q);
     v+=textureOffset(shadow,q,ivec2(-1,0))+textureOffset(shadow,q,ivec2(0,-1))+textureOffset(shadow,q,ivec2(-1,-1));

@@ -453,12 +453,12 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     float top=faceData.y-q.y;
     float soak=.46*exp(-q.y*1.6)+.31*exp(-top*2.4);
     weather*=1.-soak-.156*exp(-q.y*.124)-.19*step(.815,salt)*exp(-top*.551);
-    float cast=dot(pigment,vec3(.27,.61,.12));
-    vec3 wall=mix(pigment,vec3(cast),slot<2?.72:slot<4?.22:.46);
+    float albedoY=dot(pigment,vec3(.27,.61,.12));
+    vec3 wall=mix(pigment,vec3(albedoY),slot<2?.72:slot<4?.22:.46);
     // Keep pale metal on baked service units from inheriting the full
     // plaster gain. A painted facade can exceed unit gain, an AC box cannot.
-    vec3 facePaint=boards?mix(base,vec3(.721),smoothstep(.456,.803,cast)):
-              precast?mix(base,vec3(.746),smoothstep(.561,.836,cast)):base;
+    vec3 facePaint=boards?mix(base,vec3(.721),smoothstep(.456,.803,albedoY)):
+              precast?mix(base,vec3(.746),smoothstep(.561,.836,albedoY)):base;
     if(terrace) {
         float owner=hash(vec2(floor(bay.x/3.),id+12.73));
         vec3 lime=mix(vec3(.944,.809,.646),vec3(.768,.886,.944),owner);
@@ -520,7 +520,7 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     float room=hash(cell+id*117.);
     float shade=step(.69,room)*smoothstep(.94-room*.613,.984-room*.613,pos.y);
     float on=smoothstep(.746,.762,room)*(1.-smoothstep(-.12,.273,sun.y));
-    vec3 field=vec3(.071,.082,.085)+cast*.16;
+    vec3 field=vec3(.071,.082,.085)+albedoY*.16;
     vec3 tint=mix(vec3(1.,.758,.487),vec3(.906,.952,1.),step(.88,band));
     if(close*glaze>.01){
         vec2 lateral=vec2(-n.z,n.x);
@@ -570,7 +570,7 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     vec3 sky=surroundings(P,ref,day,warm,insideSkyline(P.xz)?close:0.,id);
     sky=mix(sky,vec3(dot(sky,vec3(.282,.51,.208))),.34);
     vec3 pane=mix(field*(.083+.89*day),sky,reflectance)*(.715+.314*room);
-    pane+=tint*on*(.16+.48*cast+.239*shade);
+    pane+=tint*on*(.16+.48*albedoY+.239*shade);
     base=mix(block,pigment*.201,glaze);
     light+=pane*glaze;
     spec=mix(.026,.66,glaze);
