@@ -387,6 +387,43 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         r.useSight = use;
         r.cityDraw.enabled = indirect;
         require(hidden > 0 && clipped > 0 && removed > 0, "no city visibility work saved");
+        // Check real 16-bit depth near the projected centre of every
+        // sizeable wall lid. A higher caster on the same sun ray is fine.
+        auto& layer = r.districtShade;
+        require(r.streetScale > 0. && layer.tex && layer.w == layer.h && r.townSun.y > .047,
+                "missing district shadows");
+        std::vector<uint16_t> depth(size_t(layer.w) * layer.h);
+        glBindTexture(GL_TEXTURE_2D, layer.tex);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, depth.data());
+        size_t rays = 0, missed = 0, distant = 0;
+        auto& city = r.scenes[0].urban;
+        for (auto& group : city.blocks) {
+            if (group.shape != Box)
+                continue;
+            for (int i = group.first; i < group.first + group.count; ++i) {
+                auto& a = city.parts[i];
+                if (a.mat < float(Masonry) || a.mat >= float(GravelRoof) || a.y.y < 4. || a.x.Dot(a.x) < 64.f ||
+                    a.z.Dot(a.z) < 64.f)
+                    continue;
+                auto p = city.origin + V(a.center.x, a.center.y + .5 * a.y.y, a.center.z);
+                auto q = p - r.shadowCentre;
+                auto foot = q - r.townSun * (q.y / r.townSun.y);
+                int x = int(std::floor((.5 + foot.x * r.streetScale) * layer.w));
+                int z = int(std::floor((.5 - foot.z * r.streetScale) * layer.h));
+                if (x < 0 || x >= layer.w || z < 0 || z >= layer.h || std::abs(q.y) > 366.)
+                    continue;
+                double h = (.5 - depth[z * layer.w + x] / 65535.) * 768.;
+                if (h < q.y - .16 && ++missed <= 4)
+                    log << "Missing caster " << x << " " << z << " height " << h << " expected " << q.y << "\n";
+                ++rays;
+                distant += flat(p, street.body.pos) > 448.;
+            }
+        }
+        log << "Urban depth " << rays << " rays, " << distant << " beyond 448m, " << missed << " missed\n";
+        require(rays > 400 && distant > 150 && missed * 100 < rays, "district sunrise projection");
+        auto calls = r.stats.calls;
+        r.shadeTown(city, street.body.pos + V{4., 0., 3.});
+        require(r.stats.calls == calls, "reprojected stationary city");
         checkGL("city occlusion");
         log << "12 city sight comparisons, " << hidden << " occluded, " << clipped << " outside, " << removed
             << " fewer instances\n";

@@ -1050,12 +1050,17 @@ void Render::shadeStreets(const Scene::Urban& cache, V eye) {
 // The town map contains roof elevation and a filtered description of streets
 // for distant terrain pixels. It depends on the town, never the camera origin.
 // Build coarse shadow casters in town coordinates at the same time.
-void Render::shadeTown(const Town& t) {
-    if (!t.exists())
+void Render::shadeTown(const Scene::Urban& cache, V eye) {
+    const auto& t = cache.district;
+    const bool wide = stats.quality > 0 && !cache.pages.empty();
+    if (!t.exists() && !wide) {
+        townSun = {};
+        streetScale = 0.;
         return;
+    }
     const double width =
         std::max(1024., 2. * std::max(t.halfX(), t.halfZ()) + (residential(t) ? 2. * fringeWidth : 56.));
-    if (!neighbourhood || mappedTown != t.p) {
+    if (t.exists() && (!neighbourhood || mappedTown != t.p)) {
         mappedTown = t.p;
         townAxis = t.u / width;
         townSun = {};
@@ -1188,32 +1193,87 @@ void Render::shadeTown(const Town& t) {
             glGenerateMipmap(GL_TEXTURE_2D);
         }
     }
-    // A single instanced draw for the whole district. Project parallel to
-    // sunlight onto the street plane, keeping height as the comparison depth.
-    // The dynamic near map continues to handle traffic, props and fine trim.
+    // In a measured city many streets lie outside the rotated town plan.
+    // Reuse the same 16-bit depth texture and sampler for both groups of
+    // buildings. The dynamic inset still handles cars, trees and fittings.
     const V s = groundLight;
-    if (s.y < .047 || (s - townSun).GetSquaredLength() < .00000196)
+    if (s.y < .047) {
+        townSun = {};
+        return;
+    }
+    const int edge = wide ? (stats.quality == 2 ? 1536 : 1024) : skylineSize * 3 / 2;
+    const bool shifted =
+        wide && (std::abs(eye.x - shadowCentre.x) > 278. || std::abs(eye.z - shadowCentre.z) > 278.);
+    if (!shifted && wide == (streetScale > 0.) && edge == districtShade.w &&
+        (s - townSun).GetSquaredLength() < .00000196)
         return;
     townSun = s;
     const V up(0., 1., 0.);
-    V x = t.u - up * (s.Dot(t.u) / s.y), y = -t.v + up * (s.Dot(t.v) / s.y);
-    const int edge = skylineSize * 3 / 2;
+    const V u = wide ? V(1., 0., 0.) : t.u, v = wide ? V(0., 0., 1.) : t.v;
+    V x = u - up * (s.Dot(u) / s.y), y = -v + up * (s.Dot(v) / s.y);
+    const double span = wide ? edge * 1.75 : width;
+    const auto townCount = silhouettes.size(), first = t.exists() ? size_t(0) : townCount;
+    const V reference = t.exists() ? t.p : cache.origin;
+    if (wide) {
+        // Snap to an integral number of texels. Moving the camera a few
+        // metres or crossing a floating origin cannot move a shadow edge.
+        if (shifted || !streetScale) {
+            double x0 = std::round(eye.x / 112.) * 112., z0 = std::round(eye.z / 112.) * 112.;
+            shadowCentre = {x0, std::round(std::max(0., naturalElevation(x0, z0)) / 32.) * 32. + 64., z0};
+        }
+        streetScale = 1. / span;
+        // Use the published stream only. Walking into a loaded page must
+        // never make a synchronous request for more distant scenery.
+        // Project both bounds. Buildings below the reference plane cast
+        // toward the sun in this chart even on a perfectly flat street.
+        const V slope = s / s.y;
+        const V delta = cache.origin - reference;
+        for (auto& group : cache.blocks) {
+            if (group.shape != Box)
+                continue;
+            V d = group.midpoint() - shadowCentre;
+            V half = group.rx ? group.extents() : V(group.radius);
+            if (std::abs(d.y) > 384. + half.y ||
+                std::abs(d.x - d.y * slope.x) > span * .5 + half.x + std::abs(slope.x) * half.y ||
+                std::abs(d.z - d.y * slope.z) > span * .5 + half.z + std::abs(slope.z) * half.y)
+                continue;
+            for (int i = group.first; i < group.first + group.count; ++i) {
+                const auto& a = cache.parts[i];
+                if (a.mat < float(Masonry) || a.mat >= float(GravelRoof) || a.y.y < 2.9f)
+                    continue;
+                // Skip the town cells already covered by their full plan.
+                auto centre = V(a.center.x, a.center.y, a.center.z) + delta;
+                if (t.exists() && std::abs(centre.Dot(t.u)) < t.halfX() &&
+                    std::abs(centre.Dot(t.v)) < t.halfZ())
+                    continue;
+                silhouettes.push_back(a);
+                silhouettes.back().center = floats(centre);
+            }
+        }
+    } else {
+        shadowCentre = t.p;
+        streetScale = 0.;
+    }
     glActiveTexture(GL_TEXTURE5);
     districtShade.resize(edge, edge, true, false, true);
     districtShade.bind();
     glClear(GL_DEPTH_BUFFER_BIT);
     shadow.use();
     shadow.frame("lightFrame", x, y, -up);
-    shadow.set("shadowExtent", V(width * .5, width * .5, 384.));
-    shadow.set("lightCenter", V{});
+    shadow.set("shadowExtent", V(span * .5, span * .5, 384.));
+    shadow.set("lightCenter", shadowCentre - reference);
     shadow.set("pass", 2);
     shadow.set("world", 0);
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1.19f, 1.8f);
     glBindVertexArray(vao[Box]);
     glBindBuffer(GL_ARRAY_BUFFER, instances[Box]);
-    glBufferData(GL_ARRAY_BUFFER, silhouettes.size() * sizeof(Instance), silhouettes.data(), GL_STREAM_DRAW);
-    glDrawArraysInstanced(GL_TRIANGLES, 0, meshCount[Box], GLsizei(silhouettes.size()));
+    if (silhouettes.size() > first) {
+        glBufferData(GL_ARRAY_BUFFER, (silhouettes.size() - first) * sizeof(Instance),
+                     silhouettes.data() + first, GL_STREAM_DRAW);
+        glDrawArraysInstanced(GL_TRIANGLES, 0, meshCount[Box], GLsizei(silhouettes.size() - first));
+    }
+    silhouettes.resize(townCount);
     glDisable(GL_POLYGON_OFFSET_FILL);
     ++stats.calls;
 }
@@ -1301,6 +1361,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     const auto& s = scenes[g.site()];
     V shift = s.moving.origin;
     bool localMap = !g.site() && g.streaming() && s.urban.district.exists() && neighbourhood;
+    bool streets = !g.site() && g.streaming() && streetScale > 0. && !s.urban.pages.empty();
     V light = groundLight;
     V ly = unit(light.Cross(V(1, 0, 0))), lx = ly.Cross(light);
     // Near-field contact occlusion anchors the wheels, boots and lander even
@@ -1523,9 +1584,13 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle) {
                 if (&pr == &vehicle)
                     pr.set("streetDetail", stats.quality);
-                bool projected = localMap && pass != 3 && townSun.y > .04 && groundLight.y >= .047;
-                pr.set("townVector", projected ? V(townSun.x / townSun.y, 1., townSun.z / townSun.y)
-                                               : V(0., localMap ? -1. : 0., 0.));
+                bool projected = (localMap || streets) && pass != 3 && townSun.y > .04 && groundLight.y >= .047;
+                pr.set("townVector", projected
+                                         ? V(townSun.x / townSun.y, localMap ? 1. : 0., townSun.z / townSun.y)
+                                         : V(0., localMap ? -1. : 0., 0.));
+                V centre = shadowCentre - shift;
+                glUniform4f(pr.get("streetShade"), float(centre.x), float(centre.y), float(centre.z),
+                            streets && projected ? float(streetScale) : 0.f);
                 pr.set("skylineOrigin", (localMap ? mappedTown : V{}) - shift);
                 pr.set("skylineAxis", localMap ? float(townAxis.x) : 1.f / 1024.f,
                        localMap ? float(townAxis.z) : 0.f);
@@ -1586,7 +1651,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         sample(0, tex[0]);
         sample(1, shade.tex);
         sample(3, snow);
-        sample(5, localMap && districtShade.tex ? districtShade.tex : shade.tex);
+        sample(5, (localMap || streets) && districtShade.tex ? districtShade.tex : shade.tex);
         if (streetGlow)
             sample(10, nightAtlas);
         sample(6, localMap ? neighbourhood : skyline);
@@ -2168,7 +2233,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
                     }
                 }
                 checkpoint(2);
-                shadeTown(s.urban.district);
+                shadeTown(s.urban, v.pos);
                 shadeStreets(s.urban, v.pos);
                 checkpoint(3);
             }

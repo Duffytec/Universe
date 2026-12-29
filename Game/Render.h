@@ -206,8 +206,9 @@ struct Render {
     } lunarTiles;
     GLuint skins = 0;
     GLuint masonry[2]{};
-    void shadeTown(const Town&);
-    V mappedTown{}, townAxis{}, townSun{};
+    void shadeTown(const Scene::Urban&, V eye);
+    V mappedTown{}, townAxis{}, townSun{}, shadowCentre{};
+    double streetScale = 0.;
     std::vector<Instance> silhouettes;
     TargetBuffer districtShade;
     int skylineSize = 0;

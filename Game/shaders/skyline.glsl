@@ -14,10 +14,12 @@ bool insideSkyline(vec2 pos){
 // A negative y still selects the street layer after dusk.
 uniform sampler2DShadow sunBlocks;
 uniform vec3 townVector;
+uniform vec4 streetShade;
 float cityLight(vec3 pos,float cosine){
-    if(townVector.y<.5||cosine<=0.)return 1.;
-    vec3 q=pos-skylineOrigin;
-    vec2 uv=skylineUV(pos.xz-q.y*townVector.xz);
+    bool wide=streetShade.w>0.;
+    if((!wide&&townVector.y<.5)||cosine<=0.)return 1.;
+    vec3 q=pos-(wide?streetShade.xyz:skylineOrigin);
+    vec2 uv=wide?(q.xz-q.y*townVector.xz)*streetShade.w+.5:skylineUV(pos.xz-q.y*townVector.xz);
     uv.y=1.-uv.y;
     vec2 edge=abs(uv-.5);
     float limit=max(edge.x,edge.y);
