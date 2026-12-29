@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1296;
+constexpr int lastScene = 1312;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -75,6 +75,39 @@ void streetMapView(Display& ui, const Game& g, int n) {
     ui.alternate = true;
     ui.flatMap = false;
     ui.zoom = planViews[n - firstStreetMap].zoom;
+}
+constexpr int firstTour = endStreetMap;
+constexpr struct {
+    const char* city;
+    unsigned seed;
+    StreetTour::Ride mode;
+    int light;
+} tourScenes[] = {{"Shanghai", 27, StreetTour::Walk, 0},  {"Shanghai", 27, StreetTour::Drive, 0},
+                  {"Shanghai", 27, StreetTour::Fly, 0},   {"Shanghai", 27, StreetTour::Fly, 4},
+                  {"Paris", 66, StreetTour::Walk, 0},     {"Lima", 393, StreetTour::Fly, 2},
+                  {"Nairobi", 245, StreetTour::Drive, 0}, {"Cairo", 151, StreetTour::Walk, 3},
+                  {"Suzhou", 159, StreetTour::Fly, 1},    {"New York", 354, StreetTour::Walk, 0},
+                  {"Quito", 27, StreetTour::Fly, 2},      {"Lisbon", 668, StreetTour::Walk, 1},
+                  {"Dispur", 15, StreetTour::Fly, 0},     {"Tokyo", 55, StreetTour::Drive, 4},
+                  {"Bangkok", 101, StreetTour::Fly, 3},   {"London", 331, StreetTour::Walk, 0}};
+constexpr int endTour = firstTour + int(std::size(tourScenes));
+static_assert(endTour <= lastScene + 1);
+void tourScene(Display& ui, Game& g, int n) {
+    if (n < firstTour || n >= endTour)
+        return;
+    const auto& scene = tourScenes[n - firstTour];
+    g = Game{};
+    ui.title = ui.roaming = ui.keyFocus = true;
+    ui.trial = ui.practiceOpen = ui.map = false;
+    if (!ui.tour.select(matchPlace(scene.city).at(0), scene.seed))
+        throw std::runtime_error("No tour destination");
+    ui.tour.ride = scene.mode;
+    ui.tour.light = scene.light;
+    ui.tour.start(g);
+    if (n == firstTour + 4 || n == firstTour + 15) {
+        ui.search = true;
+        ui.query = n == firstTour + 4 ? "Shang" : "Lon";
+    }
 }
 Game scene(int n) {
     if (isStreetMap(n))
@@ -2803,7 +2836,31 @@ struct Controller {
     }
     int prepared = -1, runningExercise = -1;
     unsigned visits = unsigned(std::chrono::steady_clock::now().time_since_epoch().count());
-    bool fromPractice = false;
+    bool fromPractice = false, fromTour = false;
+    void invalidateView() {
+        ui.actions.clear();
+        previewGoal = {};
+        preview.reset();
+        prepared = -1;
+    }
+    void visitStreet(int id) {
+        if (!ui.tour.select(id, visits++)) {
+            ui.tourFail = ui.uiTime;
+            return;
+        }
+        ui.tourFail = -100.;
+        ui.roaming = ui.keyFocus = true;
+        invalidateView();
+    }
+    // Like the practice menu, use the selected game for preview and hand
+    // that same simulation over to the player without relocating anything.
+    const Game& tourView() {
+        if (!preview) {
+            preview = std::make_unique<Game>();
+            ui.tour.start(*preview);
+        }
+        return *preview;
+    }
     const Game& practiceView() {
         if (!preview || prepared != ui.exercise) {
             preview = std::make_unique<Game>();
@@ -2841,9 +2898,10 @@ struct Controller {
     Controller(GLFWwindow* w, fs::path file, const Catalog& cat)
         : win(w), path(std::move(file)), catalog(cat) {}
     void character(unsigned code) {
-        if (!ui.map || !ui.search || code < 32 || code == 127 || code == '/' || code > 0xffff ||
-            (code >= 0xd800 && code <= 0xdfff) || ui.query.size() >= 30)
+        if ((!ui.map && !ui.roaming) || !ui.search || code < 32 || code == 127 || code == '/' ||
+            code > 0xffff || (code >= 0xd800 && code <= 0xdfff) || ui.query.size() >= 30)
             return;
+        ui.tourChoice = 0;
         if (code < 128)
             ui.query += char(code);
         else {
@@ -2860,8 +2918,11 @@ struct Controller {
                game.factory;
     }
     void loadDesign(const fs::path& file) {
-        if (ui.title)
+        if (ui.title) {
+            if (ui.search)
+                key(GLFW_KEY_ESCAPE);
             key(GLFW_KEY_F12);
+        }
         if (game.mode != Mode::Foot || game.phase != Phase::Ground || ui.map || game.factory) {
             game.say("步行时按 I 打开打印机");
             return;
@@ -3192,15 +3253,30 @@ struct Controller {
                 (k == GLFW_KEY_H && game.system == 1 && game.deep()) || (k == GLFW_KEY_L && game.onThrusters()))
                 seat(false);
         }
-        if (ui.map && ui.search) {
+        if ((ui.map || ui.roaming) && ui.search) {
             if (k == GLFW_KEY_ESCAPE) {
                 ui.search = false;
+                ui.actions.clear();
                 ui.query.clear();
             } else if (k == GLFW_KEY_BACKSPACE && !ui.query.empty()) {
                 size_t i = ui.query.size() - 1;
                 while (i && (uint8_t(ui.query[i]) & 0xc0) == 0x80)
                     --i;
                 ui.query.resize(i);
+                ui.tourChoice = 0;
+            } else if (ui.roaming) {
+                const auto& cities = matchPlace(ui.query);
+                int count = int(cities.size());
+                if (count && (k == GLFW_KEY_UP || k == GLFW_KEY_DOWN)) {
+                    ui.tourChoice = (ui.tourChoice + (k == GLFW_KEY_DOWN ? 1 : count - 1)) % count;
+                } else if (k == GLFW_KEY_ENTER || (k >= townResult && k < townResult + 5)) {
+                    int choice = k == GLFW_KEY_ENTER ? ui.tourChoice : k - townResult;
+                    if (choice < count) {
+                        visitStreet(cities[choice]);
+                        ui.search = false;
+                        ui.actions.clear();
+                    }
+                }
             } else if (!game.orbit() && !game.system &&
                        (k == GLFW_KEY_ENTER || (k >= townResult && k < townResult + 5))) {
                 const auto& found = matchPlace(ui.query);
@@ -3257,7 +3333,41 @@ struct Controller {
             return;
         }
         int chosen = -1;
-        if (ui.title && !ui.paused && ui.practiceOpen) {
+        if (ui.title && !ui.paused && ui.roaming) {
+            if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_BACKSPACE) {
+                ui.roaming = false;
+                ui.titleItem = 3;
+                ui.keyFocus = true;
+                invalidateView();
+                return;
+            }
+            if (k == GLFW_KEY_SLASH) {
+                ui.search = true;
+                ui.tourChoice = 0;
+                ui.query.clear();
+                ui.actions.clear();
+                return;
+            }
+            if (k == GLFW_KEY_R || k == GLFW_KEY_SPACE) {
+                visitStreet(k == GLFW_KEY_R ? -1 : ui.tour.place);
+                return;
+            }
+            if (k == GLFW_KEY_ENTER)
+                chosen = int(Exercise::Backstreet);
+            else if (k != GLFW_KEY_F12 && k != GLFW_KEY_F4) {
+                auto& t = ui.tour;
+                if (k == GLFW_KEY_T)
+                    t.light = (t.light + 1) % 5;
+                else if (k >= GLFW_KEY_1 && k <= GLFW_KEY_3)
+                    t.ride = StreetTour::Ride(k - GLFW_KEY_1);
+                else if (k == GLFW_KEY_LEFT || k == GLFW_KEY_RIGHT)
+                    t.ride = StreetTour::Ride((int(t.ride) + (k == GLFW_KEY_LEFT ? 2 : 1)) % 3);
+                else
+                    return;
+                invalidateView();
+                return;
+            }
+        } else if (ui.title && !ui.paused && ui.practiceOpen) {
             if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_BACKSPACE) {
                 ui.practiceOpen = false;
                 ui.titleItem = 2;
@@ -3298,6 +3408,10 @@ struct Controller {
             }
             if (k == GLFW_KEY_ENTER && ui.keyFocus)
                 k = ui.startKeys[ui.titleItem];
+            if (k == GLFW_KEY_R) {
+                visitStreet(-1);
+                return;
+            }
             if (k == GLFW_KEY_TAB) {
                 ui.practiceOpen = true;
                 ui.keyFocus = true;
@@ -3324,7 +3438,8 @@ struct Controller {
                 store(false);
                 fromTitle = ui.title;
                 fromPractice = fromTitle && ui.practiceOpen;
-                ui.title = ui.practiceOpen = ui.lunarPractice = false;
+                fromTour = fromTitle && ui.roaming;
+                ui.title = ui.practiceOpen = ui.lunarPractice = ui.roaming = false;
                 suspendedRoad = std::move(ui.road);
                 ui.road = {};
                 suspended = std::make_unique<Game>(std::move(game));
@@ -3334,7 +3449,12 @@ struct Controller {
                                  : k == GLFW_KEY_L   ? Exercise::Descent
                                                      : Exercise::Orbit);
                 runningExercise = chosen;
-                if (chosen >= 0)
+                if (fromTour && chosen == int(Exercise::Backstreet)) {
+                    tourView();
+                    game = std::move(*preview);
+                    invalidateView();
+                    game.say("M 地图    C 车辆    V 无人机    F6 返回漫游");
+                } else if (chosen >= 0)
                     openExercise(chosen);
                 else {
                     preview.reset();
@@ -3359,10 +3479,12 @@ struct Controller {
                 suspended.reset();
                 ui.title = fromTitle;
                 ui.practiceOpen = fromPractice;
+                ui.roaming = fromTour;
+                ui.search = false;
                 ui.lunarPractice = false;
                 runningExercise = -1;
                 ui.titleItem = 0;
-                ui.keyFocus = fromPractice;
+                ui.keyFocus = fromPractice || fromTour;
                 game.say("已恢复原进度");
             }
             ui.surveying = false;
@@ -4293,7 +4415,7 @@ struct Controller {
             if (w > 0 && h > 0) {
                 ui.pointerX = x / w;
                 ui.pointerY = y / h;
-                if (ui.title && !ui.paused) {
+                if (ui.title && !ui.paused && !ui.roaming) {
                     int hit = ui.hit();
                     if (ui.practiceOpen && hit >= practicePick && hit < practicePick + exerciseCount) {
                         ui.exercise = hit - practicePick;
@@ -4472,7 +4594,10 @@ struct Controller {
             auto& ui = ctl.ui;
             if (ctl.scrollFlight(y))
                 return;
-            if (ui.title && ui.practiceOpen && !ui.paused) {
+            if (ui.roaming && !ui.paused)
+                ctl.key(ui.search ? (y > 0 ? GLFW_KEY_UP : GLFW_KEY_DOWN)
+                                  : (y > 0 ? GLFW_KEY_LEFT : GLFW_KEY_RIGHT));
+            else if (ui.title && ui.practiceOpen && !ui.paused) {
                 ui.selectRow(ui.choice() + (y > 0. ? -1 : 1));
                 ui.keyFocus = true;
             } else if (ui.hangar.active)
@@ -4644,7 +4769,9 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         if (!app.menu() || !app.ui.automatic)
             scale.update(r.stats, app.ui);
         r.begin();
-        if (app.ui.title && app.ui.practiceOpen)
+        if (app.ui.title && app.ui.roaming)
+            r.draw(app.tourView(), width, height);
+        else if (app.ui.title && app.ui.practiceOpen)
             r.draw(app.practiceView(), width, height);
         else if (app.ui.title) {
             auto opening = shoreView(backdrop, app.ui.menuStill ? 0. : app.ui.uiTime, double(width) / height);
@@ -4754,6 +4881,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         ui.resetView(g);
         if (isStreetMap(n))
             streetMapView(ui, g, n);
+        tourScene(ui, g, n);
         if (g.onMoon()) {
             r.moonMesh.prepare(true, true);
             r.lunarTiles.update(true, true);
@@ -5768,6 +5896,7 @@ int main(int argc, char** argv) {
                     }
                     if (isStreetMap(i))
                         streetMapView(ui, g, i);
+                    tourScene(ui, g, i);
                     if (i >= 1279 && i <= 1284) {
                         ui.title = ui.practiceOpen = false;
                         ui.keyFocus = ui.trial = true;

@@ -89,6 +89,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             glBeginTransformFeedback(GL_POINTS);
             glDrawArrays(GL_POINTS, 0, vertices);
             glEndTransformFeedback();
+            checkGL("ocean grid feedback draw");
             glGetBufferSubData(GL_TRANSFORM_FEEDBACK_BUFFER, 0, values.size() * sizeof(float), values.data());
             for (int i = 0; i < vertices; ++i) {
                 auto p = values.data() + 5 * i;
@@ -210,7 +211,9 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     auto paint = [&]() {
         r.begin();
         auto offset = r.lunarTiles.offset;
-        if (app.ui.title && app.ui.practiceOpen)
+        if (app.ui.title && app.ui.roaming)
+            r.draw(app.tourView(), width, height);
+        else if (app.ui.title && app.ui.practiceOpen)
             r.draw(app.practiceView(), width, height);
         else
             r.draw(g, width, height);
@@ -288,6 +291,55 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     app.assets = base;
     app.ui.title = true;
     paint();
+    {
+        auto origin = g.body.pos;
+        auto when = g.earth;
+        clickAction(GLFW_KEY_R);
+        require(app.ui.title && app.ui.roaming && app.preview, "roaming entry");
+        int city = app.ui.tour.place;
+        auto start = app.preview->body.pos;
+        clickAction(GLFW_KEY_SPACE);
+        require(app.ui.tour.place == city && app.preview->body.pos != start, "next street");
+        press(GLFW_KEY_R);
+        require(app.ui.tour.place != city, "random city");
+        clickAction(GLFW_KEY_SLASH);
+        for (char c : std::string("Shang"))
+            app.character(c);
+        press(GLFW_KEY_DOWN);
+        require(app.ui.search && app.ui.tourChoice == 1, "tour keyboard results");
+        press(GLFW_KEY_UP);
+        clickAction(townResult);
+        require(!app.ui.search && app.ui.tour.place == matchPlace("Shanghai").at(0), "choose Shanghai");
+        auto selected = app.preview->body.pos;
+        auto car = app.preview->car.pos;
+        auto clock = app.preview->earth;
+        clickAction(GLFW_KEY_2);
+        require(app.preview->roadSeat() && app.preview->car.pos == car, "choose car");
+        press(GLFW_KEY_RIGHT);
+        clickAction(GLFW_KEY_T);
+        require(app.preview->mode == Mode::Drone && app.preview->earth != clock &&
+                app.preview->body.pos == selected, "aerial preview / time");
+        auto eye = app.preview->drone.pos;
+        clickAction(GLFW_KEY_ENTER);
+        require(!app.ui.title && app.ui.trial && !app.ui.roaming && g.mode == Mode::Drone &&
+                g.drone.pos == eye && g.body.pos == selected && !g.autoNav, "tour transfer");
+        advance(3);
+        press(GLFW_KEY_F6);
+        require(app.ui.title && app.ui.roaming && !app.ui.trial && app.preview->drone.pos == eye &&
+                g.body.pos == origin && g.earth == when && !fs::exists(app.path), "tour isolation");
+        press(GLFW_KEY_SLASH);
+        app.character(U'上');
+        app.character(U'海');
+        press(GLFW_KEY_BACKSPACE);
+        require(app.ui.query == "上", "tour UTF-8 edit");
+        app.character(U'海');
+        press(GLFW_KEY_ENTER);
+        require(!app.ui.search && app.ui.tour.place == matchPlace("Shanghai").at(0), "tour search");
+        clickAction(GLFW_KEY_1);
+        clickAction(GLFW_KEY_ESCAPE);
+        require(!app.ui.roaming && !app.preview && app.ui.title && app.ui.titleItem == 3, "tour exit");
+        log << "City tour, name search, same-place transport and return OK\n";
+    }
     clickAction(GLFW_KEY_TAB);
     require(app.ui.practiceOpen && app.ui.title, "open practice");
     for (int group = 0; group < exerciseGroups; group++) {

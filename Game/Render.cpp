@@ -187,6 +187,9 @@ void PlanetMaps::assign(const Program& program) {
     program.set("planetChroma", 11);
     program.set("rings", 12);
     program.set("earthLayers", 14);
+    // All variants using air.glsl, including transform-feedback probes,
+    // must move the array off the default 2D sampler on unit zero.
+    program.set("overflight", 15);
 }
 void PlanetMaps::init(const fs::path& data) {
     // Slots 10..12 stay bound for the lifetime of the renderer. Each array
@@ -828,7 +831,6 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         backdrop.set("mouth", gate);
         backdrop.set("relief", 7);
         backdrop.set("earthRaster", 8);
-        backdrop.set("overflight", 15);
         auto ref = earthFrame(0.);
         backdrop.frame("portAxes", ref.geographic(ref.x), ref.geographic(ref.y), ref.geographic(ref.z));
         backdrop.set("airProfile", 13);

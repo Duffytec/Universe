@@ -145,7 +145,99 @@ void Hud::drawPractice(const Display& u) {
     text("进入", edge - 150., y - 3., 19., ink);
     text("Enter", edge - 24., y - 3., 15., ink, 1.);
 }
+void Hud::drawTour(const Display& u) {
+    const auto& tour = u.tour;
+    const auto& city = townSites().at(tour.place);
+    auto p = geography(tour.stop.foot);
+    auto fit = [&](std::string_view name, double size, double maxW) {
+        return size * std::min(1., maxW / std::max(1., measure(name, size)));
+    };
+    double x = std::clamp(width * .046, 45., 86.), edge = width - x;
+    double y = height - 56.;
+    shadeEdge(0, 0, width, 104., fade(night, .70), fade(night, 0.), true);
+    shadeEdge(0, height - 282., width, 222., fade(night, 0.), fade(night, .93), true);
+    shadeEdge(0, height - 60., width, 60., fade(night, .93), night, true);
+    auto action = [&](double left, double cy, double w, int key, const char* caption, const char* code) {
+        bool over = !u.search && hotspot(left - 10., cy - 20., w, 40., key);
+        if (over)
+            tile(left - 10., cy - 19., w, 38., fade(ice, .17));
+        text(code, left, cy, 14., over ? white : ice);
+        text(caption, left + measure(code, 14.) + 14., cy, 16., white);
+    };
+    action(x, 39., 124., GLFW_KEY_ESCAPE, "主菜单", "Esc");
+    if (!u.search)
+        action(edge - 109., 39., 119., GLFW_KEY_SLASH, "查找城市", "/");
+    char coords[110];
+    std::snprintf(coords, sizeof(coords), "%.3f %c    %.3f %c", std::abs(p.lat) * 180. / pi,
+                  p.lat < 0 ? 'S' : 'N', std::abs(p.lon) * 180. / pi, p.lon < 0 ? 'W' : 'E');
+    auto label = placeName(city);
+    text(label, x - 2., y - 90., fit(label, 41., width * .48), white);
+    double after = x;
+    if (label != city.name) {
+        text(city.name, x, y - 50., 16., white);
+        after += measure(city.name, 16.) + 24.;
+    }
+    text(coords, after, y - 50., 14., muted);
+    int minutes = int(std::lround(tour.hour() * 60.));
+    constexpr const char* tone[] = {"自然光", "清晨", "正午", "傍晚", "夜间"};
+    char local[72];
+    std::snprintf(local, sizeof(local), "%s    %02d:%02d", tone[tour.light], minutes / 60, minutes % 60);
+    action(edge - 151., y - 54., 161., GLFW_KEY_T, local, "T");
+    line(x, y - 27., edge, y - 27., 1., rule);
+    action(x, y + 5., 109., GLFW_KEY_R, "换城市", "R");
+    action(x + 122., y + 5., 143., GLFW_KEY_SPACE, "换街区", "Space");
+    const char* modes[] = {"步行", "驾车", "航拍"};
+    for (int j = 0; j < 3; ++j) {
+        const double a = width * .5 + (j - 1) * 116.;
+        bool active = j == int(tour.ride);
+        bool hot = !u.search && hotspot(a - 53., y - 19., 106., 47., GLFW_KEY_1 + j);
+        if (active || hot)
+            tile(a - 45., y - 28., 90., active ? 2.6 : 1.8, active ? ice : muted);
+        text(std::to_string(j + 1), a - 30., y + 5., 14., active ? ice : muted);
+        text(modes[j], a - 8., y + 5., 18., active || hot ? white : muted);
+    }
+    bool go = !u.search && hotspot(edge - 163., y - 17., 163., 44., GLFW_KEY_ENTER);
+    tile(edge - 163., y - 17., 163., 44., go ? white : ice);
+    text("进入", edge - 134., y + 5., 19., night);
+    text("Enter", edge - 28., y + 5., 15., night, 1.);
+    if (u.uiTime - u.tourFail < 3.)
+        text("未找到可通行的街道", width * .5, y - 70., 16., amber, .5);
+    if (!u.search)
+        return;
+    // Keep the street visible while choosing a name. In search mode only
+    // the results and cancel control can receive clicks.
+    const auto& choices = matchPlace(u.query);
+    double sx = edge - 421., sy = 21.;
+    tile(sx, sy, 421., 99. + choices.size() * 46., fade(night, .957));
+    tile(sx, sy, 421., 2., ice);
+    auto name = u.query.empty() ? "城市名或英文拼写" : u.query;
+    text(name, sx + 18., sy + 29., fit(name, 19., 315.), u.query.empty() ? muted : white);
+    bool close = hotspot(edge - 66., sy + 7., 63., 41., GLFW_KEY_ESCAPE);
+    text("Esc", edge - 20., sy + 29., 14., close ? ice : white, 1.);
+    for (int j = 0; j < int(choices.size()); ++j) {
+        auto& town = townSites()[choices[j]];
+        double row = sy + 76. + j * 46.;
+        bool over = hotspot(sx + 6., row - 22., 409., 44., townResult + j);
+        bool picked = j == u.tourChoice;
+        if (picked || over)
+            tile(sx + 6., row - 22., 409., 44., fade(ice, over ? .23 : .13));
+        auto full = placeName(town);
+        if (full != town.name)
+            full += "    " + town.name;
+        text(full, sx + 18., row, fit(full, 17., 247.), picked || over ? ice : white);
+        std::snprintf(coords, sizeof(coords), "%.2f %c   %.2f %c", std::abs(town.location.lat) * 180. / pi,
+                      town.location.lat < 0 ? 'S' : 'N', std::abs(town.location.lon) * 180. / pi,
+                      town.location.lon < 0 ? 'W' : 'E');
+        text(coords, edge - 18., row, 13., muted, 1.);
+    }
+    text(choices.empty() ? "未找到，试试英文拼写" : "↑ ↓  选择      Enter  预览", sx + 18.,
+         sy + 74. + choices.size() * 46., 14., muted);
+}
 void Hud::drawTitle(const Game& g, const Display& u) {
+    if (u.roaming) {
+        drawTour(u);
+        return;
+    }
     if (u.practiceOpen) {
         drawPractice(u);
         return;
@@ -158,48 +250,54 @@ void Hud::drawTitle(const Game& g, const Display& u) {
     shadeEdge(w * .47, 0, w * .53, height, fade(shadow, .832), fade(shadow, 0));
     shadeEdge(0, height - 144, width, 144, fade(shadow, 0), fade(shadow, .74), true);
     wordmark(left - 1, start - 16, .82, t);
-    const char* labels[] = {
-        u.hasSave ? "继续航程" : "开始生存", "自由探索", "练习场", "虫洞演示", "操作与设置", "退出"};
-    const char* keys[] = {"Enter", "E", "Tab", "F10", "F1", "Q"};
+    const char* labels[] = {u.hasSave ? "继续航程" : "开始生存",
+                            "自由探索",
+                            "练习场",
+                            "地球漫游",
+                            "虫洞演示",
+                            "操作与设置",
+                            "退出"};
+    const char* keys[] = {"Enter", "E", "Tab", "R", "F10", "F1", "Q"};
     const char* hints[] = {"从昼岸港出发，带回虫洞彼端的时间记录。",
                            "驾驶汽车、放飞无人机，或去雪岭滑雪。",
                            "从地表到黑洞，选择你想练习的起点。",
+                           "选一座城市，步行、驾车或放飞无人机。",
                            "从地球飞往土星虫洞，可随时接管。",
                            "查看按键、画质与声音。",
                            ""};
     double top = start + 206;
-    double row = 49.;
-    double base = top + 4 * row + 42;
-    int active = u.keyFocus ? std::clamp(u.titleItem, 0, 5) : 0;
+    double row = 44.;
+    double base = top + 5 * row + 32;
+    int active = u.keyFocus ? std::clamp(u.titleItem, 0, 6) : 0;
     for (int i = 0; i < int(u.startKeys.size()); i++) {
-        double x = left + (i == 5 ? 164 : 0), y = i < 4 ? top + i * row : base;
+        double x = left + (i == 6 ? 164 : 0), y = i < 5 ? top + i * row : base;
         if (hotspot(x - 19, y - row * .48,
-                    i < 4    ? 303.
-                    : i == 5 ? 105
+                    i < 5    ? 303.
+                    : i == 6 ? 105
                              : 152.,
                     row * .96, u.startKeys[i]) &&
             !u.keyFocus)
             active = i;
     }
     for (int i = 0; i < int(u.startKeys.size()); i++) {
-        double x = left + (i == 5 ? 164 : 0), y = i < 4 ? top + i * row : base;
+        double x = left + (i == 6 ? 164 : 0), y = i < 5 ? top + i * row : base;
         bool focus = i == active;
-        double size = i < 4 ? focus ? 23. : 20. : 16.;
-        auto c = focus ? white : i < 4 ? fade(white, .854) : muted;
+        double size = i < 5 ? focus ? 23. : 20. : 16.;
+        auto c = focus ? white : i < 5 ? fade(white, .854) : muted;
         double lab = x + (focus ? 28 : 0);
         if (focus) {
-            if (i < 4)
+            if (i < 5)
                 shadeEdge(x - 16, y - row * .45, 298, row * .90, fade(ice, .153), fade(ice, 0));
             marker(x + 4, y, 7.4, ice);
         }
         text(labels[i], lab, y - .5, size, c);
-        text(keys[i], x + (i < 4 ? 253. : i == 5 ? 84. : 123.), y, 14, focus ? ice : muted, 1.);
+        text(keys[i], x + (i < 5 ? 253. : i == 6 ? 84. : 123.), y, 14, focus ? ice : muted, 1.);
     }
     shadeEdge(left, base - 34, 285, 1, rule, fade(rule, 0.));
     std::string info = active == 0 && u.hasSave ? lastPlace(g) : hints[active];
     if (!info.empty())
         text(info, left, height - 43, 14, muted);
-    if (active >= 1 && active <= 3)
+    if (active >= 1 && active <= 4)
         text("独立试玩    F6 返回", left, height - 68, 13, amber);
     // The small mark at the shoreline gives the actual rate between the
     // two clocks. No simulated time is taken from the player's voyage.

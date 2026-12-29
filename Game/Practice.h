@@ -66,6 +66,23 @@ struct Activity {
     const char* key;
 };
 const Activity& activity(Exercise);
+// Hold only the selected site and settings. The preview game becomes the
+// playing state at entry, while the saved game remains suspended.
+struct StreetStop {
+    V centre{};
+    double yaw = 0., hour = 12.;
+    V foot{}, look{};
+};
+struct StreetTour {
+    enum Ride { Walk, Drive, Fly };
+    StreetStop stop;
+    int place = -1, light = 0;
+    Ride ride = Walk;
+    // A negative place samples the globe. Failed searches retain the previous view.
+    bool select(int requested, unsigned seed);
+    double hour() const;
+    void start(Game& fresh) const;
+};
 void equipTrial(Game&);
 void startSurvey(Game&, int region, bool onFoot);
 void startExercise(Game&, Exercise, unsigned visit = 0, V* roadGoal = nullptr);

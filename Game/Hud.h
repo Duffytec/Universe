@@ -161,9 +161,12 @@ struct Display {
     }
 
     bool title = false, hasSave = false, guided = false;
-    static constexpr std::array<int, 6> startKeys = {GLFW_KEY_ENTER, GLFW_KEY_E,  GLFW_KEY_TAB,
+    static constexpr std::array<int, 7> startKeys = {GLFW_KEY_ENTER, GLFW_KEY_E,  GLFW_KEY_TAB, GLFW_KEY_R,
                                                      GLFW_KEY_F10,   GLFW_KEY_F1, GLFW_KEY_Q};
-    bool practiceOpen = false;
+    bool practiceOpen = false, roaming = false;
+    StreetTour tour;
+    int tourChoice = 0;
+    double tourFail = -100.;
     int exercise = 0;
     int group() const { return exercise / exercisesPerGroup; }
     int choice() const { return exercise % exercisesPerGroup; }
@@ -431,6 +434,7 @@ struct Hud {
     void drawPause(const Display& ui);
     void drawStick(const Stick&, double x, double y);
     void drawTitle(const Game&, const Display&);
+    void drawTour(const Display&);
     void drawPractice(const Display&);
     void wordmark(double x, double y, double s, double phase);
     void shadeEdge(double x, double y, double w, double h, Color left, Color right, bool vertical = false);

@@ -47,6 +47,67 @@ void rooftopApproach() {
         g.step(keys);
     check(!g.chargingQuad() && g.drone.pos.y > centre.y + 5., "manual liftoff from district roof");
 }
+void tourVisits(bool all) {
+    const auto& sites = townSites();
+    check(sites.size() >= 7300, "place index");
+    auto visit = [&](int id, unsigned seed, bool drive) {
+        StreetTour t;
+        check(t.select(id, seed) && t.place == id, "unresolved named destination");
+        Game walk;
+        t.start(walk);
+        V p = walk.body.pos, q = walk.car.pos;
+        check(walk.mode == Mode::Foot && walk.stage >= 2 && !walk.autoNav && !cityObstacle(p, .71) &&
+                  !fieldObstacle(p, .71) && flat(p, q) >= 3.6 && flat(p, sites.at(id).pos) < 4890. &&
+                  roadSample(q).paved() && roadSample(q + forward(walk.car.yaw) * 9.).paved() &&
+                  !cityObstacle(q, 1.15) && !fieldObstacle(q, 1.15),
+              "foot and car placement");
+        if (!drive)
+            return;
+        t.ride = StreetTour::Fly;
+        Game fly;
+        t.start(fly);
+        check(fly.mode == Mode::Drone && fly.drone.pos.y > q.y + 100. && fly.body.pos == p &&
+                  fly.car.pos == q && fly.earth == walk.earth && !fly.autoNav,
+              "aerial preview offset");
+        fly.step({});
+        check(fly.quad.impact < .1, "drone collision on entry");
+        t.light = 4;
+        t.ride = StreetTour::Drive;
+        Game car;
+        t.start(car);
+        check(car.roadSeat() && car.body.pos == p && car.car.pos == q && !car.autoNav &&
+                  car.earth != walk.earth && car.earth == car.proper,
+              "driving / light change moved street");
+        Control c;
+        c.move = 1.;
+        for (int n = 0; n < 290; ++n)
+            car.step(c);
+        if (flat(car.car.pos, q) < 5. || car.water.contacts || !roadSample(car.car.pos).paved()) {
+            std::cerr << "tour " << sites[id].name << " id " << id << " seed " << seed << " distance "
+                      << flat(car.car.pos, q) << " m\n";
+            check(false, "obstructed tour departure");
+        }
+    };
+    for (const char* name : {"Shanghai", "Dispur", "Quito", "Lima", "Paris", "Bangkok", "Cairo", "London",
+                             "Suzhou", "Nairobi", "Lisbon", "New York"}) {
+        const auto& choices = matchPlace(name);
+        check(!choices.empty(), "missing named destination");
+        visit(choices.front(), 0x53b8c1u, true);
+    }
+    StreetTour s;
+    for (unsigned i = 0; i < (all ? 724u : 18u); ++i) {
+        int last = s.place;
+        check(s.select(-1, i) && last != s.place, "random tour repeated");
+        auto prev = s.stop.foot;
+        check(!s.select(int(sites.size()), i) && s.stop.foot == prev, "failed search lost selection");
+        check(s.select(s.place, i + 7059u) && s.stop.foot != prev, "next street repeated");
+    }
+    if (all)
+        for (int id = 0; id < int(sites.size()); ++id)
+            visit(id, 3148u + id, id % 41 == 0);
+    std::cout << "Named street previews, " << (all ? sites.size() : 12)
+              << " places, three modes and ride departures\n";
+}
 void streetVisits(int count) {
     std::set<std::pair<int, int>> stops;
     int roads = 0, walks = 0;
@@ -327,6 +388,7 @@ int main(int argc, char** argv) {
         std::cout << "ok\n";
     }
     bool all = argc > 2 && std::string(argv[2]) == "--all";
+    tourVisits(all);
     rooftopApproach();
     streetVisits(all ? 512 : 16);
     countryVisits(all ? 768 : 12);

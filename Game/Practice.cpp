@@ -104,11 +104,6 @@ void startSurvey(Game& g, int k, bool onFoot) {
     g.toastTime = 0.;
 }
 namespace {
-struct StreetStop {
-    V centre;
-    double yaw, hour;
-    V foot{}, look{};
-};
 
 bool parkWalk(const CityPage& page, Random& r, unsigned visit, StreetStop& entry) {
     auto count = page.squares.size();
@@ -260,7 +255,162 @@ bool streetWalk(const CityPage& page, size_t first, Random& random, StreetStop& 
     }
     return false;
 }
+
+bool viableStreet(const StreetStop& stop);
+
+// Small settlements use their own contour-aligned streets. Identify an
+// occupied frontage first. Check the car's launch lane, not just a point
+// on the centreline. Never switch to another city on search failure.
+bool townWalk(const Town& t, Random& random, StreetStop& stop) {
+    if (!t.exists())
+        return false;
+    int cols = t.nx * 2, rows = t.nz * 2, count = cols * rows;
+    int first = int(random.next() * count);
+    for (int k = 0; k < count && k < 70; k++) {
+        int cell = (first + k) % count;
+        int x = cell % cols - t.nx, z = cell / cols - t.nz;
+        if (!t.occupied(x, z))
+            continue;
+        double u = t.xStreet(x), span = t.zStreet(z + 1) - t.zStreet(z);
+        if (span < 41.)
+            continue;
+        double at = t.zStreet(z) + span * random.range(.513, .631);
+        double width = x == 0 ? t.mainWidth() : 3.58;
+        V car = t.point(u + 1.335, at);
+        car.y = earthFloor(car.x, car.z);
+        if (car.y < 1.6 || !roadSample(car).paved() || districtObstacle(car, 1.24))
+            continue;
+        V ahead = car - t.v * 13.;
+        ahead.y = earthFloor(ahead.x, ahead.z);
+        if (!roadSample(ahead).paved() || districtObstacle(ahead, 1.21) || std::abs(ahead.y - car.y) > 2.)
+            continue;
+        for (int m = 0; m < 5; m++) {
+            double d = 6. + m * 2.87;
+            V foot = t.point(u + width + 1.134, at - d);
+            foot.y = earthFloor(foot.x, foot.z);
+            if (foot.y < 1.57 || cityObstacle(foot, .79) || fieldObstacle(foot, .79) ||
+                districtObstacle(foot - t.v * 1.74, .543))
+                continue;
+            V look = foot - t.v * 9.6 - t.u * 6.94 + V{0., 2.245, 0.};
+            stop = {car - t.u * 1.335 - t.v * 22., t.yaw, random.range(8.17, 17.041), foot, look};
+            if (viableStreet(stop))
+                return true;
+        }
+    }
+    return false;
+}
+
+bool viableStreet(const StreetStop& stop) {
+    const auto f = forward(stop.yaw);
+    V car = stop.centre + right(stop.yaw) * 1.335 - f * 22.;
+    if (stop.foot == V{} || stop.look == V{} || flat(stop.foot, car) < 3.6 || fieldObstacle(stop.foot, .73) ||
+        cityObstacle(stop.foot, .73))
+        return false;
+    for (double d : {-1.5, 0., 2., 6., 12.}) {
+        V pos = car + f * d;
+        pos.y = earthFloor(pos.x, pos.z);
+        if (pos.y < 1.5 || !roadSample(pos).paved() || cityObstacle(pos, 1.18) || fieldObstacle(pos, 1.18))
+            return false;
+    }
+    return true;
+}
+
+bool tryStreet(int id, unsigned seed, Random& r, StreetStop& target) {
+    auto& location = townSites()[id];
+    auto p = location.pos;
+    auto town = district(int(floor(p.x / townPitch + .5)), int(floor((p.z - townOffset) / townPitch + .5)));
+    auto centre = [&] {
+        // Neighbouring names may share one built-up district (e.g. Dispur and Guwahati).
+        // Bound the walk by distance to the selected coordinates, also in a shared district.
+        return town.exists() && town.place >= 0 && townWalk(town, r, target) && flat(target.foot, p) < 4890.;
+    };
+    // Some towns only have a core. Larger settlements also offer walks
+    // through the secondary districts or along the edge of a park.
+    if ((seed & 3u) == 0 && centre())
+        return true;
+    if (location.field >= 0) {
+        double angle = r.range(0., 2. * pi);
+        for (int j = 0; j < 5; ++j) {
+            V focus = p + forward(angle + j * 2.39996323) * (j == 4 ? 0. : r.range(1267., 2952.));
+            for (auto& page : cityPages(focus, 0.)) {
+                if (page->blocks.empty() || (page->place >= 0 && page->place != id))
+                    continue;
+                auto first = size_t(r.next() * page->blocks.size());
+                if (((seed & 7u) == 2 && parkWalk(*page, r, seed, target)) ||
+                    streetWalk(*page, first, r, target)) {
+                    if (flat(target.foot, p) < 4890. && viableStreet(target))
+                        return true;
+                }
+            }
+        }
+    }
+    return centre();
+}
+void streetStart(Game& g, const StreetStop& entry, bool random) {
+    auto p = entry.centre;
+    auto f = forward(entry.yaw), r = right(entry.yaw);
+    g.earth = g.proper = std::fmod(86400. + (entry.hour - 7.5 - geography(p).lon * (12. / pi)) * 3600., 86400.);
+    const bool shop = entry.look.y != 0.;
+    g.car = {p + r * 1.335 - f * (random || shop ? 22. : 41.), entry.yaw};
+    g.car.pos.y = g.floorAt(g.car.pos);
+    g.body = {p + r * (random ? 3.89 : 4.178) - f * (random ? 9. : 13.82), entry.yaw - (random ? .49 : .301),
+              -.052};
+    if (shop)
+        g.body.pos = entry.foot;
+    g.body.pos.y = g.floorAt(g.body.pos);
+    if (shop) {
+        auto aim = unit(entry.look - g.body.pos - V(0., 1.68, 0.));
+        g.body.yaw = azimuth(aim);
+        g.body.pitch = asin(aim.y);
+    }
+}
 } // namespace
+
+bool StreetTour::select(int requested, unsigned seed) {
+    auto& list = townSites();
+    if (list.empty() || requested >= int(list.size()))
+        return false;
+    Random r{0x6819afe3u + seed * 0x9e3779b9u};
+    StreetStop next;
+    int choices = requested < 0 ? 18 : 1;
+    for (int n = 0; n < choices; ++n) {
+        int id = requested < 0 ? int(r.next() * list.size()) : requested;
+        auto& site = list[id];
+        if (requested < 0 && (id == place || (n < 5 && site.field < 0) || std::abs(site.location.lat) > 1.24))
+            continue;
+        if (tryStreet(id, seed, r, next)) {
+            stop = next;
+            place = id;
+            return true;
+        }
+    }
+    return false;
+}
+double StreetTour::hour() const {
+    constexpr double times[] = {0., 7.32, 12.27, 17.47, 21.32};
+    return light > 0 && light < int(std::size(times)) ? times[light] : stop.hour;
+}
+void StreetTour::start(Game& g) const {
+    equipTrial(g);
+    auto here = stop;
+    here.hour = hour();
+    streetStart(g, here, true);
+    if (ride == Drive) {
+        g.command(Command::Car);
+        g.thirdPerson = true;
+        g.tiltSurface = -.115;
+        g.distanceFactor = .84;
+    } else if (ride == Fly) {
+        g.command(Command::Drone);
+        V eye = g.car.pos + V{0., 111., 0.};
+        V dir = forward(here.yaw);
+        V sight = unit(g.car.pos + dir * 83. + V{0., 11., 0.} - eye);
+        g.drone = {eye, azimuth(sight), asin(sight.y)};
+        g.quad.start(g.drone);
+    }
+    g.traffic.neighbourhood(0., g.earth, g.active().pos, g.body.pos, g.car.pos, {}, g.car.yaw, {});
+    g.toastTime = 0.;
+}
 void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
     if (roadGoal)
         *roadGoal = {};
@@ -594,23 +744,7 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
                 }
             }
         }
-        auto p = entry.centre;
-        auto f = forward(entry.yaw), r = right(entry.yaw);
-        g.earth = g.proper =
-            std::fmod(86400. + (entry.hour - 7.5 - geography(p).lon * (12. / pi)) * 3600., 86400.);
-        const bool shop = entry.look.y != 0.;
-        g.car = {p + r * 1.335 - f * (random || shop ? 22. : 41.), entry.yaw};
-        g.car.pos.y = g.floorAt(g.car.pos);
-        g.body = {p + r * (random ? 3.89 : 4.178) - f * (random ? 9. : 13.82),
-                  entry.yaw - (random ? .49 : .301), -.052};
-        if (shop)
-            g.body.pos = entry.foot;
-        g.body.pos.y = g.floorAt(g.body.pos);
-        if (shop) {
-            auto aim = unit(entry.look - g.body.pos - V(0., 1.68, 0.));
-            g.body.yaw = azimuth(aim);
-            g.body.pitch = asin(aim.y);
-        }
+        streetStart(g, entry, random);
         if (e == Exercise::Crossroads) {
             g.command(Command::Car);
             g.thirdPerson = true;
@@ -621,7 +755,7 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
             g.command(Command::Drone);
             g.droneCharge = 65.;
             // Bangkok. The approach looks over the river ward toward pad 51.
-            V target = p + V{24., 10.54, -21.};
+            V target = entry.centre + V{24., 10.54, -21.};
             V eye = target + V{39., 80., -26.};
             eye.y = std::max(target.y, g.floorAt(eye)) + 54.;
             target.y += 7.8;
