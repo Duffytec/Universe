@@ -4,6 +4,7 @@
 #include "Streetfront.h"
 #include "Greenway.h"
 #include "Verge.h"
+#include "PowerWay.h"
 #include "Wharf.h"
 #include "Promenade.h"
 #include "Suburbs.h"
@@ -1350,14 +1351,48 @@ void boundary(Lists& draft, const Verge& v, int k, V a, V b, double d, int quali
 }
 constexpr Shape streetStock[] = {StopFrame,     StreetBench, StreetCycle, StreetVendor,
                                  StreetHydrant, StreetPost,  StreetBin,   StreetPole};
+void suspendCables(Lists& draft, const FeedSpan& span, double lo, double hi, V eye, int quality) {
+    // Clipping a quadratic to a subinterval scales its sag by the square
+    // of the interval length. Both cells therefore meet at the same point.
+    // Use the uncut span's midpoint so adjacent cells choose the same
+    // wires on either side of the joint, including on economy settings.
+    double distance = flat((span.a + span.b) * .5, eye);
+    if (distance > (quality == 2 ? 346. : quality == 1 ? 257. : 154.))
+        return;
+    for (auto& wire : FeedSpan::lines) {
+        if (distance > (quality == 2 ? 186. : quality == 1 ? 157. : 134.) && wire.thickness < .04)
+            continue;
+        V a = span.point(wire, lo), b = span.point(wire, hi);
+        double drop = span.sag(wire) * (hi - lo) * (hi - lo);
+        Model m(draft, (a + b) * .5);
+        m.put({}, b - a, Y * drop, span.out * wire.thickness, wire.thickness < .04 ? V(.194, .189, .165) : ink,
+              Feeder, Cable);
+    }
+}
+void feeder(Lists& draft, const CityPage& page, const Quarter& block, const PowerWay& way, V origin, V eye,
+            int quality) {
+    const auto& span = way.span;
+    suspendCables(draft, span, 0., 1., eye, quality);
+    for (int sign : {-1, 1}) {
+        FeedSpan link;
+        if (!way.link(page, block, sign, link))
+            continue;
+        double t = ((origin - link.a).Dot(link.axis()) + sign * .5 * CityPage::step) / link.run();
+        suspendCables(draft, link, sign < 0 ? t : 0., sign < 0 ? 1. : t, eye, quality);
+    }
+}
 template <class PlantFn>
 void vergeModel(Lists& draft, Scene::Urban& cache, PlantFn& plant, const Quarter& block, V p, V eye,
-                unsigned edges, double dist, double mid, int quality, double detailed) {
+                const CityPage& area, double dist, double mid, int quality, double detailed) {
+    const unsigned edges = area.edges(block.cell);
     bool close = dist < (quality == 2 ? 264. : quality == 1 ? 207. : 156.);
     for (int face = 0; face < 4; ++face) {
         if (!(edges & (1u << face)))
             continue;
         Verge v(block, p, face);
+        PowerWay way;
+        if (dist < mid && PowerWay::enabled(area, block, face) && way.load(v))
+            feeder(draft, area, block, way, p, eye, quality);
         for (int k = 0; k < Verge::count; ++k) {
             unsigned bit = 1u << k;
             if (dist < detailed && (v.stalls & bit)) {
@@ -1382,14 +1417,22 @@ void vergeModel(Lists& draft, Scene::Urban& cache, PlantFn& plant, const Quarter
                     Model pole(draft, pos);
                     pole.u = v.outward;
                     pole.w = pole.u.Cross(Y);
-                    if (close)
+                    if (way.slots & bit) {
+                        Model mast(draft, pos);
+                        mast.w = -v.outward;
+                        mast.u = Y.Cross(mast.w);
+                        mast.stockPart(GridMast);
+                        mast.box({0., 5.071, -1.088}, {.177, .031, .317}, V(.94, .903, .726), StreetLED);
+                        if (dist < 182.)
+                            cache.lights.push_back(floats(pos + mast.axis({0., 5.046, -1.088}) - draft.origin));
+                    } else if (close)
                         lamp(pole);
                     else {
                         pole.box(Y * 2.796, {.129, 5.592, .129}, ink);
                         pole.rod(Y * 5.337, Y * 6.43 + X * 2., .065, pewter, Metal, Box);
                         pole.box({2., 6.41, 0.}, {1.215, .096, .204}, V(.89, .826, .741), StreetLED);
                     }
-                    if (dist < 182.)
+                    if (!(way.slots & bit) && dist < 182.)
                         cache.lights.push_back(floats(pos + pole.axis({2., 6.37, 0.}) - draft.origin));
                 }
             }
@@ -3344,8 +3387,7 @@ struct CityBuilder {
                     }
                 }
                 if (block.verge && dist < (quality == 2 ? 571. : quality == 1 ? 440. : 313.))
-                    vergeModel(draft, cache, plant, block, p, eye, area->edges(block.cell), dist, middle,
-                               quality, detailed);
+                    vergeModel(draft, cache, plant, block, p, eye, *area, dist, middle, quality, detailed);
                 if (block.courts && dist < (quality == 2 ? 697. : quality == 1 ? 537. : 383.)) {
                     for (int face : {1, 3})
                         if (block.courts & (1u << face)) {
@@ -3394,6 +3436,8 @@ struct CityBuilder {
                 save(Hip);
                 if (dist < middle) {
                     save(Helio);
+                    save(Cable);
+                    save(GridMast);
                     save(Tube);
                     save(Bevel);
                     for (int k = RoofTanks; k <= RoofVents; ++k)
@@ -4178,7 +4222,23 @@ std::array<std::vector<Vertex>, Count> meshes() {
             tri(a, b, c);
             tri(a, c, d);
         };
-        if (k == Gable || k == Hip) {
+        if (k == Cable) {
+            // A shared strip. Only the chord, transverse diameter and sag
+            // differ between spans. No per-frame construction or upload.
+            constexpr int pieces = 16;
+            auto end = [&](int n, double side) {
+                double t = double(n) / pieces;
+                out[k].push_back({floats({t - .5, -4. * t * (1. - t), side}), floats(Y)});
+            };
+            for (int i = 0; i < pieces; ++i) {
+                end(i, -.5);
+                end(i + 1, -.5);
+                end(i + 1, .5);
+                end(i, -.5);
+                end(i + 1, .5);
+                end(i, .5);
+            }
+        } else if (k == Gable || k == Hip) {
             const double ridge = k == Hip ? .25 : .5;
             for (double s : {-1., 1.}) {
                 tri({s * .5, -.5, -.5}, {s * ridge, .5, 0.}, {s * .5, -.5, .5});

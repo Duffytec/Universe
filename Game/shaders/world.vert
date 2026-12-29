@@ -83,6 +83,15 @@ void main(){
 #else
     mat3 basis=mat3(ax,ay,az);
     P=center+basis*(material.w<0.?local*.5:local);
+    if(material.w==59.) {
+        // Camera-facing conductor. The sag and supports are fixed in the
+        // world; only the subpixel ribbon rotates about its tangent.
+        vec3 strand=center+ax*local.x+ay*local.y;
+        vec3 view=eye-strand;
+        vec3 side=cross(view,ax+ay*(8.*local.x));
+        side*=inversesqrt(max(1e-14,dot(side,side)));
+        P=strand+side*(local.z*max(length(az),length(view)*.00107));
+    }
     if(material.w==45.) {
         P.xz+=normalize(az.xz)*local.x*length(ax)*mix(material.x,material.y,local.z+.5);
     }
@@ -114,7 +123,7 @@ void main(){
     trim=painted;
     if(material.w==14.)modelPos=local*2.;
     if(material.w==20.)modelPos=vec3(P.x-center.x,P.z-center.z,center.y);
-    if(material.w==3.||material.w==18.||material.w>=26.){
+    if(material.w==3.||material.w==18.||(material.w>=26.&&material.w<59.)){
         // Local metres on the actual face, even on rotated plots 10000 km from home.
         float w=abs(normal.x)>.5?length(az):length(ax);
         float u=abs(normal.x)>.5?local.z*sign(normal.x):-local.x*sign(normal.z);

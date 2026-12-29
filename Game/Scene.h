@@ -54,7 +54,8 @@ enum Material {
     Guardrail = 55,
     Fascia = 56,
     Louvre = 57,
-    Condenser = 58
+    Condenser = 58,
+    Feeder = 59
 };
 enum Shape {
     Box,
@@ -66,6 +67,7 @@ enum Shape {
     Ball,
     Gable,
     Hip,
+    Cable,
     Sedan,
     Suv,
     Van,

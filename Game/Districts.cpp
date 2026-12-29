@@ -8,6 +8,7 @@
 #include "FittingContact.h"
 #include "Greenway.h"
 #include "Verge.h"
+#include "PowerWay.h"
 #include "Suburbs.h"
 #include "Coast.h"
 #include "Wharf.h"
@@ -2764,6 +2765,56 @@ void parkedContact(double& best, const CityPage& area, const Quarter& block, int
     if (p.y > car.pos.y - .9 && (landing ? top <= p.y + .46 : top > p.y))
         best = std::max(best, top);
 }
+// The old lantern shaft already handles ground-level contacts. Only the
+// transformer, upper pole and crossarms have to be added in a wired bay.
+template <bool overhead = false>
+double poleTop(const CityPage& city, const Quarter& block, V p, double radius, bool landing, double best) {
+    auto face = PowerWay::face(city);
+    V origin = city.origin(block.cell), delta = p - origin;
+    double x = (face < 2 ? delta.x : delta.z) * ((face & 1) ? 1. : -1.) - Verge::lampLine;
+    if (std::abs(x) > 1.26 + radius || !PowerWay::enabled(city, block, face))
+        return best;
+    double t = face < 2 ? delta.z : delta.x;
+    int slot = int(std::floor(t / 6. + 7.));
+    if (slot < 0 || slot >= Verge::count || std::abs(t - Verge::slot(slot)) > radius + 1.02)
+        return best;
+    Verge verge(block, origin, face);
+    if (!(verge.lamps & (1u << slot)))
+        return best;
+    V post = verge.position(slot, Verge::lampLine);
+    if (!Verge::ground(post) || p.y < post.y + 3.5)
+        return best;
+    PowerWay way;
+    if (!way.load(verge))
+        return best;
+    V side = V(0., 1., 0.).Cross(-verge.outward);
+    double u = (p - post).Dot(side);
+    auto solid = [&](double lo, double hi) {
+        if constexpr (overhead) {
+            if (post.y + lo >= p.y - .002)
+                best = std::min(best, post.y + lo);
+        } else if (landing ? post.y + hi <= p.y + .46
+                           : (p.y + std::min(.24, radius) >= post.y + lo && p.y < post.y + hi))
+            best = std::max(best, post.y + hi);
+    };
+    if (u * u + x * x < square(radius + .185))
+        solid(0., PowerWay::mastHeight);
+    if (std::abs(u) < .58 + radius && std::abs(x - .248) < .234 + radius)
+        solid(8.13, 9.53);
+    if (std::abs(u - .48) < .533 + radius && std::abs(x + .206) < .211 + radius)
+        solid(5.59, 6.43);
+    if (std::abs(u) < .091 + radius) {
+        if (std::abs(x) < 1.02 + radius) {
+            solid(10.81, 11.093);
+            solid(11.51, 11.79);
+        }
+        if (std::abs(x) < .56 + radius)
+            solid(8.02, 8.15);
+        if (x > 0. && x < 1.25 + radius)
+            solid(4.871, 5.14);
+    }
+    return best;
+}
 template <bool overhead = false> double probe(V p, double radius, bool landing) {
     const auto& a = page(p.x, p.z);
     double best = overhead ? 1.e6 : -1.e6;
@@ -2855,6 +2906,7 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
     if constexpr (overhead) {
         if (a.city) {
             if (auto block = a.city->at(bin)) {
+                best = poleTop<true>(*a.city, *block, p, radius, false, best);
                 V origin = a.city->origin(bin);
                 for (int n = 0; n < 4; ++n) {
                     auto& b = block->plots[n];
@@ -2875,6 +2927,7 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
     }
     if (a.city)
         if (auto quarter = a.city->at(bin)) {
+            best = poleTop(*a.city, *quarter, p, radius, landing, best);
             V origin = a.city->origin(bin);
             if (quarter->verge && Verge::touches(p - origin, radius)) {
                 auto local = p - origin;
@@ -3057,6 +3110,65 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
 // A restored position may predate the window fittings or the small car
 // parks. Never move a player simply for being on installed terrain, a
 // flight deck, or a street that has not gained either kind of object.
+WireHit strikeWire(V from, V to, double reach, double vertical) {
+    const V mid = (from + to) * .5;
+    auto& area = page(mid.x, mid.z);
+    if (!area.city)
+        return {};
+    auto& city = *area.city;
+    int bin = area.bucket(mid.x, mid.z);
+    auto block = city.at(bin);
+    if (!block)
+        return {};
+    int face = PowerWay::face(city);
+    V local = mid - city.origin(bin);
+    double pole = (face < 2 ? local.x : local.z) * ((face & 1) ? 1. : -1.);
+    if (std::abs(pole - Verge::lampLine) > 1. + reach)
+        return {};
+    PowerWay way;
+    if (!way.load(city, *block, face))
+        return {};
+    FeedSpan span = way.span;
+    V axis = span.axis();
+    double along = (mid - span.a).Dot(axis);
+    if (along < 0. || along > span.run()) {
+        if (!way.link(city, *block, along < 0. ? -1 : 1, span))
+            return {};
+    }
+    double inv = 1. / span.run();
+    double a = (from - span.a).Dot(axis) * inv, b = (to - span.a).Dot(axis) * inv;
+    WireHit result;
+    // Sweep an oblate rotor envelope against the transverse plane. A flight
+    // step is at most 27 cm. The omitted curvature within it is <0.1 mm.
+    for (const auto& w : FeedSpan::lines) {
+        double rx = 1. / (reach + w.thickness * .5), ry = 1. / (vertical + w.thickness * .5);
+        if (std::abs(pole - Verge::lampLine - w.offset) > 1. / rx + .14)
+            continue;
+        auto normalised = [&](V v, double t) {
+            V q = v - span.point(w, t);
+            return V{q.Dot(span.out) * rx, q.y * ry, 0.};
+        };
+        V start = normalised(from, a), end = normalised(to, b);
+        V travel = end - start;
+        double speed = travel.Dot(travel), dot = start.Dot(travel);
+        double closest = speed > 1.e-12 ? saturate(-dot / speed) : 0.;
+        if ((start + travel * closest).GetSquaredLength() >= 1.)
+            continue;
+        double c = start.GetSquaredLength() - 1.;
+        double at = c > 0. && speed > 1.e-12
+                        ? saturate((-dot - std::sqrt(std::max(0., dot * dot - speed * c))) / speed)
+                        : 0.;
+        V hit = start + travel * at;
+        V n = hit.GetSquaredLength() > 1.e-12 ? unit(hit) : V{0., 1., 0.};
+        double slope = (span.b.y - span.a.y + span.sag(w) * (8. * (a + (b - a) * at) - 4.)) * inv;
+        V gradient = span.out * (n.x * rx) + (V{0., 1., 0.} - axis * slope) * (n.y * ry);
+        double norm = length(gradient);
+        double depth = (1. - n.Dot(end)) / norm;
+        if (depth > result.depth)
+            result = {gradient / norm, depth};
+    }
+    return result;
+}
 int districtCharger(V p, V& centre) {
     if (p.y < 7.0)
         return -1;
@@ -3100,6 +3212,8 @@ bool inNewStreetFixture(V p, double radius) {
     if (!block)
         return false;
     auto origin = area.city->origin(bin);
+    if (poleTop(*area.city, *block, p, radius, false, -1.e6) > p.y)
+        return true;
     double best = -1.e6;
     for (int n = 0; n < 4; ++n) {
         auto& plot = block->plots[n];

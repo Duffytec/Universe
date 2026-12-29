@@ -1656,6 +1656,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         staticCity = flat(v.pos, initial) > 718. &&
                      cityDraw.prepare(s.urban.parts.data(), s.urban.parts.size(), s.urban.serial, mesh[Box]);
         for (auto& block : s.urban.blocks) {
+            if (block.shape == Cable && pass != 0)
+                continue;
             auto c = block.center;
             if (pass == 2) {
                 if (length(c - lightCenter) > block.radius + 1.74 * shadowExtent.x)

@@ -1,4 +1,5 @@
 #include "Verge.h"
+#include "PowerWay.h"
 #include "Forecourt.h"
 #include <iostream>
 #include <set>
@@ -11,6 +12,29 @@ int errors = 0;
 void check(bool ok, V p, const char* failure) {
     if (!ok && errors++ < 12)
         std::cerr << std::fixed << failure << " at " << p.x << ", " << p.y << ", " << p.z << "\n";
+}
+uint64_t feeders = 0, links = 0, wireTests = 0;
+double lowWire = 1.e6;
+void checkSpan(const FeedSpan& span, double t) {
+    auto& telecom = span.lines[0];
+    for (int i = 0; i <= 64; ++i) {
+        V p = span.point(telecom, i / 64.);
+        double free = p.y - earthFloor(p.x, p.z);
+        lowWire = std::min(lowWire, free);
+        check(free >= 4.49, p, "cable over high ground");
+    }
+    V across = span.out * .129, up{0., .127, 0.};
+    for (auto& w : span.lines) {
+        auto p = span.point(w, t);
+        for (auto a : {up, -up, across, -across}) {
+            auto hit = strikeWire(p + a, p - a, .066, .04);
+            check(hit.depth > .139 && hit.normal.Dot(a) > .108, p, "swept contact");
+            ++wireTests;
+        }
+    }
+    V p = span.point(telecom, t) - V{0., 1.475, 0.};
+    check(strikeWire(p - across, p + across, .28, .24).depth == 0., p, "invisible line");
+    check(!districtObstacle(p, .314) && districtSupport(p) < p.y - .3, p, "blocked air below a span");
 }
 void solid(V p, double height) {
     check(districtObstacle(p + V(0., .154, 0.), .14), p, "missing base");
@@ -57,6 +81,19 @@ void inspect(const CityPage& page, const Quarter& block) {
         if (!(edges & (1u << face)))
             continue;
         Verge v(b, base, face);
+        PowerWay way;
+        if (way.load(page, b, face)) {
+            ++feeders;
+            checkSpan(way.span, .44);
+            FeedSpan next;
+            if (way.link(page, b, 1, next)) {
+                ++links;
+                double t = (48. - (next.a - base).Dot(next.axis())) / next.run();
+                checkSpan(next, t);
+                checkSpan(next, t - .00001);
+                checkSpan(next, t + .00001);
+            }
+        }
         for (int k = 0; k < Verge::count; ++k) {
             ++bays;
             int bit = 1 << k;
@@ -81,7 +118,15 @@ void inspect(const CityPage& page, const Quarter& block) {
             auto post = v.position(k, v.lampLine);
             if ((v.lamps & bit) && v.ground(post)) {
                 ++lamps;
-                solid(post, v.lampHeight);
+                bool utility = (way.slots & bit) != 0;
+                solid(post, utility ? way.mastHeight : v.lampHeight);
+                if (utility) {
+                    auto arm = post + v.outward * .79 + V{0., 10.965, 0.};
+                    check(districtObstacle(arm, .017) &&
+                              std::abs(cityCeiling(arm - V{0., .3, 0.}, .025) - post.y - 10.81) < .005,
+                          arm, "crossarm");
+                    check(!districtObstacle(arm - V{0., .34, 0.}, .034), arm, "solid mast envelope");
+                }
             }
             if (v.trees & bit) {
                 double h, tone, yaw;
@@ -123,9 +168,12 @@ int main(int argc, char** argv) {
             }
         }
     }
+    std::cout << feeders << " service runs " << links << " cross streets " << wireTests << " wire collisions, "
+              << lowWire << " m lowest clearance\n";
     std::cout << seen.size() << " pages " << blocks << " blocks " << bays << " bays " << walls << " walls "
               << shops << " shops " << furniture << " fixtures " << lamps << " streetlights " << trees
               << " trees " << doors << " entrances " << road << " street samples " << gap << " m sag " << crest
               << " m rise " << errors << " errors\n";
-    return errors || !shops || !furniture || walls < 700 || trees < 500 || lamps < 500 || road < 10000;
+    return errors || !feeders || (all && !links) || !shops || !furniture || walls < 700 || trees < 500 ||
+           lamps < 500 || road < 10000;
 }

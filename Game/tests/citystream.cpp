@@ -1,5 +1,6 @@
 #include "Scene.h"
 #include "Practice.h"
+#include "PowerWay.h"
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -117,6 +118,67 @@ void saveRecovery(V rail, V deck) {
     require(length(g.drone.pos - again.drone.pos) < .00001 && length(g.body.pos - again.body.pos) < .00001 &&
                 length(g.car.pos - again.car.pos) < .00001,
             "unobstructed save changed");
+}
+void checkDistribution() {
+    unsigned total = 0, posts = 0, flights = 0;
+    auto wide = [](F p) { return V{p.x, p.y, p.z}; };
+    Scene s;
+    for (V eye :
+         {V{32740.11, 8., -47266.3}, V{-1242532.11, 10., -2635978.3}, V{5135997.7, 154., -6655899.89}}) {
+        for (int quality : {0, 1, 2}) {
+            visit(s, eye, quality, false);
+            auto& cache = s.urban;
+            int here = 0;
+            for (auto& block : cache.blocks)
+                if (block.shape == GridMast || block.shape == Cable) {
+                    for (int i = 0; i < block.count; ++i) {
+                        auto& item = cache.parts[block.first + i];
+                        V c = cache.origin + wide(item.center), a = wide(item.x), drop = wide(item.y),
+                          diameter = wide(item.z);
+                        if (block.shape == GridMast) {
+                            auto& m = stock(GridMast);
+                            V p = c - a * (m.centre.x / m.span.x) - diameter * (m.centre.z / m.span.z);
+                            require(cityObstacle(p + V{0., 4.1, 0.}, .022), "rendered mast not solid");
+                            ++posts;
+                            continue;
+                        }
+                        auto centre = c - drop;
+                        V normal = unit(diameter);
+                        require(strikeWire(centre + normal * .129, centre - normal * .129, .062, .033).depth >
+                                    .13,
+                                "wire separation after rebase");
+                        ++total;
+                        ++here;
+                        if (length(diameter) < .08 || length(a) < 33. || flights >= 9)
+                            continue;
+                        for (V axis : {normal, V{0., 1., 0.}, V{0., -1., 0.}}) {
+                            for (int model = 0; model < 3; ++model) {
+                                Game g;
+                                g.mode = Mode::Drone;
+                                g.quad.type = Quad::Platform(model);
+                                g.drone.pos = centre + axis * (g.quad.spec().clearance + .39);
+                                g.quad.start(g.drone);
+                                g.quad.velocity = axis * (-21.6);
+                                double gap = 9., impact = 0.;
+                                for (int frame = 0; frame < 12; ++frame) {
+                                    g.flyQuad({}, tick);
+                                    gap = std::min(gap, (g.drone.pos - centre).Dot(axis));
+                                    impact = std::max(impact, g.quad.impact);
+                                }
+                                if (gap < .014 || impact < .12)
+                                    std::cerr << model << " gap " << gap << " impact " << impact << " axis "
+                                              << axis.x << "," << axis.y << "," << axis.z << "\n";
+                                require(gap > .014 && impact > .12, "quad passed through a live span");
+                                ++flights;
+                            }
+                        }
+                    }
+                }
+            require(here != 0, "no visible service on this street");
+        }
+    }
+    require(total > 28 && posts > 10 && flights == 9, "wire trials incomplete");
+    std::cout << posts << " masts, " << total << " wire transforms, " << flights << " rotor contacts\n";
 }
 void checkDocks() {
     auto wide = [](F p) { return V{p.x, p.y, p.z}; };
@@ -293,6 +355,7 @@ void await(Scene& s) {
 } // namespace
 int main(int argc, char** argv) {
     loadRelief(argc > 1 ? argv[1] : "Game/data");
+    checkDistribution();
     checkDocks();
     checkFittings();
     const V sh{32592., 15., -47120.}, bk{-1243536., 25., -2634704.}, x{1., 0., 0.}, z{0., 0., 1.};

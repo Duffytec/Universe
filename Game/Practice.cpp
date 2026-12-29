@@ -8,6 +8,7 @@
 #include "Quarters.h"
 #include "Streetfront.h"
 #include "Forecourt.h"
+#include "PowerWay.h"
 #include "Corridors.h"
 #include "Roads.h"
 
@@ -127,6 +128,13 @@ bool streetWalk(const CityPage& page, size_t first, Random& random, StreetStop& 
         if (!b.verge || b.apron)
             continue;
         auto roads = page.edges(b.cell);
+        int overhead = -1;
+        if (across) {
+            PowerWay way;
+            int side = PowerWay::face(page);
+            if (way.load(page, b, side))
+                overhead = side;
+        }
         for (int i = 0; i < 4; ++i) {
             auto& lot = b.plots[i];
             if (lot.storeys < 2 || lot.layer == 2 || lot.layer == 3)
@@ -139,6 +147,8 @@ bool streetWalk(const CityPage& page, size_t first, Random& random, StreetStop& 
                 if (!face.active || face.span < 13.)
                     continue;
                 double score = (face.retail != housing ? 8. : 1.) + random.range(0., 6.);
+                if (side == overhead)
+                    score += 4.5;
                 if (style.facade(lot, page.lettering))
                     score += 1.5;
                 if (forecourt && b.approach(i) == unsigned(side) && face.setback >= 14.4 &&

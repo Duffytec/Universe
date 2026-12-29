@@ -1,4 +1,4 @@
-"""Protruding hardware for 6 m residential modules, shared with tools/elevations.py."""
+"""District hardware. Window profiles are shared with tools/elevations.py."""
 
 import numpy as np
 from bank import Finish
@@ -19,27 +19,42 @@ def projecting(part):
     return part.pos[part.tri, 2].min(axis=1) < -0.129
 
 
+def surface_colours(model, part):
+    pbr = model.materials[part.material]["pbrMetallicRoughness"]
+    colour = np.asarray(model.image(pbr["baseColorTexture"]["index"]))[:, :, :3]
+    # Sample slightly inside each face to avoid the atlas gutters,
+    # then store colour in existing vertex bytes. No new model skins.
+    faces = part.tri
+    sample = part.uv[faces]
+    rgb = np.zeros_like(part.pos, dtype=np.float64)
+    weight = np.zeros(len(part.pos))
+    for t in (0.094, 0.26, 0.58):
+        uv = (sample * (1.0 - t) + sample.mean(axis=1, keepdims=True) * t) % 1.0
+        x, y = np.floor(uv.reshape(-1, 2) * colour.shape[1::-1]).astype(int).T
+        np.add.at(rgb, faces.ravel(), colour[y, x])
+        np.add.at(weight, faces.ravel(), 1.0)
+    rgb /= weight[:, None] * 255.0
+    return rgb
+
+
 def fittings(bank, root):
     for label, name, limits in MODULES:
         model = Tevy(root, name, bank.work)
         body = model.parts()[-1]
         assert "body" in body.mat and abs(body.pos[:, 0].min() + 6.0) < 0.001
         part = body.subset(projecting(body))
-        pbr = model.materials[part.material]["pbrMetallicRoughness"]
-        colour = np.asarray(model.image(pbr["baseColorTexture"]["index"]))[:, :, :3]
-        # Sample slightly inside each face to avoid the atlas gutters,
-        # then store colour in existing vertex bytes. No new model skins.
-        faces = part.tri
-        sample = part.uv[faces]
-        rgb = np.zeros_like(part.pos, dtype=np.float64)
-        weight = np.zeros(len(part.pos))
-        for t in (0.094, 0.26, 0.58):
-            uv = (sample * (1.0 - t) + sample.mean(axis=1, keepdims=True) * t) % 1.0
-            x, y = np.floor(uv.reshape(-1, 2) * colour.shape[1::-1]).astype(int).T
-            np.add.at(rgb, faces.ravel(), colour[y, x])
-            np.add.at(weight, faces.ravel(), 1.0)
-        rgb /= weight[:, None] * 255.0
+        rgb = surface_colours(model, part)
         # Horizontal origin at the centre. Y=0 follows the floor.
         piece = part.transform(np.eye(3), (3.0, 0.0, 0.0))
         paint = Finish(np.minimum(rgb * 1.08, 1.0), 0.571, 0.184, effect=18)
         bank.add(label, [piece], lambda part, finish=paint: finish, limits, 16)
+
+    # Pole and transformers only. Replace the short cable stubs and
+    # unconnected house drops with continuous spans on the street grid.
+    pole = Tevy(root, "concrete-utility-pole", bank.work)
+    parts = pole.parts()
+    assert len(parts) == 4
+    mast = parts[2]
+    assert len(mast.tri) == 7578 and abs(mast.pos[:, 1].max() - 12.05) < 0.002
+    paint = Finish(surface_colours(pole, mast), 0.62, 0.12, effect=18)
+    bank.add("GridMast", [mast], lambda _: paint, (2254, 702, 201), 12)

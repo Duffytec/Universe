@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1254;
+constexpr int lastScene = 1262;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1974,6 +1974,36 @@ Game scene(int n) {
             g.drone = {eye, azimuth(dir), asin(dir.y)};
             g.quad.start(g.drone);
         }
+    }
+    // Raised utility runs over residential streets in different climates.
+    if (n >= 1255 && n < 1263) {
+        struct Counter {
+            V foot, focus;
+            double hour;
+        };
+        const Counter spot[] = {
+            {{32740.11, 3.886, -47266.3}, {32732.54, 9.7021, -47247.56}, 14.52},
+            {{-1243300.11, 3.0603, -2637514.3}, {-1243292.54, 8.9205, -2637495.56}, 14.52},
+            {{336379.89, 26.4043, 1690165.7}, {336387.46, 32.322, 1690184.44}, 14.52},
+            {{-1242532.11, 4.0203, -2635978.3}, {-1242524.54, 9.8586, -2635959.56}, 14.52},
+            {{5135997.7, 149.4488, -6655899.89}, {5136016.44, 155.2102, -6655907.46}, 14.52},
+            {{6037629.7, 127.7944, -3277659.89}, {6037648.44, 133.5104, -3277667.46}, 14.52},
+            {{7625655.7, 53.3656, -3629787.89}, {7625674.44, 59.1312, -3629795.46}, 14.52},
+            {{340795.89, 21.6741, 1688917.7}, {340803.46, 27.2175, 1688936.44}, 14.52},
+        };
+        auto s = spot[n - 1255];
+        V eye = s.foot + V(0., 1.68, 0.);
+        V aim = unit(s.focus - eye);
+        g = Game{};
+        startExercise(g, Exercise::Crossroads);
+        g.mode = Mode::Drone;
+        g.thirdPerson = false;
+        g.toastTime = 0.;
+        g.quad.live = false;
+        g.drone = {eye, azimuth(aim), asin(aim.y)};
+        g.earth = g.proper = std::fmod(86400. + (s.hour - 7.5 - geography(eye).lon * 12. / pi) * 3600., 86400.);
+        g.car.pos = g.body.pos = s.foot + V(76., 0., 64.);
+        g.traffic.neighbourhood(0., g.earth, eye, g.body.pos, g.car.pos, {}, g.car.yaw, {});
     }
     if (n >= 1249 && n <= 1254) {
         g = Game{};

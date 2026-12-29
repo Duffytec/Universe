@@ -1,5 +1,6 @@
 #include "World.h"
 #include "Landscape.h"
+#include "PowerWay.h"
 #include <cstdio>
 #include <istream>
 #include <ostream>
@@ -415,8 +416,27 @@ void Game::flyQuad(const Control& in, double dt) {
             collide(d.velocity.x);
         if (drone.pos.z == initial.z && std::abs(travel.z) > .000001)
             collide(d.velocity.z);
-        if (!site())
+        if (!site()) {
             upperContact(d, drone.pos, initial);
+            if (range > 3.6 && range < 14.7) {
+                double width = craft.clearance;
+                double height = std::max(craft.skids, craft.crown.y) + .025 * spanScale;
+                // Rotation exposes more of the propeller discs to a line.
+                height += width * std::sqrt(std::max(0., 1. - d.top().y * d.top().y));
+                WireHit impact = strikeWire(initial, drone.pos, width, height);
+                if (impact.depth > 0.) {
+                    auto n = impact.normal;
+                    drone.pos += n * (impact.depth + .0002);
+                    V arm{-n.x * width * width, -n.y * height * height, -n.z * width * width};
+                    arm = arm / std::sqrt(-arm.Dot(n));
+                    d.touch(d.q.local(arm), n, 0.);
+                    if (n.y > .48)
+                        d.altitude = std::max(d.altitude, drone.pos.y);
+                    if (n.y < -.48)
+                        d.altitude = std::min(d.altitude, drone.pos.y);
+                }
+            }
+        }
         double floor = floorAt(drone.pos), plane = std::max(floor, waterAt(drone.pos));
         if (near || drone.pos.y < plane + .76) {
             const double wet = plane > floor ? 1. : 0.;
