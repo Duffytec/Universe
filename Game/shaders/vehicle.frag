@@ -3,9 +3,11 @@
 // remain opaque. Glass is submitted after the corresponding cabin.
 in vec3 P,N,shadowPos,trim,modelPos;
 in vec4 paintedSurface;
+in float obscured;
 in vec2 texCoord,finish;
 flat in vec2 channel;
 uniform sampler2DArray skin;
+uniform sampler2D noiseMap;
 uniform sampler2DShadow shadow;
 uniform int pass, world,ascending,pilotCar;
 uniform int poleCount;
@@ -145,6 +147,11 @@ void main(){
         // hull when the sunlight is blocked by a building or service arm.
         float sky=.5+.5*n.y;
         ambient+=mix(vec3(.064,.058,.052),vec3(.122,.162,.216),sky)*daylight;
+    }
+    if(world==0&&!showcase&&!cabin){
+        key*=1.-.966*obscured;
+        ambient+=vec3(.174,.165,.151)*(.27*airMass.x+.73*obscured)*daylight*(.8+.2*n.y);
+        env=mix(env,vec3(.747,.754,.771)*(.734+.266*ray.y),airMass.y*daylight*.69);
     }
     if(world==1)ambient+=vec3(.03,.055,.092);
     if(world==2)ambient=vec3(.321,.143,.09)*(.63+.27*n.y);

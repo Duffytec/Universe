@@ -29,7 +29,10 @@ out vec3 trim;
 #endif
 layout(location=6) in vec4 material;
 uniform mat3 camera,lightFrame;
-uniform vec3 eye,lightCenter,shadowExtent;
+uniform vec3 eye,lightCenter,shadowExtent,sun;
+uniform sampler2D noiseMap;
+#include "horizon.glsl"
+out float obscured;
 uniform vec2 fov,cabinShift;
 uniform int pass,world,subsea;
 uniform float seaLevel;
@@ -89,6 +92,7 @@ void main(){
     if(subsea!=0 && pass==0)gl_ClipDistance[0]=seaLevel-P.y+.086;
     if(pass==2){gl_Position=vec4(sh,1);return;}
     shadowPos=sh*.5+.5;
+    obscured=world==0&&pass<2?shadowCloud(P-eye,sun):0.;
 #ifdef HEIGHTFIELD
     N=normalize(terrain.yzw);
 #else

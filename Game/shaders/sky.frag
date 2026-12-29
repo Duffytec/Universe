@@ -9,6 +9,7 @@ in vec2 uv;
 out vec4 pixel;
 uniform mat3 camera,starBasis,earthBasis,toGeo;
 uniform vec4 groundMoon,weather;
+uniform vec2 cirrus;
 uniform float fogDrift,darkGain;
 uniform vec3 solarAxis;
 uniform vec4 flareSource;  // direction and sine of the geometric half-angle
@@ -302,12 +303,60 @@ vec3 moonDisc(vec3 d,vec3 background,float scale){
     vec3 surface=(rock*1.34+.22)*mix(vec3(.023,.056,.112),vec3(.948,.986,1.08),lit);
     return mix(background,surface,scale*(1.-smoothstep(1.-px,1.+px,r2)));
 }
+// The two channels hold opacity and light integrated over the layer.
+// Follow the bank between refreshes, keeping the sun and moon subpixel.
+uniform vec4 skyWarp,skyNext;
+uniform vec2 skyMix;
+vec2 domeSample(vec3 d,vec4 shift){
+    vec2 p=d.xz+shift.xz*d.y;
+    p/=abs(p.x)+abs(p.y)+shift.y*d.y;
+    vec2 xy=.5+.5*vec2(p.x+p.y,p.x-p.y);
+    vec2 st=clamp(xy,skyMix.y,1.-skyMix.y);
+    return textureLod(skyC,vec2(st.x,st.y*.5+shift.w),0.).rg;
+}
+vec3 coastalSky(vec3 d,vec3 sky,float day,float warm,float mu,inout float direct){
+    float u=max(.0001,d.y);
+    float vis=airMass.w*smoothstep(.003,.081,u);
+    if(vis<.001)return sky;
+    vec2 light=domeSample(d,skyWarp);
+    if(skyMix.x>0.)light=mix(light,domeSample(d,skyNext),skyMix.x);
+    float veil=airMass.x;
+    float grey=smoothstep(.36,.97,veil);
+    float arc=mu*mu;arc*=arc*mu;
+    float daylight=smoothstep(-.237,.129,sun.y);
+    vec3 blue=mix(vec3(.067,.135,.223),vec3(.585,.657,.734),daylight);
+    vec3 alt=mix(blue,vec3(.723,.727,.732)*daylight+.021,.74*grey);
+    sky=mix(sky,alt,vis*(.27*airMass.y+.38*grey));
+    // Very thin high clouds cross the lower bank at a faster speed.
+    vec2 high=cirrus+d.xz*(toShell(7400.+cloudBank.z,u)/114688.);
+    float curl=fb(high)-.524;
+    float crystal=fb(mat2(1.,1.,-1.,5.)*high+curl*.051);
+    float frost=smoothstep(.474,.787,crystal+.6*curl)*(.139+.409*veil);
+    vec3 clearTop=mix(vec3(.139,.175,.233),vec3(.961,.966,.982),daylight);
+    clearTop=mix(clearTop,vec3(.967,.611,.415)*(.67+.48*arc),warm);
+    sky=mix(sky,clearTop,frost*vis*(1.-grey*.63));
+    float weight=vis*light.x;
+    direct*=1.-weight;
+    float rim=clamp(light.y/max(.014,light.x),.0,1.);
+    float halo=1.-light.x;
+    float bright=clamp(.116+.924*rim+.103*halo+.082*mu-.066*grey,.0,1.);
+    vec3 base=mix(vec3(.361,.443,.549),vec3(.351,.396,.461),grey);
+    vec3 cap=mix(vec3(1.014,1.002,.986),vec3(.882,.897,.908),grey);
+    vec3 cloud=mix(base,cap,bright);
+    cloud+=vec3(1.,.904,.759)*arc*(.067+.42*halo);
+    cloud=mix(vec3(.064,.094,.142)*(.72+.56*bright),cloud,daylight);
+    vec3 rose=mix(vec3(.213,.212,.304),vec3(.793,.412,.248),.46*bright+.45*arc);
+    rose+=vec3(.691,.347,.143)*rim*(.31+.69*arc);
+    cloud=mix(cloud,rose,warm*(.95-.163*grey));
+    cloud=mix(groundAir(d,sun,day,warm),cloud,smoothstep(.016,.342,u));
+    return mix(sky,cloud,weight);
+}
 vec3 daylight(vec3 d){
     float up=saturate(d.y);
     float mu=clamp(dot(sun,d),0.,1.);
     float day=solarDay(),warm=dusk();
     float horizonBand=exp(-6.1*up);
-    vec3 zenith=vec3(.115,.389,.671);
+    vec3 zenith=site==0?mix(vec3(.132,.336,.564),vec3(.43,.532,.648),airMass.y):vec3(.115,.389,.671);
     vec3 horizon=vec3(.829,.897,.913);
     vec3 sky=mix(horizon,zenith,pow(up,.43));
     sky+=vec3(1.,.73,.47)*(.38*pow(mu,9.)+.48*pow(mu,79.));
@@ -325,7 +374,9 @@ vec3 daylight(vec3 d){
     float moonDot=max(dot(groundMoon.xyz,d),0.);
     sky+=vec3(.235,.32,.44)*(.17*pow(moonDot,221.)+.37*pow(moonDot,4231.))*(1.-day)*up;
     sky=moonDisc(d,sky,(1.-day*.91)*smoothstep(.008,.124,up));
-    if(up>.008){
+    float direct=1.;
+    if(site==0)sky=coastalSky(d,sky,day,warm,mu,direct);
+    else if(up>.008){
         vec2 local=d.xz/(up+.031)*.086+vec2(0.,.037);
         vec2 q=local+vec2(weather.x,0.);
         float w=fb(local*.56+weather.yz);
@@ -340,8 +391,12 @@ vec3 daylight(vec3 d){
         sky=mix(sky,cloud,cover*.84);
         sky+=.18*vec3(1.,.88,.71)*rim*cover*day;
     }
+    if(site==0){
+        vec3 knee=max(sky-.834,vec3(0.));
+        sky-=knee*knee/(knee+.178);
+    }
     vec3 disc=mix(vec3(1.,.394,.128),vec3(1.,.86,.63),smoothstep(.014,.213,sun.y));
-    sky+=disc*(.82*pow(mu,1250.)+1.6*smoothstep(.99998,.999995,mu))*smoothstep(-.031,.035,sun.y);
+    sky+=direct*disc*((site==0?.37:.82)*pow(mu,site==0?2230.:1250.)+1.6*smoothstep(.99998,.999995,mu))*smoothstep(-.031,.035,sun.y);
     return sky;
 }
 vec3 air(vec3 d){
@@ -699,15 +754,16 @@ vec3 water(vec3 d,vec2 coord,vec2 patchPos,vec2 localGradient){
         vec4 above=texture(mirrorMap,clamp(coord+sw*vec2(.09,.34),.001,.999));
         sky=sky*(1.-above.a)+above.rgb;
     }
-    vec3 deep=world==0?vec3(.016,.261,.30):vec3(.013,.057,.092);
-    float strength=world==0?mix(.245,1.,solarDay()):1.;
+    vec3 deep=world==0?mix(vec3(.009,.144,.182),vec3(.182,.211,.179),airMass.z):vec3(.013,.057,.092);
+    float shadowing=world==0?shadowCloud(d*t,sun):0.;
+    float strength=world==0?mix(.245,1.-.37*shadowing,solarDay()):1.;
     deep*=strength;
-    float f=.105+.875*pow(1.-saturate(-dot(d,n)),world==1?1.7:3.6);
+    float f=world==0?.051+.916*pow(1.-saturate(-dot(d,n)),4.38):.105+.875*pow(1.-saturate(-dot(d,n)),world==1?1.7:3.6);
     vec3 waterColor=mix(deep*(1.+.31*sw.y),sky,f);
     float glint=pow(max(0.,dot(reflected,sun)),mix(94.,465.,ripples))*(.35+.65*ripples);
-    waterColor+=vec3(1.,.832,.587)*glint*(world==0?.87*smoothstep(-.005,.11,sun.y):.17);
+    waterColor+=vec3(1.,.832,.587)*glint*(world==0?.87*(1.-.96*shadowing)*smoothstep(-.005,.11,sun.y):.17);
     if(world==0){
-        waterColor+=vec3(.015,.083,.088)*strength*falloff*fb(p*.044+wind);
+        waterColor+=vec3(.026,.049,.043)*strength*falloff*fb(p*.044+wind);
         float lunar=.5*(1.-dot(solarAxis,groundMoon.xyz));
         float shine=pow(max(0.,dot(reflected,groundMoon.xyz)),820.);
         waterColor+=vec3(.52,.679,.925)*shine*lunar*(1.-solarDay())*smoothstep(-.03,.12,groundMoon.y);

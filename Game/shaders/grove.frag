@@ -1,7 +1,8 @@
 #version 330 core
+uniform sampler2D noiseMap;
 #include "horizon.glsl"
 in vec3 P,leafUV,N,shadowPos;
-in float ao;
+in float ao,obscured;
 flat in vec2 variety;
 uniform sampler2DArray leaf,crown;
 uniform sampler2DShadow shadow;
@@ -52,6 +53,10 @@ void main(){
     float wrap=.474+.448*l;
     vec3 key=vec3(1.,.914,.69);
     vec3 fill=vec3(.388,.491,.61);
+    if(site==0){
+        key=terrestrialKey(obscured);
+        fill=.84*terrestrialFill(obscured)+.079*obscured;
+    }
     vec3 lit=color*(fill*(.86+.185*n.y)+vis*key*(.16+.93*wrap));
     float scatter=pow(max(.0,dot(ray,sun)),5.);
     if(!bark)lit+=.37*color*key*scatter*vis*max(.0,.7-.5*l);

@@ -260,6 +260,8 @@ void PlanetMaps::init(const fs::path& data) {
             if (!source.read(reinterpret_cast<char*>(buffer.data()), size))
                 throw std::runtime_error(layer ? "Missing or incomplete clouds.bin"
                                                : "Missing or incomplete night.bin");
+            if (layer == 1 && i == CloudAtlas::level)
+                cloudsAbove.initialise(buffer);
             glCompressedTexSubImage3D(target, i, 0, 0, layer, w, h, 1, GL_COMPRESSED_RED_RGTC1, size,
                                       buffer.data());
         }
@@ -275,7 +277,7 @@ void PlanetMaps::earth(const Program& program, double elapsed) const {
     glBindTexture(GL_TEXTURE_2D_ARRAY, resources[3]);
     glActiveTexture(GL_TEXTURE0);
     // 11.6 m/s at the equator. Keep the period independent of the short shader clock.
-    program.set("cloudPhase", float(std::fmod(elapsed / 3456000., 1.)));
+    program.set("cloudPhase", float(Weather::phase(elapsed)));
 }
 void TargetBuffer::resize(int width, int height, bool shadowOnly, bool readableDepth, bool compactDepth) {
     if (w == width && h == height)
@@ -517,6 +519,7 @@ void Render::design(int k, const Game& g) {
 }
 void Render::init(const fs::path& assets, const Catalog& catalog, const std::function<void(int)>& progress) {
     fs::path path = assets / "shaders";
+    auto cloudJob = std::async(std::launch::async, cloudCells);
     static constexpr const char* skyMode[] = {"SKY_EARTH", "SKY_NIGHT",      "SKY_RED",
                                               "SKY_ORBIT", "SKY_CRUISE",     "SKY_TUNNEL",
                                               "SKY_GLOSS", "SKY_PORT_PATCH", "SKY_TIDE"};
@@ -524,6 +527,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     for (int i = 0; i < Background::Count; ++i)
         background.programs[i].submit(path, i >= Background::PortPatch ? "water.vert" : "screen.vert",
                                       "sky.frag", false, false, skyMode[i]);
+    dome.program.submit(path, "screen.vert", "cloud.frag");
     mist.submit(path, "mist.vert", "mist.frag");
     moonMesh.map.submit(path, "screen.vert", "luna_map.frag");
     moonMesh.shader.submit(path, "regolith.vert", "regolith.frag");
@@ -762,7 +766,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     };
     double queueStart = glfwGetTime();
     for (Program* p : {&moonMesh.map, &moonMesh.shader, &rotor, &jet, &spray, &terrainShadow, &terrainProgram,
-                       &leaves, &world, &vehicle, &shadow, &shore, &post, &mist})
+                       &leaves, &world, &vehicle, &shadow, &shore, &post, &mist, &dome.program})
         link(*p);
     for (auto& shader : background.programs)
         link(shader);
@@ -781,6 +785,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     terrainProgram.set("shadow", 1);
     leaves.use();
     leaves.set("shadow", 1);
+    leaves.set("noiseMap", 0);
     leaves.set("leaf", 4);
     leaves.set("crown", 5);
     glUniform4fv(leaves.get("bounds[0]"), 63, grove.rects.data());
@@ -800,6 +805,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     vehicle.use();
     vehicle.set("shadow", 1);
     vehicle.set("skin", 7);
+    vehicle.set("noiseMap", 0);
     vehicle.set("skyline", 6);
     terrainProgram.use();
     terrainProgram.set("snowMap", 3);
@@ -834,6 +840,10 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         PlanetMaps::assign(backdrop);
         backdrop.set("rippleField", 9);
     };
+    dome.program.use();
+    dome.program.set("noiseMap", 0);
+    dome.program.set("sculpture", 1);
+    dome.createVolume(cloudJob.get());
     configure(mist);
     for (auto& shader : background.programs)
         configure(shader);
@@ -1508,6 +1518,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 glActiveTexture(GL_TEXTURE0);
             }
             pr.set("sun", light);
+            if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle || &pr == &leaves) {
+                pr.atmosphere(weather);
+                pr.set("homePort", int(!g.site() && std::abs(shift.x) < 1. && std::abs(shift.z) < 1.));
+            }
             if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle) {
                 static const std::array<float, 8> dark{};
                 auto& spot = !g.site() && g.streaming() && pass < 2 && light.y < .178 ? s.urban.yard : dark;
@@ -2004,6 +2018,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     }
     V localSun = g.onMoon() ? g.localLight() : earthView ? earth.local(unit(-positionOf(3, g.earth))) : V{};
     groundLight = g.system ? lightSource(g.system) : localSun;
+    weather = ground && g.site() == 0 ? planets.cloudsAbove.site(v.pos, g.earth) : Weather{};
     Tide tide = g.system == 1 ? g.ocean() : Tide{};
     waterline = g.system == 1 ? tide.height : -2.;
     eyeDepth = ground && g.site() < 2 && (g.site() == 1 || v.pos.y < -.9) ? g.waterAt(v.pos) - v.pos.y : -100.;
@@ -2176,6 +2191,9 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
         prog.use();
         prog.set("eye", v.pos - shift);
         prog.set("portDistance", float(flat(v.pos, initial)));
+        prog.atmosphere(weather);
+        dome.bind(prog, weather);
+        prog.set("cirrus", float(weather.highU), float(weather.highV));
         prog.set("selene", detail ? lunarTiles.level + 1 : -1);
         prog.frame("camera", v.x, v.y, v.z);
         prog.set("fov", float(v.sx), float(v.sy));
@@ -2227,6 +2245,11 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             glUniform2fv(prog.get("wakeFlow[0]"), n, velocities);
         }
     };
+    if (weather.visible > 0.) {
+        if (dome.update(weather, groundLight, g.earth, stats.quality, blank, primary))
+            ++stats.calls;
+    } else if (dome.image && glfwGetTime() - dome.seen > 6.)
+        dome.release();
     const bool waterVisible = !below && ground && g.system == 1 && level < .25 && v.z.y < v.sy + .47;
     if (waterVisible) {
         if (background.update(g, stats.quality, blank, primary))

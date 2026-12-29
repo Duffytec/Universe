@@ -1,5 +1,6 @@
 #pragma once
 #include "Optics.h"
+#include "Weather.h"
 #define GLFW_INCLUDE_NONE
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
@@ -33,6 +34,10 @@ struct Program {
     void set(const char* name, V v) const { glUniform3f(get(name), float(v.x), float(v.y), float(v.z)); }
     void set(const char* name, float x, float y) const { glUniform2f(get(name), x, y); }
     void frame(const char* name, V x, V y, V z) const;
+    void atmosphere(const Weather& w) const {
+        glUniform4f(get("cloudBank"), float(w.u), float(w.v), float(w.height), float(w.threshold));
+        glUniform4f(get("airMass"), float(w.cover), float(w.mist), float(w.sediment), float(w.visible));
+    }
     ~Program() {
         if (id)
             glDeleteProgram(id);
@@ -41,6 +46,7 @@ struct Program {
 void anchorElevation(const Program&, V n);
 void lunarLamps(const Program&, const Game&, V shift);
 struct PlanetMaps {
+    CloudAtlas cloudsAbove;
     GLuint resources[4]{};
     void earth(const Program& program, double elapsed) const;
     void init(const fs::path& data);
@@ -122,6 +128,23 @@ struct Render {
     double rippleTime = -1.;
     TargetBuffer primary, reflection, shade;
     PlanetMaps planets;
+    Weather weather;
+    struct CloudDome {
+        Program program;
+        CloudWindow cache;
+        GLuint volume = 0;
+        void createVolume(const std::vector<uint8_t>& voxels);
+        GLuint image = 0, target = 0;
+        double seen = -1.;
+        bool update(const Weather&, V light, double seconds, int quality, GLuint triangle,
+                    const TargetBuffer& dst);
+        void bind(const Program&, const Weather&) const;
+        void release();
+        ~CloudDome() {
+            release();
+            glDeleteTextures(1, &volume);
+        }
+    } dome;
     Scene scenes[5];
     struct MoonMesh {
         Program shader, map;

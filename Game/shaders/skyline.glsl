@@ -83,7 +83,9 @@ vec3 surroundings(vec3 pos,vec3 refl,float day,float warm,float fine,float varia
     // coarser roof levels. The depth cue remains stable while strafing.
     float up=clamp(refl.y,0.,1.);
     vec3 cloud=mix(vec3(.612,.772,.861),vec3(.106,.348,.606),sqrt(up));
-    cloud=mix(cloud,vec3(.886,.488,.249),warm*exp(-5.*up));
+    float haze=airMass.y*airMass.w;
+    cloud=mix(cloud,vec3(.728,.743,.764)-.226*up,haze);
+    cloud=mix(cloud,vec3(.886,.488,.249),warm*exp(-5.*up)*(1.-.71*haze));
     vec3 color=mix(vec3(.027,.067,.139),cloud,day);
     vec3 road=mix(vec3(.015,.037,.063),vec3(.222,.277,.315),day);
     color=mix(road,color,smoothstep(-.297,.085,refl.y));
@@ -105,7 +107,7 @@ vec3 surroundings(vec3 pos,vec3 refl,float day,float warm,float fine,float varia
         vec3 buildings=vec3(.087,.144,.18)*occ+shade*vec3(.37,.475,.563);
         color=mix(color,buildings*mix(.19,.83,day),occ*.89*fine);
     }
-    color+=(.115*day+.13*warm)*vec3(1.,.79,.61)*pow(max(dot(sun,refl),0.),24.);
+    color+=(1.-.91*obscured)*(.115*day+.13*warm)*vec3(1.,.79,.61)*pow(max(dot(sun,refl),0.),24.);
     return color*mix(vec3(.761,.923,1.),vec3(.992,.896,.797),variant*.42);
 }
 #endif

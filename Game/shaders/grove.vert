@@ -14,7 +14,9 @@ uniform vec2 fov;
 uniform float seaLevel,wind;
 uniform int pass,sliced,site;
 out vec3 P,leafUV,N,shadowPos;
-out float ao;
+out float ao,obscured;
+uniform sampler2D noiseMap;
+#include "horizon.glsl"
 flat out vec2 variety;
 void main(){
     vec3 x=vec3(orient.x,0,orient.y),y=vec3(0,1,0),z=vec3(-orient.y,0,orient.x);
@@ -66,6 +68,9 @@ void main(){
     gl_ClipDistance[0]=(pass==2||site>1)?1.:P.y-seaLevel;
     shadowPos=sh*.5+.5;
     if(pass==2){gl_Position=vec4(sh,1);return;}
+    // The footprint varies over hundreds of metres. Sample at each
+    // cluster's root to keep swaying leaves and their impostors coherent.
+    obscured=site==0?shadowCloud(base-eye,sun):0.;
     vec3 p=P;
     if(pass==1)p.y=2.*seaLevel-p.y;
     vec3 c=transpose(camera)*(p-eye);

@@ -1,6 +1,7 @@
 #version 330 core
 in vec3 P,N,shadowPos,modelPos;
 in vec4 paintedSurface;
+in float obscured;
 #ifdef HEIGHTFIELD
 in vec4 paving;
 in float canopyCover;
@@ -52,7 +53,7 @@ uniform float seaLevel;
 uniform vec2 climate,geoShift,habitat;
 uniform vec3 eye,sun;
 #include "lamps.glsl"
-uniform int pass,world,ascending;
+uniform int pass,world,ascending,homePort;
 uniform float clearance,draft;
 uniform vec4 contacts[8];
 uniform int footprints,streetLamps,poleCount;
@@ -270,8 +271,8 @@ void main(){
         field=mix(field,vec3(.364,.351,.338)*(.891+.36*grain.r),town*.72);
         float shore=1.-smoothstep(.61,4.14,P.y+.71*grain.x);
         field=mix(field,vec3(.59,.518,.383),slope*shore);
-        vec3 key=vec3(1.,.874,.68);
-        vec3 result=field*(vec3(.47,.578,.69)*(.71+.20*n.y)+key*(ndl*.76+.066));
+        vec3 key=terrestrialKey(obscured);
+        vec3 result=field*(terrestrialFill(obscured)*(.71+.20*n.y)+key*(ndl*.76+.066));
         result=mix(field*vec3(.121,.206,.302)+vec3(.122,.057,.012)*warm,result,day);
         result+=town*vec3(.635,.378,.172)*smoothstep(.02,.33,grain.x)*(1.-day);
         pixel=vec4(mix(result,groundAir(ray,sun,day,warm),groundMist(dist,P.y)),1.);
@@ -683,6 +684,7 @@ void main(){
     }
     vec3 key=(world==0||world==3)?vec3(1.,.874,.68):vec3(1.,.61,.32);
     vec3 ambient=world==2?vec3(.547,.351,.324):(world==0||world==3)?vec3(.47,.578,.69):vec3(.21,.291,.38);
+    if(world==0){key=terrestrialKey(obscured);ambient=terrestrialFill(obscured);}
     if(photovoltaic(base)){
         base=silicon(base,ref,fres);spec=.64;shine=115.;
     }else if(kind==16 || kind==17 || kind==21){
@@ -698,7 +700,7 @@ void main(){
         vec3 fill=base*(shade*(.524+.25*n.y)+vec3(.461,.139,.058)*warm*(.28+.72*vis*ndl*direct));
         result=mix(fill,result,day);
         result*=vec3(1.,1.-.155*warm,1.-.211*warm);
-        if(world==0&&P.y<4.&&abs(P.z)<111.){
+        if(homePort!=0&&P.y<4.&&abs(P.z)<111.){
             float lamppost=mod(P.z+97.1+8.6,17.2)-8.6;
             vec2 d=vec2(P.x-10.,lamppost);
             vec2 pier=vec2(P.x+6.8,mod(P.z+112.,4.)-2.);
@@ -816,6 +818,10 @@ void main(){
         result+=vec3(.28,.81,.636)*(1.-day)*exp(-abs(r-1.766)*5.)*.288;
     }
 #endif
+    if(world==0 && ascending==0) {
+        pixel=vec4(mix(result,groundAir(ray,sun,day,warm),groundMist(dist,P.y)),1.);
+        return;
+    }
     float h=max(0.,P.y);
     float inland=world==0?smoothstep(210.,451.,max(abs(eye.x),abs(eye.z))):0.;
     float fog=1.-exp(-dist*(world==0?mix(.00116,.00108,inland):.0024)*exp(-.0031*h));
@@ -829,10 +835,6 @@ void main(){
         haze=mix(vec3(.027,.062,.124),haze,day);
         haze+=vec3(.572,.175,.041)*(.32+.68*s)*warm;
         fog*=.83+.17*day;
-    }
-    if(world==0 && ascending==0) {
-        haze=groundAir(ray,sun,day,warm);
-        fog=groundMist(dist,P.y);
     }
     if(world==2)fog*=.69;
     if(world==4)fog=0.;

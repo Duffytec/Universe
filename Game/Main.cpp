@@ -21,7 +21,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1111;
+constexpr int lastScene = 1123;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1959,8 +1959,19 @@ Game scene(int n) {
             86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
             86400.);
     }
-    // Freight access, apartments and mixed commercial frontages. Locate
-    // the same generated lot as the player, with no world overrides.
+    if (n >= 1112 && n <= 1123) {
+        // Same eye, multiple cloud fronts. All hours are elapsed Earth
+        // time. Include a grazing view, zenith, backlight and night.
+        constexpr double times[] = {0., .12, 1.4, 1.95, 2.39, 6., 17., 22., 24., 48., 72., 84.};
+        g = Game{};
+        g.mode = Mode::Drone;
+        g.thirdPerson = false;
+        g.toastTime = 0.;
+        g.quad.live = false;
+        g.drone = {{-36., 38., 82.}, -.19, n == 1113 ? 1.427 : .226};
+        g.earth = g.proper = times[n - 1112] * 3600.;
+    }
+    // Locate the same generated freight and housing plots the player can reach.
     if (n >= 1094 && n <= 1111) {
         struct Address {
             int x, z, k;
