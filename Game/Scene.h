@@ -3,6 +3,7 @@
 #include <string_view>
 #include "Landscape.h"
 #include "Quarters.h"
+#include <future>
 namespace tide {
 enum Material {
     Metal,
@@ -190,7 +191,10 @@ struct Scene {
         V centre{1.e9, 1.e9, 1.e9}, origin{};
         int quality = -1;
     } urban;
-    void streets(V eye, int quality);
+    // Destruction waits for the worker before releasing its destination.
+    std::unique_ptr<Urban> planned;
+    std::future<void> cityJob;
+    void streets(V eye, int quality, bool stream = true);
     std::vector<uint8_t> skyline() const;
     std::vector<Instance> moonRocks;
     V rockAnchor{}, rockCell{}, rockBase{};

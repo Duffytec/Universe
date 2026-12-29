@@ -229,7 +229,7 @@ struct Render {
     GLuint neighbourhood = 0;
     static constexpr int streetSpan = 7680;
     GLuint streetArea = 0;
-    bool surroundings = false;
+    bool surroundings = false, streamStreets = true;
     V streetCentre{}, yardCentre{};
     void shadeStreets(const Scene::Urban&, V);
     GLuint skyline = 0, snow = 0, landscape = 0, atlas = 0, spectrum = 0;

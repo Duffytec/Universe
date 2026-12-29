@@ -2406,15 +2406,14 @@ void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
     }
 }
 
-// The full district is one reusable set of instances. Rebuild only after
-// moving away from the anchor. The terrain and car query the same blocks.
-void Scene::streets(V eye, int quality) {
-    auto& cache = urban;
-    if (cache.quality != quality || (cache.origin - moving.origin).GetSquaredLength() > .1 ||
-        (eye - cache.centre).GetSquaredLength() > 34. * 34.) {
-        ++cache.serial;
+// The scene builder only reads immutable street pages. It writes to one
+// private instance set. OpenGL calls, simulation and the live set stay
+// on the main thread. Close movement does not queue any work.
+namespace {
+struct CityBuilder {
+    static void assemble(Scene::Urban& cache, V eye, V shift, int quality) {
         cache.centre = eye;
-        cache.origin = moving.origin;
+        cache.origin = shift;
         cache.quality = quality;
         cache.parts.clear();
         cache.blocks.clear();
@@ -2423,14 +2422,14 @@ void Scene::streets(V eye, int quality) {
         cache.yard = {};
         double litRange = 509.;
         Lists draft;
-        draft.origin = moving.origin;
+        draft.origin = shift;
         // Near, medium, horizon. A distant block never allocates railings or street props.
         const double detailed = quality == 2 ? 157. : quality == 1 ? 112. : 79.;
         const double middle = quality == 2 ? 431. : quality == 1 ? 342. : 231.;
         const double radius = quality == 2 ? 1910. : quality == 1 ? 1460. : 1160.;
         auto plant = [&](V p, double h, double angle, double tone, int kind) {
-            cache.canopy.push_back({floats(p - moving.origin), float(h), float(cos(angle)), float(sin(angle)),
-                                    float(tone), float(kind)});
+            cache.canopy.push_back(
+                {floats(p - shift), float(h), float(cos(angle)), float(sin(angle)), float(tone), float(kind)});
         };
         auto quay = [&](const Berth& b) {
             if (!b.nearby(eye.x, eye.z, radius + 225.))
@@ -2442,7 +2441,7 @@ void Scene::streets(V eye, int quality) {
             wharfModel(draft, b, distance, detailed, middle);
             if (distance < litRange) {
                 litRange = distance;
-                auto q = b.edge - moving.origin;
+                auto q = b.edge - shift;
                 cache.yard = {float(q.x),         float(q.z),
                               float(b.u.x),       float(b.u.z),
                               float(b.gantry(0)), float(b.gantry(b.cranes() - 1)),
@@ -2473,7 +2472,7 @@ void Scene::streets(V eye, int quality) {
                 int side = (span.index & 1) ? 1 : -1;
                 V lamp = span.edge(side * (span.width + span.rail), .032) + Y * 8.198 -
                          span.across() * (side * 1.571);
-                cache.lights.push_back(floats(lamp - moving.origin));
+                cache.lights.push_back(floats(lamp - shift));
             }
             double height = mid.y - ground;
             for (int k : {int(Box), int(Tube)}) {
@@ -2695,8 +2694,7 @@ void Scene::streets(V eye, int quality) {
                                     V p = centre + block.axis(point);
                                     Model pole(draft, p, t.yaw + azimuth);
                                     lamp(pole);
-                                    cache.lights.push_back(
-                                        floats(p + pole.axis({2., 6.37, 0.}) - moving.origin));
+                                    cache.lights.push_back(floats(p + pole.axis({2., 6.37, 0.}) - shift));
                                 };
                                 streetLight(verge + Z * (l * d * .21), l < 0 ? pi : 0.);
                                 streetLight(middlePoint + V(-l * w * .23, .113, l * (d * .5 - 1.52)),
@@ -2944,7 +2942,7 @@ void Scene::streets(V eye, int quality) {
                                 flightOfSteps(entry, EntrySteps(block, k), close);
                             if (dist < 182.) {
                                 V lamp = front + plan.outward * 1.24 + Y * (plan.cargo ? 4.17 : 2.73);
-                                cache.lights.push_back(floats(lamp - moving.origin));
+                                cache.lights.push_back(floats(lamp - shift));
                             }
                             if (plan.cargo && lot.roof.form == RoofSpec::Level &&
                                 eye.y >= lot.base.y + height - 3.) {
@@ -3040,7 +3038,59 @@ void Scene::streets(V eye, int quality) {
                 }
             }
     }
-    plants.insert(plants.end(), cache.canopy.begin(), cache.canopy.end());
+    static void rebase(Scene::Urban& cache, V shift) {
+        const F delta = floats(cache.origin - shift);
+        for (auto& part : cache.parts)
+            part.center += delta;
+        for (auto& tree : cache.canopy)
+            tree.base += delta;
+        for (auto& light : cache.lights)
+            light += delta;
+        if (cache.yard[7]) {
+            cache.yard[0] += delta.x;
+            cache.yard[1] += delta.z;
+        }
+        cache.origin = shift;
+        ++cache.serial;
+    }
+};
+} // namespace
+void Scene::streets(V eye, int quality, bool stream) {
+    constexpr double step = 34., advance = 29., lag = 62.;
+    const V shift = moving.origin;
+    auto distance = [&](const Urban& c) { return (eye - c.centre).GetSquaredLength(); };
+    if (distance(urban) > step * step && cityJob.valid() &&
+        cityJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        cityJob.get();
+        // An abrupt change of direction, quality, teleport, or rebase
+        // can make a finished job obsolete. Never replace newer geometry.
+        if (planned->serial == urban.serial && planned->quality == quality &&
+            distance(*planned) < step * step && distance(*planned) < distance(urban)) {
+            std::swap(*planned, urban);
+            ++urban.serial;
+        }
+    }
+    const auto d2 = distance(urban);
+    if (urban.quality != quality || d2 > lag * lag ||
+        (!stream && (d2 > step * step || urban.origin != shift))) {
+        // First view and discontinuous moves must be complete immediately.
+        CityBuilder::assemble(urban, eye, shift, quality);
+        ++urban.serial;
+    } else {
+        if (urban.origin != shift)
+            CityBuilder::rebase(urban, shift);
+        if (stream && d2 > advance * advance && !cityJob.valid()) {
+            if (!planned)
+                planned = std::make_unique<Urban>();
+            planned->serial = urban.serial;
+            auto* destination = planned.get();
+            V focus = d2 > step * step ? eye : urban.centre + (eye - urban.centre) * (step / std::sqrt(d2));
+            cityJob = std::async(std::launch::async, [destination, focus, shift, quality] {
+                CityBuilder::assemble(*destination, focus, shift, quality);
+            });
+        }
+    }
+    plants.insert(plants.end(), urban.canopy.begin(), urban.canopy.end());
 }
 
 void Scene::landingShadow(const Game& g) {

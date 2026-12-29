@@ -1031,8 +1031,16 @@ void Render::shadeStreets(const Scene::Urban& cache, V eye) {
     for (const auto& berth : berths())
         if (berth.nearby(eye.x, eye.z, 960.))
             local.paint(berth);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, edge, YardCover::side, YardCover::side, GL_RG, GL_UNSIGNED_BYTE,
-                    local.pixels.data());
+    // Keep uploads within the same transfer size as the terrain tiles.
+    // Large single transfers can force the driver to drain the GPU queue.
+    auto rows = [](int y, int width, int height, const std::array<uint8_t, 2>* data) {
+        const int strip = 32768 / width;
+        for (int j = 0; j < height; j += strip) {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y + j, width, std::min(strip, height - j), GL_RG,
+                            GL_UNSIGNED_BYTE, data + j * width);
+        }
+    };
+    rows(edge, YardCover::side, YardCover::side, local.pixels.data());
     if (!far) {
         glActiveTexture(GL_TEXTURE0);
         return;
@@ -1081,7 +1089,7 @@ void Render::shadeStreets(const Scene::Urban& cache, V eye) {
                     }
             }
         }
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, edge, edge, GL_RG, GL_UNSIGNED_BYTE, bits.data());
+    rows(0, edge, edge, bits.data());
     glActiveTexture(GL_TEXTURE0);
 }
 // The town map contains roof elevation and a filtered description of streets
@@ -1284,7 +1292,11 @@ bool Render::DistrictDraw::prepare(const Instance* parts, size_t count, uint64_t
     }
     glBindBuffer(GL_ARRAY_BUFFER, data);
     const auto n = count * sizeof(Instance);
-    glBufferData(GL_ARRAY_BUFFER, n, parts, GL_STATIC_DRAW);
+    glBufferData(GL_ARRAY_BUFFER, n, nullptr, GL_STREAM_DRAW);
+    constexpr size_t strip = 65536 / sizeof(Instance);
+    for (size_t i = 0; i < count; i += strip)
+        glBufferSubData(GL_ARRAY_BUFFER, i * sizeof(Instance), std::min(count - i, strip) * sizeof(Instance),
+                        parts + i);
     uploaded += n;
     generation = serial;
     return true;
@@ -2103,7 +2115,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             streamLand(v, g.site());
             checkpoint(1);
             if (!g.site()) {
-                s.streets(v.pos, stats.quality);
+                s.streets(v.pos, stats.quality, streamStreets);
                 checkpoint(2);
                 shadeTown(s.urban.district);
                 shadeStreets(s.urban, v.pos);

@@ -4910,7 +4910,8 @@ int main(int argc, char** argv) {
     int onlyScene = -1;
     std::vector<int> captureList;
     bool shots = false, bench = false, clean = false, selftest = false, noSwap = false, fullMeshes = false,
-         fullMirrors = false, unpackMaps = false, directStreets = false, unpackSurfaces = false;
+         fullMirrors = false, unpackMaps = false, directStreets = false, unpackSurfaces = false,
+         syncStreets = false;
     int width = 1366, height = 768, frames = 360, quality = 2, firstShot = 0, lastShot = 92;
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -4944,6 +4945,8 @@ int main(int argc, char** argv) {
                 cur = end + int(*end != 0);
             }
         }
+        if (arg == "--sync-streets")
+            syncStreets = true;
         if (arg == "--direct-streets")
             directStreets = true;
         if (arg == "--unpack-surfaces")
@@ -5071,6 +5074,7 @@ int main(int argc, char** argv) {
             log << "Earth, snow and mountain storage " << (r.useBptc ? "BC7" : "expanded RGBA") << "\n";
             r.adaptiveMeshes = !fullMeshes;
             r.waterfront.enabled = !fullMirrors;
+            r.streamStreets = !syncStreets && !shots && !selftest && !recordFlight;
             r.cityDraw.enabled = !directStreets && (GLEW_VERSION_4_3 || GLEW_ARB_multi_draw_indirect) &&
                                  (GLEW_VERSION_4_2 || GLEW_ARB_base_instance) && glMultiDrawArraysIndirect;
             r.quayDraw.enabled = r.cityDraw.enabled;
