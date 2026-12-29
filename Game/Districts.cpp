@@ -9,6 +9,7 @@
 #include "Greenway.h"
 #include "Verge.h"
 #include "PowerWay.h"
+#include "Pocket.h"
 #include "Suburbs.h"
 #include "Coast.h"
 #include "Wharf.h"
@@ -1630,6 +1631,77 @@ void openCourts(Page& a) {
         }
     }
 }
+// Choose a spare corner only after access grades, parking and bridge
+// clearances are final. A camera heading never enters these decisions.
+void makeSquare(Page& area, const Quarter& b) {
+    if (!b.verge || b.apron || !b.layout || b.courts)
+        return;
+    auto& city = *area.city;
+    uint32_t key = (b.seed ^ (b.seed >> 13)) * 0x2fe41c37u;
+    if ((key >> 20) % 10 > 5)
+        return;
+    V origin = city.origin(b.cell);
+    const unsigned roads = city.edges(b.cell);
+    // Look at most once on either side of a corner. Try four corners
+    // then the middle of an open street frontage.
+    for (int j = 0; j < 8; ++j) {
+        int side = (int(key & 3u) + j) % 4;
+        if (!(roads & (1u << side)))
+            continue;
+        int bay = (j < 4 ? 0 : 1);
+        if ((key >> (7 + side)) & 1u)
+            bay = 3 - bay;
+        V q = Pocket::offset(side, bay);
+        bool clear = true;
+        for (auto& plot : b.plots) {
+            if (!plot.storeys)
+                continue;
+            double distance =
+                std::max(std::abs(q.x - plot.x) - plot.width * .5, std::abs(q.z - plot.z) - plot.depth * .5);
+            if (distance < 14.05) {
+                clear = false;
+                break;
+            }
+        }
+        if (!clear)
+            continue;
+        Verge verge(b, origin, side);
+        auto opening = 1u << Pocket::slots[bay];
+        if ((verge.fences | verge.trees | verge.lamps | verge.stalls) & opening)
+            continue;
+        for (int k = 0; k < 4; ++k) {
+            if (!b.plots[k].storeys)
+                continue;
+            Forecourt access(b, k, roads);
+            if (access.sealed(q, 12.21) || access.sealed(q + verge.outward * 14., 3.36)) {
+                clear = false;
+                break;
+            }
+        }
+        if (!clear)
+            continue;
+        V p = origin + q;
+        auto ground = [&](V v) {
+            return earthworks(v.x, v.z, naturalElevation(v.x, v.z), nullptr, true, &area);
+        };
+        double level = ground(p);
+        if (level < 1.79 || level > 6200.)
+            continue;
+        for (auto dir : {V(-9., 0., -9.), V(9., 0., -9.), V(-9., 0., 9.), V(9., 0., 9.), verge.outward * 15.}) {
+            if (std::abs(ground(p + dir) - level) > .676) {
+                clear = false;
+                break;
+            }
+        }
+        if (!clear)
+            continue;
+        unsigned choice = (key >> 12) % 12;
+        auto type = choice < 5 ? Pocket::Grove : choice < 9 ? Pocket::Play : Pocket::Court;
+        city.squares.push_back(Pocket::pack(b.cell, side, bay, type, level));
+        city.index[b.cell] |= 0x800u;
+        return;
+    }
+}
 void footings(Page&);
 void prepare(Page& out, int ix, int iz) {
     out.i = ix;
@@ -1693,6 +1765,8 @@ void prepare(Page& out, int ix, int iz) {
                     clear = false;
             }
             block.verge = clear;
+            if (clear)
+                makeSquare(out, block);
         }
     }
 }
@@ -1873,6 +1947,8 @@ Sample inspect(double x, double z, double level = 1.e6, Sample* upper = nullptr,
         if (auto block = a.city->at(bin)) {
             double y = 0.;
             double amount = block->yard(local, y, s.built);
+            if (a.city->garden(bin))
+                Pocket(*a.city, *block).grade(p, amount, y, s.built);
             if (block->courts &&
                 (Greenway::touches(*block, local, false, 1.) || Greenway::touches(*block, local, true, 1.)))
                 s.built = true;
@@ -2305,6 +2381,8 @@ bool hardstanding(V p, double margin) {
     if (!block)
         return false;
     V q = p - a.city->origin(i);
+    if (a.city->garden(i) && Pocket(*a.city, *block).covers(p, margin))
+        return true;
     if (Quarter::road(q, a.city->edges(i)).paved(2.1 + margin))
         return true;
     if (block->courts)
@@ -2906,6 +2984,8 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
     if constexpr (overhead) {
         if (a.city) {
             if (auto block = a.city->at(bin)) {
+                if (a.city->garden(bin))
+                    best = Pocket(*a.city, *block).probe<true>(p, radius, false, best);
                 best = poleTop<true>(*a.city, *block, p, radius, false, best);
                 V origin = a.city->origin(bin);
                 for (int n = 0; n < 4; ++n) {
@@ -2927,6 +3007,8 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
     }
     if (a.city)
         if (auto quarter = a.city->at(bin)) {
+            if (a.city->garden(bin))
+                best = Pocket(*a.city, *quarter).probe(p, radius, landing, best);
             best = poleTop(*a.city, *quarter, p, radius, landing, best);
             V origin = a.city->origin(bin);
             if (quarter->verge && Verge::touches(p - origin, radius)) {
@@ -3212,6 +3294,12 @@ bool inNewStreetFixture(V p, double radius) {
     if (!block)
         return false;
     auto origin = area.city->origin(bin);
+    if (area.city->garden(bin)) {
+        const Pocket square(*area.city, *block);
+        if (square.probe(p, radius, false, -1.e6) > p.y ||
+            (square.covers(p) && earthFloor(p.x, p.z) > p.y + .32))
+            return true;
+    }
     if (poleTop(*area.city, *block, p, radius, false, -1.e6) > p.y)
         return true;
     double best = -1.e6;

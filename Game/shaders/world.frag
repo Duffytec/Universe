@@ -369,6 +369,30 @@ void main(){
         float rail=lineAA(p.y-.49*faceData.y,.042,fw.y);
         base*=1.04+.23*wear+inset*(1.-rail)*(-.299+blade*(1.-smoothstep(.015,.056,fw.y)));
         spec=.029;shine=19.;
+    }else if(kind==60){
+        // A single antialiased playing surface, laid out in metres from
+        // the baseline. Two colours, a lane and weathered court paint.
+        vec2 q=vec2(abs(modelPos.x),7.-modelPos.z);
+        vec2 width=max(.5*fwidth(q),vec2(.0001));
+        float f=max(width.x,width.y);
+        float worn=texture(noiseMap,q*.127+vec2(.031,.6)).g;
+        float edge=max(q.x-7.5,abs(q.y-7.)-7.);
+        float paint=lineAA(edge,.038,f);
+        float lane=max(q.x-2.45,q.y-5.80);
+        float arc=length(q-vec2(0.,1.346));
+        if(edge<0.){
+            vec3 coat=mix(vec3(.183,.305,.34),vec3(.491,.258,.197),step(base.r,base.g));
+            float three=q.y<4.?q.x-6.24:arc-6.765;
+            base=mix(base,coat,lane<0.?.83:three<0.?.082:.305);
+            paint=max(paint,lineAA(three,.033,f));
+            paint=max(paint,lineAA(lane,.038,f));
+            paint=max(paint,lineAA(length(q-vec2(0.,5.8))-1.8,.035,f));
+            paint=max(paint,lineAA(q.y>=1.346?arc-1.25:q.x-1.25,.035,f));
+        }
+        base=mix(base,vec3(.893,.877,.781),paint*(1.-smoothstep(.085,.389,f)));
+        base*=.769+.39*worn;
+        spec=.028;
+        shine=18.;
     }else if(kind==58){
         // Wall-mounted condenser. Fan grille is resolved in metres
         // instead of a ring of thin tubes on every house.

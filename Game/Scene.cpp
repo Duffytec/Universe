@@ -5,6 +5,7 @@
 #include "Greenway.h"
 #include "Verge.h"
 #include "PowerWay.h"
+#include "Pocket.h"
 #include "Wharf.h"
 #include "Promenade.h"
 #include "Suburbs.h"
@@ -1441,6 +1442,56 @@ void feeder(Lists& draft, const CityPage& page, const Quarter& block, const Powe
             continue;
         double t = ((origin - link.a).Dot(link.axis()) + sign * .5 * CityPage::step) / link.run();
         suspendCables(draft, link, sign < 0 ? t : 0., sign < 0 ? 1. : t, eye, quality);
+    }
+}
+template <class PlantFn>
+void pocketGarden(Lists& draft, PlantFn& plant, const Pocket& park, double dist, bool close, int quality) {
+    Model m(draft, park.p, azimuth(park.out));
+    // Trees remain billboards at distance. Model pivots keep the paths
+    // clear. Their contact coordinates live in Pocket, not in the cache.
+    for (int i = 0; i < park.trees(); ++i) {
+        double h, turn, tone;
+        int kind;
+        V base = park.tree(i, h, kind, tone, turn);
+        plant(park.point(base), h, turn, tone, kind);
+        if (!close || !quality || park.kind == Pocket::Court)
+            continue;
+        auto bush = base + V{base.x > 0. ? -.713 : .713, 0., base.z > .0 ? -.379 : .379};
+        plant(park.point(bush), .84 + .663 * tone, turn, .68, 2);
+    }
+    if (park.kind == Pocket::Court) {
+        int hue = (park.seed >> 7) % 4;
+        const V paint[] = {{.276, .381, .359}, {.446, .277, .213}, {.241, .352, .395}, {.334, .368, .363}};
+        m.box({0., -.085, 0.}, {16.372, .226, 16.254}, paint[hue], HalfCourt);
+        if (dist < 274.)
+            Model(draft, park.point({0., .026, Pocket::hoop}), azimuth(park.out)).stockPart(GardenHoop);
+    } else if (park.kind == Pocket::Play) {
+        if (dist < 243.)
+            Model(draft, park.p, azimuth(park.out) + park.turn() * pi * .5)
+                .stockPart(GardenSlide, V(.842 + .033 * (park.seed & 7u), .81 + .021 * ((park.seed >> 3) & 7u),
+                                          .825 + .031 * ((park.seed >> 6) & 7u)));
+    } else if (dist < 236.) {
+        V beam(.417, .339, .244), wood(.518, .418, .303), zinc(.315, .346, .339);
+        for (int side : {-1, 1}) {
+            V base = park.bench(side);
+            for (int j : {-1, 1}) {
+                V x = base + Z * (1.227 * j);
+                m.box(x + Y * 1.286, {.146, 2.572, .146}, zinc);
+                m.box(x + Y * 2.519, {2.634, .183, .132}, beam, Weatherboard);
+                if (close)
+                    m.box(x + Y * .178, {.253, .408, .253}, V(.544, .529, .491), Concrete);
+            }
+            if (close && quality) {
+                for (int j = -4; j <= 4; ++j)
+                    m.box(base + Y * 2.676 + X * (.281 * j), {.176, .157, 3.18}, wood * (1. + .041 * (j % 3)),
+                          Weatherboard);
+            } else
+                m.box(base + Y * 2.676, {2.45, .129, 3.091}, wood, Weatherboard);
+        }
+    }
+    if (close) {
+        for (int sign : {-1, 1})
+            Model(draft, park.point(park.bench(sign)), azimuth(-park.side * sign)).stockPart(StreetBench);
     }
 }
 template <class PlantFn>
@@ -3454,6 +3505,9 @@ struct CityBuilder {
                         }
                     }
                 }
+                if (dist < middle && area->garden(block.cell))
+                    pocketGarden(draft, plant, Pocket(*area, block), dist, dist < std::max(119., detailed),
+                                 quality);
                 if (block.verge && dist < (quality == 2 ? 571. : quality == 1 ? 440. : 313.))
                     vergeModel(draft, cache, plant, block, p, eye, *area, dist, middle, quality, detailed);
                 if (block.courts && dist < (quality == 2 ? 697. : quality == 1 ? 537. : 383.)) {
@@ -3506,6 +3560,8 @@ struct CityBuilder {
                     save(Helio);
                     save(Cable);
                     save(GridMast);
+                    save(GardenHoop);
+                    save(GardenSlide);
                     save(Tube);
                     save(Bevel);
                     for (int k = RoofTanks; k <= RoofVents; ++k)
@@ -3513,7 +3569,7 @@ struct CityBuilder {
                     if (dist < 194.)
                         for (int k = Apex; k <= CityCarTyre; ++k)
                             save(k);
-                    if (dist < detailed) {
+                    if (dist < detailed || (area->garden(block.cell) && dist < 119.)) {
                         for (int k = StreetBench; k <= StreetBin; ++k)
                             save(k);
                     }

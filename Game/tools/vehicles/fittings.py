@@ -58,3 +58,25 @@ def fittings(bank, root):
     assert len(mast.tri) == 7578 and abs(mast.pos[:, 1].max() - 12.05) < 0.002
     paint = Finish(surface_colours(pole, mast), 0.62, 0.12, effect=18)
     bank.add("GridMast", [mast], lambda _: paint, (2254, 702, 201), 12)
+
+    # A shared courtyard pack, with rubber tiles on the play equipment.
+    # The clear backboard is replaced with a faded opaque poly panel so
+    # all three levels use the same depth-writing pass as street furniture.
+    for label, name, count, limits in [
+        ("GardenSlide", "apartment-playground", 7, (2850, 815, 207)),
+        ("GardenHoop", "basketball-hoop", 4, (1625, 502, 123)),
+    ]:
+        model = Tevy(root, name, bank.work)
+        parts = model.parts()
+        assert len(parts) == count
+        colours = []
+        for part in parts:
+            if part.mat == "basketball_hoop_glass":
+                rgb = (0.61, 0.66, 0.64)
+            elif part.mat == "basketball_hoop_net":
+                rgb = (0.85, 0.83, 0.79)
+            else:
+                rgb = surface_colours(model, part)
+            colours.append(Finish(rgb, 0.683, 0.06, effect=18))
+        paints = {id(part): colour for part, colour in zip(parts, colours)}
+        bank.add(label, parts, lambda p: paints[id(p)], limits, 12)

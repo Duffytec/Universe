@@ -1,5 +1,6 @@
 #include "Verge.h"
 #include "PowerWay.h"
+#include "Pocket.h"
 #include "Forecourt.h"
 #include <iostream>
 #include <set>
@@ -40,6 +41,59 @@ void solid(V p, double height) {
     check(districtObstacle(p + V(0., .154, 0.), .14), p, "missing base");
     p.y += height;
     check(std::abs(districtSupport(p + V(0., .004, 0.)) - p.y) < .008, p, "detached top");
+}
+std::array<unsigned, 3> spaces{};
+unsigned totalGardens = 0, groundTests = 0;
+void checkPark(const CityPage& page, const Quarter& b) {
+    Pocket a(page, b);
+    V p = a.p;
+    ++spaces[a.kind];
+    auto local = [&](double x, double y, double z) { return a.point({x, y, z}); };
+    auto roof = [&](double x, double y, double z, double ceiling, double high) {
+        auto pos = a.model({x, y, z});
+        check(!districtObstacle(pos, .098), pos, "space beneath");
+        check(std::abs(cityCeiling(pos, .032) - p.y - ceiling) < .011, pos, "missing overhead contact");
+        V top = a.model({x, high + .001, z});
+        check(std::abs(districtSupport(top) - top.y + .001) < .011, pos, "missing deck");
+    };
+    auto origin = page.origin(b.cell);
+    for (int k = 0; k < 4; ++k)
+        if (b.plots[k].storeys)
+            check(!Forecourt(b, k, page.edges(b.cell)).sealed(p - origin, 11.98), p, "yard overlap");
+    for (int i = -9; i <= 9; i += 3)
+        for (int j = -9; j <= 9; j += 3) {
+            V pos = local(i, 0., j);
+            check(std::abs(earthFloor(pos.x, pos.z) - pos.y) < .008, pos, "uneven ground");
+            ++groundTests;
+        }
+    V prev;
+    for (int i = -34; i <= -9; ++i) {
+        V q = local(0., 0., i * .5);
+        q.y = earthFloor(q.x, q.z);
+        check((i == -34 || std::abs(prev.y - q.y) < .31) && hardstanding(q, .06) && !districtObstacle(q, .335),
+              q, "gate");
+        prev = q;
+    }
+    for (int s : {-1, 1}) {
+        auto seat = a.point(a.bench(s));
+        solid(seat, .918);
+        check(inNewStreetFixture(seat + V{0., .27, 0.}, .162), seat, "saved seat");
+    }
+    if (a.kind == Pocket::Court) {
+        solid(local(0., 0., Pocket::hoop), 3.69);
+        roof(0., 1.81, Pocket::hoop - 1.792, 2.926, 3.976);
+        roof(0., 1.76, Pocket::hoop - 2.176, 2.625, 3.084);
+        check(!districtObstacle(local(1.83, 1.63, 2.71), .38), p, "occupied lane");
+    } else if (a.kind == Pocket::Play) {
+        roof(-2., 1.557, .6, 2.366, 2.48);
+        solid(a.model({-3.76, 0., .6}), 2.48); // top rail above its support
+        solid(a.model({2.4, 0., -3.}), .563);
+        check(districtObstacle(a.model({2.4, 1.168, -.283}), .11), p, "slide");
+        check(!districtObstacle(a.model({2.4, 1.847, -.283}), .067), p, "air above slide");
+    } else {
+        roof(-6.327, 1.73, 0., 2.43, 2.755);
+        check(!districtObstacle(local(0., .52, 0.), .52), p, "blocked walk");
+    }
 }
 void inspect(const CityPage& page, const Quarter& block) {
     const auto& b = block;
@@ -160,12 +214,22 @@ int main(int argc, char** argv) {
         for (auto& data : cityPages(site.pos, 2750.)) {
             if (!seen.emplace(courtPageKey(data->corner)).second)
                 continue;
+            check(std::is_sorted(data->squares.begin(), data->squares.end()), data->corner,
+                  "unsorted garden list");
+            totalGardens += unsigned(data->squares.size());
+            int matches = 0;
             for (auto& b : data->blocks) {
+                if (data->garden(b.cell)) {
+                    ++matches;
+                    if (!all || b.seed % 17u == 0)
+                        checkPark(*data, b);
+                }
                 if (!b.verge || b.seed % (all ? 251 : 133) != 0)
                     continue;
                 ++blocks;
                 inspect(*data, b);
             }
+            check(matches == int(data->squares.size()), data->corner, "missing garden address");
         }
     }
     std::cout << feeders << " service runs " << links << " cross streets " << wireTests << " wire collisions, "
@@ -174,6 +238,8 @@ int main(int argc, char** argv) {
               << shops << " shops " << furniture << " fixtures " << lamps << " streetlights " << trees
               << " trees " << doors << " entrances " << road << " street samples " << gap << " m sag " << crest
               << " m rise " << errors << " errors\n";
-    return errors || !feeders || (all && !links) || !shops || !furniture || walls < 700 || trees < 500 ||
-           lamps < 500 || road < 10000;
+    std::cout << totalGardens << " public spaces, " << spaces[0] << " play areas, " << spaces[1]
+              << " half courts, " << spaces[2] << " shaded squares, " << groundTests << " level checks\n";
+    return *std::min_element(spaces.begin(), spaces.end()) < 8 || errors || !feeders || (all && !links) ||
+           !shops || !furniture || walls < 700 || trees < 500 || lamps < 500 || road < 10000;
 }

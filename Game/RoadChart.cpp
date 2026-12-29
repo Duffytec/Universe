@@ -1,6 +1,7 @@
 #include "Palette.h"
 #include "Suburbs.h"
 #include "Quarters.h"
+#include "Pocket.h"
 #include "Wharf.h"
 #include "Promenade.h"
 #include <cstdio>
@@ -293,6 +294,29 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
                     V centre = page->origin(block.cell);
                     if (std::max(std::abs(centre.x - origin.x), std::abs(centre.z - origin.z)) > visible + 71.)
                         continue;
+                    if (page->garden(block.cell)) {
+                        const Pocket park(*page, block);
+                        const auto path = tint(Color{.803f, .817f, .716f, 1.f}, close * .754);
+                        const auto green = tint(Color{.265f, .572f, .415f, 1.f}, close * .821);
+                        stroke(park.p - park.side * 9., park.p + park.side * 9., 18. * pixel, green);
+                        stroke(park.point({0., 0., -18.}), park.p, std::max(.74, 2.1 * pixel), path);
+                        if (park.kind == Pocket::Court) {
+                            auto clay = tint(Color{.803f, .539f, .374f, 1.f}, close * .853);
+                            stroke(park.p - park.side * 7.5, park.p + park.side * 7.5, 14. * pixel, clay);
+                            if (pixel > .81) {
+                                stroke(park.point({0., 0., 1.2}), park.point({0., 0., 7.}), 4.91 * pixel,
+                                       green);
+                                stroke(park.point({-.88, 0., 6.01}), park.point({.88, 0., 6.01}), 1., path);
+                            }
+                        } else {
+                            stroke(park.p - park.side * 7.5, park.p + park.side * 7.5, 2.7 * pixel, path);
+                            if (park.kind == Pocket::Play)
+                                stroke(park.model({-4.12, 0., -.5}), park.model({4.12, 0., -.5}), 6.24 * pixel,
+                                       tint(Color{.934f, .749f, .438f, 1.f}, .884 * close));
+                            else
+                                stroke(park.p, park.point({0., 0., 6.4}), 3.3 * pixel, path);
+                        }
+                    }
                     for (auto& plot : block.plots) {
                         if (!plot.storeys)
                             continue;

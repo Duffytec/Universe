@@ -49,6 +49,10 @@ struct CityPage {
     V corner;
     std::array<uint16_t, columns * columns> index{};
     std::vector<Quarter> blocks;
+    // Bit 11 is free between the 1-based block number and road mask.
+    // The sorted list has one 32-bit entry per landscaped corner.
+    std::vector<uint32_t> squares;
+    bool garden(int i) const { return (index[i] & 0x800u) != 0; }
     int place = -1;
     uint8_t lettering = 0;
     void frontages(std::vector<Link>& out) const;

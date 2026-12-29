@@ -245,6 +245,7 @@ The fourteen building meshes and thirteen street or roof accessories are [tevy](
 - [mailbox row](https://tevy.dev/models/mailbox-row)
 - [street recycling bin](https://tevy.dev/models/street-recycling-bin)
 - [utility pole](https://tevy.dev/models/utility-pole)
+- [apartment playground](https://tevy.dev/models/apartment-playground) and [basketball hoop](https://tevy.dev/models/basketball-hoop) v1. Reduced the meshes and baked their colours into vertices. The hoop has an opaque backboard to keep it in the street furniture pass.
 - [concrete utility pole](https://tevy.dev/models/concrete-utility-pole) v1. Retained the mast, crossarms and electrical hardware, baked the colours per vertex and built three mesh levels. Runtime geometry replaces the original stub and drop cables.
 - [rooftop water tank](https://tevy.dev/models/rooftop-water-tank)
 - [rooftop satellite dish small](https://tevy.dev/models/rooftop-satellite-dish-small)

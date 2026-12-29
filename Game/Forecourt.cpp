@@ -1,4 +1,5 @@
 #include "Forecourt.h"
+#include "Pocket.h"
 #include "Streetfront.h"
 #include "Greenway.h"
 #include "Wharf.h"
@@ -276,6 +277,23 @@ void YardCover::paint(const CityPage& page) {
                 for (int n = 0; n < plan.count; ++n) {
                     auto& pad = plan.pads[n];
                     slab(centre + V{pad.x, 0., pad.z}, pad.hx, pad.hz, pad.surface);
+                }
+            }
+            if (page.garden(i)) {
+                Pocket a(page, *block);
+                bool across = a.out.z != 0.;
+                auto plot = [&](V pos, double w, double d, Finish f) {
+                    slab(a.point(pos), across ? w : d, across ? d : w, f);
+                };
+                plot({0., 0., -8.}, 1.06, 9.35, Finish::Paver);
+                if (a.kind == Pocket::Court)
+                    plot({}, 9., 9., Finish::Asphalt);
+                else {
+                    plot({}, 7.5, 1.67, Finish::Paver);
+                    if (a.kind == Pocket::Play)
+                        plot({}, a.turn() & 1 ? 4.58 : 5.19, a.turn() & 1 ? 5.19 : 4.58, Finish::Concrete);
+                    else
+                        plot({}, 2.215, 6.34, Finish::Flagstone);
                 }
             }
             // Evaluate the same curve used by feet and wheels at each

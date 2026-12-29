@@ -9,6 +9,7 @@
 #include "Streetfront.h"
 #include "Forecourt.h"
 #include "PowerWay.h"
+#include "Pocket.h"
 #include "Corridors.h"
 #include "Roads.h"
 
@@ -108,6 +109,34 @@ struct StreetStop {
     double yaw, hour;
     V foot{}, look{};
 };
+
+bool parkWalk(const CityPage& page, Random& r, unsigned visit, StreetStop& entry) {
+    auto count = page.squares.size();
+    if (!count)
+        return false;
+    size_t first = std::min(size_t(r.next() * count), count - 1);
+    for (size_t n = 0; n < std::min(size_t(8), count); ++n) {
+        auto site = page.squares[(first + n) % count];
+        if (n + 1 < std::min(size_t(8), count) && ((site >> 16) & 3u) != ((visit >> 3) % 3u))
+            continue;
+        int bin = site >> 22;
+        Pocket park(page, *page.at(bin));
+        V origin = page.origin(bin);
+        V mid = origin + park.out * 48.;
+        V walk = park.point({r.range(-.49, .49), 0., r.range(-14.073, -9.42)});
+        V f = park.side * ((park.p - origin).Dot(park.side) > 0. ? -1. : 1.);
+        double yaw = azimuth(f);
+        V car = mid + right(yaw) * 1.335 - f * 22.;
+        car.y = earthFloor(car.x, car.z);
+        walk.y = earthFloor(walk.x, walk.z);
+        if (car.y < 1.7 || walk.y < 1.7 || !roadSample(car).paved() || !roadSample(car + f * 10.).paved() ||
+            districtObstacle(car, 1.17) || districtObstacle(car + f * 10., 1.17) || districtObstacle(walk, .73))
+            continue;
+        entry = {mid, yaw, r.range(8.27, 16.19), walk, park.point({r.range(-.48, .48), 1.403, 0.})};
+        return true;
+    }
+    return false;
+}
 
 // This is a one-off search when entering a trial. Rank a short walk on
 // the page already in memory, then do floor and collision probes only
@@ -528,7 +557,8 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
                 for (auto& page : pages) {
                     auto count = page->blocks.size();
                     auto first = size_t(r.next() * count);
-                    if ((visit & 7u) != 7u && streetWalk(*page, first, r, entry)) {
+                    if (((visit & 7u) == 2u && parkWalk(*page, r, visit, entry)) ||
+                        ((visit & 7u) != 7u && streetWalk(*page, first, r, entry))) {
                         place = page->place >= 0 ? page->place : int(index);
                         break;
                     }

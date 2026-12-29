@@ -55,7 +55,8 @@ enum Material {
     Fascia = 56,
     Louvre = 57,
     Condenser = 58,
-    Feeder = 59
+    Feeder = 59,
+    HalfCourt = 60
 };
 enum Shape {
     Box,

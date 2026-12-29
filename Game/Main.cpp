@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1270;
+constexpr int lastScene = 1284;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1976,6 +1976,40 @@ Game scene(int n) {
         }
     }
     // Raised utility runs over residential streets in different climates.
+    if (n >= 1271 && n < 1279) {
+        struct Counter {
+            V foot, focus;
+            double hour;
+        };
+        const Counter spot[] = {
+            {{32173, 3.875, -46189}, {32181, 5.207, -46187}, 14.24},
+            {{32333.7, 6.68, -48330}, {32331, 5.332, -48342}, 14.24},
+            {{32532, 4, -49067}, {32523, 5.332, -49067}, 14.24},
+            {{336888, 30.125, 1689938}, {336885, 29.457, 1689931}, 14.24},
+            {{336404.7, 9, 1693014}, {336405, 10.332, 1693003}, 14.24},
+            {{-1245491, 3.125, -2634517}, {-1245483, 4.457, -2634515}, 14.24},
+            {{5137587, 73.75, -6656684}, {5137587, 75.082, -6656693}, 14.24},
+            {{6038090.7, 148.125, -3280266}, {6038091, 149.457, -3280277}, 14.24},
+        };
+        auto s = spot[n - 1271];
+        V eye = s.foot + V(0., 1.68, 0.);
+        V aim = unit(s.focus - eye);
+        g = Game{};
+        startExercise(g, Exercise::Bends);
+        g.mode = Mode::Drone;
+        g.thirdPerson = false;
+        g.toastTime = 0.;
+        g.quad.live = false;
+        g.drone = {eye, azimuth(aim), asin(aim.y)};
+        g.earth = g.proper = std::fmod(86400. + (s.hour - 7.5 - geography(eye).lon * 12. / pi) * 3600., 86400.);
+        g.car.pos = g.body.pos = s.foot + V(76., 0., 64.);
+        g.traffic.neighbourhood(0., g.earth, eye, g.body.pos, g.car.pos, {}, g.car.yaw, {});
+    }
+    if (n >= 1279 && n <= 1284) {
+        g = Game{};
+        startExercise(g, Exercise::Backstreet, 2 + ((n - 1279) % 3) * 8);
+        g.toastTime = 0.;
+    }
     if (n >= 1263 && n < 1271) {
         struct Counter {
             V foot, focus;
@@ -5705,6 +5739,15 @@ int main(int argc, char** argv) {
                         if (!ui.road.active())
                             throw std::runtime_error("no route");
                         ui.frameRoute(g);
+                    }
+                    if (i >= 1279 && i <= 1284) {
+                        ui.title = ui.practiceOpen = false;
+                        ui.keyFocus = ui.trial = true;
+                        ui.exercise = int(Exercise::Backstreet);
+                        ui.map = i >= 1282;
+                        ui.resetView(g);
+                        if (ui.map)
+                            ui.zoom = 2.80;
                     }
                     if (i >= 1241 && i <= 1254) {
                         ui.title = ui.practiceOpen = ui.map = false;

@@ -119,6 +119,75 @@ void saveRecovery(V rail, V deck) {
                 length(g.car.pos - again.car.pos) < .00001,
             "unobstructed save changed");
 }
+void checkParks() {
+    Scene s;
+    auto wide = [](F p) { return V{p.x, p.y, p.z}; };
+    int slides = 0, hoops = 0, flights = 0;
+    for (int n : {2, 10, 18}) {
+        Game walker;
+        startExercise(walker, Exercise::Backstreet, n);
+        auto eye = walker.body.pos;
+        for (int quality : {0, 1, 2}) {
+            visit(s, eye, quality, false);
+            auto& cache = s.urban;
+            int nearby = 0;
+            for (auto& b : cache.blocks) {
+                if (b.shape != GardenSlide && b.shape != GardenHoop)
+                    continue;
+                for (int k = 0; k < b.count; ++k) {
+                    auto& a = cache.parts[b.first + k];
+                    auto& info = stock(Shape(b.shape));
+                    auto place = [&](V q) {
+                        V d = q - info.centre;
+                        return cache.origin + wide(a.center) + wide(a.x) * (d.x / info.span.x) +
+                               wide(a.y) * (d.y / info.span.y) + wide(a.z) * (d.z / info.span.z);
+                    };
+                    if (flat(place({}), eye) < 30.)
+                        ++nearby;
+                    if (b.shape == GardenSlide) {
+                        ++slides;
+                        require(cityObstacle(place({-3.76, 1., .60}), .036),
+                                "swing base misses rendered frame");
+                        V p = place({-2., 1., .6});
+                        require(std::abs(cityCeiling(p, .038) - p.y - 1.366) < .003, "swing bar misses");
+                        require(cityObstacle(place({2.4, 1., -.606}), .071), "chute misses");
+                    } else {
+                        ++hoops;
+                        V p = place({0., 1.61, -2.176});
+                        require(!cityObstacle(p, .26) && std::abs(cityCeiling(p, .018) - p.y - .989) < .003,
+                                "room below net");
+                        require(cityObstacle(place({.67, 3.42, -1.794}), .02), "backboard misses");
+                        if (flights < 3) {
+                            for (int model = 0; model < 3; ++model) {
+                                Game g;
+                                g.mode = Mode::Drone;
+                                g.quad.type = Quad::Platform(model);
+                                g.drone.pos = p;
+                                g.quad.start(g.drone);
+                                g.quad.velocity = {0., 12., 0.};
+                                double impact = 0., rise = 0.;
+                                for (int j = 0; j < 24; ++j) {
+                                    g.flyQuad({}, tick);
+                                    impact = std::max(impact, g.quad.impact);
+                                    rise = std::max(rise, g.drone.pos.y - p.y);
+                                }
+                                if (impact < .06 || rise > .991)
+                                    std::cerr << "court " << model << " " << impact << " " << rise << "\n";
+                                require(impact > .06 && rise < .991, "drone crossed hoop");
+                                ++flights;
+                            }
+                        }
+                    }
+                }
+            }
+            if (n != 18)
+                require(nearby, "invisible playground");
+        }
+    }
+    std::cout << slides << " slide transforms, " << hoops << " hoop transforms and " << flights
+              << " overhead strikes\n";
+    require(slides >= 3 && hoops >= 3 && flights == 3, "no park contacts");
+}
 void checkDistribution() {
     unsigned total = 0, posts = 0, flights = 0;
     auto wide = [](F p) { return V{p.x, p.y, p.z}; };
@@ -355,6 +424,7 @@ void await(Scene& s) {
 } // namespace
 int main(int argc, char** argv) {
     loadRelief(argc > 1 ? argv[1] : "Game/data");
+    checkParks();
     checkDistribution();
     checkDocks();
     checkFittings();
