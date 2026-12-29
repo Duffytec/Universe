@@ -725,6 +725,73 @@ RoadPlan planRoad(V pos, V facing, V goal, bool autoPick, const std::atomic_bool
             append(trip.line, *it);
     return surveyed(std::move(trip));
 }
+RouteChart RouteChart::survey(const RoadPlan& plan, const std::atomic_bool* cancel) {
+    if (!plan.active() || plan.outline.empty())
+        return {};
+    auto stopped = [=] { return cancel && cancel->load(std::memory_order_relaxed); };
+    RouteChart out;
+    V start = plan.line.front(), end = plan.line.back();
+    V axis = end - start;
+    axis.y = 0.;
+    axis = length(axis) < .001 ? V{1., 0., 0.} : unit(axis);
+    V down{-axis.z, 0., axis.x};
+    auto local = [&](V p) { return V{(p - start).Dot(axis), 0., (p - start).Dot(down)}; };
+    V lo{}, hi{};
+    for (auto p : plan.line) {
+        auto q = local(p);
+        lo.x = std::min(lo.x, q.x);
+        hi.x = std::max(hi.x, q.x);
+        lo.z = std::min(lo.z, q.z);
+        hi.z = std::max(hi.z, q.z);
+    }
+    V focus = (hi + lo) * .5;
+    V centre = start + axis * focus.x + down * focus.z;
+    out.step = std::max({(hi.x - lo.x) / (width - 14.), (hi.z - lo.z) / (height - 13.), 1.});
+    auto north = forward(gridNorth(centre));
+    out.north = atan2(north.Dot(axis), -north.Dot(down));
+    for (auto v : plan.outline) {
+        if (v.error < out.step * .14)
+            continue;
+        V p = (local(plan.line[v.point]) - focus) / out.step;
+        out.bends.push_back(floats(p + V{width * .5, 0., height * .5}));
+    }
+    // A profile of the ungraded ground. Never confuse a bridge deck with
+    // a descent to water level. In particular this is not the grade HUD.
+    out.profile.reserve(intervals + 1);
+    for (int i = 0; i <= intervals; ++i) {
+        if ((i & 31) == 0 && stopped())
+            return {};
+        auto p = plan.sample(plan.lengths.back() * i / intervals);
+        out.profile.push_back(float(std::max(0., naturalElevation(p.x, p.z))));
+    }
+    auto ext = std::minmax_element(out.profile.begin(), out.profile.end());
+    out.low = *ext.first;
+    out.high = *ext.second;
+    // Two extra taps around the grid for central-difference hill shading.
+    // Store one byte per cell, reserving zero for the sea.
+    constexpr int pitch = width + 2;
+    std::vector<float> field(pitch * (height + 2));
+    for (int y = 0; y < height + 2; ++y) {
+        if (stopped())
+            return {};
+        V row = centre + down * ((y - (height + 1) * .5) * out.step);
+        for (int x = 0; x < pitch; ++x) {
+            V p = row + axis * ((x - (width + 1) * .5) * out.step);
+            field[y * pitch + x] = float(naturalElevation(p.x, p.z));
+        }
+    }
+    out.shade.reserve(width * height);
+    for (int y = 1; y <= height; ++y)
+        for (int x = 1; x <= width; ++x) {
+            const float* f = field.data() + y * pitch + x;
+            double dx = (f[1] - f[-1]) / (2. * out.step);
+            double dz = (f[pitch] - f[-pitch]) / (2. * out.step);
+            double contrast = (dx + dz) / (.053 + std::hypot(dx, dz));
+            double tint = 73. + std::min(86., std::max(0.f, *f) * .096) + 63. * contrast;
+            out.shade.push_back(*f < 0.f ? 0 : uint8_t(std::clamp(tint, 1., 255.)));
+        }
+    return out;
+}
 V RoadPlan::sample(double s) const {
     if (!active())
         return {};

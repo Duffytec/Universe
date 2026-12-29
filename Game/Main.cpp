@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1377;
+constexpr int lastScene = 1385;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -143,6 +143,33 @@ constexpr struct {
 constexpr int endTour = firstTour + int(std::size(tourScenes));
 static_assert(endTour <= lastScene + 1);
 void tourScene(Display& ui, Game& g, int n) {
+    if (n >= 1378 && n <= 1385) {
+        static constexpr const char* pairs[][2] = {
+            {"Shanghai", ""},   {"Shanghai", "Suzhou"},  {"Stans", "Altdorf"},    {"Bozeman", "Cody"},
+            {"Tokyo", "Osaka"}, {"Hong Kong", "London"}, {"Shanghai", "Beijing"}, {"Rotterdam", "Amsterdam"}};
+        int i = n - 1378;
+        g = Game{};
+        ui.title = ui.roaming = ui.keyFocus = true;
+        ui.trial = ui.practiceOpen = ui.map = false;
+        ui.tour = {};
+        ui.journey = {};
+        if (!ui.tour.select(matchPlace(pairs[i][0]).at(0), 27))
+            throw std::runtime_error("Missing departure city");
+        ui.tour.ride = StreetTour::Drive;
+        ui.tour.start(g);
+        auto& trip = ui.journey;
+        ui.search = i == 0;
+        if (ui.search) {
+            ui.query.clear();
+            trip.choose = true;
+            trip.nearby = ui.tour.nearbyGoals(&trip.estimate);
+        } else {
+            trip.target = matchPlace(pairs[i][1]).at(0);
+            trip.plan = planRoad(g.car.pos, forward(g.car.yaw), townSites().at(trip.target).pos, false);
+            trip.chart = RouteChart::survey(trip.plan);
+        }
+        return;
+    }
     if (n >= 1372 && n <= 1377) {
         int id = n - 1372;
         g = Game{};
@@ -2935,12 +2962,42 @@ struct Controller {
         }
         roadSearch.submit(pilot.pos, forward(pilot.yaw), cursor, pick, onMap);
     }
+    void clearJourney() {
+        if (ui.journey.pending)
+            roadSearch.cancel();
+        ui.journey = {};
+        ui.actions.clear();
+        repaintTour = true;
+    }
+    void planJourney(int goal) {
+        auto& t = ui.tour;
+        clearJourney();
+        if (t.ride != StreetTour::Drive) {
+            t.ride = StreetTour::Drive;
+            invalidateView();
+        }
+        auto& car = tourView().car;
+        auto& trip = ui.journey;
+        trip.target = goal;
+        trip.pending = true;
+        bool local = goal == StreetTour::localRoad;
+        roadSearch.submit(car.pos, forward(car.yaw), townSites().at(local ? t.place : goal).pos, local, false,
+                          true);
+    }
     void pollRoad() {
         RoadPlan plan;
+        RouteChart chart;
         V origin;
         bool onMap = false;
-        if (!roadSearch.poll(plan, origin, onMap))
+        if (!roadSearch.poll(plan, origin, onMap, &chart))
             return;
+        if (ui.journey.pending) {
+            ui.journey.plan = std::move(plan);
+            ui.journey.chart = std::move(chart);
+            ui.journey.pending = false;
+            repaintTour = true;
+            return;
+        }
         const auto& pilot = game.active();
         if (ui.title || !ui.roadMode(game) || flat(origin, pilot.pos) > 82.)
             return;
@@ -2990,6 +3047,7 @@ struct Controller {
             ui.tourFail = ui.uiTime;
             return;
         }
+        clearJourney();
         ui.tourFail = -100.;
         ui.roaming = ui.keyFocus = true;
         invalidateView();
@@ -3411,14 +3469,18 @@ struct Controller {
                 ui.query.resize(i);
                 ui.tourChoice = 0;
             } else if (ui.roaming) {
-                const auto& cities = matchPlace(ui.query);
+                const auto& cities = ui.tourChoices();
                 int count = int(cities.size());
                 if (count && (k == GLFW_KEY_UP || k == GLFW_KEY_DOWN)) {
                     ui.tourChoice = (ui.tourChoice + (k == GLFW_KEY_DOWN ? 1 : count - 1)) % count;
                 } else if (k == GLFW_KEY_ENTER || (k >= townResult && k < townResult + 5)) {
                     int choice = k == GLFW_KEY_ENTER ? ui.tourChoice : k - townResult;
                     if (choice < count) {
-                        visitStreet(cities[choice]);
+                        int id = cities[choice];
+                        if (ui.journey.choose)
+                            planJourney(id);
+                        else
+                            visitStreet(id);
                         ui.search = false;
                         ui.actions.clear();
                     }
@@ -3491,6 +3553,11 @@ struct Controller {
                 return;
             }
             if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_BACKSPACE) {
+                if (k == GLFW_KEY_BACKSPACE && ui.journey.selected()) {
+                    clearJourney();
+                    return;
+                }
+                clearJourney();
                 ui.hidden = false;
                 ui.roaming = false;
                 ui.titleItem = 3;
@@ -3498,9 +3565,12 @@ struct Controller {
                 invalidateView();
                 return;
             }
-            if (k == GLFW_KEY_SLASH) {
+            if (k == GLFW_KEY_SLASH || k == GLFW_KEY_TAB) {
                 ui.hidden = false;
                 ui.search = true;
+                ui.journey.choose = k == GLFW_KEY_TAB;
+                if (ui.journey.choose)
+                    ui.journey.nearby = ui.tour.nearbyGoals(&ui.journey.estimate);
                 ui.tourChoice = 0;
                 ui.query.clear();
                 ui.actions.clear();
@@ -3510,9 +3580,11 @@ struct Controller {
                 visitStreet(k == GLFW_KEY_R ? -1 : ui.tour.place, k == GLFW_KEY_P);
                 return;
             }
-            if (k == GLFW_KEY_ENTER)
+            if (k == GLFW_KEY_ENTER) {
+                if (ui.journey.selected() && !ui.journey.plan.active())
+                    return;
                 chosen = int(Exercise::Backstreet);
-            else if (k != GLFW_KEY_F12 && k != GLFW_KEY_F4) {
+            } else if (k != GLFW_KEY_F12 && k != GLFW_KEY_F4) {
                 auto& t = ui.tour;
                 if (k == GLFW_KEY_T)
                     t.light = (t.light + 1) % 5;
@@ -3524,6 +3596,8 @@ struct Controller {
                     t.ride = StreetTour::Ride((int(t.ride) + (k == GLFW_KEY_LEFT ? 2 : 1)) % 3);
                 else
                     return;
+                if (t.ride != StreetTour::Drive && ui.journey.selected())
+                    clearJourney();
                 invalidateView();
                 return;
             }
@@ -3591,6 +3665,8 @@ struct Controller {
         if (chosen >= 0 || k == GLFW_KEY_F6 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 ||
             (ui.title && !ui.paused && (k == GLFW_KEY_F7 || k == GLFW_KEY_E || k == GLFW_KEY_L))) {
             roadSearch.cancel();
+            if (ui.journey.pending)
+                clearJourney();
             ui.printer = Printer{};
             ui.actions.clear();
             ui.guided = false;
@@ -3613,7 +3689,15 @@ struct Controller {
                     tourView();
                     game = std::move(*preview);
                     invalidateView();
-                    game.say("M 地图    C 车辆    V 无人机    F6 返回漫游");
+                    if (ui.journey.plan.active()) {
+                        // Transfer the original polyline. It can be replaced or cancelled
+                        // in the car without changing the suspended expedition.
+                        ui.road = std::move(ui.journey.plan);
+                        ui.journey.chart = {};
+                        ui.roadFailed = -100.;
+                        game.say("W 起步    M 地图    N 结束导航    F6 返回漫游");
+                    } else
+                        game.say("M 地图    C 车辆    V 无人机    F6 返回漫游");
                 } else if (chosen >= 0)
                     openExercise(chosen);
                 else {
@@ -3641,6 +3725,8 @@ struct Controller {
                 ui.practiceOpen = fromPractice;
                 ui.roaming = fromTour;
                 ui.search = false;
+                if (ui.roaming && ui.journey.selected() && !ui.journey.plan.active())
+                    planJourney(ui.journey.target);
                 ui.lunarPractice = false;
                 runningExercise = -1;
                 ui.titleItem = 0;

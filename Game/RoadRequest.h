@@ -11,11 +11,12 @@ namespace tide {
 class RoadRequest {
     struct Query {
         V origin, face, target;
-        bool automatic = false, onMap = false;
+        bool automatic = false, onMap = false, preview = false;
     } next;
     struct Result {
         Query source;
         RoadPlan plan;
+        RouteChart chart;
     };
     bool waiting = false, ignore = false;
     std::shared_ptr<std::atomic_bool> stop;
@@ -24,14 +25,21 @@ class RoadRequest {
         waiting = ignore = false;
         stop = std::make_shared<std::atomic_bool>(false);
         job = std::async(std::launch::async, [q = next, flag = stop] {
-            return Result{q, planRoad(q.origin, q.face, q.target, q.automatic, flag.get())};
+            Result result{q, planRoad(q.origin, q.face, q.target, q.automatic, flag.get()), {}};
+            // Some islands have no through-road. Offer a drive to the local
+            // centre if there is no reachable outlying junction ahead.
+            if (q.preview && q.automatic && !result.plan.active())
+                result.plan = planRoad(q.origin, q.face, q.target, false, flag.get());
+            if (q.preview && result.plan.active())
+                result.chart = RouteChart::survey(result.plan, flag.get());
+            return result;
         });
     }
 
   public:
     ~RoadRequest() { cancel(); }
-    void submit(V origin, V face, V target, bool automatic, bool onMap) {
-        next = {origin, face, target, automatic, onMap};
+    void submit(V origin, V face, V target, bool automatic, bool onMap, bool preview = false) {
+        next = {origin, face, target, automatic, onMap, preview};
         if (job.valid()) {
             stop->store(true, std::memory_order_relaxed);
             waiting = true;
@@ -45,7 +53,7 @@ class RoadRequest {
             stop->store(true, std::memory_order_relaxed);
     }
     bool busy() const { return job.valid() && (waiting || !ignore); }
-    bool poll(RoadPlan& plan, V& origin, bool& onMap) {
+    bool poll(RoadPlan& plan, V& origin, bool& onMap, RouteChart* chart = nullptr) {
         if (!job.valid() || job.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             return false;
         auto result = job.get();
@@ -56,6 +64,8 @@ class RoadRequest {
         if (ignore)
             return false;
         plan = std::move(result.plan);
+        if (chart)
+            *chart = std::move(result.chart);
         origin = result.source.origin;
         onMap = result.source.onMap;
         return true;

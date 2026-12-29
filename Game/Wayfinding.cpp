@@ -1,4 +1,5 @@
 #include "Wayfinding.h"
+#include <cstring>
 #include <deque>
 #include <fstream>
 #include <queue>
@@ -227,7 +228,27 @@ struct Guide {
     // Read each little endian field separately. No native struct padding
     // is present on disk. Verify every step and both endpoints before use.
     bool read(std::istream& in) {
-        auto field = [&](auto& v) { return bool(in.read(reinterpret_cast<char*>(&v), sizeof(v))); };
+        // Reading in blocks avoids an istream sentry for every direction
+        // byte on first opening the picker. Keep the short-read checks,
+        // including fields split across block boundaries and trailing junk.
+        char buffer[16384];
+        size_t head = 0, filled = 0;
+        auto field = [&](auto& v) {
+            if (filled - head < sizeof(v)) {
+                size_t left = filled - head;
+                std::memmove(buffer, buffer + head, left);
+                head = 0;
+                auto got = in.rdbuf()->sgetn(buffer + left, sizeof(buffer) - left);
+                if (got <= 0)
+                    return false;
+                filled = left + size_t(got);
+                if (filled < sizeof(v))
+                    return false;
+            }
+            std::memcpy(&v, buffer + head, sizeof(v));
+            head += sizeof(v);
+            return true;
+        };
         char tag[8]{};
         uint32_t size = 0, count = 0;
         if (!field(tag) || std::string(tag, 8) != "FTWAYS01" || !field(size) || !field(count) || !size ||
@@ -261,7 +282,7 @@ struct Guide {
             if (!(p == nodes[r.b].address()))
                 return false;
         }
-        if (in.peek() != std::char_traits<char>::eof())
+        if (head != filled || in.peek() != std::char_traits<char>::eof())
             return false;
         // Prefix sums turn into write cursors, then into adjacency offsets.
         uint32_t end = 0, offset = 0;
@@ -367,24 +388,74 @@ struct Guide {
     }
 };
 std::filesystem::path guideLocation;
-} // namespace
-
-void configure(const std::filesystem::path& directory) {
-    guideLocation = std::filesystem::absolute(directory / "ways.bin");
-}
-Route itinerary(const std::vector<Access>& from, const std::vector<Access>& to,
-                const std::atomic_bool* cancel) {
-    if (cancel && cancel->load(std::memory_order_relaxed))
-        return {};
-    // The file is optional. Terrain tools, old installs, and short drives
-    // never need to allocate the index. Initial decoding runs on the same
-    // request worker as navigation.
+const Guide& roadGuide() {
+    // Optional on older installs. Short local drives still need no guide.
     static const Guide guide = [] {
         Guide data;
         if (std::ifstream input(guideLocation, std::ios::binary); input && data.read(input))
             return data;
         return Guide{};
     }();
-    return guide.navigate(from, to, cancel);
+    return guide;
+}
+} // namespace
+
+void configure(const std::filesystem::path& directory) {
+    guideLocation = std::filesystem::absolute(directory / "ways.bin");
+}
+std::vector<int> closeByRoad(V source, std::array<double, 5>& metres) {
+    // Follow the contracted graph as far as the fifth named town. An
+    // opposite shore can be close in the gazetteer but a very long drive.
+    const auto& graph = roadGuide();
+    if (graph.nodes.empty())
+        return {};
+    auto address = [](V p) {
+        return Cell{int(floor(p.x / townPitch + .5)), int(floor((p.z - townOffset) / townPitch + .5))};
+    };
+    int origin = graph.find(address(source));
+    if (origin < 0)
+        return {};
+    static const auto names = [&] {
+        std::vector<uint16_t> marker(graph.nodes.size() - 1);
+        const auto& sites = townSites();
+        for (int i = 0; i < int(sites.size()); ++i) {
+            int k = graph.find(address(sites[i].pos));
+            if (k >= 0 && (!marker[k] || sites[marker[k] - 1].rank < sites[i].rank))
+                marker[k] = uint16_t(i + 1);
+        }
+        return marker;
+    }();
+    std::vector<int> result;
+    std::vector<uint32_t> distance(names.size(), UINT32_MAX);
+    Queue queue;
+    distance[origin] = 0;
+    queue.emplace(0., origin);
+    while (!queue.empty()) {
+        auto [units, i] = queue.top();
+        queue.pop();
+        if (units != distance[i])
+            continue;
+        if (i != origin && names[i]) {
+            metres[result.size()] = 10. * units;
+            result.push_back(names[i] - 1);
+            if (result.size() == metres.size())
+                break;
+        }
+        for (auto k = graph.nodes[i].start; k < graph.nodes[i + 1].start; ++k) {
+            auto link = graph.edges[k];
+            double d = units + link.decametres;
+            if (d >= distance[link.to])
+                continue;
+            distance[link.to] = uint32_t(d);
+            queue.emplace(d, link.to);
+        }
+    }
+    return result;
+}
+Route itinerary(const std::vector<Access>& from, const std::vector<Access>& to,
+                const std::atomic_bool* cancel) {
+    if (cancel && cancel->load(std::memory_order_relaxed))
+        return {};
+    return roadGuide().navigate(from, to, cancel);
 }
 } // namespace tide::drive

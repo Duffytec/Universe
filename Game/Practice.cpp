@@ -13,6 +13,7 @@
 #include "Parkland.h"
 #include "Corridors.h"
 #include "Roads.h"
+#include "Wayfinding.h"
 
 namespace tide {
 const Activity& activity(Exercise e) {
@@ -562,6 +563,17 @@ bool StreetTour::selectPark(unsigned seed) {
         if (visitPage(*page))
             return true;
     return false;
+}
+std::vector<int> StreetTour::nearbyGoals(std::array<double, 5>* estimate) const {
+    if (place < 0 || place >= int(townSites().size()))
+        return {};
+    std::array<double, 5> metres{};
+    auto goals = drive::closeByRoad(townSites()[place].pos, metres);
+    if (estimate)
+        *estimate = metres;
+    if (goals.size() < metres.size())
+        goals.push_back(localRoad);
+    return goals;
 }
 double StreetTour::hour() const {
     constexpr double times[] = {0., 7.32, 12.27, 17.47, 21.32};

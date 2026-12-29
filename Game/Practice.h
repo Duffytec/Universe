@@ -90,6 +90,8 @@ struct StreetTour {
     // A negative place samples the globe. Failed searches retain the previous view.
     bool select(int requested, unsigned seed);
     bool selectPark(unsigned seed);
+    static constexpr int localRoad = -2;
+    std::vector<int> nearbyGoals(std::array<double, 5>* estimate = nullptr) const;
     double hour() const;
     void start(Game& fresh) const;
 };

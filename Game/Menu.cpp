@@ -145,6 +145,90 @@ void Hud::drawPractice(const Display& u) {
     text("进入", edge - 150., y - 3., 19., ink);
     text("Enter", edge - 24., y - 3., 15., ink, 1.);
 }
+void Hud::drawJourney(const Display& u, double edge) {
+    const auto& trip = u.journey;
+    const auto& plan = trip.plan;
+    const auto& chart = trip.chart;
+    bool good = chart.ready() && plan.active();
+    // The same road that will be loaded into the car. Only the chart is
+    // simplified, and only the selected trip holds on to these samples.
+    constexpr double cell = 2.65, w = cell * RouteChart::width, h = cell * RouteChart::height;
+    double x = edge - w - 16., y = 72.;
+    double bottom = good ? y + h + 164. : y + 119.;
+    tile(x - 16., y, w + 32., bottom - y, fade(night, .89));
+    tile(x - 16., y, w + 32., 2., ice);
+    auto label = trip.target == StreetTour::localRoad ? (good ? plan.destination : "本地短途")
+                                                      : placeName(townSites()[trip.target]);
+    text(label, x, y + 26., 21. * std::min(1., 167. / std::max(1., measure(label, 21.))), white);
+    char value[72];
+    if (!good) {
+        text(trip.pending ? "正在核对沿途路口"
+             : plan.limit ? "距离过远，请分段选点"
+                          : "未找到连通公路，试试沿途城镇",
+             x, y + 60., 15., trip.pending ? muted : amber);
+    } else {
+        std::snprintf(value, sizeof(value), "%.1f km", plan.lengths.back() * .001);
+        text(value, x + w, y + 26., 16., ice, 1.);
+        double top = y + 49.;
+        // One R8 tile, allocated on the first successful search. Comparing
+        // a few KiB is cheaper than resending thousands of quads on drags.
+        sample(1, routeTile);
+        if (routeTone != chart.shade) {
+            routeTone = chart.shade;
+            if (!routeTile)
+                routeTile = texture(GL_R8, GL_UNSIGNED_BYTE, GL_RED, chart.width, chart.height,
+                                    routeTone.data(), false, false);
+            else
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, chart.width, chart.height, GL_RED, GL_UNSIGNED_BYTE,
+                                routeTone.data());
+        }
+        tile(x, top, w, h, white, 0.f, -.25f, 1.f, -.5f);
+        // Leave gaps between distant ticks. Do not imply a geographic grid.
+        for (int i = 12; i < chart.width; i += 12)
+            for (int j = 12; j < chart.height; j += 12) {
+                double a = x + i * cell, b = top + j * cell;
+                tile(a - 2., b - .45, 4., .9, rule);
+                tile(a - .45, b - 2., .9, 4., rule);
+            }
+        auto pt = [&](F p) { return V{x + p.x * cell, top + p.z * cell, 0.}; };
+        auto start = pt(chart.bends.front()), end = pt(chart.bends.back());
+        for (int pass = 0; pass < 2; ++pass) {
+            V prev = start;
+            for (size_t k = 1; k < chart.bends.size(); ++k) {
+                V next = pt(chart.bends[k]);
+                if (k + 1 != chart.bends.size() && length(next - prev) < .53)
+                    continue;
+                line(prev.x, prev.y, next.x, next.y, pass ? 2. : 4., pass ? ice : night);
+                prev = next;
+            }
+        }
+        circle(start.x, start.y, 5.3, night, 4.);
+        circle(start.x, start.y, 5.3, white, 2.);
+        diamond(end.x, end.y, 7., night);
+        diamond(end.x, end.y, 5.3, amber);
+        // Keep both endpoints clear, even for a route that turns back on itself.
+        compass(x + w - 121., y + 25., chart.north, 19.);
+        double base = top + h + 48., step = w / chart.intervals;
+        auto altitude = [&](int j) {
+            return base - 4. - 32. * (chart.profile[j] - chart.low) / std::max(16.f, chart.high - chart.low);
+        };
+        for (int i = 0; i < chart.intervals; ++i) {
+            double s = x + i * step, low = altitude(i), high = altitude(i + 1);
+            tile(s, low, step, base - low, fade(ice, .142));
+            line(s, low, s + step, high, 1.37, ice);
+        }
+        line(x, base, x + w, base, 1., rule);
+        text("沿途地形", x, base + 17., 14., muted);
+        std::snprintf(value, sizeof(value), "%.0f – %.0f m", double(chart.low), double(chart.high));
+        text(value, x + w, base + 17., 14., white, 1.);
+    }
+    double row = bottom - 21.;
+    line(x, row - 19., x + w, row - 19., 1., rule);
+    bool back = hotspot(x - 9., row - 17., 167., 34., GLFW_KEY_BACKSPACE);
+    text("Backspace  清除", x, row, 14., back ? white : muted);
+    bool change = hotspot(x + w - 124., row - 17., 136., 34., GLFW_KEY_TAB);
+    text("Tab  换终点", x + w, row, 14., change ? white : ice, 1.);
+}
 void Hud::drawTour(const Display& u) {
     const auto& tour = u.tour;
     const auto& city = townSites().at(tour.place);
@@ -165,8 +249,12 @@ void Hud::drawTour(const Display& u) {
         text(caption, left + measure(code, 14.) + 14., cy, 16., white);
     };
     action(x, 39., 124., GLFW_KEY_ESCAPE, "主菜单", "Esc");
-    if (!u.search)
-        action(edge - 109., 39., 119., GLFW_KEY_SLASH, "查找城市", "/");
+    if (!u.search) {
+        action(edge - 276., 39., 142., GLFW_KEY_SLASH, "出发城市", "/");
+        action(edge - 119., 39., 129., GLFW_KEY_TAB, "城际路线", "Tab");
+        if (u.journey.selected())
+            drawJourney(u, edge);
+    }
     char coords[110];
     std::snprintf(coords, sizeof(coords), "%.3f %c    %.3f %c", std::abs(p.lat) * 180. / pi,
                   p.lat < 0 ? 'S' : 'N', std::abs(p.lon) * 180. / pi, p.lon < 0 ? 'W' : 'E');
@@ -201,10 +289,14 @@ void Hud::drawTour(const Display& u) {
         text(std::to_string(j + 1), a - 30., y + 5., 14., active ? ice : muted);
         text(modes[j], a - 8., y + 5., 18., active || hot ? white : muted);
     }
-    bool go = !u.search && hotspot(edge - 163., y - 17., 163., 44., GLFW_KEY_ENTER);
-    tile(edge - 163., y - 17., 163., 44., go ? white : ice);
-    text("进入", edge - 134., y + 5., 19., night);
-    text("Enter", edge - 28., y + 5., 15., night, 1.);
+    bool ready = !u.journey.selected() || u.journey.plan.active();
+    bool go = ready && !u.search && hotspot(edge - 163., y - 17., 163., 44., GLFW_KEY_ENTER);
+    tile(edge - 163., y - 17., 163., 44., go ? white : ready ? ice : rule);
+    if (ready) {
+        text(u.journey.selected() ? "出发" : "进入", edge - 134., y + 5., 19., night);
+        text("Enter", edge - 28., y + 5., 15., night, 1.);
+    } else
+        text(u.journey.pending ? "选路中" : "请换终点", edge - 81., y + 5., 17., muted, .5);
     if (u.uiTime - u.tourFail < 3.)
         text(u.parkMiss ? "附近没有可进入的新公园" : "未找到可通行的街道", width * .5, y - 70., 16., amber, .5);
     else if (!u.search && after + measure(coords, 14.) < width * .5 - 134.) {
@@ -216,32 +308,45 @@ void Hud::drawTour(const Display& u) {
         return;
     // Keep the street visible while choosing a name. In search mode only
     // the results and cancel control can receive clicks.
-    const auto& choices = matchPlace(u.query);
+    const auto& choices = u.tourChoices();
     double sx = edge - 421., sy = 21.;
     tile(sx, sy, 421., 99. + choices.size() * 46., fade(night, .957));
     tile(sx, sy, 421., 2., ice);
-    auto name = u.query.empty() ? "城市名或英文拼写" : u.query;
+    auto name =
+        u.query.empty() ? (u.journey.choose ? "附近目的地   /   输入城市名" : "城市名或英文拼写") : u.query;
     text(name, sx + 18., sy + 29., fit(name, 19., 315.), u.query.empty() ? muted : white);
     bool close = hotspot(edge - 66., sy + 7., 63., 41., GLFW_KEY_ESCAPE);
     text("Esc", edge - 20., sy + 29., 14., close ? ice : white, 1.);
     for (int j = 0; j < int(choices.size()); ++j) {
-        auto& town = townSites()[choices[j]];
         double row = sy + 76. + j * 46.;
         bool over = hotspot(sx + 6., row - 22., 409., 44., townResult + j);
         bool picked = j == u.tourChoice;
         if (picked || over)
             tile(sx + 6., row - 22., 409., 44., fade(ice, over ? .23 : .13));
+        if (choices[j] == StreetTour::localRoad) {
+            text("本地短途", sx + 18., row, 17., picked || over ? ice : white);
+            text("沿路找终点", edge - 18., row, 13., muted, 1.);
+            continue;
+        }
+        auto& town = townSites()[choices[j]];
         auto full = placeName(town);
         if (full != town.name)
             full += "    " + town.name;
         text(full, sx + 18., row, fit(full, 17., 247.), picked || over ? ice : white);
-        std::snprintf(coords, sizeof(coords), "%.2f %c   %.2f %c", std::abs(town.location.lat) * 180. / pi,
-                      town.location.lat < 0 ? 'S' : 'N', std::abs(town.location.lon) * 180. / pi,
-                      town.location.lon < 0 ? 'W' : 'E');
+        if (u.journey.choose && u.query.empty())
+            std::snprintf(coords, sizeof(coords), "公路约  %.1f km", u.journey.estimate[j] * .001);
+        else if (u.journey.choose)
+            std::snprintf(coords, sizeof(coords), "直线  %.1f km", flat(tour.stop.centre, town.pos) * .001);
+        else
+            std::snprintf(coords, sizeof(coords), "%.2f %c   %.2f %c", std::abs(town.location.lat) * 180. / pi,
+                          town.location.lat < 0 ? 'S' : 'N', std::abs(town.location.lon) * 180. / pi,
+                          town.location.lon < 0 ? 'W' : 'E');
         text(coords, edge - 18., row, 13., muted, 1.);
     }
-    text(choices.empty() ? "未找到，试试英文拼写" : "↑ ↓  选择      Enter  预览", sx + 18.,
-         sy + 74. + choices.size() * 46., 14., muted);
+    text(choices.empty()    ? "未找到，试试英文拼写"
+         : u.journey.choose ? "↑ ↓  选择      Enter  规划公路"
+                            : "↑ ↓  选择      Enter  预览",
+         sx + 18., sy + 74. + choices.size() * 46., 14., muted);
 }
 void Hud::drawTitle(const Game& g, const Display& u) {
     if (u.roaming) {

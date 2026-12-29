@@ -562,6 +562,65 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         require(app.ui.tour.park != V{} && app.ui.tour.park != park, "repeated park");
         press(GLFW_KEY_SPACE);
         require(app.ui.tour.park == V{}, "park camera retained on street");
+        // Plan while parked, replace a still-pending destination, then hand
+        // the unmodified centreline to a manually controlled car.
+        auto &journey=app.ui.journey;
+        auto shanghai=app.ui.tour.place;
+        clickAction(GLFW_KEY_TAB);
+        require(app.ui.search && journey.choose && journey.nearby.size()==5 &&
+                journey.nearby[0]==matchPlace("Suzhou").at(0), "nearby city list");
+        press(GLFW_KEY_DOWN);
+        require(app.ui.tourChoice==1,"nearby destination focus");
+        press(GLFW_KEY_ESCAPE);
+        require(!app.ui.search && app.ui.tour.place==shanghai && journey.target==-1,"dismiss trip picker");
+        clickAction(GLFW_KEY_TAB);
+        for (char c : std::string("Beijing"))
+            app.character(c);
+        app.key(GLFW_KEY_ENTER);
+        require(journey.pending && app.roadSearch.busy(), "trip worker");
+        app.key(GLFW_KEY_TAB);
+        for (char c : std::string("Suzhou"))
+            app.character(c);
+        press(GLFW_KEY_ENTER);
+        require(journey.pending && app.ui.tour.ride == StreetTour::Drive, "replace destination");
+        app.key(GLFW_KEY_ENTER);
+        require(app.ui.roaming && app.ui.title, "started with no route");
+        finishRoad();
+        paint();
+        require(!journey.pending && journey.plan.active() && journey.chart.ready() &&
+                journey.target==matchPlace("Suzhou").at(0) && app.ui.tour.place==shanghai,
+                "tour plan after replacement");
+        auto end=journey.plan.line.back();
+        auto lengthKm=journey.plan.lengths.back()*.001;
+        auto driver=app.preview->car.pos;
+        require(flat(end,townSites()[journey.target].pos)<1780. && flat(driver,journey.plan.line.front())<9.,
+                "trip endpoints");
+        press(GLFW_KEY_T);
+        require(journey.plan.active() && app.preview->car.pos==driver, "clock changed trip");
+        clickAction(GLFW_KEY_ENTER);
+        require(g.roadSeat() && g.car.pos==driver && !g.autoNav && app.ui.road.active() &&
+                app.ui.road.line.back()==end && app.ui.road.lengths.back()*.001==lengthKm,"road handover");
+        press(GLFW_KEY_M);
+        press(GLFW_KEY_F);
+        require(app.ui.map && app.ui.road.active(),"display tour route");
+        press(GLFW_KEY_M);
+        press(GLFW_KEY_N);
+        require(!app.ui.road.active(),"cancel selected tour route");
+        press(GLFW_KEY_F6);
+        finishRoad();
+        paint();
+        require(!app.ui.road.active() && journey.plan.active() && journey.plan.line.back()==end &&
+                app.preview->car.pos==driver && g.body.pos==origin && g.earth==when && !fs::exists(app.path),
+                "route isolated from campaign");
+        clickAction(GLFW_KEY_BACKSPACE);
+        require(app.ui.roaming && journey.target<0 && !journey.chart.ready() && !journey.plan.active(),
+                "clear drive");
+        press(GLFW_KEY_TAB);
+        clickAction(townResult);
+        require(journey.pending,"nearest destination");
+        press(GLFW_KEY_SPACE);
+        require(!journey.pending && journey.target<0 && !app.roadSearch.busy(),"stale planned departure");
+        log << "City-to-city driver, replanning and map handover at " << lengthKm << " km OK\n";
         clickAction(GLFW_KEY_ESCAPE);
         require(!app.ui.roaming && !app.preview && app.ui.title && app.ui.titleItem == 3, "tour exit");
         log << "City tour, name search, drag on 3 platforms, idle, handover and return OK\n";

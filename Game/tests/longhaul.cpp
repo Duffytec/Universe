@@ -89,6 +89,29 @@ void trace(V start, V face, V end, bool dense, bool port = false) {
         check(j + 1 == way.line.size(), "map destination");
     }
 }
+void preview(const RoadPlan& route) {
+    std::atomic_bool stopped{true};
+    check(!RouteChart::survey(route, &stopped).ready(), "preview ignored cancellation");
+    const auto chart = RouteChart::survey(route);
+    check(chart.ready() && chart.shade.size() == RouteChart::width * RouteChart::height &&
+              chart.bends.size() >= 2 && chart.profile.size() == 1 + RouteChart::intervals &&
+              std::isfinite(chart.north),
+          "chart data");
+    auto a = chart.bends.front(), b = chart.bends.back();
+    check(std::abs(b.z - a.z) < .0001 && b.x > a.x &&
+              std::abs((b.x - a.x) * chart.step - flat(route.line.front(), route.line.back())) <
+                  .00002 * chart.step,
+          "chart endpoints");
+    for (auto p : chart.bends)
+        check(p.x >= 6.99 && p.z >= 6.49 && p.x <= RouteChart::width - 6.99 && p.z <= RouteChart::height - 6.49,
+              "chart framing");
+    for (int i = 0; i <= RouteChart::intervals; ++i) {
+        auto p = route.sample(route.lengths.back() * i / RouteChart::intervals);
+        check(std::abs(chart.profile[i] - std::max(0., naturalElevation(p.x, p.z))) < .001 &&
+                  chart.profile[i] >= chart.low && chart.profile[i] <= chart.high,
+              "projected relief");
+    }
+}
 void replacement() {
     RoadRequest job;
     RoadPlan answer;
@@ -101,14 +124,18 @@ void replacement() {
     job.cancel();
     check(!job.busy(), "stale result");
     job.submit(a, unit(b - a), b, false, false);
-    job.submit(a, unit(c - a), c, false, true);
+    job.submit(a, unit(c - a), c, false, true, true);
+    RouteChart chart;
     auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(12);
-    while (!job.poll(answer, origin, map)) {
+    while (!job.poll(answer, origin, map, &chart)) {
         check(std::chrono::steady_clock::now() < limit, "replacement request stalled");
         std::this_thread::yield();
     }
+    check(chart.ready(), "worker did not survey the selected route");
+    preview(answer);
     check(!job.busy() && answer.active() && map && flat(origin, a) < .01 && flat(answer.line.back(), c) < 50.,
           "stale destination");
+    preview(planRoad(town("Stans"), unit(town("Altdorf") - town("Stans")), town("Altdorf"), false));
 }
 } // namespace
 int main(int argc, char** argv) {

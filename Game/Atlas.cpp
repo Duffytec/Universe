@@ -478,10 +478,14 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
     mapCompass(pane, g.system ? 0. : gridNorth(g.alpine ? valleyOrigin() + origin : origin));
 }
 void Hud::mapCompass(double pane, double north) {
-    dot(pane - 50, 128, 25, navy);
-    V base(pane - 50, 128, 0), toward(sin(north), -cos(north), 0), b(cos(north), sin(north), 0);
+    compass(pane - 50., 128., north, 25.);
+}
+void Hud::compass(double x, double y, double north, double radius) {
+    dot(x, y, radius, navy);
+    double k = radius / 25.;
+    V base(x, y, 0), toward(sin(north) * k, -cos(north) * k, 0), b(cos(north) * k, sin(north) * k, 0);
     V tag = base + toward * 14., tip = base + toward * 5., tail = base - toward * 15.;
-    text("N", tag.x, tag.y, 13, mint, .5);
+    text("N", tag.x, tag.y, 10. + 3. * k, mint, .5);
     line(tip.x, tip.y, tail.x, tail.y, 2, mint);
     for (double side : {-1., 1.}) {
         V q = base - toward * 4. + b * (5. * side);

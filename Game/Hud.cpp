@@ -64,6 +64,7 @@ void Hud::init(const fs::path& assets, Render& render) {
     program.init(assets / "shaders", "hud.vert", "hud.frag");
     program.use();
     program.set("atlas", 0);
+    program.set("roadRelief", 1);
     glGenVertexArrays(1, &vao);
     glBindVertexArray(vao);
     glGenBuffers(1, &buffer);
@@ -99,6 +100,7 @@ void Hud::linkChart() {
     PlanetMaps::assign(chart);
 }
 Hud::~Hud() {
+    glDeleteTextures(1, &routeTile);
     glDeleteTextures(1, &atlas);
     glDeleteTextures(1, &lotMap);
     glDeleteBuffers(1, &buffer);

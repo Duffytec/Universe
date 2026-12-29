@@ -48,6 +48,31 @@ void rooftopApproach() {
         g.step(keys);
     check(!g.chargingQuad() && g.drone.pos.y > centre.y + 5., "manual liftoff from district roof");
 }
+void roadPicker(bool all) {
+    int local = 0, cities = 0;
+    for (int i = 0; i < int(townSites().size()); ++i) {
+        const auto& place = townSites()[i];
+        if (!all && place.name != "Naha" && place.name != "Shanghai" && place.name != "Goteborg")
+            continue;
+        StreetTour t;
+        t.place = i;
+        std::array<double, 5> d;
+        auto v = t.nearbyGoals(&d);
+        check(!v.empty() && v.size() <= 5 && std::set<int>(v.begin(), v.end()).size() == v.size(),
+              "road options");
+        for (size_t j = 0; j < v.size(); ++j) {
+            int k = v[j];
+            if (k == StreetTour::localRoad) {
+                check(j + 1 == v.size() && !d[j], "local route slot");
+                ++local;
+            } else
+                check(k >= 0 && k != i && k < int(townSites().size()) && d[j] > 0. && (!j || d[j] >= d[j - 1]),
+                      "invalid town order");
+        }
+        ++cities;
+    }
+    check(cities >= 3 && local > 0, "missing local route");
+}
 void parkVisits(bool all) {
     unsigned towns = 0, parks = 0;
     for (int id = 0; id < int(townSites().size()); ++id) {
@@ -465,6 +490,7 @@ int main(int argc, char** argv) {
     tourVisits(all);
     checkPasses();
     parkVisits(all);
+    roadPicker(all);
     rooftopApproach();
     streetVisits(all ? 512 : 16);
     countryVisits(all ? 768 : 12);

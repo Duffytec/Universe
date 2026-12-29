@@ -165,6 +165,19 @@ struct Display {
                                                      GLFW_KEY_F10,   GLFW_KEY_F1, GLFW_KEY_Q};
     bool practiceOpen = false, roaming = false;
     StreetTour tour;
+    struct RoadPreview {
+        bool choose = false, pending = false;
+        int target = -1;
+        bool selected() const { return target != -1; }
+        RoadPlan plan;
+        RouteChart chart;
+        std::vector<int> nearby;
+        std::array<double, 5> estimate{};
+    } journey;
+    const std::vector<int>& tourChoices() const {
+        return journey.choose && query.empty() ? journey.nearby : matchPlace(query);
+    }
+
     int tourChoice = 0;
     double tourFail = -100.;
     bool parkMiss = false;
@@ -417,9 +430,11 @@ struct Hud {
                    double morph, double globeRadius, V east, V north, V front);
     void roadCue(const Game& g, const RoadPlan& trip);
     void headingMarker(V centre, double yaw);
+    void compass(double x, double y, double north, double radius);
     void mapCompass(double pane, double north);
     void drawTerrainMap(const Game&, const Display&, double, double, double);
-    GLuint vao = 0, buffer = 0, atlas = 0;
+    GLuint vao = 0, buffer = 0, atlas = 0, routeTile = 0;
+    std::vector<uint8_t> routeTone;
     double width = 0, height = 0, scale = 1;
     float du = 0, dv = 0;
     void init(const fs::path& assets, Render& render);
@@ -436,6 +451,7 @@ struct Hud {
     void drawStick(const Stick&, double x, double y);
     void drawTitle(const Game&, const Display&);
     void drawTour(const Display&);
+    void drawJourney(const Display&, double edge);
     void drawPractice(const Display&);
     void wordmark(double x, double y, double s, double phase);
     void shadeEdge(double x, double y, double w, double h, Color left, Color right, bool vertical = false);

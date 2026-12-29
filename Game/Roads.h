@@ -64,6 +64,18 @@ struct RoadPlan {
     V sample(double s) const;
     RoadCue cue(V vehicle, V facing) const;
 };
+// Generated only for a requested preview. x runs from the departure toward
+// the destination. Coordinates stay in metres until after origin subtraction.
+struct RouteChart {
+    static constexpr int width = 120, height = 48, intervals = 192;
+    std::vector<uint8_t> shade;
+    std::vector<F> bends;
+    std::vector<float> profile;
+    double north = 0., step = 0.;
+    float low = 0.f, high = 0.f;
+    bool ready() const { return !shade.empty(); }
+    static RouteChart survey(const RoadPlan&, const std::atomic_bool* cancel = nullptr);
+};
 // Snap the start to the road it actually occupies and the goal to a town.
 // With no crosshair, prefer an attainable settlement in front of the car.
 RoadPlan planRoad(V vehicle, V facing, V goal, bool autoPick, const std::atomic_bool* cancelled = nullptr);

@@ -30,6 +30,8 @@ double roadLength(const Town& a, const Town& b);
 Route search(const std::vector<Access>& from, const std::vector<Access>& to, unsigned budget,
              const std::atomic_bool* cancelled = nullptr);
 void configure(const std::filesystem::path& directory);
+// Approximate town-to-town distances from the contracted road network.
+std::vector<int> closeByRoad(V source, std::array<double, 5>& metres);
 Route itinerary(const std::vector<Access>& from, const std::vector<Access>& to,
                 const std::atomic_bool* cancelled = nullptr);
 } // namespace tide::drive
