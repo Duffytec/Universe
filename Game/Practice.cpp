@@ -107,9 +107,9 @@ void startExercise(Game& g, Exercise e, unsigned visit) {
             double hour;
         };
         static const Landmark samples[]{
-            {"Hong Kong", {-1426., 0., 975.}, 14.76},      {"Hong Kong", {-1050., 0., 446.}, 10.19},
-            {"Chongqing", {-921., 0., 1737.}, 15.43},      {"New York", {1536., 0., -2545.}, 20.29},
-            {"Rio de Janeiro", {2229., 0., -1902.}, 8.63},
+            {"Hong Kong", {-1426., 0., 975.}, 14.76},     {"Hong Kong", {-1050., 0., 446.}, 10.19},
+            {"Chongqing", {-1342., 0., 2418.}, 15.43},    {"New York", {1536., 0., -2545.}, 20.29},
+            {"Rio de Janeiro", {850., 0., -4500.}, 8.63},
         };
         auto& mark = samples[int(e) - int(Exercise::Causeway)];
         for (auto& place : townSites()) {

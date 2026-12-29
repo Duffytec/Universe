@@ -61,7 +61,12 @@ std::string townLabel(const Town&);
 std::string regionLabel(V p);
 std::string placeName(const TownSite&);
 const std::vector<int>& matchPlace(const std::string& query);
+struct BuildingDensity {
+    double coverage, weight;
+};
+BuildingDensity buildingDensity(int id, V p);
 void loadPlaces(const std::filesystem::path& directory);
+void loadTerraces(const std::filesystem::path& directory);
 const std::vector<TownSite>& townSites();
 Town district(int i, int j);
 std::vector<Town> nearbyTowns(V eye, double range);

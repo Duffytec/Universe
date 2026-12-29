@@ -259,6 +259,7 @@ void loadRelief(const std::filesystem::path& directory) {
         cover.load(directory / "landcover.bin");
         loadPlaces(directory);
         loadCoast(directory);
+        loadTerraces(directory);
         surface = std::move(cover);
         raster = std::move(data);
     });

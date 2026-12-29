@@ -56,22 +56,42 @@ void bridgeModel(Lists& draft, const BridgeSpan& s, double dist, double ground, 
         m.put((a + b) * .5 + Y * (top + y), u * dx, Y * dy, b - a, tint, finish, Box);
     };
     if (!s.last) {
-        double h = s.b.y - ground;
+        double h = s.depth;
         auto col = mid ? Tube : Box;
+        const double diameter = 2. * s.radius, cap = std::max(1.92, diameter + .418);
         for (int i : {-1, 1}) {
             V p = s.pile(i);
-            m.put(p - Y * ((h + 1.28) * .5), u * 1.46, Y * (h - 1.28), along * 1.46, stone * .927, Concrete,
-                  col);
+            m.put(p - Y * ((h + 1.28) * .5), u * diameter, Y * (h - 1.28), along * diameter, stone * .927,
+                  Concrete, col);
             if (mid) {
-                m.put(p - Y * (h - 2.46), u * 1.868, Y * .61, along * 1.868, stone * .7, Concrete, col);
-                m.put(p - Y * 1.952, u * 1.6, Y * .355, along * 1.6, stone * .82, Concrete, col);
+                if (h > 7.9)
+                    m.put(p - Y * (h - 4.82), u * (diameter + .659), Y * 1.717, along * (diameter + .659),
+                          stone * .754, Concrete, col);
+                m.put(p - Y * 1.941, u * (diameter + .23), Y * .47, along * (diameter + .23), stone * .81,
+                      Concrete, col);
                 if (ground < -2.7 && s.b.y > 1.)
-                    m.put({p.x, -1.84, p.z}, u * 1.485, Y * 1.31, along * 1.485, steel * .91, Concrete, col);
+                    m.put({p.x, -1.84, p.z}, u * (diameter + .025), Y * 1.31, along * (diameter + .025),
+                          steel * .91, Concrete, col);
             }
         }
-        m.put(s.b - Y * 1.431, u * (s.width * 1.92), Y * 1.006, along * 1.918, stone, Concrete, Box);
-        if (detail)
-            m.put(s.b - Y * 1.855, u * (s.width * 1.977), Y * .185, along * 2.014, stone * .768, Concrete, Box);
+        // Tie the columns on tall ravine crossings. Deep pier caps carry
+        // the bearings over both rows of columns.
+        if (h > 26.) {
+            for (int k = 1; k <= s.ties(); ++k)
+                m.put(s.b - Y * s.brace(k), u * (s.width * 1.23), Y * 1.318, along * (diameter * .763),
+                      stone * .814, Concrete, Box);
+            m.put(s.b - Y * 2.032, u * (s.width * 1.648), Y * .58, along * (cap - .226), stone * .927, Concrete,
+                  Box);
+            m.put(s.b - Y * 1.629, u * (s.width * 2.18), Y * .54, along * cap, stone * .94, Concrete, Box);
+        }
+        m.put(s.b - Y * 1.431, u * (s.width * 2.36), Y * 1.006, along * cap, stone, Concrete, Box);
+        if (detail) {
+            m.put(s.b - Y * 1.855, u * (s.width * 2.409), Y * .185, along * (cap + .114), stone * .768,
+                  Concrete, Box);
+            for (int i : {-1, 1})
+                m.put(s.b - Y * .789 + u * (i * s.width * .798), u * 1.23, Y * .367, along * (cap - .679), ink,
+                      Metal, Box);
+        }
     }
     if (s.first || s.last) {
         for (int k : {0, 1})
@@ -1734,7 +1754,7 @@ void Scene::streets(V eye, int quality) {
             double dist = length(mid - eye);
             if (dist > bridgeRange + 68.)
                 continue;
-            double ground = std::min(span.b.y - 4.9, naturalElevation(span.b.x, span.b.z) - 5.5);
+            double ground = span.b.y - span.depth;
             bridgeModel(draft, span, dist, ground, detailed, middle);
             if (dist < 160.) {
                 int side = (span.index & 1) ? 1 : -1;

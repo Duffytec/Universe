@@ -70,6 +70,7 @@ double trunkHeight(double z) {
 struct Gazetteer {
     std::vector<TownSite> places;
     std::vector<std::array<uint8_t, 225>> density;
+    std::vector<V> chartOrigins;
     std::unordered_map<uint64_t, std::vector<int>> bins;
 };
 Gazetteer index;
@@ -145,7 +146,7 @@ void locate(Town& t, int slot) {
     if (slot < 0 || index.places[slot].field < 0 || d2(t.p, index.places[slot].pos) > square(7900.))
         return;
     auto& centre = index.places[slot];
-    V mid = builtCell(centre.location), at = builtCell(geography(t.p));
+    V mid = index.chartOrigins[centre.field], at = builtCell(geography(t.p));
     V dx = (builtCell(geography(t.p + t.u * 100.)) - at) * .01;
     V dz = (builtCell(geography(t.p + t.v * 100.)) - at) * .01;
     if (flat(dx, {}) > .01 || flat(dz, {}) > .01)
@@ -364,10 +365,50 @@ void loadPlaces(const std::filesystem::path& directory) {
             !layers.read(reinterpret_cast<char*>(result.density[k].data()), 225))
             throw std::runtime_error("Bad district coverage");
         result.places[town].field = int(k);
+        result.chartOrigins.push_back(builtCell(result.places[town].location));
     }
     if (layers.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Trailing district coverage");
     index = std::move(result);
+}
+BuildingDensity buildingDensity(int id, V p) {
+    Town t;
+    t.p = p;
+    locate(t, id);
+    auto q = massAt(t, 0., 0.);
+    return {q.coverage, q.weight};
+}
+
+void loadTerraces(const std::filesystem::path& directory) {
+    // loadCoast has copied the nominal gazetteer coordinates. Offsetting
+    // the fictional settlement must never move the surveyed hills or sea.
+    std::ifstream f(directory / "terraces.bin", std::ios::binary);
+    char tag[8];
+    uint32_t n = 0;
+    constexpr char problem[] = "Invalid settlement terrace table";
+    if (!f.read(tag, 8) || std::string(tag, 8) != "FTLAND01" || !f.read(reinterpret_cast<char*>(&n), 4) ||
+        n > index.density.size())
+        throw std::runtime_error(problem);
+    int last = -1;
+    for (uint32_t i = 0; i < n; ++i) {
+        uint16_t id = 0;
+        int8_t u = 0, v = 0;
+        if (!f.read(reinterpret_cast<char*>(&id), 2) || !f.read(reinterpret_cast<char*>(&u), 1) ||
+            !f.read(reinterpret_cast<char*>(&v), 1) || id >= index.places.size() || int(id) <= last ||
+            index.places[id].field < 0 || (!u && !v) || u * u + v * v > 100)
+            throw std::runtime_error(problem);
+        auto& p = index.places[id];
+        p.pos += V{384. * u, 0., 384. * v};
+        p.location = geography(p.pos);
+        last = id;
+    }
+    if (f.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error(problem);
+    index.bins.clear();
+    for (int id = 0; id < int(index.places.size()); ++id) {
+        V p = index.places[id].pos;
+        index.bins[key(bin(p.x), bin(p.z))].push_back(id);
+    }
 }
 const std::vector<TownSite>& townSites() {
     return index.places;
@@ -610,6 +651,8 @@ struct Page {
             if (!start) {
                 auto& prev = spans.back();
                 prev.last = false;
+                prev.depth = std::max(4.9, c.a.y - naturalElevation(c.a.x, c.a.z) + 5.5);
+                prev.radius = .73 + .911 * smooth((prev.depth - 14.) / 51.);
                 auto u = prev.across(), v = span.across();
                 double skew = (u.x * v.z - u.z * v.x) / std::max(.5, 1. + u.Dot(v));
                 prev.endSkew = skew;
@@ -684,8 +727,48 @@ Approaches approaches(const Town& a, const Town& b) {
     }
     return best;
 }
+// Fit a vertical corridor between level intersection tangents. A pass
+// that needs an extreme fill or cuts hundreds of metres of rock cannot
+// invalidate a lower path around the ridge.
+bool permitted(const Town& a, const Town& b, const Approaches& path) {
+    // The sheltered harbour has its own authored blending zone. Do
+    // not use global DSM survey limits to sever its existing approaches.
+    if (frontier(a.p.x, a.p.z) < 1. || frontier(b.p.x, b.p.z) < 1.)
+        return true;
+    struct Memo {
+        int x = empty, y = empty, u = empty, v = empty;
+        bool loaded = false, ok = false;
+    };
+    thread_local std::array<Memo, 1024> tests;
+    auto& m = tests[(a.seed + (b.seed >> 10)) & 1023];
+    bool loaded = !index.places.empty();
+    if (m.loaded == loaded && m.x == a.i && m.y == a.j && m.u == b.i && m.v == b.j)
+        return m.ok;
+    auto from = path.from.tip, to = path.to.tip;
+    auto cheap = [&]() {
+        if (std::max(a.p.y, b.p.y) < 21. && path.run < 3100.)
+            return true;
+        int n = std::clamp(int(path.run / 423.), 3, 19);
+        double up = path.run * .0825 / n;
+        double floor = from.y, ceiling = from.y;
+        for (int i = 1; i < n; ++i) {
+            V p = mix(from, to, double(i) / n);
+            double h = naturalElevation(p.x, p.z);
+            floor = std::max(floor - up, h - (91. + 93. * smooth((h - 1670.) / 630.)));
+            ceiling = std::min(ceiling + up, h + 66.);
+            if (floor > ceiling)
+                return false;
+        }
+        return floor - up <= to.y && to.y <= ceiling + up;
+    };
+    m = {a.i, a.j, b.i, b.j, loaded, cheap()};
+    return m.ok;
+}
 bool canGrade(const Town& a, const Town& b) {
-    return approaches(a, b).usable();
+    if (a.j > b.j || (a.j == b.j && a.i > b.i))
+        return canGrade(b, a);
+    auto route = approaches(a, b);
+    return route.usable() && permitted(a, b, route);
 }
 bool neighbours(const Town& a, const Town& b) {
     if (!b.exists() || (trunk(a.i, a.j) && trunk(b.i, b.j)))
@@ -1200,12 +1283,11 @@ Sample inspect(double x, double z) {
 } // namespace
 // Broad phase uses the existing 96 m road index. Only a moving root that
 // overlaps a pile asks for per-part tests, never the full visual mesh.
-int crossingPiles(V p, double radius, std::array<V, 8>& result) {
+int crossingPiles(V p, double radius, std::array<Pier, 8>& result) {
     auto& a = page(p.x, p.z);
     if (a.spans.empty())
         return 0;
     int count = 0;
-    double distance = square(radius + .78);
     for (auto head = a.heads[a.bucket(p.x, p.z)]; head;) {
         auto ref = a.refs[head - 1];
         head = ref.next;
@@ -1213,12 +1295,12 @@ int crossingPiles(V p, double radius, std::array<V, 8>& result) {
         if (c.span < 0)
             continue;
         auto& s = a.spans[c.span];
-        if (s.last || p.y >= s.b.y + radius - 1.2 || d2(p, s.b) > square(radius + s.width + .78))
+        if (s.last || p.y >= s.b.y + radius - 1.2 || d2(p, s.b) > square(radius + s.width + s.radius))
             continue;
         for (int side : {-1, 1}) {
             V pile = s.pile(side);
-            if (d2(pile, p) <= distance) {
-                result[count++] = pile;
+            if (d2(pile, p) <= square(radius + s.radius)) {
+                result[count++] = {pile, s.radius};
                 if (count == int(result.size()))
                     return count;
             }
@@ -1727,11 +1809,23 @@ double probe(V p, double radius, bool landing) {
             V advance{-normal.z, 0., normal.x};
             double along = q.Dot(advance);
             double len = lane.axis.Dot(advance);
-            if (!landing && !s.last && p.y < s.b.y - .62 && std::abs(along - len) < 1.15 + radius) {
-                if (p.y > s.b.y - 1.93 - radius && std::abs(lateral) < s.width + radius)
+            if (!s.last && p.y < s.b.y - .62 && std::abs(along - len) < s.radius + .251 + radius) {
+                if (!landing && p.y > s.b.y - (s.depth > 26. ? 2.32 : 1.93) - radius &&
+                    std::abs(lateral) < s.width * 1.18 + radius)
                     return s.b.y;
-                if (flat(p, s.pile(-1)) < radius + .731 || flat(p, s.pile(1)) < radius + .731)
+                if (!landing &&
+                    (flat(p, s.pile(-1)) < radius + s.radius || flat(p, s.pile(1)) < radius + s.radius))
                     return s.b.y;
+                if (s.ties() && std::abs(along - len) < s.radius * .763 + radius &&
+                    std::abs(lateral) < s.width * .615 + radius) {
+                    for (int k = 1; k <= s.ties(); ++k) {
+                        double y = s.b.y - s.brace(k);
+                        if (landing && p.y >= y + .21)
+                            best = std::max(best, y + .659);
+                        else if (!landing && p.y < y + .659 && p.y + radius > y - .659)
+                            return y + .659;
+                    }
+                }
             }
             double origin = lateral * s.startSkew;
             double extent = len + lateral * s.endSkew - origin;

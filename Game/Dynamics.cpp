@@ -154,7 +154,7 @@ struct RigBasis {
 // Resolve each actual hull or pontoon footprint separately. A pole inside
 // the gap between two outriggers is not a hit on the convex envelope.
 bool contactPiles(Piece& hull, const std::vector<Piece>& all) {
-    std::array<V, 8> piles;
+    std::array<Pier, 8> piles;
     auto n = crossingPiles(hull.p, hull.radius() + .29, piles);
     if (!n)
         return false;
@@ -164,18 +164,18 @@ bool contactPiles(Piece& hull, const std::vector<Piece>& all) {
         V offset = basis.rotate(part.offset);
         V rightAxis = right(part.yaw), front = forward(part.yaw);
         for (int j = 0; j < n; ++j) {
-            V centre = hull.p + offset, d = piles[j] - centre;
-            if (centre.y - part.size.y * .5 >= piles[j].y - 1.24)
+            V centre = hull.p + offset, d = piles[j].centre - centre;
+            if (centre.y - part.size.y * .5 >= piles[j].centre.y - 1.24)
                 continue;
             double x = d.Dot(rightAxis), z = d.Dot(front);
             double dx = std::clamp(x, -.5 * part.size.x, .5 * part.size.x) - x;
             double dz = std::clamp(z, -.5 * part.size.z, .5 * part.size.z) - z;
             double gap = dx * dx + dz * dz;
-            if (gap >= .73 * .73)
+            if (gap >= piles[j].radius * piles[j].radius)
                 continue;
             double length = std::sqrt(gap);
             V normal;
-            double depth = .731 - length;
+            double depth = piles[j].radius + .001 - length;
             if (length < 1.e-7) {
                 double a = part.size.x * .5 - std::abs(x), b = part.size.z * .5 - std::abs(z);
                 normal = a < b ? rightAxis * (x > 0. ? -1. : 1.) : front * (z > 0. ? -1. : 1.);

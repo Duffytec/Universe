@@ -11,6 +11,9 @@ struct BridgeSpan {
     // Horizontal skew of each joint per metre from the centre line.
     // Adjacent spans meet on the bisector, including on downhill curves.
     double startSkew = 0., endSkew = 0.;
+    double depth = 4.9, radius = .73;
+    int ties() const { return int((depth - 7.) / 19.); }
+    double brace(int i) const { return (depth - 3.) * i / (ties() + 1); }
     static constexpr double lip = 2.14;
     static constexpr double rail = 1.87;
     static constexpr double kerb = .094;
@@ -31,6 +34,10 @@ struct BridgeSpan {
         return smooth((near * flat(a, b) - 1.1) / 8.9);
     }
 };
-int crossingPiles(V p, double radius, std::array<V, 8>& result);
+struct Pier {
+    V centre;
+    double radius;
+};
+int crossingPiles(V p, double radius, std::array<Pier, 8>& result);
 std::vector<BridgeSpan> nearbyBridges(V eye, double range);
 } // namespace tide
