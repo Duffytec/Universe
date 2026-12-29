@@ -3,8 +3,8 @@
 #include "Landscape.h"
 #include "Wharf.h"
 #include "Viaduct.h"
-
 #include "RangeDeck.h"
+
 namespace tide {
 namespace {
 double summit(const Game& g, V p) {
@@ -33,6 +33,12 @@ double stopping(double d, double a) {
 bool mooring(const Game& g, V pos, double beam, double yaw) {
     if (g.site())
         return false;
+    // The fixed pier spans the surface even as the water falls below the
+    // walking height. Give the pilot room to round the end before turning.
+    if (ShuttleBoat::overPier(pos, beam + 2.5) ||
+        (std::abs(pos.x - ShuttleBoat::berthX) < ShuttleBoat::halfBeam + beam + 3.2 &&
+         std::abs(pos.z - ShuttleBoat::berthZ) < ShuttleBoat::halfLength + beam + 1.8))
+        return true;
     if (auto* jetty = nearbyBerth(pos, beam)) {
         V speed{};
         if (jetty->contact(pos, speed, yaw, V(2. * beam, .81, 2.7 * beam)))
@@ -43,11 +49,53 @@ bool mooring(const Game& g, V pos, double beam, double yaw) {
     for (int k = 0; k < n; ++k)
         if (flat(pile[k].centre, pos) < beam + pile[k].radius + .32)
             return true;
-    return g.nearFerry(pos) != nullptr;
+    return false;
+}
+// Test the actual timetable, including curves and the berth dwell, only in
+// the home harbour. Leave a margin for the skiff's acceleration and chop.
+// A fixed forward ray alone confuses a ferry crossing ahead with a sandbar.
+double ferryConflict(const Game& g, V p, V path, double surge, double beam, double remaining) {
+    if (g.site() || p.x < -158. || p.x > 15. || p.z < -156. || p.z > 142.)
+        return 0.;
+    // Once committed, clear the crossing. Stopping in the lane can put
+    // the skiff directly under the next bow.
+    double lane = ShuttleBoat::laneDistance(p);
+    if (lane < beam + 3.2)
+        return 0.;
+    const auto& ships = g.ferries().ships;
+    double v = std::clamp(surge, 0., 7.);
+    double cruise = std::max(v, 5.1);
+    double ramp = (cruise - v) / 2.;
+    for (int k = 0; k < SeaTraffic::count; ++k) {
+        if (flat(ships[k].centre, p) > 106.)
+            continue;
+        ShuttleBoat ferry;
+        for (double t = .25; t <= 9.5; t += .25) {
+            ferry.steer(k, g.earth + t);
+            double a = std::min(t, ramp);
+            // Approximate acceleration from rest at 2 m/s² to cruise.
+            double along = std::min(v * a + a * a + (t - a) * cruise, remaining);
+            V d = p + path * along - ferry.centre;
+            double pad = beam + 1.26 + .275 * t;
+            // A helm change and wind can reduce progress. Sweep the interval
+            // from a slow approach to the expected position in ferry space.
+            double trail = along * .38;
+            d -= path * (.5 * trail);
+            if (std::abs(d.Dot(ferry.R)) <
+                    ShuttleBoat::halfBeam + pad + .5 * trail * std::abs(path.Dot(ferry.R)) &&
+                std::abs(d.Dot(ferry.Z)) <
+                    ShuttleBoat::halfLength + pad + .5 * trail * std::abs(path.Dot(ferry.Z)))
+                return t;
+        }
+    }
+    return 0.;
 }
 double skim(const Game& g, V p) {
     double w = g.waterAt(p);
     p.y = w + .4;
+    // The walkable deck is handled by ferryConflict(), never as seabed.
+    if (auto* ferry = g.nearFerry(p))
+        p.y = ferry->centre.y - .5;
     return w - g.floorAt(p);
 }
 } // namespace
@@ -61,6 +109,8 @@ const char* ScoutPilot::status() const {
         return "接近航点";
     case Hold:
         return carrier == Mode::Drone ? "到达    悬停" : "到达    减速漂航";
+    case Yield:
+        return "礼让渡船";
     case Shoal:
         return "浅滩    请接管";
     case Obstacle:
@@ -70,6 +120,26 @@ const char* ScoutPilot::status() const {
     default:
         return "手动";
     }
+}
+const char* ScoutPilot::waterTarget(const Game& g, V point) {
+    auto p = g.active().pos;
+    const double d = flat(p, point);
+    if (!(d > 3.) || !std::isfinite(d))
+        return "请将准星移到前方";
+    auto pod = g.helmPod();
+    if (!pod || pod->drive.energy < .006)
+        return "请先按 B 接入电芯";
+    if (d > pod->drive.energy * 4800.)
+        return "电量有限    请选近处航点";
+    point.y = g.waterAt(point);
+    auto beam = std::clamp(g.work.pieces[pod->base].radius(), 1.18, 3.2);
+    if (!g.site() && ShuttleBoat::laneDistance(point) < beam + 4.8)
+        return "渡船航道    请改选航道外的水面";
+    if (mooring(g, point, beam, azimuth(point - p)))
+        return "航点被挡住    请选择开阔水面";
+    if (skim(g, point) < .58)
+        return "航点水深不足";
+    return nullptr;
 }
 const char* ScoutPilot::engage(Game& g, V point) {
     if (!available(g))
@@ -93,13 +163,8 @@ const char* ScoutPilot::engage(Game& g, V point) {
         if (!q.live || q.mode != Quad::Height)
             q.select(Quad::Height, g.drone);
     } else {
-        auto pod = g.helmPod();
-        if (!pod || pod->drive.energy < .006)
-            return "请先按 B 接入电芯";
-        if (d > pod->drive.energy * 4800.)
-            return "电量有限    请选近处航点";
-        if (skim(g, point) < .58)
-            return "航点水深不足";
+        if (auto reason = waterTarget(g, point))
+            return reason;
     }
     release();
     carrier = g.mode;
@@ -231,6 +296,11 @@ void ScoutPilot::boat(const Game& g, bool scan) {
             }
         } else if (holdSide > 0.)
             --holdSide;
+        if (state != Shoal) {
+            double encounter = ferryConflict(g, p, forward(course), u, beam, distance);
+            if (encounter > 0.)
+                waitUntil = std::max(waitUntil, age + std::clamp(encounter * .62, 1.1, 3.));
+        }
     }
     if (distance < 3.5) {
         state = Hold;
@@ -239,7 +309,9 @@ void ScoutPilot::boat(const Game& g, bool scan) {
         return;
     }
     double err = wrap(course - pod.yaw);
-    if (state == Shoal) {
+    if (state == Shoal || age < waitUntil) {
+        if (state != Shoal)
+            state = Yield;
         input.brake = 1.;
         speed = 0.;
         return;
@@ -279,8 +351,8 @@ Control ScoutPilot::update(const Game& g, Control manual, double dt) {
     }
     input.tilt = manual.tilt;
     double v = airframe ? length(g.quad.velocity) : std::hypot(g.swim.v.x, g.swim.v.z);
-    waiting = state != Hold && ((!airframe && std::abs(input.strafe) < .23) || speed > .72 || state == Climb) &&
-                      v < .25
+    waiting = state != Hold && state != Yield &&
+                      ((!airframe && std::abs(input.strafe) < .23) || speed > .72 || state == Climb) && v < .25
                   ? waiting + dt
                   : 0.;
     if (waiting > 4.5)

@@ -1585,6 +1585,26 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(g.helmPod()->drive.energy > .5, "install boat cell");
     press(GLFW_KEY_M);
     require(app.ui.scoutMap(g),"boat chart");
+    {
+        // Select the live channel, then a point under the occupied pier.
+        // A rejected click must leave the map and the helm with the player.
+        auto aim = [&](V point) {
+            auto delta = point - app.ui.scoutPoint(g);
+            const double span = app.ui.globeSpan(g);
+            app.ui.slideChart(g, delta.x / span, delta.z / span);
+            paint();
+            require(flat(point,app.ui.scoutPoint(g)) < .04,"boat map aim");
+        };
+        auto here=g.active().pos;
+        for(V target:{V(ShuttleBoat::berthX,-2.,-10.),V(-23.,-2.,ShuttleBoat::dockZ)}) {
+            aim(target);
+            clickAction(GLFW_KEY_J);
+            require(app.ui.map && !app.ui.scout.engaged() && app.ui.scoutNote[0] &&
+                    flat(here,g.active().pos)<1.e-6,"boat chart refusal");
+        }
+        aim(here);
+        log << "Ferry route and pier rejected without engaging or moving the boat OK\n";
+    }
     app.ui.slideChart(g,-.23,-.1);
     paint();
     clickAction(GLFW_KEY_J);

@@ -434,6 +434,44 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
                     symbol(port.deck + V(41., 0., 34.), "下水坡道", mint, false);
             }
         }
+        if (g.sailing() && flat(origin, {ShuttleBoat::trackX, 0., ShuttleBoat::trackZ}) < 165. + pane / scale) {
+            // Only draw the harbour lane in the waterjet's local chart.
+            // These are the same arc lengths, directions and live poses as the helmsman sees.
+            static const auto track = [] {
+                std::array<V, 160> points;
+                ShuttleBoat ferry;
+                for (size_t i = 0; i < points.size(); ++i) {
+                    ferry.onTrack(double(i) * ShuttleBoat::lengthM / points.size());
+                    points[i] = ferry.centre;
+                }
+                return points;
+            }();
+            auto stroke = [&](V a, V b, double size, Color color) {
+                if (valid(a) && valid(b))
+                    line(a.x, a.y, b.x, b.y, size, color);
+            };
+            const auto ink = palette::violet;
+            const double ribbon = std::clamp(scale * 10., 4., 22.);
+            for (size_t i = 0; i < track.size(); ++i) {
+                V a = pt(track[i]), b = pt(track[(i + 1) % track.size()]);
+                stroke(a, b, ribbon, alpha(ink, .14));
+                if ((i & 1) == 0)
+                    stroke(a, b, 1.45, alpha(ink, .88));
+            }
+            for (const auto& boat : g.ferries().ships) {
+                V p = pt(boat.centre), d{-boat.Z.x, -boat.Z.z, 0.};
+                V side{-d.y, d.x, 0.};
+                double r = std::clamp(scale * ShuttleBoat::halfLength, 7., 14.);
+                V bow = p + d * r, stern = p - d * (.78 * r), front = p + d * (.15 * r);
+                if (!valid(bow) || !valid(stern))
+                    continue;
+                stroke(stern, front, r * .93 + 2., navy);
+                stroke(stern, front, r * .76, ink);
+                for (double s : {-1., 1.})
+                    stroke(bow, front + side * (s * .37 * r), 2.65, paper);
+                stroke(front, front + d * (.52 * r), .57 * r, ink);
+            }
+        }
         if (u.zoom < 3.) {
             for (int i = 0; i < g.traffic.total(); ++i) {
                 auto car = g.traffic.pose(i);
@@ -1272,20 +1310,25 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
             }
             if (u.scoutMap(g)) {
                 bool off = u.scout.current(g);
-                double d = flat(g.active().pos, u.scoutPoint(g));
+                auto point = u.scoutPoint(g);
+                double d = flat(g.active().pos, point);
+                const auto* hazard =
+                    !off && g.sailing() && d > 3. ? ScoutPilot::waterTarget(g, point) : nullptr;
                 if (d > 3.) {
                     for (double k : {-1., 1.}) {
                         line(cx + 8. * k, cy, cx + 19. * k, cy, 1.6, paper);
                         line(cx, cy + 8. * k, cx, cy + 19. * k, 1.6, paper);
                     }
-                    circle(cx, cy, 10., mint, 1.5);
+                    circle(cx, cy, 10., hazard ? palette::alarm : mint, 1.5);
                 }
                 double y0 = g.system ? 505. : 407.;
-                bool refused = u.uiTime - u.refusedAt < 3. && u.scoutNote[0];
-                std::string label = refused  ? u.scoutNote
-                                    : off    ? u.scout.status()
-                                    : d > 3. ? "准星为目标"
-                                             : "拖动地图选航点";
+                bool refused =
+                    hazard || (u.uiTime - u.refusedAt < 3. && u.scoutNote[0] && (!g.sailing() || d <= 3.));
+                std::string label = hazard    ? hazard
+                                    : refused ? u.scoutNote
+                                    : off     ? u.scout.status()
+                                    : d > 3.  ? "准星为目标"
+                                              : "拖动地图选航点";
                 text(label, x0, y0, 14, refused ? gold : muted);
                 if (!refused) {
                     double charge = g.sailing() ? g.helmPod()->drive.energy * 100. : g.droneCharge;
@@ -1293,10 +1336,19 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                 }
                 button(x0, y0 + 24., 269., 40.,
                        off           ? "J    手动接管"
-                       : d < 3.      ? "J    沿当前航向"
+                       : hazard      ? "拖动地图另选航点"
+                       : d <= 3.     ? "J    沿当前航向"
                        : g.sailing() ? "J    航行到这里"
                                      : "J    飞到这里",
-                       GLFW_KEY_J, !off);
+                       GLFW_KEY_J, !off && !hazard);
+                if (g.sailing() && !g.site() && span < 635. &&
+                    flat(origin, {ShuttleBoat::trackX, 0., ShuttleBoat::trackZ}) < 162. + span &&
+                    y0 + 112. < height - 142.) {
+                    for (int j = 0; j < 3; ++j)
+                        line(x0 + 11. * j, y0 + 93., x0 + 11. * j + 7., y0 + 93., 2., palette::violet);
+                    text("渡船航道", x0 + 39., y0 + 93., 14., paper);
+                    text("可穿越    禁停", r, y0 + 93., 14., muted, 1.);
+                }
             }
             button(x0, height - 126, 269, 40, "Home    重新居中", GLFW_KEY_HOME);
         }

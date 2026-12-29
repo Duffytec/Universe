@@ -282,8 +282,7 @@ double Game::floorAt(V p) const {
             return std::max(surfaceHeight(0, p.x, p.z), .315 * (p.x + 7.));
         // Bridge decks, unlike earthworks, have navigable space below them.
         double h = earthFloor(p.x, p.z);
-        if (p.x >= -28.32 && p.x < -7. && std::abs(p.z - ShuttleBoat::dockZ) < 1.925 &&
-            p.y >= ShuttleBoat::pierHeight(p.x) - .34)
+        if (ShuttleBoat::overPier(p) && p.x < -7. && p.y >= ShuttleBoat::pierHeight(p.x) - .34)
             h = std::max(h, ShuttleBoat::pierHeight(p.x));
         if (auto boat = nearFerry(p))
             h = std::max(h, boat->surface(p));

@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1627;
+constexpr int lastScene = 1634;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -6543,6 +6543,35 @@ int main(int argc, char** argv) {
                                 for (int j = 0; j < ticks[i - 1429]; ++j)
                                     g.step({});
                             }
+                        }
+                    }
+                    if (i >= 1628 && i <= 1634) {
+                        g = Game{};
+                        startExercise(g, Exercise::Skiff);
+                        ui.trial = true;
+                        ui.resetView(g);
+                        ui.zoom = i == 1630 ? 2.81 : 2.78;
+                        V goal = g.active().pos + forward(g.active().yaw + .72) * 140.;
+                        if (i == 1629)
+                            goal = {ShuttleBoat::berthX, -2., -10.};
+                        if (i == 1630)
+                            goal = {-23., -2., ShuttleBoat::dockZ};
+                        ui.map = i <= 1631;
+                        if (i >= 1631) {
+                            if (auto* reason = ui.scout.engage(g, goal))
+                                throw std::runtime_error(reason);
+                            int ticks[] = {3050, 3050, 4000, 5500};
+                            for (int j = 0; j < ticks[i - 1631]; ++j)
+                                g.step(ui.scout.update(g));
+                            g.panSurface = -.26;
+                            g.tiltSurface = -.32;
+                            g.distanceFactor = 1.43;
+                        }
+                        if (ui.map) {
+                            ui.pointAway = true;
+                            auto geo = g.mapGeo(goal);
+                            ui.angle = geo.lon;
+                            ui.incline = geo.lat;
                         }
                     }
                     if (i >= 1414 && i <= 1423) {

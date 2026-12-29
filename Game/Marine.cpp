@@ -30,8 +30,7 @@ double ShuttleBoat::pierHeight(double x) {
     return std::max(-1.196, (x + 7.) * .076);
 }
 bool ShuttleBoat::atPier(V p) {
-    return p.x <= -7. && p.x >= -28.32 && std::abs(p.z - dockZ) < 1.925 && p.y >= pierHeight(p.x) - .34 &&
-           p.y < pierHeight(p.x) + 2.1;
+    return overPier(p) && p.y >= pierHeight(p.x) - .34 && p.y < pierHeight(p.x) + 2.1;
 }
 void ShuttleBoat::steer(int id, double t) {
     double phase = fmod(t - firstStop + id * (circuit / SeaTraffic::count), circuit);
@@ -54,9 +53,13 @@ void ShuttleBoat::steer(int id, double t) {
     }
     // Integer shaft turns per lap avoid a phase jump at the berth.
     shaft = 2. * pi * (s / lengthM) * 1403.;
-    s += 55. - (dockZ - 4.5);
+    s += trackZ + .5 * straight - berthZ;
     if (s >= lengthM)
         s -= lengthM;
+    onTrack(s);
+}
+// The chart and physics share the same arclength parameter in [0,lengthM).
+void ShuttleBoat::onTrack(double s) {
     bool far = s >= lengthM * .5;
     if (far)
         s -= lengthM * .5;
@@ -65,7 +68,7 @@ void ShuttleBoat::steer(int id, double t) {
     rate = s > straight ? -speed / radius : 0.;
     double dx = radius * cos(bend);
     double dz = straight * .5 - std::min(s, straight) - radius * sin(bend);
-    centre = {-70. + (far ? -dx : dx), -2., -7.5 + (far ? -dz : dz)};
+    centre = {trackX + (far ? -dx : dx), -2., trackZ + (far ? -dz : dz)};
     R = right(course);
     Z = -forward(course);
     x = R;
@@ -147,8 +150,8 @@ bool ShuttleBoat::contact(V& p, V& velocity, double r, double height) const {
         return false;
     if (toLocal(p).y > deck - .2)
         return false;
-    double w = 2.025 - .162 * std::max(0., -b - 3.);
-    double u = w + r - std::abs(a), v = 5.01 + r - std::abs(b);
+    double w = halfBeam - .162 * std::max(0., -b - 3.);
+    double u = w + r - std::abs(a), v = halfLength + r - std::abs(b);
     if (u <= 0. || v <= 0.)
         return false;
     V n = u < v ? R * (a < 0. ? -1. : 1.) : Z * (b < 0. ? -1. : 1.);
