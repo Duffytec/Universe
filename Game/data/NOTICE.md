@@ -118,7 +118,7 @@ The following assets come from [Poly Haven](https://polyhaven.com/), distributed
 | [Rock Face 04](https://polyhaven.com/a/rock_face_04) | Dimitrios Savva | Cliff faces |
 | [Asphalt 03](https://polyhaven.com/a/asphalt_03) | Dario Barresi, Charlotte Baglioni | Road grain |
 
-The offline tools pin the source URLs and SHA-256 checksums in `Game/tools/habitat.json`. They normalize scan colour and ambient occlusion, compress the normal slopes, reduce the woody skeleton, reconstruct leaf clusters, quantize the geometry and bake nine views per distant plant type. The game distributes `soil.bin` and `grove.bin`. Run from the repository root with Python, NumPy, Pillow and Blender 4.5 to reproduce them.
+The offline tools pin the source URLs and SHA-256 checksums in `Game/tools/habitat.json`. They normalize scan colour and ambient occlusion, compress the normal slopes, reduce the woody skeleton, reconstruct leaf clusters, quantize the geometry and bake nine views per distant plant type. The game distributes `soil.bin` and `grove.bin`. `forest.py` adds four stands of trees, each with nine images, and a periodic canopy height and colour field. Each image has its own bounds for tighter drawing. Mip levels are stored in BC3, with software expansion for older GL drivers. Run from the repository root with Python, NumPy, Pillow, ispc_texcomp and Blender 4.5 to reproduce them.
 
 ```sh
 python Game/tools/habitat.py --fetch build/inputs/forest

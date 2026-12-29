@@ -1,37 +1,11 @@
 #include "Render.h"
+#include "BlockTexture.h"
 #include "Stock.h"
 #include <fstream>
 #include <cstring>
 #include <stdexcept>
 
 namespace tide {
-namespace {
-// BC1 is supported on the target desktop GPUs but is not part of GL 3.3.
-// A software-only or older driver can unpack a mip level at upload time.
-void uncompress(std::vector<uint8_t>& pixels, const uint8_t* in, int side, int layers) {
-    pixels.resize(size_t(side) * side * layers * 3);
-    for (int l = 0; l < layers; l++)
-        for (int y = 0; y < side; y += 4)
-            for (int x = 0; x < side; x += 4, in += 8) {
-                unsigned c[2] = {in[0] + 256u * in[1], in[2] + 256u * in[3]};
-                uint8_t rgb[4][3]{};
-                for (int i = 0; i < 2; i++) {
-                    rgb[i][0] = uint8_t((c[i] >> 11) * 255u / 31);
-                    rgb[i][1] = uint8_t(((c[i] >> 5) & 63u) * 255u / 63);
-                    rgb[i][2] = uint8_t((c[i] & 31u) * 255u / 31);
-                }
-                for (int i = 0; i < 3; i++) {
-                    rgb[2][i] = c[0] > c[1] ? (2 * rgb[0][i] + rgb[1][i]) / 3 : (rgb[0][i] + rgb[1][i]) / 2;
-                    rgb[3][i] = c[0] > c[1] ? (rgb[0][i] + 2 * rgb[1][i]) / 3 : 0;
-                }
-                for (int t = 0; t < 4 && t + y < side; t++)
-                    for (int k = 0; k < 4 && k + x < side; k++) {
-                        size_t offset = ((l * side + y + t) * side + x + k) * 3;
-                        std::memcpy(pixels.data() + offset, rgb[(in[t + 4] >> (2 * k)) & 3], 3);
-                    }
-            }
-}
-} // namespace
 void Render::loadWalls(const fs::path& assets) {
     std::ifstream input(assets / "data" / "walls.bin", std::ios::binary);
     char tag[8];
@@ -61,7 +35,7 @@ void Render::loadWalls(const fs::path& assets) {
                                        channel ? GL_COMPRESSED_RED_RGTC1 : GL_COMPRESSED_RGB_S3TC_DXT1_EXT,
                                        side, side, layers, 0, GLsizei(blocks.size()), blocks.data());
             else {
-                uncompress(expanded, blocks.data(), side, layers);
+                unpackBlocks(expanded, blocks.data(), side, layers);
                 GLint old;
                 glGetIntegerv(GL_UNPACK_ALIGNMENT, &old);
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -140,7 +114,7 @@ void Render::loadVehicles(const fs::path& assets) {
             glCompressedTexImage3D(array, mip, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, side, side, layers, 0,
                                    GLsizei(buffer.size()), buffer.data());
         else {
-            uncompress(expanded, buffer.data(), int(side), int(layers));
+            unpackBlocks(expanded, buffer.data(), int(side), int(layers));
             glTexImage3D(array, mip, GL_RGB8, side, side, layers, 0, GL_RGB, GL_UNSIGNED_BYTE, expanded.data());
         }
     }

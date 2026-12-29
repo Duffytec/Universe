@@ -77,7 +77,9 @@ struct Stats {
 struct Grove {
     GLuint textures[2]{}, vao[5]{}, geometry[4]{}, faces[4]{}, groups[5]{};
     int count[4]{};
-    std::vector<Plant> visible[5];
+    std::vector<Plant> visible[5], stands;
+    std::array<GLfloat, 63 * 4> rects{};
+    void gather(const Landscape::Tile&, const View&, V origin, int quality);
     void init(const fs::path& data);
     void draw(const View&, const Scene&, int pass, Stats&, const Program&, V lightCenter, double span,
               double level);

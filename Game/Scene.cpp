@@ -1693,6 +1693,8 @@ void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
         auto p = item.p;
         double h = item.height, d = (p - eye).GetSquaredLength(), angle = item.angle;
         double limit = (quality == 2 ? 2.64 : quality == 1 ? 1.98 : 1.3) * (23. + h * 13.);
+        if (system == 0 && (item.type == Prop::Pine || item.type == Prop::Aspen))
+            limit = std::min(limit, (quality == 2 ? 398. : quality ? 337. : 244.) * (.79 + .21 * item.tone));
         if (d > limit * limit)
             continue;
         if (item.type == Prop::Boulder) {

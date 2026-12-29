@@ -1,5 +1,8 @@
 """Bake directional crown views. Run after habitat.py and Blender grove.py."""
+from io import BytesIO
 from pathlib import Path
+
+from forest import SPANS, pack
 import argparse
 import struct
 
@@ -38,7 +41,7 @@ def mesh(stream):
     return vertices, tri
 
 
-def view(mesh, textures, k):
+def view(mesh, textures, k, span):
     data, tri = mesh
     a = k % 4 * np.pi / 2
     el = [0., np.pi / 4., np.pi / 2.][k // 4]
@@ -50,7 +53,7 @@ def view(mesh, textures, k):
     # Twice the target resolution and area filtering for coverage at a distance.
     n = SPRITE * 2
     p = pos @ basis
-    p[:, :2] = (p[:, :2] / 1.25 + .5) * n - .5
+    p[:, :2] = (p[:, :2] / span + .5) * n - .5
     depth = np.full((n, n), -1.e4, dtype="f4")
     result = np.zeros((n, n, 4), dtype="u1")
     vmin = np.maximum(np.ceil(p[tri, :2].min(axis=1)).astype("i4"), 0)
@@ -103,7 +106,7 @@ def bake(folder, out):
     layers = [foliage(folder, name) for name in SCANS]
     sheet = Image.new("RGBA", (SPRITE * 9, SPRITE * 3))
     source = folder / "grove.geom"
-    with out.open("wb") as f:
+    with BytesIO() as f:
         f.write(b"FTTREE01")
         f.write(source.read_bytes())
         for texture in layers:
@@ -112,10 +115,11 @@ def bake(folder, out):
             for species in range(3):
                 m = mesh(stream)
                 for k in range(9):
-                    tile = view(m, layers, k)
+                    tile = view(m, layers, k, SPANS[species])
                     sheet.paste(tile, (k * SPRITE, species * SPRITE))
                     f.write(tile.tobytes())
                 print("Baked", SCANS[species], flush=True)
+        pack(f.getvalue(), out)
     sheet.transpose(Image.Transpose.FLIP_TOP_BOTTOM).save(folder / "contact.png")
     print(out.name, out.stat().st_size)
 

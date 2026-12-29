@@ -52,6 +52,8 @@ class Landscape {
     static constexpr int edge = 16, samples = edge + 1, rows = 24, capacity = rows * rows;
     struct Height {
         float y;
+        // For Earth's detailed rings y of the normal stores canopy cover.
+        // The transition ring at 64 m uses it for the coarser altitude.
         F normal;
     };
     struct Pixels : std::array<Height, samples * samples> {
@@ -68,6 +70,16 @@ class Landscape {
         // Metres relative to the patch corner, y remains in metres ASL.
         float x, y, z, h;
     };
+    // One worker-produced group represents 11 to 15 crowns. Roots are
+    // packed in local 1/32 m units, independent of the moving render origin.
+    struct Copse {
+        float y;
+        uint16_t x, z;
+        uint16_t reach;
+        int8_t dx, dz;
+        uint8_t scale, tone, kind, phase;
+    };
+    static_assert(sizeof(Copse) == 16);
     struct Tile {
         Key origin{};
         V centre{};
@@ -76,6 +88,7 @@ class Landscape {
         unsigned last = 0;
         std::vector<Prop> props;
         std::vector<Grass> grass;
+        std::vector<Copse> forest;
     };
     using Upload = std::function<void(int, const Pixels&)>;
     explicit Landscape();

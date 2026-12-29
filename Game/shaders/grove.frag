@@ -28,7 +28,7 @@ void main(){
         float t=texture(shadow,shadowPos-vec3(0,0,.0013));
         vis=mix(t,1.,smoothstep(.414,.496,edge));
     }
-    float tone=variety.x;
+    float tone=.167+.666*variety.x;
     if(sliced!=0){
         // The cutout is an sRGB canopy, with transparent border texels
         // averaged by the mip filter. Restore only the lost edge energy.
@@ -37,14 +37,19 @@ void main(){
     }
     vec3 color=sampleColor.rgb*ao*mix(vec3(.692,.807,.81),vec3(1.08,.916,.676),tone);
     if(!bark){
-        color*=variety.y<.5?vec3(.822,.978,1.08):variety.y>2.5?vec3(1.09,1.186,.891):vec3(.93,1.067,.88);
+        color*=variety.y<.5?vec3(.818,.935,1.192):variety.y>2.5?vec3(1.09,1.186,.891):vec3(.885,.931,.979);
+    }
+    if(site==0&&!bark&&variety.y<1.5){
+        // Cool, sheltered leaves and warmer sunlit tops share one tint
+        // range across the mesh and its directional representatives.
+        color*=mix(vec3(.625,.784,.914),vec3(1.037,1.039,1.013),smoothstep(.09,.9,tone));
     }
     if(site==3&&!bark){
         float dust=smoothstep(.29,.75,n.y+.28*(tone-.5));
         color=mix(color,vec3(.68,.785,.905)*(.37+.626*ao),dust);
     }
     if(variety.y>2.5)color=mix(color,vec3(.295,.392,.131),.67);
-    float wrap=.51+.42*l;
+    float wrap=.474+.448*l;
     vec3 key=vec3(1.,.914,.69);
     vec3 fill=vec3(.388,.491,.61);
     vec3 lit=color*(fill*(.86+.185*n.y)+vis*key*(.16+.93*wrap));

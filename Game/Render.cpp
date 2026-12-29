@@ -781,8 +781,10 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     leaves.set("shadow", 1);
     leaves.set("leaf", 4);
     leaves.set("crown", 5);
+    glUniform4fv(leaves.get("bounds[0]"), 63, grove.rects.data());
     terrainProgram.use();
     terrainProgram.set("noiseMap", 0);
+    terrainProgram.set("horizonLeaves", 4);
     terrainProgram.set("roads", 8);
     terrainProgram.set("skyline", 6);
     world.use();
@@ -1616,7 +1618,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         drawLand(g, v, pass, lx, ly);
         if (!pass)
             mark(GpuMarkers::Terrain);
-        if (!s.plants.empty()) {
+        if (!s.plants.empty() || (!pass && !grove.stands.empty())) {
             bindPass(leaves);
             leaves.set("sun", light);
             leaves.set("site", g.site());
@@ -1897,6 +1899,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
     if (ground) {
         auto& s = scenes[g.site()];
         s.update(g, v.exterior);
+        grove.stands.clear();
         if (g.streaming()) {
             streamLand(v, g.site());
             if (!g.site()) {
@@ -1918,6 +1921,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                     if (v.visible(shore, tile.radius) && length(shore - v.pos) - tile.radius < 585.)
                         oceanVisible = true;
                 }
+                if (!tile.forest.empty())
+                    grove.gather(tile, v, s.moving.origin, stats.quality);
                 if ((!tile.props.empty() || !tile.grass.empty()) &&
                     length(tile.centre - v.pos) < tile.radius + 470. &&
                     (v.visible(tile.centre, tile.radius + 16.) ||
@@ -1927,7 +1932,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
             mirrored = mirrored && oceanVisible;
             patchVisible = patchVisible && wet;
         }
-        stats.total = int(s.staticObjects.size() + s.plants.size());
+        stats.total = int(s.staticObjects.size() + s.plants.size() + grove.stands.size());
         if (!g.site() && g.streaming())
             stats.total += int(s.urban.parts.size());
         for (auto& a : s.moving)

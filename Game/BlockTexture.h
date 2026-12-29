@@ -1,0 +1,51 @@
+#pragma once
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+namespace tide {
+// BC1/BC3 are optional on GL 3.3. Expand just the current mip on software
+// renderers and older hardware. Partial edge blocks occur even above level 1
+// (the 192-pixel crown atlas has 6x6 and 3x3 mips).
+template <bool alpha = false>
+void unpackBlocks(std::vector<uint8_t>& pixels, const uint8_t* in, int side, int layers) {
+    constexpr size_t channels = alpha ? 4 : 3;
+    pixels.resize(size_t(side) * side * layers * channels);
+    for (int l = 0; l < layers; ++l)
+        for (int y = 0; y < side; y += 4)
+            for (int x = 0; x < side; x += 4, in += 8) {
+                uint8_t opacity[8]{};
+                uint64_t codes = 0;
+                if constexpr (alpha) {
+                    opacity[0] = in[0];
+                    opacity[1] = in[1];
+                    int n = in[0] > in[1] ? 7 : 5;
+                    opacity[7] = 255;
+                    for (int j = 1; j < n; ++j)
+                        opacity[j + 1] = uint8_t(((n - j) * in[0] + j * in[1]) / n);
+                    for (int j = 0; j < 6; ++j)
+                        codes |= uint64_t(in[2 + j]) << (8 * j);
+                    in += 8;
+                }
+                unsigned c[2] = {in[0] + 256u * in[1], in[2] + 256u * in[3]};
+                uint8_t rgb[4][3]{};
+                for (int i = 0; i < 2; i++) {
+                    rgb[i][0] = uint8_t((c[i] >> 11) * 255u / 31);
+                    rgb[i][1] = uint8_t(((c[i] >> 5) & 63u) * 255u / 63);
+                    rgb[i][2] = uint8_t((c[i] & 31u) * 255u / 31);
+                }
+                const bool four = alpha || c[0] > c[1];
+                for (int i = 0; i < 3; i++) {
+                    rgb[2][i] = four ? (2 * rgb[0][i] + rgb[1][i]) / 3 : (rgb[0][i] + rgb[1][i]) / 2;
+                    rgb[3][i] = four ? (rgb[0][i] + 2 * rgb[1][i]) / 3 : 0;
+                }
+                for (int t = 0; t < 4 && t + y < side; t++)
+                    for (int k = 0; k < 4 && k + x < side; k++) {
+                        size_t offset = ((size_t(l) * side + y + t) * side + x + k) * channels;
+                        std::memcpy(pixels.data() + offset, rgb[(in[t + 4] >> (2 * k)) & 3], 3);
+                        if constexpr (alpha)
+                            pixels[offset + 3] = opacity[(codes >> (3 * (4 * t + k))) & 7];
+                    }
+            }
+}
+} // namespace tide

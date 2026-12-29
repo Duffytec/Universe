@@ -9,6 +9,7 @@ uniform int streamed;
 uniform vec2 terrainCentre;
 uniform sampler2D elevation,roads;
 out vec4 paving;
+out float canopyCover;
 uniform float spacing;
 #else
 layout(location=0) in vec3 local;
@@ -38,6 +39,7 @@ void main(){
 #ifdef HEIGHTFIELD
     vec2 xz;
     vec4 terrain;
+    canopyCover=0.;
     paving=vec4(0.,0.,-1.,0.);
     if(streamed!=0){
         int slot=int(patchOrigin.w+.5);
@@ -57,6 +59,10 @@ void main(){
             terrain=mix(terrain,coarse,morph);
             if(pass!=2&&world==0)
                 paving=mix(paving,(texelFetch(roads,coord+offset,0)+texelFetch(roads,coord-offset,0))*.5,morph);
+        }
+        if(world==0 && patchOrigin.z<64.){
+            canopyCover=terrain.z;
+            terrain.z=sqrt(max(.0001,1.-dot(terrain.yw,terrain.yw)));
         }
         if(world==0&&patchOrigin.z==64.) {
             // The ungraded distant height reuses the up-normal component

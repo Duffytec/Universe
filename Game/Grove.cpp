@@ -1,4 +1,5 @@
 #include "Render.h"
+#include "BlockTexture.h"
 #include <fstream>
 #include <stdexcept>
 
@@ -11,13 +12,13 @@ void Grove::init(const fs::path& data) {
     };
     char tag[8];
     read(tag, 8);
-    if (std::string(tag, 8) != "FTTREE01")
+    if (std::string(tag, 8) != "FTTREE02")
         throw std::runtime_error("Unrecognized grove mesh set");
     glGenVertexArrays(5, vao);
     glGenBuffers(5, groups);
     glGenBuffers(4, geometry);
     glGenBuffers(4, faces);
-    std::vector<uint8_t> scratch;
+    std::vector<uint8_t> scratch, expanded;
     for (int i = 0; i < 5; ++i) {
         glBindVertexArray(vao[i]);
         glBindBuffer(GL_ARRAY_BUFFER, groups[i]);
@@ -56,9 +57,17 @@ void Grove::init(const fs::path& data) {
         count[i] = int(ni);
     }
     glBindVertexArray(0);
+    std::array<uint8_t, 63 * 4> crop{};
+    read(crop.data(), crop.size());
+    for (size_t i = 0; i < crop.size(); i += 4) {
+        if (crop[i] >= crop[i + 2] || crop[i + 1] >= crop[i + 3] || crop[i + 2] > 192 || crop[i + 3] > 192)
+            throw std::runtime_error("Forest view bounds");
+        for (int j = 0; j < 4; ++j)
+            rects[i + j] = crop[i + j] / 192.f;
+    }
     glGenTextures(2, textures);
     for (int i = 0; i < 2; ++i) {
-        int n = i ? 192 : 512, layers = i ? 27 : 4;
+        int n = i ? 192 : 512, layers = i ? 63 : 5;
         constexpr GLenum target = GL_TEXTURE_2D_ARRAY;
         glActiveTexture(GL_TEXTURE4 + i);
         glBindTexture(target, textures[i]);
@@ -66,13 +75,51 @@ void Grove::init(const fs::path& data) {
         glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        scratch.resize(layers * n * n * 4);
-        read(scratch.data(), scratch.size());
-        glTexImage3D(target, 0, GL_RGBA8, n, n, layers, 0, GL_RGBA, GL_UNSIGNED_BYTE, scratch.data());
-        glGenerateMipmap(target);
+        for (int level = 0; n; n /= 2, ++level) {
+            int pitch = (n + 3) & ~3;
+            scratch.resize(pitch * pitch * layers);
+            read(scratch.data(), scratch.size());
+            if (GLEW_EXT_texture_compression_s3tc)
+                glCompressedTexImage3D(target, level, GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, n, n, layers, 0,
+                                       GLsizei(scratch.size()), scratch.data());
+            else {
+                unpackBlocks<true>(expanded, scratch.data(), n, layers);
+                glTexImage3D(target, level, GL_RGBA8, n, n, layers, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                             expanded.data());
+            }
+        }
     }
+    if (file.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("Unexpected bytes in grove.bin");
     glActiveTexture(GL_TEXTURE0);
     checkGL("vegetation buffers");
+}
+void Grove::gather(const Landscape::Tile& tile, const View& view, V origin, int quality) {
+    const double scale = quality == 2 ? 1. : quality ? .716 : .468;
+    const double radius = tile.radius + 33.;
+    if ((tile.centre - view.pos).GetSquaredLength() > (radius + 2254. * scale) * (radius + 2254. * scale) ||
+        !view.visible(tile.centre, radius))
+        return;
+    V corner = V(tile.origin.x, 0., tile.origin.z) - view.pos;
+    V delta = view.pos - origin;
+    const double start = quality == 2 ? 178. : quality ? 145. : 94.;
+    for (const auto& group : tile.forest) {
+        V rel = corner + V(group.x / 32., group.y, group.z / 32.);
+        double d2 = rel.GetSquaredLength();
+        double max = group.reach * scale;
+        double min = start * (.72 + .00194 * group.phase);
+        if (d2 >= max * max || d2 < min * min || !view.visible(view.pos + rel + V(0, 10., 0), 31.))
+            continue;
+        // Sink through the ground, with a separate phase per stand. No
+        // random frame jitter and no transparent sorting pass in the forest.
+        double fade = smooth((d2 / (min * min) - 1.) * .58) * smooth((1. - d2 / (max * max)) * 2.12);
+        if (fade < .036)
+            continue;
+        float h = group.scale * (24.f / 181.f);
+        rel.y -= h * (1. - fade) * .91;
+        stands.push_back({floats(rel + delta), h, group.dx / 127.f, group.dz / 127.f, group.tone / 255.f,
+                          float(group.kind)});
+    }
 }
 void Grove::draw(const View& view, const Scene& scene, int pass, Stats& stats, const Program& program, V center,
                  double span, double seaLevel) {
@@ -106,6 +153,8 @@ void Grove::draw(const View& view, const Scene& scene, int pass, Stats& stats, c
         int group = (species != 3 && d2 > threshold * threshold) ? 4 : species;
         visible[group].push_back(p);
     }
+    if (!pass)
+        visible[4].insert(visible[4].end(), stands.begin(), stands.end());
     glDisable(GL_CULL_FACE);
     GLint mode = program.get("sliced");
     for (int i = 0; i < 5; ++i) {

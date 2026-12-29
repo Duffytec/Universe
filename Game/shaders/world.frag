@@ -3,10 +3,12 @@ in vec3 P,N,shadowPos,modelPos;
 in vec4 paintedSurface;
 #ifdef HEIGHTFIELD
 in vec4 paving;
+in float canopyCover;
 #endif
 #ifdef HEIGHTFIELD
 uniform vec2 holdingOrigin,holdingBase;
 uniform sampler2D pavingMap;
+uniform sampler2DArray horizonLeaves;
 uniform vec3 streetGrid;
 uint plotSeed(ivec2 cell){
     uvec2 c=uvec2(cell);
@@ -63,6 +65,22 @@ float hash(vec2 s){
     return fract((p.x+p.y)*p.z);
 }
 #include "horizon.glsl"
+#ifdef HEIGHTFIELD
+vec3 woodedSurface(vec2 p,float dist,float sunHeight){
+    // World-space repetition is exactly periodic across a 4096 m rebase.
+    // This is the same canopy bake at all ground LODs. Sample the height
+    // toward the light to shade the sheltered sides of the tree crowns.
+    vec2 uv=mat2(8.,1.,-1.,8.)*p/4096.;
+    float level=clamp(log2(max(1.,dist*.00093)),0.,7.);
+    vec4 t=textureLod(horizonLeaves,vec3(fract(uv),4.),level);
+    vec2 top=uv+mat2(8.,1.,-1.,8.)*sun.xz*(4.05/4096.);
+    float h=textureLod(horizonLeaves,vec3(fract(top),4.),level).a;
+    float lee=smoothstep(-.114,.131,h-t.a-.126*max(0.,sunHeight));
+    float glint=smoothstep(.495,.88,t.a);
+    float light=.834-.45*lee+.326*glint;
+    return vec3(.095,.151,.106)*(.51+.617*t.rgb)*light;
+}
+#endif
 #include "skyline.glsl"
 float visibility(float cosine){
     float edge=max(abs(shadowPos.x-.5),abs(shadowPos.y-.5));
@@ -241,6 +259,11 @@ void main(){
         float slope=smoothstep(.48,.85,n.y+.24*broad.y);
         vec3 field=mix(vec3(.339,.349,.324),paving.rgb,slope);
         field*=.979+.259*broad.x+.17*grain.r;
+        float cover=smoothstep(.128,.836,-paving.a+.31*broad.y+.28*grain.r);
+        if(cover>.012){
+            vec3 canopy=woodedSurface(ground,dist,sun.y);
+            field=mix(field,canopy*(1.21+.25*broad.r+.26*grain.r),cover*slope);
+        }
         float rolloff=smoothstep(1840.,4750.,dist);
         float town=smoothstep(.268,.79,paving.a+.46*broad.y+.61*grain.y)*rolloff;
         field=mix(field,vec3(.364,.351,.338)*(.891+.36*grain.r),town*.72);
@@ -353,13 +376,26 @@ void main(){
         float close=1.-smoothstep(35.,177.,dist);
         vec3 herbs=texture(soilColor,vec3(smallUV,.0)).rgb;
         vec3 canopy=meadow*mix(vec3(1.),turf*1.79+.246,.808)*mix(vec3(1.),herbs*1.47+.38,.86*close);
-        // The distant tree cover follows the IGBP region when individual
-        // canopies become smaller than a few pixels. No far-tree geometry.
-        float woodland=smoothstep(.31,.91,habitat.x+coarse.g*.371+field*.292-.194);
-        vec3 broad=mix(vec3(.117,.256,.114),vec3(.101,.17,.154),habitat.y);
-        float remote=smoothstep(118.,372.,dist);
-        vec3 distant=broad*(.91+.538*coarse.r+.225*fine.g);
-        canopy=mix(canopy,distant,woodland*(.278+.623*remote));
+        // Tile-local forest cover matches the stand sampler. The broad
+        // shadow layer remains as the last crown groups taper off.
+#ifdef HEIGHTFIELD
+        float woodland=clamp(canopyCover+coarse.g*.19+(field-.5)*.143,0.,1.);
+#else
+        float woodland=smoothstep(.27,.94,habitat.x);
+#endif
+        vec3 broad=mix(vec3(.139,.237,.115),vec3(.081,.166,.121),habitat.y);
+        float remote=smoothstep(76.,414.,dist);
+        vec3 distant=broad*(.919+.727*coarse.r+.225*fine.g);
+        canopy=mix(canopy,distant,woodland*(.351+.629*remote));
+#ifdef HEIGHTFIELD
+        if(dist>124. && woodland>.09){
+            float cover=smoothstep(.108,.834,woodland);
+            float farWeight=smoothstep(389.,1250.,dist);
+            vec3 crowns=woodedSurface(P.xz,dist,sun.y);
+            vec3 woodlandBase=crowns*(.77+.39*farWeight+.357*coarse.g+.188*(field-.5));
+            canopy=mix(canopy,woodlandBase,cover*smoothstep(124.,327.,dist));
+        }
+#endif
         // Parcel identity and strength are in spare off-road channels. Sample
         // bent furrows only when visible. Mip-sized terrain already has a base.
 #ifdef HEIGHTFIELD

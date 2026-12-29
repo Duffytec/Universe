@@ -119,12 +119,19 @@ Holding farmAt(double x, double z, const Region& climate) {
     return {smooth((strength - density) * 8.91) * smooth((margin - 1.15) / 5.36),
             .026 + double(field >> 16) * (.946 / 65536.)};
 }
+// A common canopy envelope for tree stands and the ground seen between
+// them. Its long-wavelength variations are anchored to the 8 m tree seed.
+double canopyAt(double x, double z, const Region& r) {
+    double raw = .082 + .957 * r.forest + noise(x * .0084, z * .0104) * .391;
+    double humidity = (1. - smooth((r.dryness - .19) * 2.04)) * (1. - .84 * r.urban);
+    return smooth((raw - .178) * 1.276) * humidity;
+}
 } // namespace
 V overflightTint(double x, double z, double h) {
     Region c = regionAt(x, z);
     auto parcel = farmAt(x, z, c);
     V grass = mix({.232, .348, .137}, {.105, .247, .168}, smooth((h - 17.) / 91.));
-    grass = mix(grass, {.091, .2, .118}, smooth((c.forest - .32) * 1.75));
+    grass = mix(grass, mix({.165, .272, .142}, {.087, .174, .124}, c.conifer), canopyAt(x, z, c));
     if (parcel.cover > 0. && h > 1.6 && h + 16. < c.snow) {
         V field = mix({.169, .332, .107}, {.457, .474, .167}, smooth((parcel.shade - .116) / .498));
         field = mix(field, {.662, .549, .278}, smooth((parcel.shade - .492) / .363));
@@ -388,12 +395,23 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
                 auto tint = overflightTint(u, v, h);
                 auto region = regionAt(u, v);
                 auto pack = [](double f) { return int8_t(std::round(127. * saturate(f))); };
-                field = {pack(tint.x), pack(tint.y), pack(tint.z), pack(region.urban)};
+                double cover = h > 1.7 && h < region.snow ? canopyAt(u, v, region) : 0.;
+                // Remote paving alpha is signed. Settlement light and closed
+                // canopy already exclude each other in the land-cover data.
+                field = {pack(tint.x), pack(tint.y), pack(tint.z),
+                         region.urban > .21 ? pack(region.urban) : int8_t(-pack(cover))};
                 continue;
             }
-            if (!site && field[2] < -66 && n.y > .957f && h > 1.6f && h < 3620.f) {
+            if (site)
+                continue;
+            data[cell].normal.y = 0;
+            if (h > 1.6f && field[2] < -22 && n.y > .486f) {
                 double u = x + i * step, v = z + j * step;
                 auto climate = regionAt(u, v);
+                if (h < climate.snow && rangeToCity(u, v) > 41.)
+                    data[cell].normal.y = float(canopyAt(u, v, climate) * smooth((climate.snow - h) / 39.));
+                if (field[2] >= -66 || n.y <= .957f || h >= 3620.f)
+                    continue;
                 if (h + 16. < climate.snow && rangeToCity(u, v) >= 121. && climate.crops >= .084 &&
                     climate.roughness <= .69)
                     field[3] = -int8_t(std::round(127. * climate.crops * (1. - climate.roughness * 1.36)));
@@ -403,6 +421,60 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
     tile.bottom = lo;
     tile.centre = {x + .5 * width, .5 * (lo + hi), z + .5 * width};
     tile.radius = length({.5 * width, .5 * (hi - lo), .5 * width}) + .12;
+    // Sample the existing triangulation. This avoids a second elevation,
+    // road grading or collision pass for canopy and coarse vegetation.
+    auto ground = [&](double u, double v) {
+        u /= step;
+        v /= step;
+        int a = int(u), b = int(v);
+        u -= a;
+        v -= b;
+        const auto* q = &data[b * samples + a];
+        return u + v <= 1. ? q[0].y * (1. - u - v) + q[1].y * u + q[samples].y * v
+                           : q[samples + 1].y * (u + v - 1.) + q[1].y * (1. - v) + q[samples].y * (1. - u);
+    };
+    if (!site && hi > 2. && step >= 4 && step <= 64) {
+        // Two staggered groups per 32 m cell, unchanged across tile splits.
+        // The coarse ring accepts only the longest-range sample subset.
+        for (int j = 0; j < width; j += 32)
+            for (int i = 0; i < width; i += 32) {
+                uint32_t id = hash2((x + i) / 32 + 1973, (z + j) / 32 - 281);
+                for (int k = 0; k < 2; ++k) {
+                    Random rng{id ^ (k ? 0x5e8836e9u : 0xb61475e3u)};
+                    double t = rng.next();
+                    int reach = int(757. + t * t * 1496.);
+                    if (reach < step * 25 - 16)
+                        continue;
+                    int u = int((i + 16 * k + rng.range(2., 14.)) * 32.);
+                    int v = int((j + 16 * (k ^ (id & 1)) + rng.range(2., 14.)) * 32.);
+                    double rx = u / 32., rz = v / 32.;
+                    double y = ground(rx, rz);
+                    if (y < 2.8)
+                        continue;
+                    double sx = x + rx, sz = z + rz;
+                    if (rangeToCity(sx, sz) < 50.)
+                        continue;
+                    auto climate = regionAt(sx, sz);
+                    if (y > climate.snow - 14. || climate.dryness > .706)
+                        continue;
+                    double cover = canopyAt(sx, sz, climate);
+                    if (rng.next() > cover || farmAt(sx, sz, climate).cover > .23 || developed(sx, sz, 11.3))
+                        continue;
+                    F n = data[int(rz / step) * samples + int(rx / step)].normal;
+                    double slope = double(n.x) * n.x + double(n.z) * n.z;
+                    if (slope > .59)
+                        continue;
+                    double scale = -127. / sqrt(1. - slope);
+                    auto gradient = [&](float m) { return int8_t(std::clamp(lround(m * scale), -107L, 107L)); };
+                    bool pine = rng.next() < climate.conifer || y > climate.snow * .586;
+                    double height = (.62 + .44 * cover) * rng.range(.85, 1.21) * (pine ? .853 : 1.);
+                    tile.forest.push_back(
+                        {float(y - .16 - 4.1 * slope), uint16_t(u), uint16_t(v), uint16_t(reach), gradient(n.x),
+                         gradient(n.z), uint8_t(height * 181.), uint8_t(rng.next() * 256.),
+                         uint8_t((pine ? 4 : 6) + int(rng.next() * 2.)), uint8_t(rng.next() * 256.)});
+                }
+            }
+    }
     if (step <= 8 && (site || hi > -.4f)) {
         for (int j = z / 8; j < (z + width) / 8; ++j)
             for (int i = x / 8; i < (x + width) / 8; ++i) {
@@ -412,14 +484,7 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
                 if (site || step > 2) {
                     // Set distant roots on the coarser mesh, not several
                     // metres above a slope that no longer exists at this LOD.
-                    double u = (prop.p.x - x) / step, v = (prop.p.z - z) / step;
-                    int a = int(u), b = int(v);
-                    u -= a;
-                    v -= b;
-                    const auto* q = &data[b * samples + a];
-                    prop.p.y = u + v <= 1. ? q[0].y * (1. - u - v) + q[1].y * u + q[samples].y * v
-                                           : q[samples + 1].y * (u + v - 1.) + q[1].y * (1. - v) +
-                                                 q[samples].y * (1. - u);
+                    prop.p.y = ground(prop.p.x - x, prop.p.z - z);
                 }
                 prop.cs = float(cos(prop.angle));
                 prop.sn = float(sin(prop.angle));
