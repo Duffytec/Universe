@@ -2362,6 +2362,27 @@ Pavement roadSample(V p) {
     auto s = inspect(p.x, p.z, p.y);
     return Esplanade::road(p.x, p.z, s.opening > 0. && p.y < s.h - .64 ? s.service : s.pavement());
 }
+// At the finest LOD each 32 m tile fits a single 96 m city block.
+// This transient metre grid replaces a full street and building query per
+// tuft. It includes a two-texel halo for roots close to the tile boundary.
+bool YardCover::cropBlock(int x, int z, int span) {
+    V centre{x + span * .5, 0., z + span * .5};
+    auto& a = page(centre.x, centre.z);
+    if (!a.city)
+        return false;
+    int i = a.bucket(centre.x, centre.z);
+    auto* block = a.city->at(i);
+    if (!block || !a.city->edges(i))
+        return false;
+    V offset = centre - a.city->origin(i);
+    if (std::max(std::abs(offset.x), std::abs(offset.z)) + span * .5 > .5 * CityPage::step)
+        return false;
+    crop({x - 2., 0., z - 2.}, span + 4, span + 4);
+    paint(*a.city);
+    for (auto b : a.docks)
+        paint(*b);
+    return true;
+}
 bool hardstanding(V p, double margin) {
     if (Esplanade::covers(p.x, p.z))
         return true;

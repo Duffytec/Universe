@@ -1457,7 +1457,9 @@ void pocketGarden(Lists& draft, PlantFn& plant, const Pocket& park, double dist,
         plant(park.point(base), h, turn, tone, kind);
         if (!close || !quality || park.kind == Pocket::Court)
             continue;
-        auto bush = base + V{base.x > 0. ? -.713 : .713, 0., base.z > .0 ? -.379 : .379};
+        // Along the entry walk keep the shrub outside the canopy's trunk.
+        double offset = i < 4 ? -.713 : .862;
+        auto bush = base + V{base.x > 0. ? offset : -offset, 0., base.z > .0 ? -.379 : .379};
         plant(park.point(bush), .84 + .663 * tone, turn, .68, 2);
     }
     if (park.kind == Pocket::Court) {
@@ -2863,14 +2865,14 @@ void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
     for (auto& stem : tile.grass) {
         V p{stem.x * .001, stem.y, stem.z * .001};
         double d = (p - rel).GetSquaredLength();
-        double r = stem.kind == 2 ? bush : radius;
+        double r = stem.species() == 2 ? bush : radius;
         if (d >= r * r)
             continue;
         float scale = stem.cm * .01f * float(1. - smooth((d / (r * r) - .42) / .58));
         if (scale < .048f)
             continue;
         plants.push_back({floats(p + local - Y * (.013 + scale * .065)), scale, stem.cs / 127.f,
-                          stem.sn / 127.f, (stem.x & 511u) / 511.f, float(stem.kind)});
+                          stem.sn / 127.f, (stem.x & 511u) / 511.f, stem.variety()});
     }
 }
 

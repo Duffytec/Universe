@@ -63,6 +63,7 @@ struct YardCover {
         height = h;
         pixels.assign(w * h, {});
     }
+    bool cropBlock(int x, int z, int span);
     void reset(V centre);
     void paint(const CityPage& page);
     void paint(const Berth& berth);

@@ -634,6 +634,29 @@ void main(){
             base*=1.+prox*(.42*patch.x+.51*patch.y+.181*coarse.g-.51*root);
             if(dry>.53)fine.rg+=prox*.81*patch;
         }
+        // A coarse occupied-block sample suppresses farmland inside the
+        // city. Actual hardscape and lane edges are drawn over this layer.
+        // Reuse two existing vegetation scans at different physical scales.
+        if(streetGrid.z>0. && dist<94. && inset<-.09 && soil>.14){
+            vec2 chart=.5+(P.xz-streetGrid.xy)*streetGrid.z;
+            float planted=smoothstep(.026,.181,pavementAt(chart).r)*soil;
+            planted*=smoothstep(.28,1.32,P.y)*(1.-smoothstep(41.,94.,dist));
+            if(planted>.006){
+                vec2 uv=mat2(759.,1191.,-1191.,759.)*P.xz/4096.+.062*coarse.rb;
+                vec3 sod=texture(soilColor,vec3(uv,5.)).rgb;
+                float dry=smoothstep(.177,.825,climate.y+.257*(field-.5)+.207*coarse.b);
+                float cover=smoothstep(.129,.732,field+.38*coarse.g+.119*fine.b+.323*(turf.b-.417));
+                vec3 green=mix(vec3(.135,.211,.092),vec3(.327,.352,.163),cover);
+                vec3 fading=mix(vec3(.381,.317,.222),vec3(.537,.462,.301),cover);
+                vec3 meadow=mix(green,fading,dry);
+                float grit=dot(sod-vec3(.418),vec3(1.72,.761,.32));
+                float stems=dot(herbs-vec3(.418),vec3(.81,1.39,.62));
+                float spots=smoothstep(.021,.297,grit-.144*coarse.g+.072*fine.r);
+                vec3 colour=mix(meadow,vec3(.416,.354,.243),spots*.386);
+                colour*=clamp(1.+1.21*grit+.812*stems+.41*grain+.309*coarse.r,.42,1.58);
+                base=mix(base,colour,planted*.936);
+            }
+        }
         base*=1.-.69*root;
 #endif
         // Worn gravel at the lane edge, a damp drainage strip, then an
@@ -845,18 +868,23 @@ void main(){
                 vec2 uv=(pixel+vec2(1.,963.))/vec2(960.,1540.);
                 vec2 code=textureLod(pavingMap,uv,0.).rg;
                 if(code.r>.02){
-                    float weight=smoothstep(.035,.973,code.r)*(1.-road)*(1.-smoothstep(127.,198.,dist));
+                    // Keep the antialiasing band around the paved edge a few
+                    // centimetres wide at walking distance. At longer ranges
+                    // it approaches the original smoothly filtered metre mask.
+                    float closeYard=1.-smoothstep(44.,96.,dist);
+                    float width=mix(.471,clamp(.036+ds,.036,.471),closeYard);
+                    float weight=smoothstep(.5-width,.5+width,code.r)*(1.-road)*(1.-smoothstep(127.,198.,dist));
                     weight*=smoothstep(.79,.973,n.y)*(1.-snow)*smoothstep(.06,.91,P.y);
                     float value=code.g/code.r;
                     // Distinct values mark the axis of a parking row. The
                     // 8/3 m pitch divides a 96 m cell and the 4096 m rebase.
-                    float closeYard=1.-smoothstep(44.,96.,dist);
-                    // Fetch the unfiltered centre only in the transition
-                    // between a row (9 or 244) and ordinary paving (82..162).
-                    // An interior parking sample already carries the right code.
-                    if(dist<96. && ((value>.038 && value<.32)||(value>.637&&value<.955))){
+                    // Bilinear interpolation of two material codes can yield an
+                    // unrelated third material. At joins, use the category at
+                    // the actual pixel centre while retaining fractional cover.
+                    if(dist<96. && ((value>.038 && value<.32)||(value>.464&&value<.634)||
+                                     (value>.637&&value<.955))){
                         vec2 exact=texelFetch(pavingMap,ivec2(floor(pixel))+ivec2(1,963),0).rg;
-                        value=mix(value,exact.g,exact.r*closeYard);
+                        if(exact.r>.1)value=mix(value,exact.g/exact.r,closeYard);
                     }
                     float row=max(1.-smoothstep(.114,.298,value),smoothstep(.659,.914,value));
                     bool alongX=value<.5;
@@ -870,22 +898,26 @@ void main(){
                     mineral*=.743+.504*value+.31*grain+.183*coarse.b-.095*stain;
                     mineral*=1.-joint*(.129+.192*cement)-.116*(1.-code.r);
                     vec3 traffic=mix(asphalt*(.86+.21*worn),mineral,.76+.24*cement);
-                    if(value>.592 && value<.655 && dist<118.){
-                        // Half-bond stone paving laid out in world metres.
-                        // Both spacings divide the 4096 m rebase.
-                        vec2 tiling=P.xz*vec2(1.5,3.);
+                    bool smallStone=value>.435&&value<.498;
+                    if((smallStone||(value>.592&&value<.655)) && dist<118.){
+                        // Short courses for concrete pavers, longer ones for
+                        // flagstones. Both bond patterns repeat over 4096 m.
+                        vec2 rate=smallStone?vec2(3.5,7.):vec2(1.5,3.);
+                        vec2 tiling=P.xz*rate;
                         tiling.x+=mod(floor(tiling.y),2.)*.5;
-                        vec2 edge=(.5-abs(fract(tiling)-.5))/vec2(1.5,3.);
-                        float gap=(1.-smoothstep(.002,.011+ds,min(edge.x,edge.y)))*min(1.,.016/ds);
-                        float stone=hash(mod(floor(tiling),vec2(6144.,12288.)));
-                        float near=1.-smoothstep(.042,.258,ds);
-                        vec3 tile=mix(vec3(.456,.425,.372),vec3(.634,.597,.516),.37*field+.51*stone);
+                        vec2 edge=(.5-abs(fract(tiling)-.5))/rate;
+                        float gap=(1.-smoothstep(.001,.007+ds,min(edge.x,edge.y)))*min(1.,.013/ds);
+                        float stone=hash(mod(floor(tiling),4096.*rate));
+                        float near=1.-smoothstep(.036,.213,ds);
+                        vec3 tile=smallStone?
+                            mix(vec3(.328,.323,.307),vec3(.521,.503,.475),.293*field+.661*stone):
+                            mix(vec3(.456,.425,.372),vec3(.634,.597,.516),.37*field+.51*stone);
                         tile*=.891+.29*grain+.22*coarse.r-.071*dust;
                         vec2 chipUV=mat2(2221.,-817.,817.,2221.)*P.xz/4096.;
                         vec3 chips=texture(soilColor,vec3(chipUV,6.)).rgb;
-                        tile*=clamp(.769+.526*chips+.108*stone,.771,1.18);
-                        tile*=1.-gap*.238-.071*joint;
-                        traffic=mix(traffic,tile,.48+.52*near);
+                        tile*=clamp(.329+1.429*chips+.143*stone,.652,1.349);
+                        tile*=1.-gap*.351-.031*joint;
+                        traffic=mix(traffic,tile,(smallStone?.136:.46)+near*(smallStone?.864:.54));
                     }
                     if(row>.001){
                         float t=alongX?P.x:P.z;

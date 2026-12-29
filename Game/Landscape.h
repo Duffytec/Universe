@@ -84,7 +84,9 @@ class Landscape {
         // immutable, so the view loop need not generate angles or seeds.
         float y;
         uint16_t x, z;
-        uint8_t cm, kind;
+        uint8_t cm, kind; // Low two bits select the mesh. Upper six encode lawn dryness.
+        int species() const { return kind & 3; }
+        float variety() const { return float(species()) + float(kind >> 2) / 64.f; }
         int8_t cs, sn;
     };
     static_assert(sizeof(GroundCover) == 12);

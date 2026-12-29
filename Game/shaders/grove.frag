@@ -44,6 +44,15 @@ void main(){
     }else{
         color*=variety.y<.5?vec3(.818,.935,1.192):variety.y>2.5?vec3(1.09,1.186,.891):vec3(.88,.938,.994);
     }
+    if(variety.y>3.005 && variety.y<4.){
+        // Fractional part of the grass ID carries dryness. It does not
+        // require another texture, vertex attribute or draw call.
+        float dry=smoothstep(.116,.817,fract(variety.y));
+        float value=dot(color,vec3(.261,.624,.115));
+        vec3 straw=value*vec3(1.38,1.145,.657);
+        color=mix(color*vec3(1.212,1.062,.994),straw,dry);
+        color+=mix(vec3(.046,.058,.023),vec3(.116,.096,.069),dry)*ao;
+    }
     if(site==0&&!bark&&variety.y<1.5){
         // Cool, sheltered leaves and warmer sunlit tops share one tint
         // range across the mesh and its directional representatives.

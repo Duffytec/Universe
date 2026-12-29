@@ -126,6 +126,8 @@ The game uses only the historical 1991–2020 classification at 0.1° resolution
 
 ## Terrain and vegetation
 
+Urban ground reuses the same grass clumps and ground scans. A temporary one-metre paving mask keeps the roots clear of footpaths, courts, doors and roads. Only the innermost terrain tiles carry these clumps and the low preset skips drawing them. Ground materials use the same 4096 m origin shift as the terrain. City generation fixes the order of random draws for positions shared with the road index on each platform.
+
 The following assets come from [Poly Haven](https://polyhaven.com/), distributed under its [CC0 license](https://polyhaven.com/license).
 
 | Asset | Contributors | In-game use |

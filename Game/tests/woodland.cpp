@@ -73,7 +73,7 @@ void clearances() {
                 Landscape::build(tile);
                 for (auto& q : tile.grass) {
                     ++total;
-                    require(q.x < 32000 && q.z < 32000 && q.cm > 0 && (q.kind == 2 || q.kind == 3),
+                    require(q.x < 32000 && q.z < 32000 && q.cm > 0 && (q.kind == 2 || q.species() == 3),
                             "invalid tuft");
                     V p(x + q.x * .001, q.y, z + q.z * .001);
                     require(!hardstanding(p, .53) && !roadSample(p).paved(2.41), "shoot on pavement");
@@ -95,6 +95,47 @@ void clearances() {
     }
     std::cout << total << " rooted plants, " << bushes << " shrubs, maximum contact error " << error << " m\n";
     require(error < .0009, "root off terrain");
+}
+void lawns(bool full) {
+    size_t managed = 0, sites = 0, maxBytes = 0;
+    double error = 0.;
+    // Exercise four cardinal path rotations, paving on slopes and vertices
+    // close to a half-metre rounding boundary in the yard atlas.
+    constexpr unsigned visits[]{2, 10, 18, 25, 48, 81, 128, 303, 341, 461, 530};
+    const int starts = full ? 1280 : int(std::size(visits));
+    for (int i = 0; i < starts; ++i) {
+        Game g;
+        unsigned visit = full ? unsigned(i) : visits[i];
+        startExercise(g, Exercise::Backstreet, visit);
+        auto eye = g.active().pos;
+        size_t before = managed;
+        size_t bytes = 0;
+        for (int z = -1; z <= 1; z++)
+            for (int x = -1; x <= 1; x++) {
+                Landscape::Tile t;
+                t.origin = {(int(std::floor(eye.x / 32.)) + x) * 32, (int(std::floor(eye.z / 32.)) + z) * 32,
+                            2};
+                Landscape::build(t);
+                bytes += t.grass.capacity() * sizeof(Landscape::GroundCover);
+                for (auto& tuft : t.grass) {
+                    if (tuft.kind < 4)
+                        continue;
+                    require(tuft.species() == 3 && tuft.variety() > 3.f && tuft.variety() < 4.f,
+                            "lawn mesh or dryness code");
+                    V p{t.origin.x + .001 * tuft.x, tuft.y, t.origin.z + .001 * tuft.z};
+                    require(!hardstanding(p, .53) && !roadSample(p).paved(2.41), "lawn covers hard surface");
+                    error = std::max(error, std::abs(p.y - earthFloor(p.x, p.z)));
+                    ++managed;
+                }
+            }
+        sites += managed > before;
+        maxBytes = std::max(maxBytes, bytes);
+    }
+    require(sites > size_t(starts) / 2 && managed > size_t(starts) * 64 && error < .0009,
+            "missing or floating lawn");
+    require(maxBytes <= 144 * 1024, "nine-tile plant budget");
+    std::cout << sites << " landscaped starts of " << starts << ", " << managed << " lawn clumps, " << maxBytes
+              << " peak bytes per nine tiles and " << error << " m maximum root error\n";
 }
 void atlas(std::filesystem::path data) {
     // Explicitly exercise the non-S3TC path, including both BC3 endpoint
@@ -168,13 +209,14 @@ void atlas(std::filesystem::path data) {
 }
 } // namespace
 int main(int argc, char** argv) {
-    if (argc != 2)
+    if (argc != 2 && (argc != 3 || std::string(argv[2]) != "--all"))
         return 1;
     atlas(argv[1]);
     surfaces(argv[1]);
     loadRelief(argv[1]);
     loadLunarStates(argv[1]);
     clearances();
+    lawns(argc == 3);
     auto rainforest = groundPoint({-60. * pi / 180., -4. * pi / 180.});
     auto desert = groundPoint({14. * pi / 180., 24. * pi / 180.});
     auto snow = groundPoint({86.925 * pi / 180., 27.989 * pi / 180.});

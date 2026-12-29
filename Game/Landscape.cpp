@@ -684,6 +684,56 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
                                       uint8_t(std::clamp(h * 100., 7., 251.)), uint8_t(shrub ? 2 : 3), rot[0],
                                       rot[1]});
             };
+            YardCover lawn;
+            // Keep the rural generator independent. Lawns grow in small
+            // irregular groups and leave the kerb, steps and walks clear.
+            if (lawn.cropBlock(x, z, width)) {
+                double dry = area.surfaceDryness();
+                for (int j = 0; j < edge; ++j)
+                    for (int i = 0; i < edge; ++i) {
+                        int k = j * samples + i;
+                        auto q = data[k];
+                        if (q.y < .53 || q.y > area.snow - 5. ||
+                            q.normal.x * q.normal.x + q.normal.z * q.normal.z > .178f)
+                            continue;
+                        int clearance = std::max({data.roads[k][2], data.roads[k + 1][2],
+                                                  data.roads[k + samples][2], data.roads[k + samples + 1][2]});
+                        if (clearance > -23)
+                            continue;
+                        // The one-metre material grid is also used to draw
+                        // the path. Check all cells under and around a root.
+                        double u = i * 2. + r.range(.25, 1.75), v = j * 2. + r.range(.25, 1.75);
+                        auto t = &lawn.pixels[(int(v) + 2) * lawn.width + (int(u) + 2)];
+                        unsigned sealed = 0;
+                        for (int row = -1; row <= 1; row++) {
+                            auto a = t + row * lawn.width;
+                            sealed = std::max<unsigned>(sealed, std::max({a[-1][0], a[0][0], a[1][0]}));
+                        }
+                        if (sealed > 4)
+                            continue;
+                        double sx = x + u, sz = z + v;
+                        double patch = noise(sx * .269, sz * .269) + .765 * noise(sx * .082, sz * .082);
+                        double density = saturate(.62 + .87 * patch - .508 * dry);
+                        int count = int(4.78 * density + r.next());
+                        if (!count)
+                            continue;
+                        double h = (.127 + .165 * density) * (.97 - .196 * dry);
+                        auto colour = uint8_t((1 + int(62. * saturate(dry - .143 * patch))) << 2);
+                        for (int n = 0; n < count; n++) {
+                            double a = u + r.range(-.38, .38), b = v + r.range(-.38, .38);
+                            if (a < 0. || b < 0. || int(a) != int(u) || int(b) != int(v))
+                                continue;
+                            // A rounded pad boundary may extend half a metre into
+                            // the empty neighbouring cell. Reserve 6 cm for clearance
+                            // and millimetre quantization without snapping to a line.
+                            a += .12 * (int(u) + .5 - a);
+                            b += .12 * (int(v) + .5 - b);
+                            tufts(a, b, h * r.range(.53, 1.16), false);
+                            tile.grass.back().kind |= colour;
+                        }
+                    }
+                return data;
+            }
             for (int j = 0; j < edge; ++j)
                 for (int i = 0; i < edge; ++i) {
                     const auto* q = &data[j * samples + i];
