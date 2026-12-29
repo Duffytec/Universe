@@ -28,6 +28,91 @@ void track(const Berth& b, const RoadPlan& way, V start, V end, bool dense) {
         ++probes;
     }
 }
+// Driver fixture for a live circuit. It uses only the route, the same
+// traffic poses that are drawn in the world and the current chassis state.
+// These inputs are never used by player vehicles in the game.
+Control follow(const Game& g, const RoadPlan& way, const RoadCue& cue) {
+    const auto& car = g.car;
+
+    double s = cue.progress;
+    auto at = [&](double d) {
+        V q = way.sample(d), dir = way.sample(d + 1.) - way.sample(d - 1.);
+        double lane = roadSample(q.x, q.z).width;
+        return q + right(azimuth(dir)) * (lane > 4.4 ? 1.92 : lane >= 3.45 ? 1.57 : .76);
+    };
+    double dist = cue.angle != 0. ? cue.distance : 100.;
+    double look = std::min(8.82, 4.6 + .34 * g.velocity);
+    V aim = at(s + look);
+    if (dist < 10. || (s > 6. && std::abs(wrap(azimuth(way.sample(s) - way.sample(s - 6.)) -
+                                               azimuth(way.sample(s + 10.) - way.sample(s)))) > .32)) {
+        double target = s + 6.2;
+        auto next = way.sample(target);
+        double lane = roadSample(next.x, next.z).width;
+        V f = way.sample(target + 3.) - way.sample(target - 3.);
+        double offset = lane >= 4.53 && dist > 5. ? 1.5 : .65;
+        aim = next + right(azimuth(f)) * offset;
+    }
+    auto after = way.sample(s + 15.), before = way.sample(s - 16.);
+    V outgoing = after - way.sample(s + 11.);
+    V incoming = way.sample(s - 12.) - before;
+    double tAngle = wrap(azimuth(outgoing) - azimuth(incoming));
+    bool risk = false;
+    for (int k = Traffic::count; k < g.traffic.total(); ++k) {
+        auto agent = g.traffic.pose(k);
+        if (std::abs(agent.pos.y - car.pos.y) < 2.3 && cos(agent.yaw - azimuth(outgoing)) < -.84 &&
+            flat(agent.pos, car.pos) < 26.)
+            risk = true;
+    }
+    if (risk && std::abs(tAngle) > .30) {
+        double advance = tAngle > 0. ? std::clamp(6.2 + 3.44 * (tAngle - 1.02), 5.1, 10.) : 5.22;
+        aim = way.sample(s + advance) + right(azimuth(outgoing)) * 1.57;
+    }
+    // Account for lock-to-lock steering time when entering an acute right turn.
+    double hold = 100.;
+    for (const auto& turn : way.turns)
+        if (turn.angle > 1.645 && s > turn.offset - 13. && s < turn.offset + 11.) {
+            double ahead = 8. + std::clamp((turn.angle - 1.64) * 5.7, 0., 3.7);
+            double pos = s + ahead;
+            V axis = way.sample(pos + 2.) - way.sample(pos - 2.);
+            aim = way.sample(pos) + right(azimuth(axis)) * 1.52;
+            hold = 2.97;
+        }
+    double err = wrap(azimuth(aim - car.pos) - car.yaw);
+    double speed = cue.distance < 29. && cue.angle != 0. ? 4.1 : 9.8;
+    if (risk && std::abs(tAngle) > .3)
+        speed = 3.25;
+    speed = std::min(hold, speed);
+    for (int k = Traffic::count; k < g.traffic.total(); ++k) {
+        auto agent = g.traffic.pose(k);
+        V delta = agent.pos - car.pos;
+        if (std::abs(delta.y) > 2.25)
+            continue;
+        auto ahead = forward(car.yaw), side = right(car.yaw);
+        double z = delta.Dot(ahead), x = std::abs(delta.Dot(side));
+        if (z <= 0. || z > 60. || x > 2.46)
+            continue;
+        double rate = g.traffic.speed(k) * std::max(0., cos(agent.yaw - car.yaw));
+        if (z < 10.5 && cos(agent.yaw - car.yaw) < -.84) {
+            if (x > 2.27)
+                continue;
+            // Pass a stopped oncoming vehicle slowly along the right verge.
+            if (g.traffic.speed(k) < .85 && g.velocity < 1.61 && delta.Dot(side) < -1.29 && z > 5.15) {
+                err = std::max(err, .38);
+                speed = std::min(speed, 1.25);
+                continue;
+            }
+        }
+        speed = std::min(speed, std::sqrt(rate * rate + 4.3 * std::max(0., z - 9.)));
+        if (z < 13. && rate > .01)
+            speed = std::min(speed, std::max(0., rate + .77 * (z - 9.2)));
+    }
+    Control c;
+    c.strafe = std::clamp(err * 3.85, -1., 1.);
+    c.move = std::clamp((speed - g.velocity) * .48, 0., 1.);
+    c.brake = speed < .17 ? .74 : std::clamp((g.velocity - speed - .16) * .34, .0, .71);
+
+    return c;
+}
 // Test pedals and steering only. Never place the vehicle on the next
 // waypoint. In isolation exercise every ramp with the normal tyre, water,
 // suspension and collision steps. Representative routes include traffic.
@@ -35,7 +120,7 @@ void drive(const Berth& b, const RoadPlan& way, bool live) {
     Game g;
     startExercise(g, Exercise::PortRoad);
     double yaw = azimuth(b.along);
-    g.car = {b.start + right(yaw) * .63, yaw};
+    g.car = {b.start + right(yaw) * (live ? 1.24 : .63), yaw};
     g.car.pos.y = g.floorAt(g.car.pos);
     g.body = g.car;
     g.traffic = Traffic{};
@@ -54,7 +139,7 @@ void drive(const Berth& b, const RoadPlan& way, bool live) {
         c.brake = std::clamp((g.velocity - speed - .16) * .34, .0, .71);
         auto prev = car.pos;
         if (live)
-            g.step(c);
+            g.step(follow(g, way, cue));
         else {
             g.groundForces(c, tick);
             g.earth += tick;
@@ -117,7 +202,7 @@ int main(int argc, char** argv) {
                   b, "missed chicane");
         if (full)
             drive(b, way, false);
-        if (live) {
+        if (live || full) {
             drive(b, way, true);
             ++samples;
         }
@@ -125,6 +210,6 @@ int main(int argc, char** argv) {
     std::cout << roundTrips << " round trips, " << routes / 1000. << " km, " << probes << " samples, " << drives
               << " drives (" << samples << " live), " << travelled / 1000. << " km driven, " << turns
               << " turns, peak vertical step " << worst << " m\n";
-    if (samples != 7 || (full && roundTrips < 193))
+    if (samples != (full ? roundTrips : 7) || (full && roundTrips < 193))
         return 1;
 }
