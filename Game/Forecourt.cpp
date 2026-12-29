@@ -219,28 +219,27 @@ bool Forecourt::sealed(V p, double margin) const {
     return false;
 }
 void YardCover::reset(V centre) {
-    origin = centre - V{side * .5, 0., side * .5};
-    pixels.assign(side * side, {});
+    crop(centre - V{side * .5, 0., side * .5}, side, side);
 }
 void YardCover::slab(V p, double hx, double hz, Finish finish) {
     p -= origin;
-    int l = std::max(0, int(std::round(p.x - hx))), r = std::min(side, int(std::round(p.x + hx)));
+    int l = std::max(0, int(std::round(p.x - hx))), r = std::min(width, int(std::round(p.x + hx)));
     if (l >= r)
         return;
-    int z0 = std::max(0, int(std::round(p.z - hz))), z1 = std::min(side, int(std::round(p.z + hz)));
+    int z0 = std::max(0, int(std::round(p.z - hz))), z1 = std::min(height, int(std::round(p.z + hz)));
     Pixel ink{255, uint8_t(finish)};
     for (int z = z0; z < z1; ++z)
-        std::fill(pixels.begin() + z * side + l, pixels.begin() + z * side + r, ink);
+        std::fill(pixels.begin() + z * width + l, pixels.begin() + z * width + r, ink);
 }
 void YardCover::paint(const CityPage& page) {
     // Iterate the overlap of the two grids. Even in a dense city this
     // touches at most 7 x 7 blocks per rebuild, plus a narrow strip on the page boundary.
     V d = origin - page.corner;
-    if (d.x + side + 8. < 0. || d.z + side + 8. < 0. || d.x - 8. >= townPitch || d.z - 8. >= townPitch)
+    if (d.x + width + 8. < 0. || d.z + height + 8. < 0. || d.x - 8. >= townPitch || d.z - 8. >= townPitch)
         return;
     auto bin = [](double x) { return std::clamp(int(std::floor(x / CityPage::step)), 0, CityPage::columns); };
-    int l = bin(d.x - 8.), r = bin(d.x + side + 8. - .001);
-    int t = bin(d.z - 8.), b = bin(d.z + side + 8. - .001);
+    int l = bin(d.x - 8.), r = bin(d.x + width + 8. - .001);
+    int t = bin(d.z - 8.), b = bin(d.z + height + 8. - .001);
     for (int row = t; row <= b && row < CityPage::columns; ++row)
         for (int col = l; col <= r && col < CityPage::columns; ++col) {
             int i = row * CityPage::columns + col;
@@ -267,9 +266,9 @@ void YardCover::paint(const CityPage& page) {
                         V p = way.centre - origin;
                         V rad = way.tangent * 46. + way.across * 3.4;
                         int x0 = std::max(0, int(floor(p.x - rad.x))),
-                            x1 = std::min(side, int(ceil(p.x + rad.x)));
+                            x1 = std::min(width, int(ceil(p.x + rad.x)));
                         int z0 = std::max(0, int(floor(p.z - rad.z))),
-                            z1 = std::min(side, int(ceil(p.z + rad.z)));
+                            z1 = std::min(height, int(ceil(p.z + rad.z)));
                         unsigned material = uint8_t(way.freight        ? Finish::Asphalt
                                                     : (way.seed & 16u) ? Finish::Paver
                                                                        : Finish::Concrete);
@@ -278,7 +277,7 @@ void YardCover::paint(const CityPage& page) {
                                 V q = V{x + .5, 0., z + .5} - p;
                                 double across = q.Dot(way.across) - way.offset(q.Dot(way.tangent));
                                 double f = saturate(Greenway::halfWidth + .58 - std::abs(across));
-                                auto& pixel = pixels[z * side + x];
+                                auto& pixel = pixels[z * width + x];
                                 if (f * 255 > pixel[0])
                                     pixel = {uint8_t(round(f * 255)), uint8_t(round(f * material))};
                             }
@@ -303,9 +302,9 @@ void YardCover::paint(const Berth& b) {
     V finish = b.end - origin;
     double r = std::sqrt(b.reciprocal);
     int l = std::max(0, int(std::min(delta.x, finish.x) - 28.));
-    int w = std::min(side, int(std::max(delta.x, finish.x) + 28.));
+    int w = std::min(width, int(std::max(delta.x, finish.x) + 28.));
     int t = std::max(0, int(std::min(delta.z, finish.z) - 28.));
-    int h = std::min(side, int(std::max(delta.z, finish.z) + 28.));
+    int h = std::min(height, int(std::max(delta.z, finish.z) + 28.));
     for (int z = t; z < h; ++z) {
         double v = z + .5 - delta.z;
         for (int x = l; x < w; ++x) {
@@ -317,7 +316,7 @@ void YardCover::paint(const Berth& b) {
             double limit = apron(along);
             if (across > limit + 1.)
                 continue;
-            auto& pixel = pixels[z * side + x];
+            auto& pixel = pixels[z * width + x];
             if (pixel[0] && across > 6.)
                 continue;
             // Store fractional coverage in both channels for oblique

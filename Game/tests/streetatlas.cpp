@@ -40,9 +40,67 @@ void paint(std::vector<Pixel>& dst, V centre, const CityPage& page) {
         }
     }
 }
+void nearPaving() {
+    YardWindow ring;
+    constexpr int dim = YardWindow::extent, side = YardWindow::span;
+    std::vector<Pixel> image(dim * dim, Pixel{255, 255});
+    std::vector<V> targets{{32592., 0., -47120.}, {-1243536., 0., -2634704.}, {339792., 0., 1690960.}};
+    for (auto& b : berths())
+        if (b.port == 951 || b.port == 1074)
+            targets.push_back(b.start);
+    size_t probes = 0, incremental = 0, full = 0;
+    for (auto site : targets) {
+        V start{round(site.x / 64.) * 64., 0., round(site.z / 64.) * 64.};
+        for (int i = 0; i < 38; ++i) {
+            V centre = start + V(64. * (i % 11), 0., 64. * ((i * 2) % 13));
+            if (i >= 32)
+                centre = start + V(0., 0., -64. * std::min(4, i - 32));
+            auto pages = cityPages(centre, 580.);
+            YardCover reference;
+            reference.reset(centre);
+            for (auto& p : pages)
+                reference.paint(*p);
+            for (auto& b : berths())
+                if (b.nearby(centre.x, centre.z, 960.))
+                    reference.paint(b);
+            size_t bytes = 0;
+            bool scroll = ring.live && flat(ring.centre, centre) < 182.;
+            ring.update(pages, centre, [&](int x, int y, int w, int h, const Pixel* data) {
+                require(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= dim && y + h <= dim && w * h <= 32768,
+                        "bad yard transfer");
+                for (int j = 0; j < h; ++j)
+                    std::copy_n(data + j * w, w, image.data() + (j + y) * dim + x);
+                bytes += w * h * 2;
+            });
+            if (scroll) {
+                incremental += bytes;
+                full += side * side * 2;
+            }
+            if (i == 37)
+                require(bytes == 0, "stationary yard update");
+            for (int y = 0; y < dim; ++y) {
+                int z = (y - 1 + side - ring.z) % side;
+                for (int x = 0; x < dim; ++x) {
+                    int u = (x - 1 + side - ring.x) % side;
+                    if (image[y * dim + x] != reference.pixels[z * side + u]) {
+                        std::cerr << std::fixed << "at " << centre.x + u - side / 2 << ","
+                                  << centre.z + z - side / 2 << " step " << i << " pixel " << x << "," << y
+                                  << "\n";
+                        throw std::runtime_error("yard wrap");
+                    }
+                }
+            }
+            probes += dim * dim;
+        }
+    }
+    require(full > 0 && incremental < .37 * full, "yard transfer budget");
+    std::cout << probes << " yard and gutter samples, " << incremental << "/" << full
+              << " incremental/full bytes on short moves\n";
+}
 } // namespace
 int main(int argc, char** argv) {
     loadRelief(argc > 1 ? argv[1] : "Game/data");
+    nearPaving();
     StreetAtlas view;
     std::vector<Pixel> image(edge * StreetAtlas::rows, Pixel{255, 255});
     std::vector<Pixel> full(edge * edge);

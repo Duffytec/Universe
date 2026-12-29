@@ -48,6 +48,13 @@ struct YardCover {
     using Image = std::vector<Pixel>;
     Image pixels;
     V origin;
+    int width = side, height = side;
+    void crop(V corner, int w, int h) {
+        origin = corner;
+        width = w;
+        height = h;
+        pixels.assign(w * h, {});
+    }
     void reset(V centre);
     void paint(const CityPage& page);
     void paint(const Berth& berth);

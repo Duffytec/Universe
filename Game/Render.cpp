@@ -1010,38 +1010,24 @@ void Render::shadeStreets(const Scene::Urban& cache, V eye) {
         return std::max(std::abs(p.x - eye.x), std::abs(p.z - eye.z)) >= extent;
     };
     const bool far = !streetArea || stale(streetCentre, 471.);
-    const bool close = far || stale(yardCentre, 88.);
-    if (!close)
+    const bool close = !yardAtlas.live || stale(yardAtlas.centre, 88.);
+    if (!far && !close)
         return;
     constexpr int edge = StreetAtlas::edge, base = StreetAtlas::rows;
     static_assert(edge == streetSpan / 8 && base == 962 && YardCover::side == 576, "pavingMap UV layout");
     glActiveTexture(GL_TEXTURE11);
     if (!streetArea) {
         streetArea =
-            texture(GL_RG8, GL_UNSIGNED_BYTE, GL_RG, edge, base + YardCover::side, nullptr, false, false);
+            texture(GL_RG8, GL_UNSIGNED_BYTE, GL_RG, edge, base + YardWindow::extent, nullptr, false, false);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     } else
         glBindTexture(GL_TEXTURE_2D, streetArea);
-    // Lower part of the same texture holds the high-resolution yard
-    // plan. An update transfers 648 KiB after crossing the inner belt.
-    yardCentre = {std::round(eye.x / 64.) * 64., 0., std::round(eye.z / 64.) * 64.};
-    YardCover local;
-    local.reset(yardCentre);
-    for (auto& page : cache.pages)
-        local.paint(*page);
-    for (const auto& berth : berths())
-        if (berth.nearby(eye.x, eye.z, 960.))
-            local.paint(berth);
-    // Keep uploads within the same transfer size as the terrain tiles.
-    // Large single transfers can force the driver to drain the GPU queue.
-    auto rows = [](int y, int width, int height, const std::array<uint8_t, 2>* data) {
-        const int strip = 32768 / width;
-        for (int j = 0; j < height; j += strip) {
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y + j, width, std::min(strip, height - j), GL_RG,
-                            GL_UNSIGNED_BYTE, data + j * width);
-        }
-    };
-    rows(base, YardCover::side, YardCover::side, local.pixels.data());
+    if (close) {
+        V focus{std::round(eye.x / 64.) * 64., 0., std::round(eye.z / 64.) * 64.};
+        yardAtlas.update(cache.pages, focus, [](int x, int y, int w, int h, const YardCover::Pixel* data) {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, x, base + y, w, h, GL_RG, GL_UNSIGNED_BYTE, data);
+        });
+    }
     if (!far) {
         glActiveTexture(GL_TEXTURE0);
         return;
@@ -1052,8 +1038,8 @@ void Render::shadeStreets(const Scene::Urban& cache, V eye) {
     for (auto& page : cache.pages)
         crossings.project(*page, streetCentre);
     crossings.markings(streetCentre);
-    static_assert(YardCover::side + Junctions::side <= edge);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, YardCover::side, base, Junctions::side, Junctions::side, GL_RG,
+    static_assert(YardWindow::extent + Junctions::side <= edge);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, YardWindow::extent, base, Junctions::side, Junctions::side, GL_RG,
                     GL_UNSIGNED_BYTE, crossings.grid.data());
     streetAtlas.update(cache.pages, streetCentre,
                        [](int x, int y, int w, int h, const StreetAtlas::Pixel* data) {
@@ -1931,7 +1917,8 @@ void Render::drawLand(const Game& g, const View& v, int pass, V lx, V ly) {
         V delta = streetCentre - shift;
         bool active = !g.site() && surroundings;
         pr.set("streetGrid", active ? V(delta.x, delta.z, 1. / streetSpan) : V{});
-        pr.set("yardGrid", float(yardCentre.x - shift.x), float(yardCentre.z - shift.z));
+        pr.set("yardGrid", float(yardAtlas.centre.x - shift.x), float(yardAtlas.centre.z - shift.z));
+        pr.set("yardPhase", float(yardAtlas.x), float(yardAtlas.z));
         pr.set("streetPhase", streetAtlas.phaseX(), streetAtlas.phaseZ());
         sample(11, active ? streetArea : 0);
         V root = grove.rootCentre - shift;

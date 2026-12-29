@@ -12,12 +12,12 @@ uniform sampler2D pavingMap,rootMap;
 uniform vec3 rootGrid;
 uniform sampler2DArray horizonLeaves;
 uniform vec3 streetGrid;
-uniform vec2 yardGrid,streetPhase;
+uniform vec2 yardGrid,streetPhase,yardPhase;
 vec2 pavementAt(vec2 uv){
     // Keep the same world-space phase when the atlas rolls forward.
     // One copied row at either end spans the vertical filtering seam.
     vec2 p=uv+streetPhase;
-    return textureLod(pavingMap,vec2(p.x,(1.+fract(p.y)*960.)/1538.),0.).rg;
+    return textureLod(pavingMap,vec2(p.x,(1.+fract(p.y)*960.)/1540.),0.).rg;
 }
 uint plotSeed(ivec2 cell){
     uvec2 c=uvec2(cell);
@@ -550,7 +550,7 @@ void main(){
             float side=east?-sign(q.x)*q.y:sign(q.y)*q.x;
             int gate=east?(q.x<0.?1:2):(q.y<0.?4:8);
             if(s>3.05 && abs(side)<2.875 && max(abs(cell.x),abs(cell.y))<15.){
-                ivec2 node=ivec2(round(texelFetch(pavingMap,ivec2(cell)+ivec2(592,978),0).rg*255.));
+                ivec2 node=ivec2(round(texelFetch(pavingMap,ivec2(cell)+ivec2(594,978),0).rg*255.));
                 if((node.x&gate)!=0){
                     bool crossing=(node.y&8)!=0;
                     bool through=(node.y&(east?1:2))!=0;
@@ -651,7 +651,9 @@ void main(){
         if(streetGrid.z>0. && dist<199. && P.y>.05){
             vec2 yard=P.xz-yardGrid;
             if(max(abs(yard.x),abs(yard.y))<286.5){
-                vec2 uv=(yard+vec2(288.,1250.))/vec2(960.,1538.);
+                vec2 pixel=yard+288.+yardPhase;
+                pixel-=576.*step(vec2(576.),pixel);
+                vec2 uv=(pixel+vec2(1.,963.))/vec2(960.,1540.);
                 vec2 code=textureLod(pavingMap,uv,0.).rg;
                 if(code.r>.02){
                     float weight=smoothstep(.035,.973,code.r)*(1.-road)*(1.-smoothstep(127.,198.,dist));

@@ -232,7 +232,8 @@ struct Render {
     StreetAtlas streetAtlas;
     GLuint streetArea = 0;
     bool surroundings = false, streamStreets = true;
-    V streetCentre{}, yardCentre{};
+    YardWindow yardAtlas;
+    V streetCentre{};
     void shadeStreets(const Scene::Urban&, V);
     GLuint skyline = 0, snow = 0, landscape = 0, atlas = 0, spectrum = 0;
     // One 16-bit pattern, reused at the base vertex of each visible patch.

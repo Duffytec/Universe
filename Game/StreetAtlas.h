@@ -1,5 +1,6 @@
 #pragma once
-#include "Quarters.h"
+#include "Forecourt.h"
+#include "Wharf.h"
 
 namespace tide {
 // A 96 m lot takes up a 12 by 12 square in the distant pavement and
@@ -112,6 +113,59 @@ struct StreetAtlas {
             }
         }
         ready = true;
+    }
+};
+// Ring of one-metre yard pixels below the regional atlas. A rectangle
+// begins whenever source coordinates wrap or enter previously unseen
+// ground. The one-pixel fringe is sampled by the hardware bilinear filter.
+struct YardWindow {
+    static constexpr int span = YardCover::side, extent = span + 2;
+    struct Band {
+        int start, source, length;
+        bool fresh;
+    };
+    struct Split {
+        // At most two wraps and two freshness transitions.
+        std::array<Band, 5> list{};
+        int used = 0;
+        Split(int delta, int& offset) {
+            offset = std::abs(delta) >= span ? 0 : (offset + delta + span) % span;
+            for (int i = -1; i <= span; ++i) {
+                int source = (i - offset + span) % span;
+                const bool fresh = source + delta < 0 || source + delta >= span;
+                if (used && source && fresh == list[used - 1].fresh)
+                    ++list[used - 1].length;
+                else
+                    list[used++] = {i + 1, source, 1, fresh};
+            }
+        }
+    };
+    V centre{};
+    bool live = false;
+    int x = 0, z = 0;
+    template <class Upload>
+    void update(const std::vector<std::shared_ptr<const CityPage>>& pages, V focus, Upload upload) {
+        Split u(live ? int(std::lround(focus.x - centre.x)) : span, x);
+        Split v(live ? int(std::lround(focus.z - centre.z)) : span, z);
+        centre = focus;
+        live = true;
+        YardCover patch;
+        for (int j = 0; j < v.used; ++j)
+            for (int i = 0; i < u.used; ++i) {
+                auto a = u.list[i], b = v.list[j];
+                if (!a.fresh && !b.fresh)
+                    continue;
+                patch.crop(focus + V(a.source - .5 * span, 0., b.source - .5 * span), a.length, b.length);
+                for (auto& page : pages)
+                    patch.paint(*page);
+                for (auto& berth : berths())
+                    if (berth.nearby(focus.x, focus.z, 960.))
+                        patch.paint(berth);
+                const int strip = 32768 / a.length;
+                for (int k = 0; k < b.length; k += strip)
+                    upload(a.start, b.start + k, a.length, std::min(strip, b.length - k),
+                           patch.pixels.data() + k * a.length);
+            }
     }
 };
 } // namespace tide
