@@ -112,6 +112,7 @@ float visibility(float cosine){
 #ifndef HEIGHTFIELD
 flat in vec3 faceData;
 #include "facade.glsl"
+#include "lettering.glsl"
 #endif
 uniform vec3 cabinLight,dial,ram;
 uniform float eclipse;
@@ -334,34 +335,7 @@ void main(){
         spec=.034;
         shine=12.;
     }else if(kind==56){
-        // A fascia remains metal on its returns. Full-width enamel
-        // lettering is isolated from the neighbouring titles at lower mips.
-        vec2 dim=max(faceData.xy,vec2(.001));
-        vec2 p=modelPos.xy;
-        vec2 edge=min(p,dim-p);
-        vec2 fw=max(fwidth(p),vec2(.001));
-        float rim=1.-smoothstep(.014,.036+fw.y,min(edge.x,edge.y));
-        float runoff=texture(noiseMap,p*vec2(.337,.19)).r;
-        base*=.91+.19*runoff-.284*rim;
-        if(dim.x>1. && dim.y>.23&&abs(n.y)<.35){
-            int code=int(faceData.z);
-            int page=code/16;
-            vec2 uv=(p-dim*.5)/vec2(min(dim.x,4.28*dim.y),dim.y)+.5;
-            uv.x=1.-uv.x;
-            vec2 start=vec2(float((code/8)&1)*.5,float(7-(code&7))*.125);
-            vec2 t=vec2(.5,.125);
-            vec2 uvDx=dFdx(uv)*t,uvDy=dFdy(uv)*t;
-            vec2 inner=clamp(uv,vec2(.022,.09),vec2(.978,.91));
-            vec3 address=vec3(start+inner*t,float(textureSize(wallColor,0).z+page));
-            float ink=textureGrad(wallGlass,address,uvDx,uvDy).r;
-            float visible=(1.-smoothstep(.055,.196,fw.y/dim.y))*(1.-smoothstep(59.,105.,dist));
-            ink*=visible*(1.-smoothstep(.476,.501,abs(uv.x-.5)));
-            vec3 letter=vec3(.988,.959,.839);
-            base=mix(base,letter,ink);
-            light+=letter*ink*(.233+(1.-day)*.468);
-            float pin=lineAA(abs(p.y-.5*dim.y)-dim.y*.413,.011,.5*fw.y);
-            base+=vec3(.297,.269,.189)*pin*visible;
-        }
+        shopPanel(base,light,day,dist,n);
         spec=.087;shine=38.;
     }else if(kind==57){
         // Painted timber leaf, raised stiles and recessed slats.

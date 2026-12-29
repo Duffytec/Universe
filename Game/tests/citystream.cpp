@@ -675,6 +675,65 @@ void checkDocks() {
     std::cout << stations << " rooftop rings, " << panels << " panel contacts and " << landed
               << " charging flights\n";
 }
+void checkLettering() {
+    Scene scene;
+    unsigned boards = 0, blades = 0, lit = 0, rightToLeft = 0, upright = 0;
+    auto wide = [](F v) { return V(v.x, v.y, v.z); };
+    auto half = [](const Instance& i) {
+        auto mag = [](F v) { return V(std::abs(v.x), std::abs(v.y), std::abs(v.z)); };
+        return (mag(i.x) + mag(i.y) + mag(i.z)) * .5;
+    };
+    // Check final instance buffers, including the sign's exposed face and
+    // the bracket pair. Construct a new cell at all three detail settings.
+    for (V eye : {V{32356., 4., -46568.}, V{34477., 6., -46918.}, V{5135236., 191., -6658195.},
+                  V{6040786., 147., -3272603.}, V{336536., 11., 1693511.}}) {
+        for (int quality : {0, 1, 2}) {
+            visit(scene, eye, quality, false);
+            auto& city = scene.urban;
+            for (auto& i : city.parts) {
+                if (int(i.mat + .5f) != Fascia)
+                    continue;
+                ++boards;
+                unsigned code = unsigned((i.mat - 56.f) * 65536 + .5);
+                unsigned region = (code >> 3) & 15u, style = (code >> 10) & 7u;
+                if (style >= 3 && style <= 6)
+                    ++lit;
+                if (region == 8)
+                    ++rightToLeft;
+                if (!(code & 8192u))
+                    continue;
+                ++blades;
+                upright += region == 1;
+                require(quality > 0 && i.y.y > .48 && (i.y.y > 1.) == (region == 1), "blade detail");
+                auto a = wide(i.center), r = half(i);
+                unsigned bracket = 0;
+                bool matching = false;
+                for (auto& b : city.parts) {
+                    if (&b == &i)
+                        continue;
+                    V d = wide(b.center) - a;
+                    if (std::abs(d.x) > 10. || std::abs(d.y) > 5. || std::abs(d.z) > 10.)
+                        continue;
+                    if (int(b.mat + .5f) == Fascia) {
+                        unsigned mate = unsigned((b.mat - 56.f) * 65536 + .5);
+                        if ((mate & 0x23ffu) == (code & 0x3ffu) && std::abs(wide(i.z).Dot(wide(b.z))) < .001)
+                            matching = true;
+                    }
+                    V radii = r + half(b);
+                    if (std::abs(d.x) + .004 < radii.x && std::abs(d.y) + .004 < radii.y &&
+                        std::abs(d.z) + .004 < radii.z) {
+                        require(b.mat == Metal && std::abs(b.y.y - .096) < .001, "sign through fixture");
+                        ++bracket;
+                    }
+                }
+                require(bracket == 1 && matching, "unmounted or mismatched shop sign");
+            }
+        }
+    }
+    std::cout << boards << " fascias, " << blades << " matched blades, " << upright << " vertical, " << lit
+              << " neon, " << rightToLeft << " Arabic\n";
+    require(boards > 40 && lit > 5 && blades > 5 && rightToLeft && upright, "missing shop signs");
+}
 void checkFittings() {
     // Start at the rendered transform, not at the procedural collision
     // shape. A missing batch, the wrong face or a flipped bay must fail.
@@ -950,6 +1009,7 @@ int main(int argc, char** argv) {
     checkPlant();
     checkParkland();
     checkFittings();
+    checkLettering();
     const V sh{32592., 15., -47120.}, bk{-1243536., 25., -2634704.}, x{1., 0., 0.}, z{0., 0., 1.};
     for (V p : {sh, bk, V{.0, 2., .0}, V{339792., 24., 1690960.}}) {
         Scene s;

@@ -140,7 +140,9 @@ void main(){
                       fract(length(ax)*.917+length(az)*.397+h*.311));
         // Keep the address code flat through clipping. Per-fragment
         // interpolation could change a title at the edge of a triangle.
-        if(floor(material.w+.5)==56.) faceData.z=floor(fract(material.w)*512.+.5);
+        // Quarter of the interval between trades selects a second bay.
+        if(floor(material.w+.5)==47.) faceData.z=fract(faceData.z+1.693*fract(material.w*32.));
+        if(floor(material.w+.5)==56.) faceData.z=floor(fract(material.w)*65536.+.5);
         // Slope-local metres from the eave, including the triangular hip ends.
         if((material.w==49.||material.w==50.) && normal.y>.01){
             bool end=abs(normal.x)>.5;

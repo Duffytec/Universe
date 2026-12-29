@@ -47,8 +47,8 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
             s.insert(s.find('\n') + 1, "#define TIDAL_GRID\n");
         for (const std::string include :
              {"stellar.glsl", "optics.glsl", "waves.glsl", "swash.glsl", "ocean.glsl", "air.glsl",
-              "throat.glsl", "lola.glsl", "survey.glsl", "facade.glsl", "skyline.glsl", "lamps.glsl",
-              "depth.glsl", "horizon.glsl", "gantry.glsl"}) {
+              "throat.glsl", "lola.glsl", "survey.glsl", "facade.glsl", "lettering.glsl", "skyline.glsl",
+              "lamps.glsl", "depth.glsl", "horizon.glsl", "gantry.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)

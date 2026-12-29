@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1491;
+constexpr int lastScene = 1531;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -2320,7 +2320,7 @@ Game scene(int n) {
         startExercise(g, Exercise::Backstreet, visits[n - 1241]);
         g.toastTime = 0.;
     }
-    if (n >= 1227 && n < 1235) {
+    if ((n >= 1227 && n < 1235) || (n >= 1492 && n <= 1531)) {
         struct Counter {
             V foot, focus;
             double hour;
@@ -2335,7 +2335,34 @@ Game scene(int n) {
             {{9734683.68, 43.9993, -4592913}, {9734677, 46.99, -4592932.99}, 15.375},
             {{336676.32, 15.6837, 1691692.95}, {336682, 18.24, 1691706.99}, 11.8125},
         };
-        auto s = spot[n - 1227];
+        auto s = spot[n >= 1492 ? (n - 1492) % 8 : n - 1227];
+        if (n >= 1508) {
+            struct Profile {
+                V sign, normal;
+            };
+            const Profile frontage[] = {{{34376.485, 6.217, -46935.96}, {-1, 0., 0}},
+                                        {{34521, 6.648, -46872.393}, {0, 0., -1}},
+                                        {{34480.107, 6.398, -46722}, {-1, 0., 0}},
+                                        {{34551.393, 5.898, -46628}, {1, 0., 0}},
+                                        {{34343.28, 5.967, -46485.515}, {0, 0., -1}},
+                                        {{34356.393, 6.398, -46437}, {1, 0., 0}},
+                                        {{5138095.515, 38.467, -6651836.29}, {1, 0., 0}},
+                                        {{5137870.14, 40.967, -6651960.015}, {0, 0., -1}},
+                                        {{-1245879.515, 5.717, -2632717.947}, {-1, 0., 0}},
+                                        {{336536, 11.398, 1693511.607}, {0, 0., -1}},
+                                        {{336556.46, 12.217, 1693807.985}, {0, 0., -1}},
+                                        {{6040791.015, 146.717, -3272784.79}, {1, 0., 0}}};
+            auto q = frontage[(n - 1508) % 12];
+            s.focus = q.sign - V(0., .568, 0.);
+            s.foot = q.sign + q.normal * 8.83 + q.normal.Cross(V(0., 1., 0.)) * 3.67;
+            s.foot.y = surfaceHeight(0, s.foot.x, s.foot.z);
+            s.hour = n < 1520 ? 21.02 : 14.15;
+        } else if (n >= 1492) {
+            V direction = unit(s.focus - s.foot);
+            s.foot += V(direction.x, 0., direction.z) * 5.27;
+            if (n < 1500)
+                s.hour = 20.87;
+        }
         V eye = s.foot + V(0., 1.68, 0.);
         V aim = unit(s.focus - eye);
         g = Game{};

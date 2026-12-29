@@ -28,8 +28,8 @@ FONTS = {
 # population centre chooses a visual preset only, not a language boundary.
 STOCK = [
     ("sc", "", "BAKERY|COFFEE|Market|LAUNDRY|Bike Works|BOOKS|Hardware|Flowers"),
-    ("sc", "CHN", "巷口面包房|咖啡小馆|生鲜超市|四季洗衣|单车维修|街角书店|五金建材|鲜花店"),
-    ("jp", "JPN", "町のパン屋|喫茶店|青果店|クリーニング|自転車店|書店|金物店|生花店"),
+    ("sc", "CHN", "面包房|咖啡馆|生鲜超市|洗衣店|单车行|书店|五金建材|花坊"),
+    ("jp", "JPN", "パン屋|喫茶店|青果店|クリーニング|自転車店|書店|金物店|生花店"),
     ("kr", "KOR", "제과점|커피|식품점|세탁소|자전거|서점|철물점|꽃집"),
     ("devanagari", "IND", "बेकरी|चाय घर|किराना|धुलाई|साइकिल|किताबें|हार्डवेयर|फूल घर"),
     ("thai", "THA", "ขนมปัง|กาแฟ|ร้านค้า|ซักรีด|จักรยาน|หนังสือ|เครื่องมือ|ร้านดอกไม้"),
@@ -45,6 +45,28 @@ STOCK = [
     ("sc", "ITA SMR", "PANE|CAFFÈ|Alimentari|Lavanderia|Bici|Libreria|Ferramenta|Fiori"),
     ("sc", "RUS", "ХЛЕБ|КОФЕ|Продукты|Прачечная|Велосервис|КНИГИ|Мастерская|ЦВЕТЫ"),
     ("sc", "NLD", "Bakkerij|Koffie|MARKT|Wasserij|Fietsen|Boeken|IJzerwaren|Bloemen"),
+]
+
+# Short, fictional names form a second mask shared by all eight businesses.
+# Two Han characters fit the same cell as a connected Arabic word. Never
+# mirror a shaped glyph run. The shader swaps whole runs for Arabic signs.
+NAMES = [
+    "Ash|Cove|Moss|Vale|Pine|Loft|Fern|Orla",
+    "青禾|云栖|永安|东门|春和|山海|松鹤|锦里",
+    "青空|みや|桜木|山川|月見|花野|みどり|港町",
+    "별빛|봄날|푸른|미소|하늘|소담|나무|다온",
+    "तारा|दीप|नील|चाँद|नदी|किरण|सुबह|कमल",
+    "พิม|ดาว|จันทร์|บ้าน|สุข|เมฆ|ฟ้า|ขวัญ",
+    "Sen|Mai|An|Sơn|Mây|Hạ|Nắng|Bến",
+    "Pagi|Raya|Awan|Biru|Sari|Ayu|Jati|Nusa",
+    "نور|دار|ندى|ورد|موج|صفا|بدر|نهر",
+    "Eck|West|Blau|Hof|Berg|Heim|Ost|Wald",
+    "Lune|Joli|Rêve|Lys|Azur|Port|Bois|Rose",
+    "Sol|Cielo|Luz|Río|Oro|Nube|Mar|Flor",
+    "Lua|Flor|Sul|Sol|Azul|Boa|Mar|Serra",
+    "Luna|Faro|Alba|Oro|Mare|Sole|Riva|Vela",
+    "Мир|Юг|Лес|Сад|Дом|Маяк|Снег|Луч",
+    "Eik|Zon|Plein|Dijk|Ster|Linde|West|Duin",
 ]
 
 
@@ -82,10 +104,16 @@ def lettering(cache):
         face.set_variation_by_axes([685 if axis["name"] == b"Weight" else axis["default"]
                                     for axis in face.get_variation_axes()])
         fonts[style] = face
-    for layer in range(8):
+    assert len(NAMES) == len(STOCK) == 16
+    for layer in range(12):
         page = Image.new("L", (256, 256))
-        for col in range(2):
-            face, _, titles = STOCK[2 * layer + col]
+        mark = layer >= 8
+        width = 64 if mark else 128
+        for col in range(256 // width):
+            index = (layer - 8) * 4 + col if mark else layer * 2 + col
+            face, _, titles = STOCK[index]
+            if mark:
+                titles = NAMES[index]
             font = fonts[face]
             assert len(titles.split("|")) == 8
             for i, title in enumerate(titles.split("|")):
@@ -93,8 +121,8 @@ def lettering(cache):
                 label = Image.new("L", (r - x + 4, b - y + 4))
                 ImageDraw.Draw(label).text((2 - x, 2 - y), title, font=font, fill=255)
                 label = label.crop(label.getbbox())
-                label.thumbnail((118, 22), Image.Resampling.LANCZOS)
-                page.paste(label, (col * 128 + 64 - label.width // 2, i * 32 + 16 - label.height // 2))
+                label.thumbnail((width - 10, 22), Image.Resampling.LANCZOS)
+                page.paste(label, (col * width + width // 2 - label.width // 2, i * 32 + 16 - label.height // 2))
         yield page
 
 
@@ -125,10 +153,10 @@ def main():
         raise RuntimeError("Pillow needs libraqm")
     args.font_cache.mkdir(exist_ok=True, parents=True)
     tags = tables(args.places)
-    data = bytearray(struct.pack("<8sI", b"FTSHOP01", len(tags))) + tags
+    data = bytearray(struct.pack("<8sI", b"FTSHOP02", len(tags))) + tags
     sheets = list(lettering(args.font_cache))
     if args.proof:
-        sheet = Image.new("L", (1024, 512))
+        sheet = Image.new("L", (1024, 768))
         for i, page in enumerate(sheets):
             sheet.paste(page, ((i % 4) * 256, (i // 4) * 256))
         sheet.save(args.proof)

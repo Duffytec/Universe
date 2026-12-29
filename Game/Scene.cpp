@@ -2,6 +2,7 @@
 #include "Forecourt.h"
 #include "RoofPlant.h"
 #include "Streetfront.h"
+#include "Signs.h"
 #include "Greenway.h"
 #include "Verge.h"
 #include "PowerWay.h"
@@ -530,7 +531,24 @@ void threshold(Model& m, const Forecourt& plan, const Parcel& lot, V frame, bool
     V trim = (id & 16u) ? mix(frame, iron, .49) : iron;
     V canopy = civic ? mix(V(.137, .24, .214), V(.306, .301, .246), ((id >> 8) & 31u) / 31.) : trim;
     m.box({0., head * .5, -.052}, {bay + .39, head + .162, .197}, trim);
-    m.box({0., head * .5, -.151}, {bay, head - .173, .045}, single ? ink : glass, single ? Metal : ShopGlass);
+    // Wide retail units keep a real entrance. Fit a shorter run of
+    // displays either side, with independent returns and lighting, instead
+    // of stretching a single 6.48 m room through the sliding doors.
+    const bool broad = civic && detail && bay > 9.1;
+    const double entry = broad ? std::min(3.21, bay * .243) : bay;
+    m.box({0., head * .5, -.151}, {entry, head - .173, .045}, single ? ink : glass, single ? Metal : ShopGlass);
+    if (civic) {
+        const float code = float(((lot.id >> 10) & 7u) + 1) / 32.f;
+        if (broad) {
+            const double run = .5 * (bay - entry);
+            for (int side : {-1, 1}) {
+                m.box({side * .5 * (run + entry), head * .5, -.151}, {run, head - .173, .045}, glass,
+                      ShopGlass);
+                m.list[Box].back().mat += code + (side < 0 ? .0078125f : 0.f);
+            }
+        } else
+            m.list[Box].back().mat += code;
+    }
     m.box({0., head + .162, -.696}, {bay + .736, .185, 1.536}, canopy, GravelRoof);
     m.box({0., .091, -.771}, {door + .793, .185, 1.551}, V(.514, .495, .467), PavementSlab);
     if (!detail)
@@ -543,9 +561,19 @@ void threshold(Model& m, const Forecourt& plan, const Parcel& lot, V frame, bool
         m.box({-1.45, 1.327, -.204}, {.57, .812, .434}, frame, Weatherboard);
     } else {
         int divisions = civic ? std::clamp(int(bay / 2.12), 4, 10) : 2;
-        for (int j = 0; j <= divisions; ++j) {
-            double x = bay * (double(j) / divisions - .5);
-            m.box({x, head * .5, -.218}, {.096, head, .179}, trim);
+        if (broad) {
+            int panes = std::max(2, divisions / 2 - 1);
+            m.box({0., head * .5, -.218}, {.096, head, .179}, trim);
+            for (int side : {-1, 1})
+                for (int j = 0; j <= panes; ++j) {
+                    double x = .5 * side * (entry + (bay - entry) * (double(j) / panes));
+                    m.box({x, head * .5, -.218}, {.096, head, .179}, trim);
+                }
+        } else {
+            for (int j = 0; j <= divisions; ++j) {
+                double x = bay * (double(j) / divisions - .5);
+                m.box({x, head * .5, -.218}, {.096, head, .179}, trim);
+            }
         }
         m.box({0., head * .816, -.234}, {bay, .103, .117}, trim);
         m.box({0., .282, -.204}, {bay, .186, .176}, zinc);
@@ -760,9 +788,30 @@ void worksRoof(Model& home, const Parcel& lot, bool detailed, int quality) {
 // The two wings leave the occupied entrance, ramp and porch intact.
 // The fractional part is exactly representable in the existing instance
 // attribute. Language and trade are attached to the building, not the camera.
-void nameplate(Model& m, V p, double width, double height, V pigment, unsigned language, unsigned trade) {
-    m.box(p, {width, height, .082}, pigment, Fascia);
-    m.list[Box].back().mat += float((language << 3) | (trade & 7u)) / 512.f;
+void nameplate(Model& m, V p, double width, double height, V pigment, Signs::Board board) {
+    if (board.finish == Signs::Lacquer)
+        pigment = board.language == 1 ? V(.563, .105, .076) : V(.314, .131, .069);
+    else if (board.finish == Signs::Porcelain)
+        pigment = mix(pigment, V(.938, .901, .776), .857);
+    else if (board.finish >= Signs::Marquee)
+        pigment = mix(pigment, V(.052, .079, .094), .737);
+    m.box(p, {width, height, board.projecting ? .133 : .082}, pigment, Fascia, Box,
+          board.projecting ? .5 * pi : 0.);
+    m.list[Box].back().mat += board.fraction();
+}
+void shopBlade(Model& m, V mounting, V pigment, Signs::Board board) {
+    // Facing along the pavement. Both sides share one readable mask.
+    const bool upright = board.language == 1;
+    const double w = upright ? .609 : .924, h = upright ? 1.258 : .493;
+    board.projecting = true;
+    if (board.finish == Signs::Paint)
+        board.finish = Signs::Porcelain;
+    // Bolt to the canopy beam below the first floor and carry the name
+    // clear of the deepest canvas valance and the balcony above it.
+    constexpr double reach = 1.617;
+    m.box(mounting + V(0., 0., -.823), {.082, .096, 1.686}, ink);
+    m.rod(mounting + V(0., .217, -.061), mounting + V(0., .045, -.968), .031, ink, Metal, Box);
+    nameplate(m, mounting + V(0., 0., -reach - .5 * w), w, h, pigment, board);
 }
 void shopBays(Model& m, const Streetfront& style, double w, double h, bool door, bool close, int quality,
               unsigned language) {
@@ -814,13 +863,22 @@ void shopBays(Model& m, const Streetfront& style, double w, double h, bool door,
             const double edge = key < 5 ? 1.48 : 1.23;
             const double fall = key < 5 ? .45 : .19;
             V trim = mix(finish, dark, .17);
+            auto board = Signs::address(style.seed, j + (sign < 0 ? 3u : 0u), language, trade, shutters);
             if (canopy) {
+                board.finish = Signs::Cloth;
                 // The lettering is printed on the fabric valance itself.
                 if (quality)
                     nameplate(m, {x, head + .015 - fall, -edge - .051}, std::min(width, .412 * 6.16), .371,
-                              trim, language, trade);
+                              trim, board);
             } else {
-                nameplate(m, {x, head - .093, -.515}, width + .143, .612, trim, language, trade);
+                nameplate(m, {x, head - .093, -.515}, width + .143, .612, trim, board);
+            }
+            if (!shutters && quality && j == 0 && head > 2.54 && (board.name & 3u) != 1u) {
+                // On a continuous shopfront keep the two cantilevers at
+                // least one bay apart instead of bunching at the central seam.
+                board = Signs::address(style.seed, sign < 0 ? 3u : 0u, language, trade);
+                const double bracket = door ? sign * (aisle + .124) : x;
+                shopBlade(m, {bracket, head + .151, 0.}, trim, board);
             }
             if (shutters)
                 continue;
@@ -3480,7 +3538,8 @@ struct CityBuilder {
                                     fascia.u = home.u * (-side);
                                     fascia.w = home.w * (-side);
                                     nameplate(fascia, {0., 3.285, -1.343}, std::min(size.x * .623, 5.547), .659,
-                                              mix(ink, frame, .26), t.lettering, lot.id >> 9);
+                                              mix(ink, frame, .26),
+                                              Signs::address(lot.id, 7, t.lettering, lot.id >> 9));
                                 }
                                 home.box(Y * .402, {size.x + .153, .816, size.z + .153}, frame * .728,
                                          PavementSlab);
@@ -3880,13 +3939,15 @@ struct CityBuilder {
                             streetElevation(house, lot, b, plan, elevation, area->edges(block.cell), dist,
                                             close, quality, area->lettering, dressed);
                             if (close && plan.shop && plan.front > 7.54)
-                                nameplate(entry, {0., 3.148, -1.393}, std::min(6.24, plan.front * .519), .687,
-                                          elevation.enamel(), area->lettering, (lot.id >> 10));
+                                nameplate(entry, {0., 3.148, -1.534}, std::min(6.24, plan.front * .519), .687,
+                                          elevation.enamel(),
+                                          Signs::address(lot.id, 8, area->lettering, lot.id >> 10));
                             if (close && plan.cargo && plan.front > 8.4 && (lot.id & 3u)) {
                                 double y = (lot.id & 512u) ? 4.73 : 5.08;
                                 if (y + .379 < height)
                                     nameplate(entry, {0., y, -.24}, std::min(6.81, plan.front * .6), .676,
-                                              elevation.enamel(1), area->lettering, 6);
+                                              elevation.enamel(1),
+                                              Signs::address(lot.id, 9, area->lettering, 6));
                             }
                             if (b.graded() && std::abs(b.grade()) >= .169)
                                 flightOfSteps(entry, EntrySteps(block, k), close);

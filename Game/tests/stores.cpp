@@ -12,15 +12,17 @@ void require(bool ok, const char* label) {
     if (!ok)
         throw std::runtime_error(label);
 }
-void checkTitle(const std::vector<uint8_t>& image, unsigned code, unsigned row) {
-    const size_t panel = (code / 2) * 4096 + (code % 2) * 32 + (7 - row) * 8 * 64;
+void checkTitle(const std::vector<uint8_t>& image, unsigned code, unsigned row, bool name) {
+    unsigned level = name ? 8 + code / 4 : code / 2;
+    unsigned columns = name ? 4 : 2, width = 64 / columns;
+    const size_t panel = level * 4096 + (code % columns) * width + (7 - row) * 8 * 64;
     int live = 0;
     for (int i = 0; i < 8; ++i) {
-        for (int j = 0; j < 32; ++j) {
+        for (unsigned j = 0; j < width; ++j) {
             size_t at = (panel + i * 64 + j) * 8;
             if (image[at]) {
                 ++live;
-                require(image[at + 1] == 0 && j > 0 && j < 31 && i > 0 && i < 7,
+                require(image[at + 1] == 0 && j > 0 && j + 1 < width && i > 0 && i < 7,
                         "BC4 coverage or missing padding");
             }
         }
@@ -204,10 +206,34 @@ int main(int argc, char** argv) {
         if (side == 256)
             for (unsigned language = 0; language < Signs::languages; ++language)
                 for (unsigned t = 0; t < Signs::titles; ++t)
-                    checkTitle(image, language, t);
+                    for (bool name : {false, true})
+                        checkTitle(image, language, t, name);
     }
     require(input.peek() == EOF, "unexpected texture bytes");
     truncated("", 64);
+    truncated(std::string(65, char(0xff)), 32);
+    uint32_t styles = 0;
+    for (unsigned region = 0; region < Signs::languages; ++region) {
+        unsigned names = 0;
+        for (unsigned bay = 0; bay < 128; ++bay) {
+            auto board = Signs::address(290842, bay, region, 91 + bay);
+            require(Signs::address(290842, bay, region, 91 + bay).bits() == board.bits(), "name changed");
+            require(Signs::address(290842, bay, region, 91 + bay, true).finish == Signs::Paint, "lit shutter");
+            styles |= 1u << board.finish;
+            names |= 1u << board.name;
+            for (bool blade : {true, false}) {
+                board.projecting = blade;
+                float attribute = 56.f + board.fraction();
+                unsigned captured = unsigned((attribute - 56.f) * 65536.f + .5f);
+                require(int(attribute + .5f) == 56 && (captured & 127u) == region * 8 + ((91 + bay) & 7u) &&
+                            (captured >> 7 & 7u) == board.name && (captured >> 10 & 7u) == board.finish &&
+                            (captured >> 13) == unsigned(blade),
+                        "shop instance packing");
+            }
+        }
+        require(names == 255, "repetitive storefronts");
+    }
+    require(styles == 253, "missing local finishes");
     truncated("\x81"
               "123456789abcdef",
               64);
@@ -220,5 +246,5 @@ int main(int argc, char** argv) {
                 std::all_of(image.begin() + 8, image.begin() + 56, [](auto v) { return v == 0; }),
             "sparse scatter");
     std::cout << count << " places " << checked << " capitals and ports " << Signs::languages * Signs::titles
-              << " sign panels " << decoded << " GPU bytes\n";
+              << " names and 128 trades " << decoded << " GPU bytes\n";
 }
