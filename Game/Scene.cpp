@@ -1739,6 +1739,7 @@ void Scene::streets(V eye, int quality) {
     auto& cache = urban;
     if (cache.quality != quality || (cache.origin - moving.origin).GetSquaredLength() > .1 ||
         (eye - cache.centre).GetSquaredLength() > 34. * 34.) {
+        ++cache.serial;
         cache.centre = eye;
         cache.origin = moving.origin;
         cache.quality = quality;

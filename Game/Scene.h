@@ -169,6 +169,7 @@ struct Scene {
     Lists moving;
     std::vector<Plant> plants, avenue;
     struct Urban {
+        uint64_t serial = 0;
         std::vector<std::shared_ptr<const CityPage>> pages;
         std::vector<Instance> parts;
         std::vector<Chunk> blocks;

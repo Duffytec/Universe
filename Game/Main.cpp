@@ -4268,7 +4268,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             throw std::runtime_error("Cannot open frames.csv");
         trace << "scene,frame,wall_ms,cpu_ms,gpu_ms,present_ms,simulation_ms,query_ms,draw_ms,hud_ms,finish_ms,"
                  "poll_ms,uploaded,visible,calls,objects_ms,land_ms,streets_ms,lightmap_ms,scatter_ms,"
-                 "shadow_ms,mirror_ms,solids_ms,sky_post_ms\n"
+                 "shadow_ms,mirror_ms,solids_ms,sky_post_ms,city_bytes,city_visible_bytes\n"
               << std::fixed << std::setprecision(5);
     }
     bool measured = false;
@@ -4368,6 +4368,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             double sim, query, draw, hud, finish, poll;
             int pages, visible, calls;
             Render::CpuTrace detail{};
+            size_t cityBytes = 0, cityVisible = 0;
         };
         std::vector<FrameTimes> phases(timings ? frames : 0);
         std::array<int, 8> tag;
@@ -4586,7 +4587,9 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                                  r.stats.uploaded,
                                  r.stats.visible,
                                  r.stats.calls,
-                                 detail};
+                                 detail,
+                                 r.cityDraw.uploaded,
+                                 r.cityDraw.represented};
                 present.push_back(1000 * (now - submitted));
                 times.push_back(1000 * (now - last));
                 last = now;
@@ -4627,7 +4630,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                       << phase.visible << ',' << phase.calls;
                 for (double ms : phase.detail)
                     trace << ',' << ms;
-                trace << '\n';
+                trace << ',' << phase.cityBytes << ',' << phase.cityVisible << '\n';
             }
         }
         checkGL("benchmark");
@@ -4663,7 +4666,7 @@ int main(int argc, char** argv) {
     int onlyScene = -1;
     std::vector<int> captureList;
     bool shots = false, bench = false, clean = false, selftest = false, noSwap = false, fullMeshes = false,
-         fullMirrors = false, unpackMaps = false;
+         fullMirrors = false, unpackMaps = false, directStreets = false;
     int width = 1366, height = 768, frames = 360, quality = 2, firstShot = 0, lastShot = 92;
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -4697,6 +4700,8 @@ int main(int argc, char** argv) {
                 cur = end + int(*end != 0);
             }
         }
+        if (arg == "--direct-streets")
+            directStreets = true;
         if (arg == "--unpack-maps")
             unpackMaps = true;
         if (arg == "--full-mirrors")
@@ -4816,6 +4821,9 @@ int main(int argc, char** argv) {
             log << "Earth, snow and mountain storage " << (r.useBptc ? "BC7" : "expanded RGBA") << "\n";
             r.adaptiveMeshes = !fullMeshes;
             r.waterfront.enabled = !fullMirrors;
+            r.cityDraw.enabled = !directStreets && (GLEW_VERSION_4_3 || GLEW_ARB_multi_draw_indirect) &&
+                                 (GLEW_VERSION_4_2 || GLEW_ARB_base_instance) && glMultiDrawArraysIndirect;
+            log << "Street instances " << (r.cityDraw.enabled ? "resident" : "direct") << "\n";
             r.init(base, cat, startup);
             startup(6);
             while (hud.chart.pending()) {

@@ -180,6 +180,24 @@ struct Render {
     std::vector<Instance> silhouettes;
     TargetBuffer districtShade;
     int skylineSize = 0;
+    struct DistrictDraw {
+        // DrawArraysIndirectCommand. The fourth word selects the first
+        // instance; this path also requires base-instance support.
+        struct Range {
+            GLuint vertices, items, first, offset;
+        };
+        static_assert(sizeof(Range) == 16);
+        bool enabled = false;
+        GLuint array = 0, data = 0, commands = 0;
+        uint64_t generation = 0;
+        size_t uploaded = 0, represented = 0;
+        unsigned submitted = 0;
+        std::vector<Range> ranges;
+        bool prepare(const Scene::Urban&, GLuint mesh);
+        void submit(const Chunk&, int vertices);
+        void dispatch(Render&, int pass);
+        ~DistrictDraw();
+    } cityDraw;
     GLuint neighbourhood = 0;
     static constexpr int streetSpan = 7680;
     GLuint streetArea = 0;

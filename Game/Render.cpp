@@ -949,6 +949,7 @@ Render::GpuMarkers::~GpuMarkers() {
             glDeleteQueries(Steps, s.id);
 }
 void Render::begin() {
+    cityDraw.represented = cityDraw.uploaded = 0;
     if (topo.dem || topo.layers)
         topo.releaseCold(glfwGetTime());
     if (pending[current]) {
@@ -1200,6 +1201,82 @@ void Render::shadeTown(const Town& t) {
     glDisable(GL_POLYGON_OFFSET_FILL);
     ++stats.calls;
 }
+// One compact list of ranges per view. A street, its reflection and
+// the sun each see different blocks but use the same instance storage.
+bool Render::DistrictDraw::prepare(const Scene::Urban& urban, GLuint mesh) {
+    submitted = 0;
+    ranges.clear();
+    if (!enabled || urban.parts.size() < 1190 || urban.parts.size() > 49152)
+        return false;
+    if (generation == urban.serial && data)
+        return true;
+    if (!data) {
+        glGenVertexArrays(1, &array);
+        glGenBuffers(1, &data);
+        glGenBuffers(1, &commands);
+        glBindVertexArray(array);
+        glBindBuffer(GL_ARRAY_BUFFER, mesh);
+        for (int j = 0; j < 2; ++j) {
+            glVertexAttribPointer(j, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
+                                  reinterpret_cast<void*>(sizeof(F) * j));
+            glEnableVertexAttribArray(j);
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, data);
+        for (int j = 0; j < 5; ++j) {
+            glVertexAttribPointer(2 + j, j == 4 ? 4 : 3, GL_FLOAT, GL_FALSE, sizeof(Instance),
+                                  reinterpret_cast<void*>(sizeof(F) * j));
+            glEnableVertexAttribArray(2 + j);
+            glVertexAttribDivisor(2 + j, 1);
+        }
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, data);
+    const auto n = urban.parts.size() * sizeof(Instance);
+    glBufferData(GL_ARRAY_BUFFER, n, urban.parts.data(), GL_STATIC_DRAW);
+    uploaded += n;
+    generation = urban.serial;
+    return true;
+}
+void Render::DistrictDraw::submit(const Chunk& chunk, int vertices) {
+    unsigned first = unsigned(chunk.first), count = unsigned(chunk.count);
+    if (!ranges.empty() && ranges.back().offset + ranges.back().items == first)
+        ranges.back().items += count;
+    else
+        ranges.push_back({unsigned(vertices), count, 0, first});
+    submitted += count;
+}
+void Render::DistrictDraw::dispatch(Render& render, int pass) {
+    if (!submitted)
+        return;
+    glBindVertexArray(array);
+    glBindBuffer(GL_DRAW_INDIRECT_BUFFER, commands);
+    const size_t n = ranges.size() * sizeof(Range);
+    glBufferData(GL_DRAW_INDIRECT_BUFFER, n, ranges.data(), GL_STREAM_DRAW);
+    uploaded += n;
+    represented += size_t(submitted) * sizeof(Instance);
+    auto draw = [&] {
+        glMultiDrawArraysIndirect(GL_TRIANGLES, nullptr, GLsizei(ranges.size()), 0);
+        ++render.stats.calls;
+    };
+    if (pass < 2 && submitted >= 176) {
+        render.shadow.use();
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        draw();
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        render.world.use();
+    }
+    draw();
+    glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
+    if (!pass)
+        render.stats.visible += submitted;
+}
+Render::DistrictDraw::~DistrictDraw() {
+    if (!data)
+        return;
+    glDeleteBuffers(1, &data);
+    glDeleteBuffers(1, &commands);
+    glDeleteVertexArrays(1, &array);
+}
+
 void Render::geometry(const Game& g, const View& v, int pass) {
     const auto& s = scenes[g.site()];
     V shift = s.moving.origin;
@@ -1500,7 +1577,9 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 submit(chunk.shape, obj, p, bound.radius);
             }
         }
+    bool staticCity = false;
     if (!g.site() && g.streaming() && pass != 3) {
+        staticCity = flat(v.pos, initial) > 718. && cityDraw.prepare(s.urban, mesh[Box]);
         for (auto& block : s.urban.blocks) {
             auto c = block.center;
             if (pass == 2) {
@@ -1511,6 +1590,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                     c.y = 2. * waterline - c.y;
                 if (!v.visible(c, block.radius) || (pass == 1 && length(c - v.pos) > 535. + block.radius))
                     continue;
+            }
+            if (staticCity && block.shape == Box) {
+                cityDraw.submit(block, meshCount[Box]);
+                continue;
             }
             const auto first = s.urban.parts.begin() + block.first;
             if (detailed(block.shape)) {
@@ -1539,6 +1622,11 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     if (pass < 2 && g.site() < 2 && (pass == 1 || eyeDepth < -.03 || (!g.site() && eyeDepth > .035)))
         glEnable(GL_CLIP_DISTANCE0);
     glFrontFace(pass == 1 ? GL_CW : GL_CCW);
+    if (staticCity && cityDraw.submitted) {
+        if (pass < 2 && cityDraw.submitted >= 176)
+            bindPass(shadow);
+        cityDraw.dispatch(*this, pass);
+    }
     bool models = false, glass = false;
     for (int k : drawOrder) {
         if (pass == 2 && detailed(k) && vehicleInfo[k - firstVehicle].glass)
