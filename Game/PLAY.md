@@ -203,6 +203,7 @@ Windows 解压完整文件夹后双击 `far_tide.exe`。Ubuntu 在解压目录�
 - Windows 在资源管理器地址栏输入 `%LOCALAPPDATA%\Duffytec\Universe`。Ubuntu 默认使用 `~/.local/share/Duffytec/Universe`，设置 XDG_DATA_HOME 时跟随该目录。主档为 `voyage-v3.sav`，日志为 `run.log`。首次可自动导入有效的旧版 `voyage-v2.sav` 或 `voyage.sav`，保留原件。旧版和新版此后的进度分别保存。
 - 手动恢复备份前退出游戏，另存当前档，再将相应的 `.bak` 副本改名为 `voyage-v3.sav`。同一时间只打开一个正式存档。
 - 显卡支持多重间接绘制时，昼岸港的固定建筑和远处街区会留在显存里。每帧只需指出要画哪几段，移动物体仍单独更新。旧显卡自动使用原来的绘制方式。若要排查特定驱动上的显示问题，可加 `--direct-streets` 对照。
+- 可以用 `--unpack-surfaces` 排查地面、树木、墙面和载具贴图的驱动兼容问题。这会在载入时展开颜色图，需要更多显存。地球和雪地的大图单独用 `--unpack-maps`。
 - Windows 可双击 `Benchmark.cmd`。在隐藏窗口以 1080p 高画质测试轨道工坊场景，每场预热 72 帧，再测 480 帧。需要和旧版对比时用 `Benchmark.cmd --classic` 运行原来的 21 个视角。结果在 `%LOCALAPPDATA%\Duffytec\Universe\Benchmarks` 的独立子目录。看每场平均帧率 `fps`、第 99 百分位耗时 `wall99_ms` 和超过 16.67 毫秒的帧数。`frames.csv` 可逐帧检查 CPU 提交、GPU 计时与交换等待。慢机器可先试均衡或节能。游戏失焦后暂停。
 - 音效在本机实时合成。Windows 使用系统音频输出，Ubuntu 包使用 PulseAudio 兼容服务。没有可用音频设备时可以静音运行。
 - 训练默认关闭。**L** 启用后，昼岸制造台附近带蓝色保温箱的机器人练习配送。离开约 55 米、出港或飞行时训练停止。模型只在本次游戏会话内有效，读档会重置。导出文件留在存档目录，没有上传接口。

@@ -10,7 +10,9 @@ struct Forecourt {
     struct Pad {
         double x, z, hx, hz;
         Finish surface;
-        bool covers(V p) const { return std::abs(p.x - x) <= hx && std::abs(p.z - z) <= hz; }
+        bool covers(V p, double margin = 0.) const {
+            return std::abs(p.x - x) <= hx + margin && std::abs(p.z - z) <= hz + margin;
+        }
     };
     V outward{}, side{}, door{}, parking{}, walk{};
     double front = 0., depth = 0., gap = 0., aisle = 0., elevation = 0.;
@@ -18,7 +20,7 @@ struct Forecourt {
     std::array<Pad, 7> pads{};
     int count = 0;
     Forecourt(const Quarter& block, int plot, unsigned roads);
-    bool sealed(V p) const;
+    bool sealed(V p, double margin = 0.) const;
     bool park(V p, uint32_t id, Fixture& car, V& normal) const;
     bool furniture(uint32_t id, Fixture& item) const;
 };
@@ -38,7 +40,7 @@ struct EntrySteps {
         return std::min(count - 1, int((d - start) / pitch));
     }
 };
-bool hardstanding(V position);
+bool hardstanding(V position, double margin = 0.);
 struct YardCover {
     using Pixel = std::array<uint8_t, 2>;
     static constexpr int side = 576;

@@ -4,7 +4,7 @@
 #include <stdexcept>
 
 namespace tide {
-void Grove::init(const fs::path& data) {
+void Grove::init(const fs::path& data, bool compressed) {
     std::ifstream file(data / "grove.bin", std::ios::binary);
     auto read = [&](void* dst, size_t bytes) {
         if (!file.read(static_cast<char*>(dst), bytes))
@@ -79,7 +79,7 @@ void Grove::init(const fs::path& data) {
             int pitch = (n + 3) & ~3;
             scratch.resize(pitch * pitch * layers);
             read(scratch.data(), scratch.size());
-            if (GLEW_EXT_texture_compression_s3tc)
+            if (compressed)
                 glCompressedTexImage3D(target, level, GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, n, n, layers, 0,
                                        GLsizei(scratch.size()), scratch.data());
             else {
@@ -93,6 +93,54 @@ void Grove::init(const fs::path& data) {
         throw std::runtime_error("Unexpected bytes in grove.bin");
     glActiveTexture(GL_TEXTURE0);
     checkGL("vegetation buffers");
+}
+void Grove::undergrowth(const Scene& scene, V eye) {
+    V delta = eye - rootCentre;
+    if (std::max(std::abs(delta.x), std::abs(delta.z)) < 9. && std::abs(delta.y) < 14.)
+        return;
+    // Centres lie on exact texels. Only the outer, fully faded margins
+    // change as the window follows a player, even across a 4096 m rebase.
+    constexpr int side = 256;
+    rootCentre = {std::round(eye.x / 8.) * 8., eye.y, std::round(eye.z / 8.) * 8.};
+    rooted = false;
+    std::vector<uint8_t> contact;
+    V origin = rootCentre - scene.moving.origin;
+    for (const Plant& tree : scene.plants) {
+        if (tree.kind > 1.5f || tree.h < 2.f || std::abs(tree.base.y - origin.y) > 68.)
+            continue;
+        double x = (tree.base.x - origin.x) * 4. + (side - 1) * .5;
+        double z = (tree.base.z - origin.z) * 4. + (side - 1) * .5;
+        float size = tree.h;
+        float radius = std::clamp(size * 1.34f, 6.f, 31.f);
+        if (x < -radius || z < -radius || x >= side + radius || z >= side + radius)
+            continue;
+        if (contact.empty())
+            contact.resize(side * side);
+        float falloff = 1.f / (radius * radius);
+        for (int j = std::max(0, int(z - radius)); j < side && j <= z + radius; ++j)
+            for (int i = std::max(0, int(x - radius)); i < side && i <= x + radius; ++i) {
+                float u = float(i - x), v = float(j - z);
+                float r2 = (u * u + v * v) * falloff;
+                if (r2 >= 1.f)
+                    continue;
+                float weight = (1.f - r2) * (1.f - r2);
+                // Occlusion from the trunk and a wider patch of litter under
+                // the crown. Quantise once instead of looping over trees per pixel.
+                auto& value = contact[j * side + i];
+                value = std::max(value, uint8_t(weight * (85.f + 170.f / (1.f + 54.f * r2))));
+            }
+    }
+    if (contact.empty())
+        return;
+    rooted = true;
+    glActiveTexture(GL_TEXTURE9);
+    if (!roots)
+        roots = texture(GL_R8, GL_UNSIGNED_BYTE, GL_RED, side, side, contact.data(), false, false);
+    else {
+        glBindTexture(GL_TEXTURE_2D, roots);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, side, side, GL_RED, GL_UNSIGNED_BYTE, contact.data());
+    }
+    glActiveTexture(GL_TEXTURE0);
 }
 void Grove::gather(const Landscape::Tile& tile, const View& view, V origin, int quality) {
     const double scale = quality == 2 ? 1. : quality ? .716 : .468;
@@ -176,6 +224,7 @@ void Grove::draw(const View& view, const Scene& scene, int pass, Stats& stats, c
     glEnable(GL_CULL_FACE);
 }
 Grove::~Grove() {
+    glDeleteTextures(1, &roots);
     glDeleteBuffers(5, groups);
     glDeleteBuffers(4, geometry);
     glDeleteBuffers(4, faces);

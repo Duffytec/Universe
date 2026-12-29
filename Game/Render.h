@@ -85,8 +85,13 @@ struct Grove {
     int count[4]{};
     std::vector<Plant> visible[5], stands;
     std::array<GLfloat, 63 * 4> rects{};
+    // Quarter-metre local coverage for root contacts, refreshed on movement.
+    GLuint roots = 0;
+    V rootCentre{1.e9, 1.e9, 1.e9};
+    bool rooted = false;
+    void undergrowth(const Scene&, V eye);
     void gather(const Landscape::Tile&, const View&, V origin, int quality);
-    void init(const fs::path& data);
+    void init(const fs::path& data, bool compressed);
     void draw(const View&, const Scene&, int pass, Stats&, const Program&, V lightCenter, double span,
               double level);
     ~Grove();
@@ -253,7 +258,7 @@ struct Render {
     void installMesh(int index, const Geometry&);
     void loadFleet(const fs::path&);
     void loadVehicles(const fs::path&);
-    bool useBptc = true;
+    bool useBptc = true, useDxt1 = false, useDxt5 = false;
     GLuint packedMap(const fs::path&, int, int, int, bool);
     void loadWalls(const fs::path&);
     void design(int index, const Game&);
@@ -295,7 +300,10 @@ struct Render {
         struct Stage {
             GLuint id[Steps]{};
             unsigned touched = 0;
+            bool leavesFirst = false;
             void write(Step k) {
+                if (k == Begin)
+                    leavesFirst = false;
                 glQueryCounter(id[k], GL_TIMESTAMP);
                 touched |= 1u << k;
             }

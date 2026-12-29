@@ -267,6 +267,11 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
             float line=max(lineAA(seam.x,.009,filterM.x),lineAA(seam.y,.009,filterM.y));
             float tile=hash(floor(q/vec2(1.73,1.15)));
             base*=.54+.19*dust+.28*grain+.094*tile-.37*line-.091*rain;
+            if(dist<97.&&n.y>.73) {
+                vec2 scan=mat2(1772.,1024.,-1024.,1772.)*P.xz/4096.;
+                vec3 wear=texture(soilColor,vec3(scan,6.)).rgb;
+                base*=mix(clamp(.263+wear*1.71,.51,1.47),vec3(1.),smoothstep(36.,97.,dist));
+            }
         }else if(kind==36){
             float joint=lineAA((fract(q.y/.21)-.5)*.21,.009,filterM.y);
             base*=.721+.224*salt+.176*grain-.324*joint;

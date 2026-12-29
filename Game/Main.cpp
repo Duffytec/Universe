@@ -4854,7 +4854,7 @@ int main(int argc, char** argv) {
     int onlyScene = -1;
     std::vector<int> captureList;
     bool shots = false, bench = false, clean = false, selftest = false, noSwap = false, fullMeshes = false,
-         fullMirrors = false, unpackMaps = false, directStreets = false;
+         fullMirrors = false, unpackMaps = false, directStreets = false, unpackSurfaces = false;
     int width = 1366, height = 768, frames = 360, quality = 2, firstShot = 0, lastShot = 92;
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -4890,6 +4890,8 @@ int main(int argc, char** argv) {
         }
         if (arg == "--direct-streets")
             directStreets = true;
+        if (arg == "--unpack-surfaces")
+            unpackSurfaces = true;
         if (arg == "--unpack-maps")
             unpackMaps = true;
         if (arg == "--full-mirrors")
@@ -5005,6 +5007,10 @@ int main(int argc, char** argv) {
             hud.chart.submit(base / "shaders", "screen.vert", "atlas.frag");
             startup(1);
             cat.read(base / "data");
+            r.useDxt5 = !unpackSurfaces && GLEW_EXT_texture_compression_s3tc;
+            r.useDxt1 = !unpackSurfaces && (r.useDxt5 || GLEW_EXT_texture_compression_dxt1);
+            log << "Ground, walls and vehicle skins " << (r.useDxt1 ? "BC1" : "expanded RGB") << ", plants "
+                << (r.useDxt5 ? "BC3" : "expanded RGBA") << "\n";
             r.useBptc = !unpackMaps && (GLEW_VERSION_4_2 || GLEW_ARB_texture_compression_bptc);
             log << "Earth, snow and mountain storage " << (r.useBptc ? "BC7" : "expanded RGBA") << "\n";
             r.adaptiveMeshes = !fullMeshes;

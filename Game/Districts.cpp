@@ -1896,17 +1896,18 @@ Pavement roadSample(V p) {
     auto s = inspect(p.x, p.z, p.y);
     return Esplanade::road(p.x, p.z, s.opening > 0. && p.y < s.h - .64 ? s.service : s.pavement());
 }
-bool hardstanding(V p) {
+bool hardstanding(V p, double margin) {
     if (Esplanade::covers(p.x, p.z))
         return true;
     auto& a = page(p.x, p.z);
     for (auto b : a.docks) {
         V q = b->local(p);
-        if (std::abs(q.x) < 108. && q.z > 0. && q.z < 76.)
+        if (std::abs(q.x) < 108. + margin && q.z > -margin && q.z < 76. + margin)
             return true;
         V lane = b->approach(p.x, p.z);
         if (lane.y > 0. && lane.y < 1. &&
-            lane.x * lane.x + lane.z * lane.z < square(YardCover::apron(lane.y / std::sqrt(b->reciprocal))))
+            lane.x * lane.x + lane.z * lane.z <
+                square(YardCover::apron(lane.y / std::sqrt(b->reciprocal)) + margin))
             return true;
     }
     if (!a.city)
@@ -1916,10 +1917,10 @@ bool hardstanding(V p) {
     if (!block)
         return false;
     V q = p - a.city->origin(i);
-    if (Quarter::road(q, a.city->edges(i)).paved(2.1))
+    if (Quarter::road(q, a.city->edges(i)).paved(2.1 + margin))
         return true;
     for (int k = 0; k < 4; ++k)
-        if (block->plots[k].storeys && Forecourt(*block, k, a.city->edges(i)).sealed(q))
+        if (block->plots[k].storeys && Forecourt(*block, k, a.city->edges(i)).sealed(q, margin))
             return true;
     return false;
 }

@@ -2160,19 +2160,23 @@ void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
     if (!quality || tile.grass.empty())
         return;
     double radius = quality == 2 ? 22. : 13.;
-    if ((tile.centre - eye).GetSquaredLength() > std::pow(tile.radius + radius, 2.))
+    const double limit = tile.radius + (quality == 2 ? 39. : 25.);
+    if ((tile.centre - eye).GetSquaredLength() > limit * limit)
         return;
+    V corner(tile.origin.x, 0., tile.origin.z);
+    V rel = eye - corner, local = corner - moving.origin;
+    const double bush = quality == 2 ? 39. : 25.;
     for (auto& stem : tile.grass) {
-        V p{tile.origin.x + stem.x, stem.y, tile.origin.z + stem.z};
-        double d = (p - eye).GetSquaredLength();
-        if (d > radius * radius)
+        V p{stem.x * .001, stem.y, stem.z * .001};
+        double d = (p - rel).GetSquaredLength();
+        double r = stem.kind == 2 ? bush : radius;
+        if (d >= r * r)
             continue;
-        double angle = stem.h * 341.;
-        float scale = stem.h * float(1. - smooth((d / (radius * radius) - .45) / .55));
-        if (scale < .038f)
+        float scale = stem.cm * .01f * float(1. - smooth((d / (r * r) - .42) / .58));
+        if (scale < .048f)
             continue;
-        plants.push_back({floats(p - moving.origin - Y * .015), scale, float(cos(angle)), float(sin(angle)),
-                          stem.x / 32.f, 3.f});
+        plants.push_back({floats(p + local - Y * (.013 + scale * .065)), scale, stem.cs / 127.f,
+                          stem.sn / 127.f, (stem.x & 511u) / 511.f, float(stem.kind)});
     }
 }
 

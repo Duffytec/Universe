@@ -1213,12 +1213,29 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         View view(g, width, height);
         auto& target = r.primary;
         int row = target.h / 7;
-        std::vector<float> pixels(target.w);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, target.fb);
+        // Grass blades can be just millimetres in front of the ground. Compare
+        // against a second, terrain-only scanline instead of rejecting hits
+        // on the strength of their distance to our expected answer.
+        std::vector<float> pixels(target.w), composite(target.w);
+        target.bind();
+        glReadPixels(0, row, target.w, 1, GL_DEPTH_COMPONENT, GL_FLOAT, composite.data());
+        glEnable(GL_DEPTH_TEST);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(0, row, target.w, 1);
+        glDepthMask(GL_TRUE);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        r.terrainProgram.use();
+        r.drawLand(g, view, 0, {}, {});
         glReadPixels(0, row, target.w, 1, GL_DEPTH_COMPONENT, GL_FLOAT, pixels.data());
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_DEPTH_TEST);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, width, height);
+        checkGL("terrain depth scan");
         double worst = 0.;
-        int visible = 0;
+        int visible = 0, clear = 0;
         for (int i = 0; i < 19; ++i) {
             int col = target.w * (10 + i) / 38;
             double z = pixels[col];
@@ -1228,14 +1245,14 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                     view.y * ((2. * (row + .5) / target.h - 1.) * view.sy);
             V hit = view.pos + ray * (.160006 / (2.00007273 - 2. * z));
             double e = std::abs(hit.y - surfaceHeight(0, hit.x, hit.z));
-            if (e > .15)
-                continue; // rocks and foliage are separate geometry
+            require(composite[col] <= z + 1.e-6, "missing visible terrain");
+            clear += std::abs(composite[col] - z) <= 1.e-6;
             ++visible;
             worst = std::max(e, worst);
         }
-        log << "Rockies terrain " << visible << " depths, maximum residual " << worst << " m, distance "
-            << flat(g.body.pos, initial) << " m\n";
-        require(visible >= 11 && worst < .012, "camera-relative terrain depth");
+        log << "Rockies terrain " << visible << " depths, " << clear << " exposed, maximum residual "
+            << worst << " m, distance " << flat(g.body.pos, initial) << " m\n";
+        require(visible == 19 && clear >= 11 && worst < .012, "camera-relative terrain depth");
         press(GLFW_KEY_R);
         require(flat(g.body.pos, initial) < .01, "home recall");
         g = old;

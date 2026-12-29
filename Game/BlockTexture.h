@@ -22,7 +22,7 @@ void unpackBlocks(std::vector<uint8_t>& pixels, const uint8_t* in, int side, int
                     int n = in[0] > in[1] ? 7 : 5;
                     opacity[7] = 255;
                     for (int j = 1; j < n; ++j)
-                        opacity[j + 1] = uint8_t(((n - j) * in[0] + j * in[1]) / n);
+                        opacity[j + 1] = uint8_t(((n - j) * in[0] + j * in[1] + n / 2) / n);
                     for (int j = 0; j < 6; ++j)
                         codes |= uint64_t(in[2 + j]) << (8 * j);
                     in += 8;
@@ -30,14 +30,17 @@ void unpackBlocks(std::vector<uint8_t>& pixels, const uint8_t* in, int side, int
                 unsigned c[2] = {in[0] + 256u * in[1], in[2] + 256u * in[3]};
                 uint8_t rgb[4][3]{};
                 for (int i = 0; i < 2; i++) {
-                    rgb[i][0] = uint8_t((c[i] >> 11) * 255u / 31);
-                    rgb[i][1] = uint8_t(((c[i] >> 5) & 63u) * 255u / 63);
-                    rgb[i][2] = uint8_t((c[i] & 31u) * 255u / 31);
+                    // Replicate the high bits, then round the intermediates.
+                    // This avoids a downward bias on every material colour.
+                    unsigned r = c[i] >> 11, g = (c[i] >> 5) & 63u, b = c[i] & 31u;
+                    rgb[i][0] = uint8_t((r << 3) | (r >> 2));
+                    rgb[i][1] = uint8_t((g << 2) | (g >> 4));
+                    rgb[i][2] = uint8_t((b << 3) | (b >> 2));
                 }
                 const bool four = alpha || c[0] > c[1];
                 for (int i = 0; i < 3; i++) {
-                    rgb[2][i] = four ? (2 * rgb[0][i] + rgb[1][i]) / 3 : (rgb[0][i] + rgb[1][i]) / 2;
-                    rgb[3][i] = four ? (rgb[0][i] + 2 * rgb[1][i]) / 3 : 0;
+                    rgb[2][i] = four ? (2 * rgb[0][i] + rgb[1][i] + 1) / 3 : (rgb[0][i] + rgb[1][i]) / 2;
+                    rgb[3][i] = four ? (rgb[0][i] + 2 * rgb[1][i] + 1) / 3 : 0;
                 }
                 for (int t = 0; t < 4 && t + y < side; t++)
                     for (int k = 0; k < 4 && k + x < side; k++) {

@@ -30,7 +30,7 @@ void Render::loadWalls(const fs::path& assets) {
             blocks.resize(size_t(width) * width * layers / 2);
             if (!input.read(reinterpret_cast<char*>(blocks.data()), std::streamsize(blocks.size())))
                 throw std::runtime_error("Short wall mip");
-            if (channel || GLEW_EXT_texture_compression_s3tc || GLEW_EXT_texture_compression_dxt1)
+            if (channel || useDxt1)
                 glCompressedTexImage3D(array, mip,
                                        channel ? GL_COMPRESSED_RED_RGTC1 : GL_COMPRESSED_RGB_S3TC_DXT1_EXT,
                                        side, side, layers, 0, GLsizei(blocks.size()), blocks.data());
@@ -101,7 +101,6 @@ void Render::loadVehicles(const fs::path& assets) {
     glTexParameteri(array, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     if (GLEW_EXT_texture_filter_anisotropic)
         glTexParameterf(array, GL_TEXTURE_MAX_ANISOTROPY_EXT, 4.f);
-    bool packed = GLEW_EXT_texture_compression_s3tc || GLEW_EXT_texture_compression_dxt1;
     GLint alignment = 4;
     glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -110,7 +109,7 @@ void Render::loadVehicles(const fs::path& assets) {
         auto size = std::max(side, 4u);
         buffer.resize(size * size * layers / 2);
         read(buffer.data(), buffer.size());
-        if (packed)
+        if (useDxt1)
             glCompressedTexImage3D(array, mip, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, side, side, layers, 0,
                                    GLsizei(buffer.size()), buffer.data());
         else {

@@ -211,9 +211,9 @@ EntrySteps::EntrySteps(const Quarter& block, int k) {
     count = std::max(2, int(std::ceil(reach * std::abs(slope) / .146)));
     pitch = reach / count;
 }
-bool Forecourt::sealed(V p) const {
+bool Forecourt::sealed(V p, double margin) const {
     for (int i = 0; i < count; ++i)
-        if (pads[i].covers(p))
+        if (pads[i].covers(p, margin))
             return true;
     return false;
 }

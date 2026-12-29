@@ -123,8 +123,11 @@ The following assets come from [Poly Haven](https://polyhaven.com/), distributed
 | [Rocky Terrain 02](https://polyhaven.com/a/rocky_terrain_02) | Amal Kumar | Rolling hills |
 | [Rock Face 04](https://polyhaven.com/a/rock_face_04) | Dimitrios Savva | Cliff faces |
 | [Asphalt 03](https://polyhaven.com/a/asphalt_03) | Dario Barresi, Charlotte Baglioni | Road grain |
+| [Leaves Forest Ground](https://polyhaven.com/a/leaves_forest_ground) | Dario Barresi, Dimitrios Savva | Leaf litter near tree roots |
+| [Grass Ground](https://polyhaven.com/a/grass_ground) | Charlotte Baglioni | Grass and exposed soil |
+| [Concrete Floor Worn 02](https://polyhaven.com/a/concrete_floor_worn_02) | Dimitrios Savva | Weathering on sidewalks and paved courts |
 
-The offline tools pin the source URLs and SHA-256 checksums in `Game/tools/habitat.json`. They normalize scan colour and ambient occlusion, compress the normal slopes, reduce the woody skeleton, reconstruct leaf clusters, quantize the geometry and bake nine views per distant plant type. The game distributes `soil.bin` and `grove.bin`. `forest.py` adds four stands of trees, each with nine images, and a periodic canopy height and colour field. Each image has its own bounds for tighter drawing. Mip levels are stored in BC3, with software expansion for older GL drivers. Run from the repository root with Python, NumPy, Pillow, ispc_texcomp and Blender 4.5 to reproduce them.
+The offline tools pin the source URLs and SHA-256 checksums in `Game/tools/habitat.json`. They normalize scan colour and ambient occlusion, compress the normal slopes, reduce the woody skeleton, reconstruct leaf clusters, quantize the geometry and bake nine views per distant plant type. The game distributes `soil.bin` and `grove.bin`. The ground stores seven 512-pixel scans in BC1 with two-channel RGTC normal maps. The trunk shares its leaf sheet. The short grass uses crossed, bent strips baked from views of Grass Medium 01. The broadleaf mesh and the distant views share the same precomputed light through neighbouring branches. `forest.py` adds four stands of trees, each with nine views, and a periodic canopy height and colour field. Each image has its own bounds for tighter drawing. The vegetation uses BC3. Both BC1 and BC3 have software expansion for older GL drivers. Run from the repository root with Python, NumPy, Pillow, ispc_texcomp and Blender 4.5 to reproduce them.
 
 ```sh
 python Game/tools/habitat.py --fetch build/inputs/forest

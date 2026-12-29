@@ -23,6 +23,7 @@ void main(){
     variety=orient.zw;
     float h=root.w;
     vec3 base=root.xyz;
+    float spread=(site==0&&orient.w<1.5)?.827+.355*fract(orient.z*133.7):1.;
     if(sliced!=0) {
         bool stand=orient.w>3.5;
         vec3 centre=base+y*h*(stand?.45:.5);
@@ -43,6 +44,8 @@ void main(){
         leafUV=vec3(c,layer);
         vec2 off=(c-.5)*(orient.w==1.?1.5:1.25);
         vec2 span=(stand?vec2(44./30.,view<4.?1.:44./30.):vec2(1.))*off;
+        span.x*=spread;
+        if(view==8.)span.y*=spread;
         P=centre+h*(a*span.x+b*span.y);
         if(stand){
             // The copse follows its terrain tangent. Individual trees use
@@ -56,7 +59,7 @@ void main(){
         ao=stand?mix(.66,1.04,smoothstep(.025,.628,c.y)):1.;
     }else{
         mat3 frame=mat3(x,y,z);
-        P=base+h*(frame*local);
+        P=base+h*(frame*(local*vec3(spread,1.,spread)));
         N=frame*normal;
         ao=cavity;
         leafUV=vec3(uv,material);

@@ -78,10 +78,15 @@ class Landscape {
                    (uint64_t(uint32_t(z / 32) & 0x07ffffff) << 10) | step;
         }
     };
-    struct Grass {
-        // Metres relative to the patch corner, y remains in metres ASL.
-        float x, y, z, h;
+    struct GroundCover {
+        // X/Z in millimetres on a 32 m patch. Rotation and magnitude are
+        // immutable, so the view loop need not generate angles or seeds.
+        float y;
+        uint16_t x, z;
+        uint8_t cm, kind;
+        int8_t cs, sn;
     };
+    static_assert(sizeof(GroundCover) == 12);
     // One worker-produced group represents 11 to 15 crowns. Roots are
     // packed in local 1/32 m units, independent of the moving render origin.
     struct Copse {
@@ -99,7 +104,7 @@ class Landscape {
         float top = 0, bottom = 0;
         unsigned last = 0;
         std::vector<Prop> props;
-        std::vector<Grass> grass;
+        std::vector<GroundCover> grass;
         std::vector<Copse> forest;
     };
     using Upload = std::function<void(int, const Pixels&)>;

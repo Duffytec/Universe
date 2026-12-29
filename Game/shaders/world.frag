@@ -8,7 +8,8 @@ in float canopyCover;
 #endif
 #ifdef HEIGHTFIELD
 uniform vec2 holdingOrigin,holdingBase;
-uniform sampler2D pavingMap;
+uniform sampler2D pavingMap,rootMap;
+uniform vec3 rootGrid;
 uniform sampler2DArray horizonLeaves;
 uniform vec3 streetGrid;
 uniform vec2 yardGrid;
@@ -404,9 +405,11 @@ void main(){
         // Parcel identity and strength are in spare off-road channels. Sample
         // bent furrows only when visible. Mip-sized terrain already has a base.
 #ifdef HEIGHTFIELD
+        float cropCover=0.;
         if(paving.w<-.007 && n.y>.942){
             vec3 f=fieldPattern(-paving.w,P.xz);
             float farm=f.x*smoothstep(.944,.996,n.y);
+            cropCover=farm;
             float cover=f.y;
             vec3 feed=mix(vec3(.169,.332,.107),vec3(.457,.474,.167),smoothstep(.116,.614,cover));
             vec3 wheat=mix(feed,vec3(.662,.549,.278),smoothstep(.492,.855,cover));
@@ -428,6 +431,44 @@ void main(){
         base=mix(stone*(.134+2.09*cliff),canopy,soil);
         vec2 slopes=mix(texture(soilSlope,vec3(cliffUV,2.)).rg,texture(soilSlope,vec3(smallUV,0.)).rg,soil)-.5;
         fine.rg+=slopes*1.56;
+#ifdef HEIGHTFIELD
+        if(dist<121.&&inset<.28&&soil>.08&&climate.y<.785&&cropCover<.99){
+            float landBlend=(1.-smoothstep(.12,.785,climate.y))*soil*(1.-smoothstep(53.,121.,dist));
+            float root=0.;
+            if(rootGrid.z>0.&&dist<31.){
+                vec2 offset=P.xz-rootGrid.xy;
+                float margin=max(abs(offset.x),abs(offset.y));
+                root=textureLod(rootMap,.5+offset*rootGrid.z,0.).r*(1.-smoothstep(16.,23.,margin));
+            }
+            // Natural gaps in the leaf litter reveal grass. Scale and rotate
+            // the scans independently with exactly periodic world-space UVs.
+            vec2 warping=.152*coarse.gb+.227*coarse.br;
+            vec2 lawnUV=mat2(1489.,688.,-688.,1489.)*P.xz/4096.+warping;
+            vec2 fallenUV=mat2(2918.,-751.,751.,2918.)*P.xz/4096.-warping.yx;
+            vec2 oblique=mat2(802.,2491.,-2491.,802.)*P.xz/4096.+warping.yx;
+            float mulch=smoothstep(.19,.84,woodland+root*.82+coarse.g*.625+fine.g*.235);
+            float wear=smoothstep(.16,.89,field+coarse.r*.48+fine.r*.12);
+            vec3 cover=texture(soilColor,vec3(lawnUV,5.)).rgb;
+            vec3 living=mix(vec3(.43,.543,.299),vec3(.785,.746,.513),wear)*cover;
+            living*=(.801+.606*herbs+.527*coarse.r)*(.95+.277*field);
+            vec2 bumps=texture(soilSlope,vec3(lawnUV,5.)).rg-.5;
+            if(mulch>.015){
+                float clump=smoothstep(-.14,.198,coarse.r+.811*coarse.b+.113*fine.r);
+                vec3 leaves=texture(soilColor,vec3(fallenUV,4.)).rgb;
+                leaves=mix(leaves,texture(soilColor,vec3(oblique,4.)).rgb,clump);
+                vec3 litter=leaves*(.864+.67*grain+.694*coarse.r)*vec3(.774,.674,.517);
+                float green=smoothstep(-.159,.275,coarse.b+.36*coarse.g-root*.78-.146);
+                living=mix(living,litter,mulch*(.947-.744*green));
+                vec2 twigs=texture(soilSlope,vec3(fallenUV,4.)).rg-.5;
+                vec2 drift=texture(soilSlope,vec3(oblique,4.)).rg-.5;
+                bumps=mix(bumps,mix(twigs,vec2(drift.y,-drift.x),clump),mulch);
+            }
+            float natural=landBlend*(1.-smoothstep(.68,.93,arid))*(1.-cropCover);
+            base=mix(base,living,natural*.877);
+            base*=1.-.792*root;
+            fine.rg=mix(fine.rg,bumps*2.09,natural*.76);
+        }
+#endif
         float sand=1.-smoothstep(.64,3.9,P.y+grain*1.27);
         base=mix(base,vec3(.664,.583,.423),sand*soil);
         base*=.96+(.68-.452*arid)*grain;
@@ -505,6 +546,8 @@ void main(){
             float edge=1.-smoothstep(.019,.043+ds,abs(inset+.229));
             float slab=.955+.166*fine.g+.174*coarse.b-.273*joint-.335*edge;
             vec3 walk=mix(vec3(.443,.422,.387),vec3(.359,.362,.351),dust);
+            vec2 walkUV=mat2(1872.,825.,-825.,1872.)*P.xz/4096.;
+            walk*=clamp(.28+1.706*texture(soilColor,vec3(walkUV,6.)).rgb,.532,1.489);
             base=mix(base,walk*slab,a*foot);
             base=mix(base,(.513+.27*grain)*walk,a*gutter*.917);
         }

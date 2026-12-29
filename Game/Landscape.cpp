@@ -1,5 +1,6 @@
 #include "Landscape.h"
 #include "Coast.h"
+#include "Forecourt.h"
 #include "Promenade.h"
 #include "World.h"
 #include <chrono>
@@ -366,7 +367,7 @@ Prop vegetation(int i, int j) {
     const auto climate = regionAt(x, z);
     const double field = farmAt(x, z, climate).cover;
     double density = std::clamp(.185 + climate.forest * .737 + woodland * .472 - .825 * field, .026, .998);
-    if (rng.next() > density)
+    if (rng.next() > density || hardstanding({x, 0., z}, 1.36))
         return item;
     double y = earthFloor(x, z);
     if (y < -.38)
@@ -643,23 +644,55 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
         Region area = regionAt(x + 16., z + 16.);
         if (area.dryness < .94 && lo < area.snow) {
             tile.grass.reserve(256);
+            static const auto turns = [] {
+                std::array<std::array<int8_t, 2>, 128> angles{};
+                for (size_t i = 0; i < angles.size(); ++i) {
+                    const double turn = 2. * pi * i / angles.size();
+                    angles[i] = {int8_t(lround(cos(turn) * 127.)), int8_t(lround(sin(turn) * 127.))};
+                }
+                return angles;
+            }();
+            auto tufts = [&](double px, double pz, double h, bool shrub) {
+                auto x = uint16_t(px * 1000.), z = uint16_t(pz * 1000.);
+                auto rot = turns[size_t(r.next() * turns.size())];
+                // Use the rounded offsets for both the mesh sample and the root.
+                tile.grass.push_back({float(ground(x * .001, z * .001)), x, z,
+                                      uint8_t(std::clamp(h * 100., 7., 251.)), uint8_t(shrub ? 2 : 3), rot[0],
+                                      rot[1]});
+            };
             for (int j = 0; j < edge; ++j)
                 for (int i = 0; i < edge; ++i) {
                     const auto* q = &data[j * samples + i];
-                    if (q->normal.y < .72 || q->y < .48 || q->y > area.snow - 4.)
+                    // Y stores canopy density here. Reconstruct the slope from
+                    // the untouched components before rejecting steep banks.
+                    const auto normal = q->normal;
+                    if (normal.x * normal.x + normal.z * normal.z > 1.f - .72f * .72f || q->y < .48 ||
+                        q->y > area.snow - 4.)
                         continue;
                     double s = x + i * 2. + 1., t = z + j * 2. + 1.;
-                    if (rangeToCity(s, t) < 34. || developed(s, t, 1.48))
+                    // Budget for the whole 2 m cell and the off-centre leaf
+                    // tips. Check parking bays with the same plan as the tyres.
+                    if (rangeToCity(s, t) < 34. || developed(s, t, 4.33) || hardstanding({s, 0., t}, 2.25))
                         continue;
                     double mask = noise(s * .163, t * .134) + .76 * noise(s * .037, t * .051);
-                    int n = int((3.8 + mask * 3.4) * (1. - area.dryness));
+                    const double crops = std::max(0., -data.roads[j * samples + i][3] / 127.);
+                    double canopy = normal.y;
+                    double thicket = smooth((mask + .19) * 1.59) * canopy * (1. - crops);
+                    if (thicket > .094 && r.next() < thicket * .875) {
+                        double a = r.range(.53, 1.47), b = r.range(.53, 1.47);
+                        double h = r.range(.74, 1.98) * (.45 + .63 * thicket);
+                        tufts(2. * i + a, 2. * j + b, h, true);
+                        if (r.next() < .679) {
+                            double u = a + r.range(-.51, .51), v = b + r.range(-.51, .51);
+                            tufts(2. * i + u, 2. * j + v, h * .545, true);
+                        }
+                    }
+                    double green = (1. - area.dryness) * (1. - .64 * crops) * (1. - .36 * canopy);
+                    int n = int((2.84 + mask * 3.11) * green + r.next());
+                    double h = std::max(.15, .98 + mask * .37);
                     for (int l = 0; l < n; ++l) {
-                        double u = r.next(), v = r.next();
-                        double h = u + v <= 1. ? q[0].y * (1. - u - v) + q[1].y * u + q[samples].y * v
-                                               : q[samples + 1].y * (u + v - 1.) + q[1].y * (1. - v) +
-                                                     q[samples].y * (1. - u);
-                        tile.grass.push_back({float(2. * (i + u)), float(h), float(2. * (j + v)),
-                                              float(r.range(.12, .375) * (1. + mask * .22))});
+                        double u = 2. * (i + r.next()), v = 2. * (j + r.next());
+                        tufts(u, v, r.range(.185, .487) * h, false);
                     }
                 }
         }
@@ -731,6 +764,19 @@ void Landscape::commit(Batch batch, const Upload& upload) {
         upload(slot, page.surface);
         active.push_back(slot);
     }
+    // This ordering also drives scatter and the distant tree batches. Pay
+    // for sorting a few hundred terrain cells when a ring changes, never
+    // for sorting thousands of leaf instances each time the camera turns.
+    std::array<double, capacity> key;
+    for (int index : active) {
+        V v = cache[index].centre - anchor;
+        key[index] = v.x * v.x + v.z * v.z;
+    }
+    std::sort(active.begin(), active.end(), [&](int a, int b) {
+        if (key[a] == key[b])
+            return cache[a].origin.tag() < cache[b].origin.tag();
+        return key[a] < key[b];
+    });
 }
 void Landscape::update(V p, const Upload& upload, int site) {
     if (zone != site) {

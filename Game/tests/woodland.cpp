@@ -1,5 +1,8 @@
 #include "Landscape.h"
 #include "BlockTexture.h"
+#include "Forecourt.h"
+#include "Practice.h"
+#include "World.h"
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -10,6 +13,88 @@ namespace {
 void require(bool ok, const std::string& what) {
     if (!ok)
         throw std::runtime_error(what);
+}
+void surfaces(const std::filesystem::path& data) {
+    const auto path = data / "soil.bin";
+    require(std::filesystem::file_size(path) < 3700000, "ground material budget");
+    std::ifstream in(path, std::ios::binary);
+    char tag[8];
+    require(in.read(tag, 8) && std::string(tag, 8) == "FTSOIL02", "ground header");
+    constexpr int layers = 7;
+    std::vector<uint8_t> blocks, rgb;
+    for (int channel = 0; channel < 2; ++channel)
+        for (int side = 512; side; side /= 2) {
+            int pitch = std::max(4, side);
+            blocks.resize(pitch * pitch * layers / (channel == 0 ? 2 : 1));
+            require(bool(in.read(reinterpret_cast<char*>(blocks.data()), std::streamsize(blocks.size()))),
+                    "missing ground mip");
+            if (channel)
+                continue;
+            unpackBlocks(rgb, blocks.data(), side, layers);
+            require(rgb.size() == size_t(side) * side * layers * 3, "expanded BC1 dimensions");
+            if (side != 512)
+                continue;
+            const int pixels = side * side * 3;
+            for (int material = 0; material < layers; ++material) {
+                uint64_t sum = 0, squares = 0;
+                for (int i = 0; i < pixels; ++i) {
+                    int c = rgb[pixels * material + i];
+                    sum += c;
+                    squares += c * c;
+                }
+                double mean = double(sum) / pixels;
+                require(mean > 99. && mean < 116. && squares / double(pixels) > mean * mean + 30.,
+                        "missing or uncalibrated scan");
+            }
+        }
+    require(in.peek() == std::char_traits<char>::eof(), "extra surface data");
+    uint8_t gray[8] = {0x28, 0x42, 0, 0, 0xe4};
+    unpackBlocks(rgb, gray, 4, 1);
+    require(rgb[0] == 66 && rgb[1] == 69 && rgb[2] == 66 && rgb[3] == 0 && rgb[6] == 44 && rgb[9] == 22,
+            "BC1 endpoint expansion");
+}
+void clearances() {
+    size_t total = 0, bushes = 0;
+    double error = 0.;
+    for (Exercise example :
+         {Exercise::DockFlight, Exercise::PortRoad, Exercise::Mooring, Exercise::HarbourWalk, Exercise::Bay,
+          Exercise::Bends, Exercise::Verge, Exercise::Parks, Exercise::FirstLight, Exercise::Prairie,
+          Exercise::Forest, Exercise::Dunes, Exercise::Summit, Exercise::Foothills, Exercise::Boulevard}) {
+        Game g;
+        startExercise(g, example);
+        V eye = g.active().pos;
+        const size_t previous = total, nearby = bushes;
+        size_t ram = 0;
+        for (int i = -4; i < 4; ++i)
+            for (int j = -4; j < 4; ++j) {
+                int x = (int(floor(eye.x / 32.)) + i) * 32, z = (int(floor(eye.z / 32.)) + j) * 32;
+                Landscape::Tile tile;
+                tile.origin = {x, z, 2};
+                Landscape::build(tile);
+                for (auto& q : tile.grass) {
+                    ++total;
+                    require(q.x < 32000 && q.z < 32000 && q.cm > 0 && (q.kind == 2 || q.kind == 3),
+                            "invalid tuft");
+                    V p(x + q.x * .001, q.y, z + q.z * .001);
+                    require(!hardstanding(p, .53) && !roadSample(p).paved(2.41), "shoot on pavement");
+                    if (q.kind == 2)
+                        ++bushes;
+                    error = std::max(error, std::abs(p.y - earthFloor(p.x, p.z)));
+                }
+                ram += tile.grass.capacity() * sizeof(Landscape::GroundCover);
+                for (auto& prop : tile.props)
+                    require(!hardstanding(prop.p, .5), "wild prop on a paved court");
+            }
+        require(ram < 1100000, "near ground cover budget");
+        if (example == Exercise::Prairie)
+            require(total > previous + 3000, "grass suppressed by low canopy");
+        if (example == Exercise::Forest)
+            require(bushes > nearby + 500, "missing understorey");
+        if (example == Exercise::Summit || example == Exercise::Dunes)
+            require(total == previous, "grass above the snow line or in the Sahara");
+    }
+    std::cout << total << " rooted plants, " << bushes << " shrubs, maximum contact error " << error << " m\n";
+    require(error < .0009, "root off terrain");
 }
 void atlas(std::filesystem::path data) {
     // Explicitly exercise the non-S3TC path, including both BC3 endpoint
@@ -86,7 +171,10 @@ int main(int argc, char** argv) {
     if (argc != 2)
         return 1;
     atlas(argv[1]);
+    surfaces(argv[1]);
     loadRelief(argv[1]);
+    loadLunarStates(argv[1]);
+    clearances();
     auto rainforest = groundPoint({-60. * pi / 180., -4. * pi / 180.});
     auto desert = groundPoint({14. * pi / 180., 24. * pi / 180.});
     auto snow = groundPoint({86.925 * pi / 180., 27.989 * pi / 180.});
@@ -96,7 +184,11 @@ int main(int argc, char** argv) {
         size_t groups = 0, bytes = 0, near = 0, far = 0;
         auto start = std::chrono::steady_clock::now();
         view.update(p, [](int, const auto&) {});
+        double previous = -1.;
         for (int id : view.active) {
+            double distance = flat(view.anchor, view.cache[id].centre);
+            require(distance >= previous, "wrong visibility order");
+            previous = distance;
             const auto& tile = view.cache[id];
             size_t n = tile.forest.size();
             auto a = tile.origin;

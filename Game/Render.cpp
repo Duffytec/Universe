@@ -1,4 +1,5 @@
 #include "Render.h"
+#include "BlockTexture.h"
 #include "Suburbs.h"
 #include "Wharf.h"
 #include "Forecourt.h"
@@ -441,14 +442,15 @@ void Render::installMesh(int k, const Geometry& data) {
 void Render::surfaceMaterials(const fs::path& assets) {
     std::ifstream file(assets / "data" / "soil.bin", std::ios::binary);
     constexpr auto surface = GL_TEXTURE_2D_ARRAY;
+    constexpr int layers = 7;
     char head[8];
-    if (!file.read(head, 8) || std::string(head, 8) != "FTSOIL01")
+    if (!file.read(head, 8) || std::string(head, 8) != "FTSOIL02")
         throw std::runtime_error("Missing surface layers");
     glGenTextures(2, soil);
     GLint unpack;
     glGetIntegerv(GL_UNPACK_ALIGNMENT, &unpack);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    std::vector<char> data;
+    std::vector<uint8_t> data, expanded;
     for (int channel = 0; channel < 2; ++channel) {
         glActiveTexture(GL_TEXTURE13 + channel);
         glBindTexture(surface, soil[channel]);
@@ -457,16 +459,22 @@ void Render::surfaceMaterials(const fs::path& assets) {
         if (GLEW_EXT_texture_filter_anisotropic)
             glTexParameterf(surface, GL_TEXTURE_MAX_ANISOTROPY_EXT, 2.f);
         for (int lod = 0; lod < 10; ++lod) {
-            int n = 512 >> lod, bytes = channel ? std::max(n, 4) * std::max(n, 4) * 4 : 12 * n * n;
+            const int n = 512 >> lod, side = std::max(n, 4);
+            const int bytes = side * side * layers / (channel ? 1 : 2);
             data.resize(bytes);
-            if (!file.read(data.data(), bytes))
+            if (!file.read(reinterpret_cast<char*>(data.data()), bytes))
                 throw std::runtime_error("Incomplete surface materials");
-            if (channel)
-                glCompressedTexImage3D(surface, lod, GL_COMPRESSED_RG_RGTC2, n, n, 4, 0, bytes, data.data());
-            else
-                glTexImage3D(surface, lod, GL_RGB8, n, n, 4, 0, GL_RGB, GL_UNSIGNED_BYTE, data.data());
+            if (channel || useDxt1) {
+                const auto format = channel ? GL_COMPRESSED_RG_RGTC2 : GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
+                glCompressedTexImage3D(surface, lod, format, n, n, layers, 0, bytes, data.data());
+            } else {
+                unpackBlocks(expanded, data.data(), n, layers);
+                glTexImage3D(surface, lod, GL_RGB8, n, n, layers, 0, GL_RGB, GL_UNSIGNED_BYTE, expanded.data());
+            }
         }
     }
+    if (file.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("Unexpected surface material data");
     glPixelStorei(GL_UNPACK_ALIGNMENT, unpack);
     glActiveTexture(GL_TEXTURE0);
     checkGL("surface materials");
@@ -576,7 +584,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     loadFleet(assets);
     loadVehicles(assets);
     loadWalls(assets);
-    grove.init(assets / "data");
+    grove.init(assets / "data", useDxt5);
     // All three local landscapes reuse the same indexed patch for depth and colour.
     struct Sample {
         float height;
@@ -811,6 +819,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     terrainProgram.set("snowMap", 3);
     terrainProgram.set("trackField", 15);
     terrainProgram.set("pavingMap", 11);
+    terrainProgram.set("rootMap", 9);
     for (auto* p : {&world, &terrainProgram}) {
         p->use();
         p->set("soilColor", 13);
@@ -953,6 +962,8 @@ Render::GpuMarkers::Trace Render::GpuMarkers::collect(int n) const {
                 t[j - 1] = double(current - last) * 1.e-6;
             last = current;
         }
+    if (s.leavesFirst)
+        std::swap(t[Terrain - 1], t[Canopy - 1]);
     return t;
 }
 Render::GpuMarkers::~GpuMarkers() {
@@ -1773,10 +1784,18 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     if (!pass)
         mark(GpuMarkers::Solids);
     if (g.streaming() && pass != 3) {
-        bindPass(pass == 2 ? terrainShadow : terrainProgram);
-        drawLand(g, v, pass, lx, ly);
-        if (!pass)
-            mark(GpuMarkers::Terrain);
+        // In dense woodland, the visible crowns cover most of the floor.
+        // Let their opaque texels reject hidden terrain before shading it.
+        auto groundPass = [&] {
+            bindPass(pass == 2 ? terrainShadow : terrainProgram);
+            drawLand(g, v, pass, lx, ly);
+        };
+        const bool canopy = !pass && !g.site() && grove.stands.size() >= 285;
+        if (!canopy) {
+            groundPass();
+            if (!pass)
+                mark(GpuMarkers::Terrain);
+        }
         if (!s.plants.empty() || (!pass && !grove.stands.empty())) {
             bindPass(leaves);
             leaves.set("sun", light);
@@ -1785,6 +1804,12 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             if (pass == 2)
                 sample(1, 0);
             grove.draw(v, s, pass, stats, leaves, lightCenter, shadowExtent.x, waterline);
+        }
+        if (canopy) {
+            if (gpuMarks.active)
+                gpuMarks.active->leavesFirst = true;
+            mark(GpuMarkers::Terrain);
+            groundPass();
         }
     }
     if (g.site() == 1 && pass != 3) {
@@ -1920,6 +1945,9 @@ void Render::drawLand(const Game& g, const View& v, int pass, V lx, V ly) {
         pr.set("streetGrid", active ? V(delta.x, delta.z, 1. / streetSpan) : V{});
         pr.set("yardGrid", float(yardCentre.x - shift.x), float(yardCentre.z - shift.z));
         sample(11, active ? streetArea : 0);
+        V root = grove.rootCentre - shift;
+        pr.set("rootGrid", !g.site() && grove.rooted ? V(root.x, root.z, 1. / 64.) : V{});
+        sample(9, grove.roots);
     }
     if (!g.site() && pass != 2) {
         double u = shift.x * .918 + shift.z * .391, v = shift.z * .918 - shift.x * .391;
@@ -2096,6 +2124,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera) {
                      length(tile.centre - v.pos) < tile.radius + 292.))
                     s.scatter(tile, v.pos, stats.quality);
             }
+            if (!g.site())
+                grove.undergrowth(s, v.pos);
             mirrored = mirrored && oceanVisible;
             patchVisible = patchVisible && wet;
         }
