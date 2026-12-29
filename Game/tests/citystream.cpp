@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "Practice.h"
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -31,7 +32,8 @@ void verify(const Scene& s) {
     auto& b = reference.urban;
     require(b.blocks.size() == a.blocks.size() && a.parts.size() == b.parts.size() &&
                 a.canopy.size() == b.canopy.size() && a.lights.size() == b.lights.size() &&
-                a.pages.size() == b.pages.size() && a.district.p == b.district.p,
+                a.parking.size() == b.parking.size() && a.pages.size() == b.pages.size() &&
+                a.district.p == b.district.p,
             "different set");
     ++views;
     instances += a.parts.size();
@@ -60,10 +62,61 @@ void verify(const Scene& s) {
         l.base = r.base;
         require(!std::memcmp(&l, &r, sizeof(l)), "different foliage");
     }
+    for (size_t k = 0; k < a.parking.size(); ++k) {
+        auto& x = a.parking[k];
+        auto& y = b.parking[k];
+        require(x.pos == y.pos && x.yaw == y.yaw && length(x.pos - a.centre) < 106.01, "parked contact drift");
+    }
     for (size_t k = 0; k < a.lights.size(); ++k)
         check(a.lights[k], b.lights[k]);
     for (size_t k = 0; k < 8; ++k)
         require(std::abs(a.yard[k] - b.yard[k]) < .00086, "quay light drift");
+}
+void saveRecovery(V rail, V deck) {
+    const auto file =
+        std::filesystem::temp_directory_path() /
+        ("tide-reload-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp");
+    auto reload = [&](const Game& before, Game& after) {
+        bool ok = before.save(file) && after.load(file);
+        std::filesystem::remove(file);
+        require(ok, "city fixture round trip");
+    };
+    Scene street;
+    visit(street, {33987.63, 5.984, -46248.797}, 1, false);
+    int cars = 0;
+    for (auto& parked : street.urban.parking) {
+        V p = parked.pos;
+        if (!inNewStreetFixture(p, 0.))
+            continue;
+        Game g, restored;
+        startExercise(g, Exercise::Arcades);
+        g.body.pos = g.car.pos = p;
+        g.mode = Mode::Car;
+        g.streetSpeed = {1., 0., 0.};
+        g.velocity = 4.;
+        reload(g, restored);
+        require(!cityObstacle(restored.car.pos, 1.15) && !cityObstacle(restored.body.pos, .32),
+                "parking recovery");
+        require(flat(p, restored.car.pos) < 13. && flat(p, restored.body.pos) < 13. && restored.velocity == 0.,
+                "vehicle moved away");
+        ++cars;
+        break;
+    }
+    require(cars, "no low-rise parking at test site");
+    Game g, safe, again;
+    startExercise(g, Exercise::Arcades);
+    g.mode = Mode::Drone;
+    g.drone.pos = rail;
+    g.quad.start(g.drone);
+    reload(g, safe);
+    require(safe.drone.pos.y > rail.y && !cityObstacle(safe.drone.pos, safe.quad.spec().clearance),
+            "saved drone in rail");
+    g.drone.pos = deck + V(0., g.quad.spec().skids + .002, 0.);
+    g.quad.start(g.drone);
+    reload(g, again);
+    require(length(g.drone.pos - again.drone.pos) < .00001 && length(g.body.pos - again.body.pos) < .00001 &&
+                length(g.car.pos - again.car.pos) < .00001,
+            "unobstructed save changed");
 }
 void checkFittings() {
     // Start at the rendered transform, not at the procedural collision
@@ -107,6 +160,8 @@ void checkFittings() {
                     require(citySupport(below) < below.y, "support through balcony");
                     require(std::abs(citySupport(deck) - deck.y) < .001, "missing deck");
                     require(!cityObstacle(deck + V(0., .154, 0.), .082), "closed balcony");
+                    if (!flights)
+                        saveRecovery(target[k], at(1.35, .22, .656));
                     if (flights < 3) {
                         Game game;
                         game.mode = Mode::Drone;

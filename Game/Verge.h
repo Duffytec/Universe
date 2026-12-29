@@ -66,6 +66,16 @@ struct Verge {
                     extra = std::max(extra, w + 2.87);
                 if (shop && a.storeys <= 4)
                     extra = 3.58;
+                // Reserve only the parking side of a low-rise forecourt.
+                // The other half may still have a tree, bench or mailbox.
+                if (a.storeys <= 4 && end <= 33.6 && w >= 5.28 && Streetfront::motorCourt(b, i)) {
+                    double sign = (b.seed & 1u ? 1. : -1.) * ((face == 0 || face == 3) ? -1. : 1.);
+                    for (int k = 0; k < count; ++k) {
+                        double d = (slot(k) - mid) * sign;
+                        if (d >= 2.605 - half - 1.0 && d < w + half + 1.0)
+                            clear &= ~(1u << k);
+                    }
+                }
             } else if (end >= treeLine - 3.9)
                 extra = w + 3.51;
             if (extra <= 0.)

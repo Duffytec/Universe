@@ -144,8 +144,9 @@ void main(){
     if(paintedSurface.w<0.){
         // Architectural AO is an occlusion factor, not another paint layer.
         // Apply it once, with modest falloff at plaster/board seams.
-        if(surface.w>=12.&&surface.w!=14.&&surface.w!=18.)trim=mix(vec3(1.),painted,.395);
-        else paintedSurface.rgb*=painted;
+        if(surface.w>=12.&&surface.w!=14.) {
+            if(surface.w!=18.)trim=mix(vec3(1.),painted,.395);
+        }else paintedSurface.rgb*=painted;
         paintedSurface.w=-1.-paintedSurface.w;
         modelPos=local;
     }

@@ -1305,10 +1305,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     V ly = unit(light.Cross(V(1, 0, 0))), lx = ly.Cross(light);
     // Near-field contact occlusion anchors the wheels, boots and lander even
     // in diffuse light. Inverse oriented radii are constant across the pass.
-    float contacts[32]{};
+    float contacts[64]{};
     int footprints = 0;
     auto stamp = [&](V base, double yaw, double width, double depth, double weight) {
-        if (footprints >= 4 || (base - v.pos).GetSquaredLength() > 42. * 42.)
+        if (footprints >= 8 || (base - v.pos).GetSquaredLength() > 42. * 42.)
             return;
         float* p = contacts + 8 * footprints++;
         base -= shift;
@@ -1324,7 +1324,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     if (pass < 2 && g.phase == Phase::Ground) {
         if ((!g.site() || g.alpine) && !g.work.stripped) {
             const auto& car = g.work.pilot ? g.roadCar : g.car;
-            stamp(car.pos, car.yaw, 1.33, 2.79, .75);
+            stamp(car.pos, car.yaw, 1.33, 2.79, -.75);
         }
         if (g.mode != Mode::Car || flat(g.body.pos, g.car.pos) > 1.6)
             stamp(g.body.pos, g.body.yaw, .55, .47, .62);
@@ -1336,6 +1336,34 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             if (part.site == g.site() && part.root() && part.radius() > .16)
                 stamp(part.p - V(0., .5 * part.size.y, 0.), part.yaw, .62 * part.size.x + .09,
                       .62 * part.size.z + .09, .65);
+        }
+        if (!pass && !g.site() && g.streaming() && !s.urban.parking.empty()) {
+            // Keep just the nearest visible bays. The decal is evaluated
+            // on the actual terrain, including across banks and driveways.
+            struct Candidate {
+                double distance;
+                const Scene::Urban::Parked* car;
+            };
+            std::array<Candidate, 6> nearBays{};
+            const int limit = std::min(8 - footprints, stats.quality == 2 ? 6 : stats.quality == 1 ? 4 : 2);
+            int used = 0;
+            for (const auto& bay : s.urban.parking) {
+                double d = (bay.pos - v.pos).GetSquaredLength();
+                if (d > 42. * 42. || (used == limit && d >= nearBays[limit - 1].distance) ||
+                    !v.visible(bay.pos, 3.3))
+                    continue;
+                int slot = std::min(used, limit - 1);
+                while (slot > 0 && nearBays[slot - 1].distance > d) {
+                    nearBays[slot] = nearBays[slot - 1];
+                    --slot;
+                }
+                nearBays[slot] = {d, &bay};
+                used = std::min(limit, used + 1);
+            }
+            for (int i = 0; i < used; ++i) {
+                auto& car = *nearBays[i].car;
+                stamp(car.pos, car.yaw, 1.33, 2.79, -.794);
+            }
         }
     }
     // One six-float lamp pair per nearby vehicle, packed into two vec4s.

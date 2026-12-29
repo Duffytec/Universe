@@ -39,8 +39,7 @@ enum Material {
     SignalNorth,
     SignalEast,
     RoofPanel,
-    BayShade,
-    StreetLED,
+    StreetLED = 42,
     ReverseBrake = 43,
     BridgeDeck = 45,
     RollerDoor = 46,
@@ -192,6 +191,11 @@ struct Scene {
         std::vector<Chunk> blocks;
         std::vector<Plant> canopy;
         std::vector<F> lights;
+        struct Parked {
+            V pos;
+            double yaw;
+        };
+        std::vector<Parked> parking;
         std::array<float, 8> yard{};
         Town district;
         V centre{1.e9, 1.e9, 1.e9}, origin{};

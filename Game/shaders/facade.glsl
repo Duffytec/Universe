@@ -429,7 +429,11 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     weather*=1.-soak-.156*exp(-q.y*.124)-.19*step(.815,salt)*exp(-top*.551);
     float cast=dot(pigment,vec3(.27,.61,.12));
     vec3 wall=mix(pigment,vec3(cast),slot<2?.72:slot<4?.22:.46);
-    wall*=boards?mix(base,vec3(.721),smoothstep(.456,.803,cast))*weather:base*weather;
+    // Keep pale metal on baked service units from inheriting the full
+    // plaster gain. A painted facade can exceed unit gain, an AC box cannot.
+    vec3 facePaint=boards?mix(base,vec3(.721),smoothstep(.456,.803,cast)):
+              precast?mix(base,vec3(.746),smoothstep(.561,.836,cast)):base;
+    wall*=facePaint*weather;
     vec2 m=min(q,faceData.xy-q);
     float corner=1.-smoothstep(.086-filterM.x,.19+filterM.x,m.x);
     float fascia=1.-smoothstep(.09-filterM.y,.157+filterM.y,m.y);

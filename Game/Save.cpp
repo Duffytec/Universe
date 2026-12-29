@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Districts.h"
 #include "Landscape.h"
 #include <fstream>
 #include <iomanip>
@@ -120,11 +121,12 @@ bool Game::save(const fs::path& path) const {
 #endif
 }
 namespace {
-// Regenerated shorelines may put a saved vehicle inside a building. Touch
-// only points embedded in the replaced blocks, never unobstructed saves,
-// other towns, the live ferry or the player's printed assemblies.
-void unstickWaterfront(Game& g) {
-    auto embedded = [](V p) {
+// Restore only positions blocked by a changed structure. Leave the
+// ferry, custom assemblies and unobstructed positions where they were.
+void unstickStreets(Game& g) {
+    auto embedded = [](V p, double radius) {
+        if (p.x < -413. || p.x > 413. || p.z < -302. || p.z > 302.)
+            return inNewStreetFixture(p, radius);
         if (p.x < -407. || p.x > 347. || p.z < -302. || p.z > 249. || (p.z > -120. && std::abs(p.x) < 151.))
             return false;
         if (p.x < -151. && p.x > -231. && p.z >= -6.8 && p.z <= 210.)
@@ -133,20 +135,21 @@ void unstickWaterfront(Game& g) {
     };
     auto& d = g.quad;
     V& fly = g.drone.pos;
-    if (d.live && embedded(fly)) {
-        double highest = std::max(earthFloor(fly.x, fly.z), citySupport({fly.x, 232., fly.z}));
+    if (d.live && embedded(fly, d.spec().clearance)) {
+        const double ceiling = std::max(232., fly.y + 32.);
+        double highest = std::max(earthFloor(fly.x, fly.z), citySupport({fly.x, ceiling, fly.z}));
         // The skids and rotor envelope need clearance from the edge of
         // a lift house even if the centre itself is on a lower roof.
         for (int i = 0; i < 8; ++i) {
             V q = fly + right(i * pi * .25) * d.spec().clearance;
-            highest = std::max(highest, citySupport({q.x, 232., q.z}));
+            highest = std::max(highest, citySupport({q.x, ceiling, q.z}));
         }
         fly.y = highest + d.spec().skids + .001;
         d.altitude = fly.y;
         d.velocity.y = 0.;
     }
     auto place = [&](V& p, Mode mode) {
-        if (!embedded(p))
+        if (!embedded(p, mode == Mode::Car ? 1.15 : .32))
             return false;
         // At most 32 metres to exit the largest podium. Test nearby
         // ground before trying an adjacent street. Only run on restore.
@@ -503,7 +506,7 @@ bool Game::load(const fs::path& path) {
             g.leaveSkiff();
     }
     if (g.phase == Phase::Ground && !g.site()) {
-        unstickWaterfront(g);
+        unstickStreets(g);
         // Town traffic is a bounded, seeded view of the current time and
         // position. Rebuild it before the first render of a resumed game.
         const auto& ev = g.work.pilot && g.mode != Mode::Car ? g.roadCar : g.car;

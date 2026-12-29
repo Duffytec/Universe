@@ -1624,14 +1624,18 @@ void courierEV(Model frame, const Game* g, double advance, double angle, V shade
 // the working vehicles. This function is only called when the anchor changes.
 // A grounded car shares the traffic mesh and tyre buffers. All nine
 // bodies draw from the same paint selection as the centre-city car parks.
-void parkedCar(Model item, const Fixture& f, double d) {
+void parkedCar(Scene::Urban& cache, Model item, const Fixture& f, double d) {
     static const V bodies[] = {{.254, .305, .351}, {.813, .835, .853}, {.623, .634, .646},
                                {.204, .256, .285}, {.427, .163, .117}, {.731, .709, .629},
                                {.258, .297, .326}, {.176, .261, .359}, {.377, .229, .198}};
     courierEV(item, nullptr, 0., 0., bodies[f.variant], false, false, f.variant, d);
-    item.box({0., -.006, 0.}, {2.06, .008, 4.37}, V(.11, .12, .133), BayShade);
+    // The street cache can trail the eye by 62 metres. The contact
+    // shadow itself fades completely by 42 metres.
+    if (d < 106.)
+        cache.parking.push_back({item.p, azimuth(-item.w)});
 }
-void streetItems(Lists& draft, const Town& t, const Block& plan, int i, int j, V eye, int quality) {
+void streetItems(Scene::Urban& cache, Lists& draft, const Town& t, const Block& plan, int i, int j, V eye,
+                 int quality) {
     auto street = furnish(t, i, j, plan);
     using K = FixtureKind;
     for (int n = 0; n < street.count; ++n) {
@@ -1645,7 +1649,7 @@ void streetItems(Lists& draft, const Town& t, const Block& plan, int i, int j, V
             continue;
         Model item(draft, f.pos, t.yaw + f.quarter * pi * .5);
         if (f.kind == K::Car) {
-            parkedCar(item, f, d);
+            parkedCar(cache, item, f, d);
         } else {
             item.stockPart(streetStock[int(f.kind)]);
             if (f.kind == K::Stop)
@@ -2682,6 +2686,7 @@ struct CityBuilder {
         cache.blocks.clear();
         cache.canopy.clear();
         cache.lights.clear();
+        cache.parking.clear();
         cache.yard = {};
         double litRange = 509.;
         Lists draft;
@@ -2797,7 +2802,7 @@ struct CityBuilder {
                     Model block(draft, centre, t.yaw);
                     double tallest = 0.;
                     if (dist < 409.)
-                        streetItems(draft, t, plan, i, j, eye, quality);
+                        streetItems(cache, draft, t, plan, i, j, eye, quality);
                     double major = t.mainWidth() - .12;
                     double left = i == 0 ? major : 3.4, rightEdge = i == -1 ? major : 3.4;
                     double north = j == 0 ? 4.69 : 3.33, south = j == -1 ? 4.69 : 3.33;
@@ -3274,7 +3279,7 @@ struct CityBuilder {
                                     car.u = unit(up.Cross(car.w));
                                     car.v = up;
                                     car.w = car.u.Cross(up);
-                                    parkedCar(car, f, length(eye - f.pos));
+                                    parkedCar(cache, car, f, length(eye - f.pos));
                                 }
                             }
                             if (close && plan.furniture(lot.id, f)) {

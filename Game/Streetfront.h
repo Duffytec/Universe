@@ -86,6 +86,19 @@ struct Streetfront {
                                    {.215, .244, .257}, {.415, .479, .451}};
         return colour[((seed >> 12) + family + bay * 3u) & 7u];
     }
+    // Only add parking to the low-rise ring on a graded, unobstructed
+    // frontage. Leave some blocks planted, even within busy districts.
+    static bool motorCourt(const Quarter& block, int index) {
+        const auto& p = block.plots[index];
+        if (p.storeys > 4)
+            return true;
+        if (!block.verge || !p.storeys || p.layer == 2 || p.layer == 3 || !p.graded() ||
+            std::abs(p.grade()) > .087)
+            return false;
+        unsigned key = block.address(index);
+        unsigned roll = ((key ^ (key >> 13)) * 0x745d9f3bu) >> 28;
+        return roll < (p.storeys == 1 ? 5u : p.layer >= 4 ? 14u : 11u);
+    }
     // Only a face directly overlooking a road can have a shop. An entry
     // or a second lot never loses its access strip to a display window.
     struct Face {

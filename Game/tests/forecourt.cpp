@@ -8,7 +8,7 @@
 using namespace tide;
 namespace {
 size_t doorways = 0, cargo = 0, fronts = 0, dry = 0, streetItems = 0, tiles = 0, pixels = 0, drives = 0,
-       vehicles = 0;
+       vehicles = 0, lowRise = 0;
 size_t failures = 0, walks = 0, terraces = 0, steps = 0;
 void check(bool ok, const char* message, V p = {}) {
     if (!ok && ++failures < 12)
@@ -173,6 +173,15 @@ void real(const CityPage& page, const Quarter& block, int k, YardCover& map, con
     Fixture car;
     if (f.park(p, lot.id, car, normal)) {
         ++vehicles;
+        if (unit.storeys <= 4) {
+            ++lowRise;
+            check(block.verge && unit.graded() && std::abs(unit.grade()) <= .087 &&
+                      inNewStreetFixture(car.pos + V{0., .42, 0.}, .1),
+                  "low-rise parking or save recovery", car.pos);
+        } else {
+            check(!inNewStreetFixture(car.pos + V{0., .42, 0.}, .1), "unchanged car marked for recovery",
+                  car.pos);
+        }
         check(normal.y > .994 && hardstanding(car.pos), "parked car off pavement", car.pos);
         check(!roadSample(car.pos.x, car.pos.z).paved(2.79), "parked in street", car.pos);
         check(districtObstacle(car.pos + V{0., .52, 0.}, .11), "car collision", car.pos);
@@ -265,9 +274,10 @@ int main(int argc, char** argv) {
     std::cout << tiles << " pages " << doorways << " buildings " << cargo << " industrial " << fronts
               << " direct entrances " << walks << " rear walks " << terraces << " short landings " << steps
               << " stairways " << dry << " grip and clearance samples " << pixels << " texels " << streetItems
-              << " fixtures " << vehicles << " parked cars " << drives << " quay samples " << profiles
-              << " grade checks " << maxGrade << " maximum grade " << failures << " failures in "
+              << " fixtures " << vehicles << " parked cars (" << lowRise << " low-rise) " << drives
+              << " quay samples " << profiles << " grade checks " << maxGrade << " maximum grade " << failures
+              << " failures in "
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s\n";
-    return failures || doorways < 100 || !cargo || !vehicles || !streetItems || !pixels ||
+    return failures || doorways < 100 || !cargo || !lowRise || !vehicles || !streetItems || !pixels ||
            fronts < doorways * .97 || fronts + walks + terraces != doorways || !drives;
 }

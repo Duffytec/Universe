@@ -62,7 +62,7 @@ uniform vec3 eye,sun;
 #include "lamps.glsl"
 uniform int pass,world,ascending,homePort;
 uniform float clearance,draft;
-uniform vec4 contacts[8];
+uniform vec4 contacts[16];
 uniform int footprints,streetLamps,poleCount;
 uniform vec3 streetPoles[10];
 uniform float crossingTime;
@@ -427,11 +427,6 @@ void main(){
         }
         spec=.063;
         shine=9.;
-    }else if(kind==41) {
-        vec2 k=abs(modelPos.xy-vec2(1.03,2.185))/vec2(1.03,2.185);
-        float a=1.-smoothstep(.61,1.,max(k.x,k.y));
-        base=mix(vec3(.247,.256,.267),base,a);
-        spec=.013;
     }else if(kind==38||kind==39){
         vec2 q=modelPos.xy-vec2(.23,.635);
         float t=mod(crossingTime+(kind==39?24.:0.),48.);
@@ -833,6 +828,19 @@ void main(){
                     // 8/3 m pitch divides a 96 m cell and the 4096 m rebase.
                     float rowX=1.-smoothstep(.114,.298,value);
                     float rowZ=smoothstep(.659,.914,value);
+                    float closeYard=1.-smoothstep(44.,96.,dist);
+                    vec2 lanes=P.xz-streetGrid.xy;
+                    lanes=abs(lanes-96.*floor(lanes/96.+.5));
+                    // Interpolating two paving codes must not invent a third
+                    // surface between them. Restore the centre sample at
+                    // short range, leaving the outer verge softly filtered.
+                    if(closeYard>.001&&min(lanes.x,lanes.y)<13.){
+                        vec2 exact=texelFetch(pavingMap,ivec2(floor(pixel))+ivec2(1,963),0).rg;
+                        float restore=exact.r*closeYard;
+                        value=mix(value,exact.g,restore);
+                        rowX=mix(rowX,1.-step(.07,exact.g),restore);
+                        rowZ=mix(rowZ,step(.93,exact.g),restore);
+                    }
                     float row=max(rowX,rowZ);
                     value=mix(value,.32157,row);
                     float cement=smoothstep(.279,.621,value);
@@ -864,8 +872,27 @@ void main(){
                     if(row>.001){
                         float t=rowX>rowZ?P.x:P.z;
                         float pitch=abs(fract(t*.375+.5)-.5)/.375;
-                        float mark=(1.-smoothstep(.034,.063+ds,pitch))*min(1.,.076/ds);
-                        traffic=mix(traffic,vec3(.789,.761,.658),row*mark*(.817+.23*grain-.24*stain));
+                        float outwards=rowX>rowZ?lanes.y:lanes.x;
+                        float depth=abs(outwards-7.27);
+                        float end=abs(depth-2.428);
+                        float stripe=min(pitch,max(end,pitch-.404));
+                        float mark=(1.-smoothstep(.031,.062+ds,stripe))*min(1.,.081/ds);
+                        float closeRow=row*closeYard;
+                        if(closeRow>.005){
+                            // Oil staining between two parallel, worn tracks.
+                            // Pitch and wheel locations are in physical metres.
+                            float within=1.333333-pitch;
+                            float tire=exp(-abs(within-.839)*6.1);
+                            float spot=(1.-smoothstep(.17,.842,within))*(1.-smoothstep(.4,2.32,depth));
+                            float rub=.184*tire+.25*spot*(.42+.58*stain);
+                            float join=1.-smoothstep(.016,.052+ds,abs(depth-2.584));
+                            vec3 plain=vec3(.202,.207,.216)*(.376+1.94*bitumen)*coat;
+                            plain=plain*(1.043-rub-.56*join)+.081*grain+.022*dust;
+                            float edge=smoothstep(2.568-ds,2.627+ds,depth);
+                            traffic=mix(traffic,mix(plain,mineral*.845,edge),closeRow);
+                        }
+                        float flake=smoothstep(.113,.417,bitumen.r+grain*.79+.164);
+                        traffic=mix(traffic,vec3(.789,.761,.658),row*mark*(.872+.23*grain-.17*stain)*(.514+.486*flake));
                     }
                     base=mix(base,traffic,weight);
                     fine.rg*=1.-weight*.58;
@@ -1096,8 +1123,20 @@ void main(){
             vec4 c=contacts[2*k],axes=contacts[2*k+1];
             vec2 d=P.xz-c.xy;
             vec2 q=vec2(dot(d,axes.xy),dot(d,axes.zw));
-            float lift=clamp(1.-abs(P.y-c.z)*1.52,0.,1.);
-            ao=max(ao,c.w*lift*(1.-smoothstep(.06,1.30,dot(q,q))));
+            if(c.w<0.) {
+                if(dot(d,d)>10.)continue;
+                // A soft floor pan with four darker contact patches directly
+                // below the 1.678 m track and 2.79 m wheelbase.
+                vec2 a=abs(q);
+                vec2 footprint=1.-smoothstep(vec2(.354,.378),vec2(1.013,.97),a);
+                vec2 tyre=(a-vec2(.631,.5))*vec2(3.91,5.78);
+                float contact=1.-smoothstep(.054,1.,dot(tyre,tyre));
+                float lift=1.-smoothstep(.141,.581,abs(P.y-c.z));
+                ao=max(ao,lift*max(-c.w*footprint.x*footprint.y,.926*contact));
+            } else {
+                float lift=clamp(1.-abs(P.y-c.z)*1.52,0.,1.);
+                ao=max(ao,c.w*lift*(1.-smoothstep(.06,1.30,dot(q,q))));
+            }
         }
         result*=1.-ao*(1.-smoothstep(29.,42.,dist));
     }

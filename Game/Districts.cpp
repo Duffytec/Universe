@@ -2744,6 +2744,25 @@ Streetside furnish(const Town& t, int i, int j, const Block& plan) {
     return out;
 }
 namespace {
+void parkedContact(double& best, const CityPage& area, const Quarter& block, int n, V origin, V p,
+                   double radius, bool landing) {
+    double border = std::max(std::abs(p.x - origin.x), std::abs(p.z - origin.z));
+    if (border < 38.30 - radius || border > 43.16 + radius || !Streetfront::motorCourt(block, n))
+        return;
+    Forecourt f(block, n, area.edges(block.cell));
+    if (f.parking == V{})
+        return;
+    V delta = p - origin - f.parking;
+    if (std::abs(delta.Dot(f.side)) > 1.026 + radius || std::abs(delta.Dot(f.outward)) > 2.411 + radius)
+        return;
+    Fixture car;
+    V up;
+    if (!f.park(origin, block.address(n), car, up))
+        return;
+    double top = car.pos.y + car.dimensions().y;
+    if (p.y > car.pos.y - .9 && (landing ? top <= p.y + .46 : top > p.y))
+        best = std::max(best, top);
+}
 template <bool overhead = false> double probe(V p, double radius, bool landing) {
     const auto& a = page(p.x, p.z);
     double best = overhead ? 1.e6 : -1.e6;
@@ -2902,21 +2921,7 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
                     continue;
                 auto lot = quarter->lot(origin, n);
                 V q = p - lot.base;
-                double border = std::max(std::abs(p.x - origin.x), std::abs(p.z - origin.z));
-                if (b.storeys > 4 && border >= 38.30 - radius && border <= 43.16 + radius) {
-                    Forecourt f(*quarter, n, a.city->edges(bin));
-                    V delta = p - origin - f.parking;
-                    if (f.parking != V{} && std::abs(delta.Dot(f.side)) <= 1.026 + radius &&
-                        std::abs(delta.Dot(f.outward)) <= 2.411 + radius) {
-                        Fixture car;
-                        V up;
-                        if (f.park(origin, lot.id, car, up)) {
-                            double top = car.pos.y + car.dimensions().y;
-                            if (p.y > car.pos.y - .9 && (landing ? top <= p.y + .46 : top > p.y))
-                                best = std::max(best, top);
-                        }
-                    }
-                }
+                parkedContact(best, *a.city, *quarter, n, origin, p, radius, landing);
                 if (b.graded() && std::abs(b.grade()) >= .169) {
                     EntrySteps steps(*quarter, n);
                     double d = q.Dot(steps.axis) - steps.wall;
@@ -3040,6 +3045,40 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
     return best;
 }
 } // namespace
+// A restored position may predate the window fittings or the small car
+// parks. Never move a player simply for being on installed terrain, a
+// flight deck, or a street that has not gained either kind of object.
+bool inNewStreetFixture(V p, double radius) {
+    auto& area = page(p.x, p.z);
+    if (!area.city)
+        return false;
+    int bin = area.bucket(p.x, p.z);
+    auto block = area.city->at(bin);
+    if (!block)
+        return false;
+    auto origin = area.city->origin(bin);
+    double best = -1.e6;
+    for (int n = 0; n < 4; ++n) {
+        auto& plot = block->plots[n];
+        if (!plot.storeys || plot.storeys > 4)
+            continue;
+        parkedContact(best, *area.city, *block, n, origin, p, radius, false);
+        if (best > p.y)
+            return true;
+        if (plot.storeys == 1)
+            continue;
+        auto lot = block->lot(origin, n);
+        V q = p - lot.base;
+        // A legitimate landing close to an overhang must survive a reload.
+        // Test the centre inside rigid hardware, not rotor tip clearance.
+        if (q.y > 1.83 && FittingContact::outside(q, plot) <= 1.36) {
+            FittingContact::test<false>(best, *area.city, *block, plot, lot, q, 0., false);
+            if (best > p.y)
+                return true;
+        }
+    }
+    return false;
+}
 bool districtObstacle(V p, double r) {
     return probe(p, r, false) > -1.e5;
 }

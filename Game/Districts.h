@@ -204,6 +204,7 @@ struct Streetside {
 };
 bool parking(const Parcel& lot);
 Streetside furnish(const Town&, int i, int j, const Block&);
+bool inNewStreetFixture(V p, double radius);
 bool districtObstacle(V p, double r);
 double districtSupport(V p);
 } // namespace tide

@@ -102,7 +102,7 @@ Forecourt::Forecourt(const Quarter& block, int index, unsigned roads) {
         double landing = std::min(gap, shop ? 5.15 : dense ? 3.33 : 2.);
         add(0., 0., shop ? front + 2. : dense ? front * .62 : 3.71, landing, Finish::Concrete);
         add(0., landing, aisle, gap - landing, shop ? Finish::Paver : Finish::Concrete);
-        if (dense && through && gap >= 11.64) {
+        if (through && gap >= 11.64 && Streetfront::motorCourt(block, index)) {
             // Clip the row to the lot and align every stall to the same
             // 8/3 m grid as the paint. Leave a continuous path at the kerb.
             constexpr double pitch = 8. / 3.;

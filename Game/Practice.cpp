@@ -6,6 +6,8 @@
 #include "Viaduct.h"
 #include "Wharf.h"
 #include "Quarters.h"
+#include "Streetfront.h"
+#include "Forecourt.h"
 #include "Corridors.h"
 #include "Roads.h"
 
@@ -99,6 +101,123 @@ void startSurvey(Game& g, int k, bool onFoot) {
     }
     g.toastTime = 0.;
 }
+namespace {
+struct StreetStop {
+    V centre;
+    double yaw, hour;
+    V foot{}, look{};
+};
+
+// This is a one-off search when entering a trial. Rank a short walk on
+// the page already in memory, then do floor and collision probes only
+// for the shortlist. The choices never feed back into town generation.
+bool streetWalk(const CityPage& page, size_t first, Random& random, StreetStop& result) {
+    struct Candidate {
+        double score;
+        const Quarter* block;
+        int plot, side;
+    };
+    std::array<Candidate, 6> choices{};
+    size_t count = page.blocks.size();
+    bool across = random.next() < .225;
+    bool forecourt = !across && random.next() < .43;
+    bool housing = random.next() < .1875;
+    for (size_t j = 0; j < std::min(size_t(120), count); ++j) {
+        const auto& b = page.blocks[(first + j) % count];
+        if (!b.verge || b.apron)
+            continue;
+        auto roads = page.edges(b.cell);
+        for (int i = 0; i < 4; ++i) {
+            auto& lot = b.plots[i];
+            if (lot.storeys < 2 || lot.layer == 2 || lot.layer == 3)
+                continue;
+            Streetfront style(b, b.address(i));
+            for (int side = 0; side < 4; ++side) {
+                if (!(roads & (1u << side)))
+                    continue;
+                auto face = style.face(lot, roads, side);
+                if (!face.active || face.span < 13.)
+                    continue;
+                double score = (face.retail != housing ? 8. : 1.) + random.range(0., 6.);
+                if (style.facade(lot, page.lettering))
+                    score += 1.5;
+                if (forecourt && b.approach(i) == unsigned(side) && face.setback >= 14.4 &&
+                    Streetfront::motorCourt(b, i)) {
+                    Forecourt plan(b, i, roads);
+                    if (!(plan.parking == V{}) && plan.outward == face.normal)
+                        score += 5.;
+                }
+                if (score <= choices.back().score)
+                    continue;
+                Candidate pick{score, &b, i, side};
+                for (auto& q : choices)
+                    if (pick.score > q.score)
+                        std::swap(pick, q);
+            }
+        }
+    }
+    for (auto& choice : choices) {
+        if (!choice.block)
+            break;
+        const auto& b = *choice.block;
+        V origin = page.origin(b.cell);
+        auto roads = page.edges(b.cell);
+        auto lot = b.lot(origin, choice.plot);
+        auto face = Streetfront(b, lot.id).face(b.plots[choice.plot], roads, choice.side);
+        V out = face.normal, door = lot.base + out * (face.depth * .5);
+        V mid = origin + out * (.5 * CityPage::step), tangent{out.z, 0., -out.x};
+        Forecourt access(b, choice.plot, roads);
+        Fixture parked;
+        V up;
+        bool row = forecourt && access.outward == out && access.park(origin, lot.id, parked, up);
+        V subject = row ? parked.pos : door;
+        if (random.next() < .5)
+            tangent = -tangent;
+        for (int sign : {1, -1}) {
+            V f = tangent * sign;
+            double along = (subject - mid).Dot(f);
+            double lead = row ? random.range(8.52, 13.9) : random.range(7.4, 19.8) + (across ? 6. : 0.);
+            if (std::abs(along - lead) > 39.)
+                continue;
+            V p = mid + f * std::clamp(along, -9., 25.);
+            double yaw = azimuth(f);
+            V car = p + right(yaw) * 1.335 - f * 22.;
+            V foot = mid + f * (along - lead) + out * ((across ? 1. : -1.) * random.range(3.73, 4.52));
+            foot.y = earthFloor(foot.x, foot.z);
+            car.y = earthFloor(car.x, car.z);
+            if (foot.y < 1.7 || car.y < 1.7 || districtObstacle(foot, .92) ||
+                districtObstacle(foot + f * 1.46, .89) || !roadSample(car).paved() ||
+                districtObstacle(car, 1.14) || !roadSample(car + f * 10.).paved() ||
+                districtObstacle(car + f * 10., 1.14))
+                continue;
+            auto aim = row ? subject + f * random.range(.44, 4.47) - out * 2.1 + V{0., 2.41, 0.}
+                           : door + f * random.range(-1.87, 6.73) + out * .66 +
+                                 V{0., random.range(2.12, across ? 5.92 : 4.4), 0.};
+            bool clear = true;
+            for (int i = 1; i < 9 && clear; ++i)
+                clear = !districtObstacle(mix(foot + V{0., 1.68, 0.}, aim, i * .1), i < 3 ? .57 : .25);
+            if (!clear)
+                continue;
+            // Prefer a facade in daylight while keeping a spread of hours.
+            auto geo = geography(p);
+            double hour = 12., best = -2.;
+            for (int i = 0; i < 4; ++i) {
+                double h = 8.17 + 2.13 * i + random.range(0., 2.);
+                double time = std::fmod(86400. + (h - 7.5 - geo.lon * (12. / pi)) * 3600., 86400.);
+                auto sun = earthFrame(time, geo, gridNorth(p)).local(unit(-positionOf(3, time)));
+                double light = sun.y < .17 ? sun.y - 1. : sun.Dot(out) + .37 * sun.y;
+                if (light > best) {
+                    best = light;
+                    hour = h;
+                }
+            }
+            result = {p, yaw, hour, foot, aim};
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
 void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
     if (roadGoal)
         *roadGoal = {};
@@ -364,12 +483,7 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
     case Exercise::Backstreet: {
         // All origins are in ordinary, navigable districts. A visit changes
         // the street and the local hour, never the world beneath a saved car.
-        struct Stop {
-            V centre;
-            double yaw, hour;
-            V foot{}, look{};
-        };
-        static const Stop samples[]{
+        static const StreetStop samples[]{
             {{5135232., 0., -6658183.},
              pi,
              8.25,
@@ -384,7 +498,7 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
             {{-1243392., 0., -2634848.}, -pi * .5, 15.75},
         };
         const bool random = e == Exercise::Backstreet;
-        Stop entry = random ? samples[0] : samples[int(e) - int(Exercise::Arcades)];
+        StreetStop entry = random ? samples[0] : samples[int(e) - int(Exercise::Arcades)];
         int place = -1;
         if (random) {
             Random r{0x9340c27du + visit * 0x9e3779b9u};
@@ -401,6 +515,10 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
                 for (auto& page : pages) {
                     auto count = page->blocks.size();
                     auto first = size_t(r.next() * count);
+                    if ((visit & 7u) != 7u && streetWalk(*page, first, r, entry)) {
+                        place = page->place >= 0 ? page->place : int(index);
+                        break;
+                    }
                     for (size_t j = 0; j < count; ++j) {
                         const auto& b = page->blocks[(first + j) % count];
                         if (!b.verge || b.apron)
@@ -421,7 +539,7 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
                                 districtObstacle(body, .48) || body.y < 1.7 || car.y < 1.7)
                                 continue;
                             entry = {mid, yaw, r.range(8.86, 17.61)};
-                            place = int(index);
+                            place = page->place >= 0 ? page->place : int(index);
                             break;
                         }
                         if (place >= 0)

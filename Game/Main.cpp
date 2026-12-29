@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1240;
+constexpr int lastScene = 1248;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1974,6 +1974,13 @@ Game scene(int n) {
             g.drone = {eye, azimuth(dir), asin(dir.y)};
             g.quad.start(g.drone);
         }
+    }
+    // Go through the live visit selector, without placing a separate camera.
+    if (n >= 1241 && n < 1249) {
+        static constexpr unsigned visits[]{0, 3, 4, 13, 16, 17, 19, 26};
+        g = Game{};
+        startExercise(g, Exercise::Backstreet, visits[n - 1241]);
+        g.toastTime = 0.;
     }
     if (n >= 1227 && n < 1235) {
         struct Counter {
@@ -5614,6 +5621,12 @@ int main(int argc, char** argv) {
                         if (!ui.road.active())
                             throw std::runtime_error("no route");
                         ui.frameRoute(g);
+                    }
+                    if (i >= 1241 && i <= 1248) {
+                        ui.title = ui.practiceOpen = ui.map = false;
+                        ui.keyFocus = ui.trial = true;
+                        ui.exercise = int(Exercise::Backstreet);
+                        ui.resetView(g);
                     }
                     if (i >= 1186 && i <= 1200) {
                         ui.title = ui.practiceOpen = i >= 1191 && i <= 1195;

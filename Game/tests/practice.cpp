@@ -15,14 +15,17 @@ static void check(bool ok, const char* what) {
 }
 void streetVisits(int count) {
     std::set<std::pair<int, int>> stops;
-    int roads = 0;
+    int roads = 0, walks = 0;
     for (int j = -4; j < count; ++j) {
         Game g;
         auto e = j < 0 ? Exercise(int(Exercise::Backstreet) + j) : Exercise::Backstreet;
         startExercise(g, e, j < 0 ? 0u : unsigned(j));
         auto p = g.body.pos, q = g.car.pos;
-        if (j >= 0)
+        if (j >= 0) {
             stops.emplace(int(p.x), int(p.z));
+            if (std::abs(g.body.pitch + .052) > .000001)
+                ++walks;
+        }
         if (e == Exercise::Arcades || e == Exercise::Esplanade) {
             const char* city = e == Exercise::Arcades ? "Cairo" : "Lisbon";
             check(regionLabel(p) == placeName(townSites().at(matchPlace(city).at(0))), "shop street label");
@@ -46,8 +49,9 @@ void streetVisits(int count) {
               "obstructed departure");
     }
     check(int(stops.size()) * 10 >= count * 9, "repeated street");
-    std::cout << count + 4 << " drives, " << stops.size() << " distinct random streets, " << roads
-              << " with traffic\n";
+    check(walks >= count / 2 && walks < count, "street visit variety");
+    std::cout << walks << " frontage walks, " << count + 4 << " drives, " << stops.size()
+              << " distinct random streets, " << roads << " with traffic\n";
 }
 void countryVisits(int count) {
     std::set<std::pair<int, int>> starts;
