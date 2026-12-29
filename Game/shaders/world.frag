@@ -463,7 +463,10 @@ void main(){
         float cropCover=0.;
         if(paving.w<-.007 && n.y>.942){
             vec3 f=fieldPattern(-paving.w,P.xz);
-            float farm=f.x*smoothstep(.944,.996,n.y);
+            // The crop decision belongs to the parcel, not the last
+            // vertex outside a road. Leave room for the unploughed bank.
+            float edge=-inset+.28*fine.r+.65*coarse.g;
+            float farm=f.x*smoothstep(.944,.996,n.y)*smoothstep(4.54-ds,5.7+ds,edge);
             cropCover=farm;
             float cover=f.y;
             vec3 feed=mix(vec3(.169,.332,.107),vec3(.457,.474,.167),smoothstep(.116,.614,cover));
@@ -548,6 +551,21 @@ void main(){
         }
         base*=1.-.69*root;
 #endif
+        // Worn gravel at the lane edge, a damp drainage strip, then an
+        // irregular lip of taller grass. All distances are from the same
+        // signed pavement field used for tyre contact.
+#ifdef HEIGHTFIELD
+        if(inset<-.12 && inset>-8.4 && dist<277. && d+inset>3.56 && n.y>.8){
+            float border=-inset+.26*fine.g+.51*coarse.b;
+            float grass=smoothstep(.72,1.98,border)*(1.-smoothstep(4.54,6.81,border));
+            float drain=1.-smoothstep(.08+ds,.72+ds,abs(border-3.57));
+            float mixIn=grass*smoothstep(3.56,3.89,d+inset)*smoothstep(.8,.96,n.y)*(1.-smoothstep(93.,277.,dist));
+            vec3 bank=mix(vec3(.32,.373,.194),vec3(.61,.484,.293),climate.y);
+            float fleck=clamp(.37+1.17*turf.g+.75*herbs.g+.25*grain,.41,1.43);
+            base=mix(base,bank*fleck,.52*mixIn);
+            base*=1.-mixIn*(.057+.217*drain);
+        }
+#endif
         base*=.96+(.68-.452*arid)*grain;
         base*=.64+.36*smoothstep(-1.96,-.45,P.y+.36*grain);
         float snow=smoothstep(climate.x-5.,climate.x+45.,P.y+coarse.r*59.+fine.g*13.)*smoothstep(.53,.87,n.y+grain*.39);
@@ -564,6 +582,17 @@ void main(){
         edgeLine*=1.-.94*localLane;
         float mainRoute=smoothstep(3.69,4.52,d+inset);
         float dashed=(1.-smoothstep(.044,.117+ds*.63,abs(d-.116)))*min(1.,.117/ds)*clear*mainRoute;
+#ifdef HEIGHTFIELD
+        // The triangle wave in the unused half of the canopy channel
+        // remains continuous across narrow road segments and tile seams.
+        float phase=-canopyCover;
+        float rural=smoothstep(.04,.19,phase)*(1.-smoothstep(96.,208.,dist));
+        float centre=(1.-smoothstep(.04,.099+ds*.61,d))*min(1.,.147/ds);
+        float stroke=smoothstep(.536-.086*ds,.733+.086*ds,phase);
+        dashed=mix(dashed,centre*stroke*clear,rural);
+#else
+        float rural=0.;
+#endif
         float wheel=.026*exp(-abs(abs(d-(inset+d)*.475)-.96)*3.);
         vec2 roadUV=P.xz*vec2(889.,922.)/4096.;
         vec3 bitumen=texture(soilColor,vec3(roadUV,3.)).rgb;
@@ -588,7 +617,7 @@ void main(){
         base=mix(base,mix(vec3(.284,.263,.215),bitumen,.496)+grain*.172,gravel*.86);
         fine.rg=mix(fine.rg,(texture(soilSlope,vec3(roadUV,3.)).rg-.5)*1.85,road);
         asphalt=mix(asphalt,vec3(.81,.846,.849),edgeLine*chalk);
-        asphalt=mix(asphalt,vec3(1.,.751,.268),dashed*chalk);
+        asphalt=mix(asphalt,mix(vec3(1.,.751,.268),vec3(.911,.872,.74),rural),dashed*chalk);
         asphalt+=.019*(1.-smoothstep(.0,.88,abs(inset-.36)));
         if(dist>40.)asphalt=mix(asphalt,vec3(.241,.249,.261),smoothstep(40.,360.,dist)*.48);
 #ifdef HEIGHTFIELD

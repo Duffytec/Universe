@@ -1037,7 +1037,7 @@ template <class Output> void connect(Output& out, const Town& a, const Town& b) 
         nodes[k].y = std::clamp(nodes[k].y, nodes[k - 1].y - rise(k), nodes[k - 1].y + rise(k));
     for (int k = n; k >= 2; --k)
         nodes[k].y = std::clamp(nodes[k].y, nodes[k + 1].y - rise(k + 1), nodes[k + 1].y + rise(k + 1));
-    double width = (a.intensity + b.intensity > .72) ? 4.78 : 3.91;
+    double width = (a.intensity + b.intensity > .72) ? primaryWidth : countryWidth;
     V last = nodes[0];
     for (int k = 0; k <= n + 1; k++) {
         V A = nodes[k], B = nodes[k + 1];
@@ -1703,6 +1703,7 @@ constexpr double missed = 1.e7;
 struct Sample {
     double d = missed, h = 0., dx = 0., dz = 0., width = 0., cross = 80., urban = 0., foundation = 0.;
     bool built = false;
+    float stripe = 1.f;
     double yard = 0., platform = 0., opening = 0.;
     bool parapet = false;
     const Berth* pier = nullptr;
@@ -1747,7 +1748,7 @@ struct Sample {
             return service;
         if (d > 64.)
             return {};
-        return {float(dx), float(dz), float(width), float(cross)};
+        return {float(dx), float(dz), float(width), float(cross), stripe};
     }
 };
 double terrace(const Town& t, V p) {
@@ -1898,6 +1899,15 @@ Sample inspect(double x, double z, double level = 1.e6, Sample* upper = nullptr,
         }
         if (dx * dx + dz * dz < square(std::min(shoulder, s.d + 2.)) && s.offer(dx, dz, near.y, lane.width)) {
             s.opening = lane.span < 0 ? 0. : a.spans[lane.span].opening(t);
+            // A whole number of stripes per fitted chord. A triangular
+            // wave survives linear interpolation across the terrain tiles,
+            // including the shared knot when the direction changes.
+            if (s.width == countryWidth && s.d < 2.5) {
+                float q = float(t * (lane.inv < 1. / (27.5 * 27.5)   ? 3
+                                     : lane.inv < 1. / (16.5 * 16.5) ? 2
+                                                                     : 1));
+                s.stripe = std::abs(q - int(q) - .5f) * 2.f;
+            }
         }
     }
     if (crossing) {
@@ -2156,6 +2166,37 @@ int crossingPiles(V p, double radius, std::array<Pier, 8>& result) {
     }
     return count;
 }
+std::vector<RoadMarker> vergeMarkers(V eye, double range) {
+    std::vector<RoadMarker> result;
+    for (int j = cz(eye.z - range - 8.); j <= cz(eye.z + range + 8.); ++j)
+        for (int i = cx(eye.x - range - 8.); i <= cx(eye.x + range + 8.); ++i) {
+            const auto& a = page(i * townPitch, j * townPitch + townOffset);
+            for (const auto& line : a.paths) {
+                if (line.span >= 0 || (line.width != countryWidth && line.width != primaryWidth) ||
+                    line.inv > 1. / (14. * 14.))
+                    continue;
+                V mid = line.a + line.axis * .5;
+                if (d2(mid, eye) > square(range + 8.) || cx(mid.x) != i || cz(mid.z) != j ||
+                    std::abs(mid.y - eye.y) > range)
+                    continue;
+                auto road = roadSample(mid);
+                if (road.junction < 5.4 || std::abs(road.width - line.width) > .02 ||
+                    std::abs(roadLevel(mid) - mid.y) > .31)
+                    continue;
+                V v = unit(V(line.axis.z, 0., -line.axis.x));
+                for (int side : {-1, 1}) {
+                    V p = mid + v * ((line.width + 1.18) * side);
+                    if ((p - eye).GetSquaredLength() >= square(range) || developed(p.x, p.z, .78) ||
+                        hardstanding(p, .47))
+                        continue;
+                    p.y = earthFloor(p.x, p.z);
+                    if (p.y > -.65 && std::abs(p.y - mid.y) < .59)
+                        result.push_back({p, v, side});
+                }
+            }
+        }
+    return result;
+}
 std::vector<BridgeSpan> nearbyBridges(V eye, double range) {
     std::vector<BridgeSpan> result;
     for (int j = cz(eye.z - range); j <= cz(eye.z + range); ++j) {
@@ -2249,8 +2290,11 @@ bool hardstanding(V p, double margin) {
             return true;
     return false;
 }
-bool developed(double x, double z, double margin) {
+bool developed(double x, double z, double margin, double* ruralEdge) {
     auto s = inspect(x, z);
+    if (ruralEdge && (s.width == countryWidth || s.width == primaryWidth) && !s.parapet && s.opening == 0. &&
+        !s.service.paved(8.))
+        *ruralEdge = s.d - s.width;
     return s.built || s.d < s.width + margin || s.service.paved(margin);
 }
 double gradeLandscape(double x, double z, double natural, Pavement* paint, bool bed) {

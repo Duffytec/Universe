@@ -361,12 +361,22 @@ Prop vegetation(int i, int j) {
     Random rng{hash2(i, j)};
     double x = (i + rng.range(.12, .88)) * 8., z = (j + rng.range(.12, .88)) * 8.;
     Prop item{{x, 0, z}, 0., 0., Prop::None, 0.f};
-    if (rangeToCity(x, z) < 41. || developed(x, z, 3.6))
+    // Windbreaks and field boundaries follow a road instead of the crop
+    // texture. Keep the original 8 m cell, so render and collision agree.
+    double edge = 100.;
+    if (rangeToCity(x, z) < 41. || developed(x, z, 3.6, &edge))
         return item;
     double woodland = noise(x * .0084, z * .0104);
     const auto climate = regionAt(x, z);
     const double field = farmAt(x, z, climate).cover;
     double density = std::clamp(.185 + climate.forest * .737 + woodland * .472 - .825 * field, .026, .998);
+    double band = 0.;
+    if (edge < 11.) {
+        const double stand = noise(x * .0045 + 109., z * .0054 - 167.);
+        band = smooth((11. - edge) * .235) * (.237 + .691 * smooth(.646 + 1.06 * stand));
+        band *= 1. - .923 * smooth((climate.dryness - .38) * 1.95);
+        density = std::max(density, band);
+    }
     if (rng.next() > density || hardstanding({x, 0., z}, 1.36))
         return item;
     double y = earthFloor(x, z);
@@ -386,6 +396,12 @@ Prop vegetation(int i, int j) {
                                              : rng.range(4.8, 13.7);
     if (item.type == Prop::Aspen || item.type == Prop::Pine)
         item.height *= 1. + (item.type == Prop::Aspen ? 1.043 : .71) * smooth((climate.forest - .51) * 2.36);
+    if (band > .16 && y > .84 && y + 6. < climate.snow && climate.dryness < .71 &&
+        (item.type == Prop::Boulder || item.type == Prop::Shrub)) {
+        item.type =
+            v < .68 * band && edge > 4.51 ? (climate.conifer > .646 ? Prop::Pine : Prop::Aspen) : Prop::Shrub;
+        item.height = item.type == Prop::Shrub ? rng.range(.54, 1.94) : rng.range(5.6, 11.28);
+    }
     item.angle = rng.next() * 2. * pi;
     item.tone = float(rng.next());
     return item;
@@ -511,6 +527,12 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
                 continue;
             // Signed distances around the centreline preserve a subpixel stripe.
             // The separate edge distance prevents bands where two roads compete.
+            // The reconstructed Y normal doubles as canopy cover. Its
+            // negative half is unused, and the lane excludes vegetation.
+            // Carry a continuous dash wave there without another texture.
+            data[j * samples + i].normal.y = step <= 4 && road.width == float(countryWidth) && road.paved(-1.44)
+                                                 ? -(.2f + .8f * road.stripe)
+                                                 : 0.f;
             auto& dst = data.roads[j * samples + i];
             if (road.width == 0 || (road.dx * road.dx + road.dz * road.dz) > 1024.f)
                 dst = {0, 0, -127, 0};
@@ -534,6 +556,7 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
             hi = std::max(hi, h);
             int cell = j * samples + i;
             F n = floats(unit(normal));
+            float stripe = data[cell].normal.y;
             data[cell] = {h, n};
             auto& field = data.roads[cell];
             if (!site && step >= 64) {
@@ -552,13 +575,13 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
             }
             if (site)
                 continue;
-            data[cell].normal.y = 0;
+            data[cell].normal.y = stripe;
             if (h > 1.6f && field[2] < -22 && n.y > .486f) {
                 double u = x + i * step, v = z + j * step;
                 auto climate = regionAt(u, v);
                 if (h < climate.snow && rangeToCity(u, v) > 41.)
                     data[cell].normal.y = float(canopyAt(u, v, climate) * smooth((climate.snow - h) / 39.));
-                if (field[2] >= -66 || n.y <= .957f || h >= 3620.f)
+                if (n.y <= .957f || h >= 3620.f)
                     continue;
                 if (h + 16. < climate.snow && rangeToCity(u, v) >= 121. && climate.crops >= .084 &&
                     climate.roughness <= .69)
@@ -672,9 +695,22 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
                     double s = x + i * 2. + 1., t = z + j * 2. + 1.;
                     // Budget for the whole 2 m cell and the off-centre leaf
                     // tips. Check parking bays with the same plan as the tyres.
-                    if (rangeToCity(s, t) < 34. || developed(s, t, 4.33) || hardstanding({s, 0., t}, 2.25))
+                    double edge = 100.;
+                    if (rangeToCity(s, t) < 34. || developed(s, t, 4.33, &edge) ||
+                        hardstanding({s, 0., t}, 2.25))
                         continue;
                     double mask = noise(s * .163, t * .134) + .76 * noise(s * .037, t * .051);
+                    if (edge < 6.61 && mask > -.14) {
+                        // The outer side of the drain grows in clumps.
+                        // Avoid both the white line and the ploughed soil.
+                        int count = 2 + int(4. * mask);
+                        for (int n = 0; n < count; ++n) {
+                            double u = 2. * i + r.range(.13, 1.87);
+                            double v = 2. * j + r.range(.13, 1.87);
+                            tufts(u, v, r.range(.21, .64) * (1.32 - .69 * area.surfaceDryness()), false);
+                        }
+                        continue;
+                    }
                     const double crops = std::max(0., -data.roads[j * samples + i][3] / 127.);
                     double canopy = normal.y;
                     double thicket = smooth((mask + .19) * 1.59) * canopy * (1. - crops);

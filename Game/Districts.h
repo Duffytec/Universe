@@ -76,10 +76,12 @@ struct Link {
 };
 std::vector<Link> regionalRoads(V eye, double range);
 double naturalElevation(double x, double z);
+constexpr double countryWidth = 3.91, primaryWidth = 4.78;
 struct Pavement {
     // Horizontal offset to the nearest road centre, lane half width,
     // and distance to the second intersecting roadway. No world floats.
     float dx = 80, dz = 0, width = 0, junction = 80;
+    float stripe = 1.f;
     bool paved(double margin = 0.) const {
         return width > 0.f && dx * dx + dz * dz < (width + margin) * (width + margin);
     }
@@ -88,7 +90,7 @@ Pavement roadSample(double x, double z);
 Pavement roadSample(V position);
 // Support on a known driving lane, with a height hint for flyovers.
 double roadLevel(V position);
-bool developed(double x, double z, double margin);
+bool developed(double x, double z, double margin, double* ruralEdge = nullptr);
 double gradeLandscape(double x, double z, double natural, Pavement* paint = nullptr, bool bed = false);
 enum class Use : uint8_t { Terrace, Flats, Business, Works, House, Park };
 enum class Exterior : uint8_t {

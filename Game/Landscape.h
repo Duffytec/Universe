@@ -64,7 +64,8 @@ class Landscape {
     static constexpr int edge = 16, samples = edge + 1, rows = 24, capacity = rows * rows;
     struct Height {
         float y;
-        // For Earth's detailed rings y of the normal stores canopy cover.
+        // Detailed rings use positive Y for canopy cover and negative Y
+        // for the country road stripe phase. Reconstruct up from X and Z.
         // The transition ring at 64 m uses it for the coarser altitude.
         F normal;
     };

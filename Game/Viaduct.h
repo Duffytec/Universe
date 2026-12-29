@@ -44,4 +44,11 @@ struct Pier {
 };
 int crossingPiles(V p, double radius, std::array<Pier, 8>& result);
 std::vector<BridgeSpan> nearbyBridges(V eye, double range);
+// Flexible marker posts use the midpoint of the surveyed road chords.
+// Only the owning 3 km page emits an anchor, even along a page boundary.
+struct RoadMarker {
+    V point, across;
+    int side;
+};
+std::vector<RoadMarker> vergeMarkers(V eye, double range);
 } // namespace tide

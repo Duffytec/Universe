@@ -217,6 +217,23 @@ void bridgeModel(Lists& draft, const BridgeSpan& s, double dist, double ground, 
                           side > 0 ? V(.95, .592, .107) : white, Paint, Box);
             }
         }
+        if (detail && (s.first || s.last)) {
+            // A black and yellow target faces approaching traffic on
+            // each end of the parapet. Tape lies inside the existing rail.
+            for (int end : {0, 1}) {
+                if (end ? !s.last : !s.first)
+                    continue;
+                double sign = end ? 1. : -1.;
+                V q = s.edge(x, double(end)) + Y * (top + .683) - along * (sign * .078);
+                m.put(q, u * .413, Y * .654, along * .098, black, Paint, Box);
+                V stripe = u * .363 - Y * (side * .147);
+                V thickness = Y * .089 + u * (side * .036);
+                for (int offset = -1; offset <= 1; ++offset) {
+                    m.put(q + along * (sign * .056) + Y * (offset * .197), stripe, thickness, along * .019,
+                          V(1., .699, .104), Paint, Box);
+                }
+            }
+        }
         // Stagger the lamp columns. These are anchored to joints so that
         // they agree in overlapping render pages and in both directions.
         if ((s.index & 1) != (side > 0))
@@ -2625,6 +2642,32 @@ struct CityBuilder {
                                         bridgeRange, int(cache.parts.size()), int(items.size()), Shape(k)});
                 cache.parts.insert(cache.parts.end(), items.begin(), items.end());
                 items.clear();
+            }
+        }
+        // The short flexible blades have no rigid collision body. Emit
+        // this small batch only on street refresh, never per wheel tick.
+        if (quality > 0) {
+            auto& blades = draft[Box];
+            const double range = detailed + 94.;
+            Model m(draft);
+            for (auto& mark : vergeMarkers(eye, range)) {
+                V u = mark.across, axis = u.Cross(Y), p = mark.point;
+                m.put(p + Y * .381, u * .139, Y * 1.071, axis * .081, white, Paint, Box);
+                m.put(p + Y * .72, u * .144, Y * .262, axis * .089, black, Paint, Box);
+                if ((p - eye).GetSquaredLength() < detailed * detailed) {
+                    for (double face : {-1., 1.}) {
+                        V tone = mark.side * face > 0. ? V(1., .338, .043) : white * 1.15;
+                        m.put(p + Y * .726 + axis * (face * .051), u * .081, Y * .14, axis * .017, tone, Paint,
+                              Box);
+                    }
+                    m.put(p + Y * .037, u * .164, Y * .16, axis * .116, ink, Paint, Box);
+                }
+            }
+            if (!blades.empty()) {
+                cache.blocks.push_back(
+                    {eye, range + 2., range, int(cache.parts.size()), int(blades.size()), Box});
+                cache.parts.insert(cache.parts.end(), blades.begin(), blades.end());
+                blades.clear();
             }
         }
         cache.district = {};
