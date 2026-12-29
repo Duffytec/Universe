@@ -14,6 +14,8 @@ int main(int argc, char** argv) {
     int towns = 0, active = 0;
     double worst = 0.;
     std::array<int, 5> kinds{};
+    std::array<int, 4> roofCounts{}, climates{};
+    size_t crossSections = 0;
     std::set<std::pair<int, int>> seen;
     for (auto& place : townSites()) {
         if (place.rank < 11 || ((++towns) % 13 && place.rank < 13 && argc <= 2))
@@ -36,6 +38,39 @@ int main(int argc, char** argv) {
                     V pos = a.base;
                     ++total;
                     high += a.floors >= 8;
+                    ++roofCounts[a.roof.form];
+                    ++climates[q.climate];
+                    if (a.roof.form != RoofSpec::Level) {
+                        RoofFrame shape(a);
+                        double eave = a.size.y - shape.rise;
+                        if (eave < (a.use == Use::Works ? 4.62 : 2.67 * a.floors) || shape.span <= 0. ||
+                            shape.run <= 0. || shape.rise <= 0.)
+                            return 3;
+                        // Exercise both slopes, transverse valleys, and the
+                        // tapered ends. A wider probe must include the hit.
+                        if ((a.id & 511u) == 0) {
+                            auto check = [&](double x, double z, double drop) {
+                                if (shape.turned)
+                                    std::swap(x, z);
+                                double expected = a.size.y - shape.rise * drop;
+                                V top = pos + V(x, expected, z);
+                                ++crossSections;
+                                return std::abs(districtSupport(top) - top.y) < .001 &&
+                                       roofHeight(a, x, z, .241) >= expected - .00001 &&
+                                       !districtObstacle(top + V(0., .025, 0.), 0.) &&
+                                       districtObstacle(top - V(0., .025, 0.), 0.);
+                            };
+                            for (int s : {-1, 1}) {
+                                if (!check(s * .375 * shape.span, 0., shape.hip ? .5 : 0.) ||
+                                    !check(0., s * .84 * shape.run, .84))
+                                    return 4;
+                                if (shape.bays == 3 &&
+                                    (!check(0., s * shape.run, 1.) || !check(0., s * 2. * shape.run, 0.) ||
+                                     !check(0., s * 2.48 * shape.run, .48)))
+                                    return 5;
+                            }
+                        }
+                    }
                     for (int j = 0; j < i; ++j) {
                         if (!q.plots[j].storeys)
                             continue;
@@ -105,5 +140,15 @@ int main(int argc, char** argv) {
               << " at water, " << isolated << " inaccessible, " << blocked << " of " << drives
               << " street tests blocked. "
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s\n";
+    std::cout << "Flat/gabled/hipped/multi-bay";
+    for (int n : roofCounts)
+        std::cout << " " << n;
+    std::cout << " temperate/dry/cold/humid";
+    for (int n : climates)
+        std::cout << " " << n;
+    std::cout << ", " << crossSections << " roof cross-section checks\n";
+    if (*std::min_element(roofCounts.begin(), roofCounts.end()) <= 0 ||
+        *std::min_element(climates.begin(), climates.end()) <= 0 || crossSections < 500)
+        return 6;
     return active < 45 || total < 22000 || overlap || bad || blocked || isolated || water;
 }

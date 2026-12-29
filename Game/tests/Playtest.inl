@@ -21,6 +21,44 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         }
     };
     {
+        // Compare the same triangles and rebased instances sent to the driver
+        // to the contact surface, not just to the fitted building height.
+        auto shapes = meshes();
+        auto scene = std::make_unique<Scene>();
+        auto d = [](F p) { return V(p.x,p.y,p.z); };
+        int probes = 0, hips = 0;
+        double worst = 0.;
+        for (V eye : {V(30864.,48.,-51632.),V(335472.,48.,1689904.),V(10875696.,48.,4743568.)}) {
+            V origin(round(eye.x/4096.)*4096.,0.,round(eye.z/4096.)*4096.);
+            scene->moving.origin=origin;
+            scene->streets(eye,2);
+            for(auto& chunk:scene->urban.blocks) {
+                if(chunk.shape!=Gable&&chunk.shape!=Hip)continue;
+                auto& roof=shapes[chunk.shape];
+                for(int i=chunk.first; i<chunk.first+chunk.count; ++i) {
+                    auto& inst=scene->urban.parts[i];
+                    V c=origin+d(inst.center);
+                    if(flat(c,eye)>707.)continue;
+                    hips+=chunk.shape==Hip;
+                    for(size_t t=0;t<roof.size();t+=3){
+                        if(roof[t].n.y<=.001)continue;
+                        V q=(d(roof[t].p)+d(roof[t+1].p)+d(roof[t+2].p))/3.;
+                        V p=c+d(inst.x)*q.x+d(inst.y)*q.y+d(inst.z)*q.z;
+                        double e=std::abs(districtSupport(p+V(0.,.1,0.))-p.y);
+                        worst=std::max(worst,e);
+                        if(e>.002)log<<"Roof mismatch "<<c.x<<" "<<c.y<<" "<<c.z<<" "<<e<<"\n";
+                        require(e<.002,"roof facet support");
+                        require(districtObstacle(p-V(0.,.022,0.),0.)&&!districtObstacle(p+V(0.,.022,0.),0.),
+                                "roof facet collision");
+                        ++probes;
+                    }
+                }
+            }
+        }
+        log<<"Pitched roof triangles "<<probes<<", "<<hips<<" hipped roofs, maximum error "<<worst<<" m\n";
+        require(probes>300&&hips>10,"insufficient pitched roof coverage");
+    }
+    {
         // Read back the actual GLSL wave envelope on the render GPU.
         // The same local h field is uploaded once and sampled by both
         // the water vertex shader and the live buoyancy probes.

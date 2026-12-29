@@ -11,10 +11,10 @@ void curtainWall(inout vec3 base,inout vec3 light,inout float spec,inout float s
     // Local face metres come from the vertices, including on rotated
     // lots. Fit whole floors, then fit one to four panes to each suite.
     vec2 direction=vec2(-n.z,n.x);
-    float id=floor(texCoord.y*617.+.5);
+    float id=floor(faceData.z*617.+.5);
     float style=hash(vec2(id,17.3));
     float face=floor(1.7*n.x+4.1*n.z+.5);
-    vec2 dims=vec2(modelPos.z,texCoord.x);
+    vec2 dims=faceData.xy;
     vec2 rooms=max(vec2(1.),floor(dims/(lobby?vec2(4.2,3.37):vec2(4.8,3.62))+.5));
     vec2 a=modelPos.xy*rooms/max(vec2(.01),dims);
     vec2 grid=floor(a),cell=fract(a);
@@ -194,7 +194,7 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
         if(kind==47){
             // Use the pane's local origin. World altitude is unrelated to
             // the floor of a lobby, especially on a hillside.
-            vec2 size=max(vec2(modelPos.z,texCoord.x),vec2(.02));
+            vec2 size=max(faceData.xy,vec2(.02));
             vec2 pane=q/size;
             vec3 tint=vec3(.978,.779,.554);
             vec3 room=tint*(.107+.084*day);
@@ -202,10 +202,10 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
             if(nearRoom>.001&&size.x>1.){
                 vec2 axis=vec2(-n.z,n.x);
                 vec3 view=vec3(dot(ray.xz,axis)*4.2/size.x,ray.y*3.37/size.y,max(.001,-dot(ray,n)));
-                vec3 inside=recessed(pane,view,.87-.45*day,.34+texCoord.y*.633,tint,day,true);
+                vec3 inside=recessed(pane,view,.87-.45*day,.34+faceData.z*.633,tint,day,true);
                 room=mix(room,inside,nearRoom);
             }
-            vec3 env=surroundings(P,ref,day,warm,insideSkyline(P.xz)?nearRoom:0.,texCoord.y);
+            vec3 env=surroundings(P,ref,day,warm,insideSkyline(P.xz)?nearRoom:0.,faceData.z);
             float rail=lineAA(q.y-1.18,.021,filterM.y);
             float frosting=1.-smoothstep(.33,.98,pane.y*3.4);
             float paneCoat=.175+.54*fres;
@@ -223,9 +223,9 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
             float close=1.-smoothstep(.012,.071,filterM.y);
             float seam=lineAA(bar,.009,filterM.y);
             float crown=lineAA(bar+.017,.007,filterM.y);
-            float edge=min(q.x,modelPos.z-q.x);
+            float edge=min(q.x,faceData.x-q.x);
             float reveal=smoothstep(.014,.273,edge);
-            vec2 cell=abs(vec2((fract(q.x/modelPos.z*4.)-.5)*modelPos.z*.25,q.y-2.099));
+            vec2 cell=abs(vec2((fract(q.x/faceData.x*4.)-.5)*faceData.x*.25,q.y-2.099));
             vec2 rect=max(cell-vec2(.238,.08),vec2(0.));
             float radius=length(rect);
             float fw=max(filterM.x,filterM.y);
@@ -249,8 +249,53 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
             light+=vec3(.142,.268,.352)*(.107+fres)*day;
             spec=.617;shine=95.;
             return;
+        }else if(kind==51){
+            vec2 rib=abs(fract(q/vec2(1.22,.84)+.5)-.5)*vec2(1.22,.84);
+            float joint=max(lineAA(rib.x,.036,filterM.x),lineAA(rib.y,.016,filterM.y));
+            base*=.668+.247*grain+.241*dust-.398*joint;
+            light+=vec3(.166,.215,.249)*day*(.618+.732*fres)*(1.-joint);
+            spec=.33;shine=68.;
+            return;
+        }else if(kind==49||kind==50){
+            float runoff=.761+.23*dust+.215*grain+.124*salt-.197*rain;
+            if(n.y<.13){
+                float joint=lineAA((fract(q.x/.193)-.5)*.193,.011,filterM.x);
+                base=mix(base,vec3(.332,.319,.286),.471)*(runoff-.132*joint-.28);
+                spec=.014;shine=16.;
+                return;
+            }
+            // Broad bands survive at altitude. Only resolve lapped tiles and
+            // narrow folded ribs if a pixel is smaller than the spacing.
+            float fade=1.-smoothstep(.056,.182,max(filterM.x,filterM.y));
+            float streak=texture(noiseMap,q*vec2(.063,.0089)).r;
+            float soot=texture(noiseMap,q*vec2(.159,.021)+faceData.z*13.).b;
+            base*=runoff*(.679+.421*streak+.221*soot);
+            float drain=(1.-smoothstep(.0,.41,q.y))*smoothstep(.24,.813,soot);
+            base*=1.-.34*drain;
+            spec=.057;shine=35.;
+            if(kind==49){
+                if(fade>.0){
+                    float t=q.y/.314;
+                    float u=q.x/.268+.5*mod(floor(t),2.);
+                    float bed=lineAA((fract(t+.5)-.5)*.314,.019,filterM.y);
+                    float edge=lineAA((fract(u+.5)-.5)*.268,.014,filterM.x);
+                    float shade=hash(floor(vec2(u,t)));
+                    float curl=.095*cos(6.28318*u)-.072*fract(t);
+                    base*=1.+fade*(.046+curl+.171*shade-.428*bed-.268*edge);
+                }
+                base*=.75+.25*smoothstep(.01,.173,q.y);
+            }else{
+                float spacing=.642;
+                float s=(fract(q.x/spacing+.5)-.5)*spacing;
+                float seam=lineAA(s,.021,filterM.x);
+                float rim=lineAA(s-.028,.012,filterM.x);
+                float strip=hash(vec2(floor(q.x/spacing),faceData.z));
+                base*=1.+fade*(.013+.133*strip-.418*seam+.231*rim);
+                spec=.16+.12*rain;shine=55.;
+            }
+            return;
         }else if(kind==34 && n.y>.983){
-            vec2 s=min(q,vec2(modelPos.z,texCoord.x)-q);
+            vec2 s=min(q,faceData.xy-q);
             float rim=min(s.x,s.y), fw=max(filterM.x,filterM.y);
             float edge=lineAA(rim,.237,fw);
             float lip=1.-smoothstep(.11,.91,rim);
@@ -286,13 +331,13 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
         return;
     }
     int slot=kind-26;
-    float id=texCoord.y;
+    float id=faceData.z;
     // Integral numbers of window bays per face avoid half rooms at corners.
     bool industrial=slot==2||slot==3;
     float floorM=industrial?4.59:slot>=6?3.79:3.16;
-    float rooms=max(1.,floor(modelPos.z/(industrial?4.18:slot>=6?3.46:3.09)+.5));
-    float levels=max(1.,floor(texCoord.x/floorM+.405));
-    vec2 bay=q*vec2(rooms/modelPos.z,levels/texCoord.x);
+    float rooms=max(1.,floor(faceData.x/(industrial?4.18:slot>=6?3.46:3.09)+.5));
+    float levels=max(1.,floor(faceData.y/floorM+.405));
+    vec2 bay=q*vec2(rooms/faceData.x,levels/faceData.y);
     vec2 pos=fract(bay),cell=floor(bay);
     float repeat=slot<4?3.:slot<6?6.:12.;
     vec2 imageUV=(bay+floor(vec2(id,.37+id*.82)*repeat))/repeat;
@@ -302,13 +347,13 @@ void architecture(inout vec3 base,inout vec3 light,inout float spec,inout float 
     float room=hash(cell+id*117.);
     float band=hash(vec2(cell.x,id));
     float weather=.835+.114*grain+.132*dust+.109*salt+.063*band;
-    float top=texCoord.x-q.y;
+    float top=faceData.y-q.y;
     float soak=.46*exp(-q.y*1.6)+.31*exp(-top*2.4);
     weather*=1.-soak-.156*exp(-q.y*.124)-.19*step(.815,salt)*exp(-top*.551);
     float cast=dot(pigment,vec3(.27,.61,.12));
     vec3 wall=mix(pigment,vec3(cast),slot<2?.72:slot<4?.22:.46);
     wall*=base*weather;
-    vec2 m=min(q,vec2(modelPos.z,texCoord.x)-q);
+    vec2 m=min(q,faceData.xy-q);
     float corner=1.-smoothstep(.086-filterM.x,.19+filterM.x,m.x);
     float fascia=1.-smoothstep(.09-filterM.y,.157+filterM.y,m.y);
     float trim=max(corner,fascia);

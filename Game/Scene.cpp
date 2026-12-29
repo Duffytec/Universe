@@ -426,6 +426,121 @@ void flightOfSteps(Model& m, const EntrySteps& s, bool detail) {
         }
     }
 }
+V roofColour(const Parcel& lot, V fallback) {
+    if (lot.use == Use::House)
+        return fallback;
+    static const V finishes[] = {{.496, .277, .191}, {.265, .277, .286}, {.691, .609, .531},
+                                 {.438, .455, .458}, {.314, .396, .451}, {.457, .301, .239},
+                                 {.336, .409, .386}, {.587, .614, .614}};
+    unsigned batch = (lot.id * 0x261904f3u) >> 8;
+    V raw = finishes[lot.roof.finish];
+    double bleach = .046 + .021 * ((batch >> 10) & 15u);
+    return mix(raw, V(.508, .481, .444), bleach) * (.756 + .0278 * (batch & 15u));
+}
+// The planes are the ones used by roofHeight(). One shared mesh per bay,
+// with flashings, gutters and properly raked collectors at local range.
+void pitchedRoof(Model& home, const Parcel& lot, V cap, V frame, double eye, bool near, bool medium,
+                 int quality) {
+    RoofFrame roof(lot);
+    Model m = home;
+    if (roof.turned) {
+        m.u = home.w;
+        m.w = -home.u;
+    }
+    const double length = roof.span;
+    const double peak = lot.size.y, eave = peak - roof.rise;
+    const bool works = lot.use == Use::Works, house = lot.use == Use::House;
+    auto surface = house || lot.roof.finish <= RoofSpec::Slate ? RoofTile : StandingSeam;
+    V paint = roofColour(lot, cap);
+    V trim = mix(frame, paint, .416) * .784;
+    V steel(.234, .256, .263);
+    for (int bay = 0; bay < roof.bays; ++bay) {
+        double centre = roof.run * (2 * bay + 1 - roof.bays);
+        m.box({0., peak - roof.rise * .5, centre}, {length, roof.rise, roof.run * 2.}, paint, surface,
+              roof.hip ? Hip : Gable);
+        if (!medium)
+            continue;
+        // Parallel glazing strips in a mill, low-profile panels on a home.
+        // The local normal is perpendicular to both panel tangents. Avoid
+        // extending beyond a hip or through the chimney on a small house.
+        const unsigned kit = lot.id * 0xba86532du;
+        const bool panel = works ? ((kit >> 8) & 3u) == 1 : ((kit >> 8) & 7u) < (house ? 3u : 2u);
+        const double side = house ? -1. : ((kit & 128u) ? 1. : -1.);
+        if (quality && eye > eave - 3. && roof.run > 2.15 &&
+            (panel || (works ? (kit & 7u) != 2u : !house && (kit & 15u) < 3u))) {
+            int banks = std::clamp(int(length / (panel ? 17. : 14.)), 1, near ? 5 : 3);
+            if (kit & 256u)
+                banks = 1;
+            double f = std::min(panel ? .546 : .255, (panel ? 4.19 : 1.81) / roof.run);
+            double t = panel ? .476 : .269 + .029 * double((kit >> 17) & 7u);
+            double width = length * (roof.hip ? .476 : works ? .761 : .586);
+            V normal = unit({0., roof.run, side * roof.rise});
+            V across{0., -side * roof.rise, roof.run};
+            for (int i = 0; i < banks; ++i) {
+                const double x = width * ((i + .5) / banks - .5);
+                V mid{x, peak - roof.rise * t, centre + side * roof.run * t};
+                double w = width / banks * (banks > 1 ? .84 : .722 + .031 * ((kit >> 12) & 7u));
+                m.put(mid + normal * .041, X * w, normal * .115, across * f,
+                      panel ? V(.118, .188, .227) : V(.367, .461, .514), panel ? RoofPanel : RoofLight, Box);
+            }
+        }
+        if (quality && !house && eye > eave - 7. && ((kit >> 5) % 7u < 5u) &&
+            (roof.bays == 1 || bay == int((kit >> 17) % unsigned(roof.bays)))) {
+            int vents = std::clamp(int(length / (works ? 14.2 : 18.)), 1, near ? 4 : 2);
+            for (int i = 0; i < vents; ++i) {
+                double x = ((i + .5) / vents - .5) * (roof.hip ? .53 : .764) * length;
+                double t = .264 + .037 * double((kit >> 12) & 7u);
+                V p{x, peak - roof.rise * t, centre - side * roof.run * t};
+                if (works) {
+                    m.box(p + Y * .203, {1.89, .779, 1.03}, trim, Weatherboard);
+                    if (near) {
+                        m.box(p + Y * .58, {2.112, .129, 1.135}, V(.626, .64, .626), Metal);
+                        for (int s : {-1, 1})
+                            m.box(p + V(0., .314, .504 * s), {1.644, .331, .082}, steel, Weatherboard);
+                    }
+                } else {
+                    double h = .778 + .099 * double((lot.id >> 16) & 7u);
+                    m.box(p + Y * (h * .5 - .081), {.916, h + .238, .685}, mix(frame, V(.47, .294, .213), .439),
+                          Weatherboard);
+                    if (near) {
+                        m.box(p + Y * h, {1.076, .193, .841}, frame * .763, Concrete);
+                        for (int s : {-1, 1})
+                            m.box(p + V(.233 * s, h + .264, 0.), {.223, .379, .223}, steel, Metal, Tube);
+                    }
+                }
+            }
+        }
+        if (!near)
+            continue;
+        m.box({0., peak, centre}, {length * (roof.hip ? .51 : 1.), .113, .238}, trim, Weatherboard);
+        if (!roof.hip && quality)
+            for (int e : {-1, 1})
+                for (int s : {-1, 1}) {
+                    double x = e * length * .5;
+                    m.rod({x, peak, centre}, {x, eave, centre + s * roof.run}, .068, trim, Metal, Box);
+                }
+    }
+    if (!near)
+        return;
+    double depth = roof.run * roof.bays;
+    for (int s : {-1, 1}) {
+        m.box({0., eave - .057, s * (depth - .064)}, {length, .203, .191}, trim, Weatherboard);
+        if (!quality)
+            continue;
+        m.box({0., eave - .056, s * (depth + .091)}, {length + .062, .135, .156}, steel);
+        double x = s * (length * .5 - .713), z = s * (depth - (roof.bays == 1 ? .301 : -.081));
+        m.box({x, eave * .5 - .184, z}, {.139, eave - .145, .131}, steel);
+        m.rod({x, eave - .24, z}, {x, eave - .09, s * (depth + .091)}, .078, steel, Metal, Box);
+    }
+    if (roof.hip)
+        for (int x : {-1, 1}) {
+            m.box({x * (length * .5 - .073), eave - .058, 0.}, {.184, .202, depth * 2.}, trim, Weatherboard);
+            if (quality)
+                for (int s : {-1, 1})
+                    m.rod({x * length * .25, peak, 0.}, {x * length * .5, eave, s * depth}, .078, trim, Metal,
+                          Box);
+        }
+}
 void worksRoof(Model& home, const Parcel& lot, bool detailed, int quality) {
     auto size = lot.size;
     V cap(.514, .551, .563);
@@ -491,9 +606,10 @@ void apartment(Model& home, const Parcel& lot, int layer, V tone, V cap, V frame
         V color = podium ? mix(tone, V(1.24, 1.198, 1.14), .67) : tone * (k && office ? .932 + .027 * k : 1.);
         double h = size.y;
         m.box(Y * ((h - extend) * .5), {size.x, h + extend, size.z}, color, wallFinish(cladding));
-        if (house) {
-            double rise = ridge(lot);
-            m.box(Y * (h + .5 * rise - .08), {size.x + .88, rise + .16, size.z + .88}, cap, GravelRoof, Gable);
+        if (house || lot.roof.form != RoofSpec::Level) {
+            pitchedRoof(m, lot, cap, frame, eye, near, medium, quality);
+            if (!house && !factory && near)
+                ledges(m, size.x, h, size.z, cladding, frame, quality);
             return;
         }
         if (distance < 739.)
@@ -2490,7 +2606,7 @@ void Scene::streets(V eye, int quality) {
                         cache.parts.insert(cache.parts.end(), items.begin(), items.end());
                         items.clear();
                     };
-                    for (int k : {int(Box), int(Tube), int(Bevel), int(Gable)})
+                    for (int k : {int(Box), int(Tube), int(Bevel), int(Gable), int(Hip)})
                         save(k);
                     if (dist < 409.) {
                         for (int k = firstVehicle; k < int(FirstDesign); ++k)
@@ -2599,13 +2715,6 @@ void Scene::streets(V eye, int quality) {
                                         home.box({door, 2.516, -z * .5 - .69}, {.63, .068, .16},
                                                  V(.761, .588, .324), Light);
                                     }
-                                    if (gable) {
-                                        for (int side : {-1, 1})
-                                            home.box({0., h - ridge(lot) - .09, side * (z * .5 + .291)},
-                                                     {x + .86, .224, .212}, frame, Metal);
-                                        home.box({-x * .5 - .068, (h - ridge(lot)) * .5, -z * .415},
-                                                 {.128, h - ridge(lot), .135}, frame, Metal);
-                                    }
                                     double side = (lot.id & 1u) ? 1. : -1.;
                                     if (t.aridity < .8 && path < x * .65) {
                                         int n = 1 + int(lot.id % 4u);
@@ -2660,7 +2769,7 @@ void Scene::streets(V eye, int quality) {
                             cache.parts.insert(cache.parts.end(), items.begin(), items.end());
                             items.clear();
                         };
-                        for (int k : {int(Box), int(Tube), int(Gable), int(Bevel)})
+                        for (int k : {int(Box), int(Tube), int(Gable), int(Hip), int(Bevel)})
                             save(k);
                         for (int k = StreetCottage; k <= StreetDepot; ++k)
                             save(k);
@@ -2706,6 +2815,9 @@ void Scene::streets(V eye, int quality) {
                     V cap = mix(V(.266, .269, .272), V(.518, .513, .489), r.next());
                     if (lot.use == Use::Works && r.next() > .49)
                         cap = V(.296, .357, .406);
+                    if (lot.roof.form == RoofSpec::Level &&
+                        (lot.use == Use::Works || block.climate == Quarter::Dry))
+                        cap = mix(cap, roofColour(lot, cap), .62);
                     apartment(house, lot, b.layer, paint, cap, frame, dist, eye.y - lot.base.y, dist < detailed,
                               dist < middle, quality);
                     if (dist < 710.) {
@@ -2724,7 +2836,8 @@ void Scene::streets(V eye, int quality) {
                                 V lamp = front + plan.outward * 1.24 + Y * (plan.cargo ? 4.17 : 2.73);
                                 cache.lights.push_back(floats(lamp - moving.origin));
                             }
-                            if (plan.cargo && eye.y >= lot.base.y + height - 3.) {
+                            if (plan.cargo && lot.roof.form == RoofSpec::Level &&
+                                eye.y >= lot.base.y + height - 3.) {
                                 worksRoof(house, lot, close, quality);
                             }
                             Fixture f;
@@ -2766,6 +2879,8 @@ void Scene::streets(V eye, int quality) {
                     items.clear();
                 };
                 save(Box);
+                save(Gable);
+                save(Hip);
                 if (dist < middle) {
                     save(Tube);
                     save(Bevel);
@@ -3496,10 +3611,11 @@ std::array<std::vector<Vertex>, Count> meshes() {
             tri(a, b, c);
             tri(a, c, d);
         };
-        if (k == Gable) {
+        if (k == Gable || k == Hip) {
+            const double ridge = k == Hip ? .25 : .5;
             for (double s : {-1., 1.}) {
-                tri({s * .5, -.5, -.5}, {s * .5, .5, 0.}, {s * .5, -.5, .5});
-                quad({-.5, -.5, s * .5}, {.5, -.5, s * .5}, {.5, .5, 0.}, {-.5, .5, 0.});
+                tri({s * .5, -.5, -.5}, {s * ridge, .5, 0.}, {s * .5, -.5, .5});
+                quad({-.5, -.5, s * .5}, {.5, -.5, s * .5}, {ridge, .5, 0.}, {-ridge, .5, 0.});
             }
             quad({-.5, -.5, -.5}, {-.5, -.5, .5}, {.5, -.5, .5}, {.5, -.5, -.5});
         } else if (k == Box || k == Bevel) {

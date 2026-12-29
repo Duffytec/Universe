@@ -10,11 +10,45 @@ Parcel Quarter::lot(V p, int i) const {
                 : b.layer >= 2 ? Use::Works
                                : Use::Terrace;
     double floor = type == Use::Works ? 4.59 : type == Use::Business ? 3.72 : 3.16;
-    return {p + V(b.x, b.altitude * .25, b.z),
-            {double(b.width), b.storeys * floor + .72, double(b.depth)},
-            (seed ^ (0xda942043u * unsigned(i + 1))),
-            type,
-            b.storeys};
+    Parcel parcel{p + V(b.x, b.altitude * .25, b.z),
+                  {double(b.width), b.storeys * floor + .72, double(b.depth)},
+                  (seed ^ (0xda942043u * unsigned(i + 1))),
+                  type,
+                  b.storeys};
+    if (type == Use::Flats || type == Use::Business)
+        return parcel;
+    // The climate and finish agree within a neighbourhood, not everywhere.
+    // Keep the shape stream separate from the plans and the road network.
+    uint32_t h = parcel.id * 0xf3b9c971u;
+    h ^= h >> 16;
+    const unsigned roll = h % 100u;
+    const unsigned accent = ((h >> 4) & 7u) < 5 ? finish : ((h >> 12) & 7u);
+    auto& roof = parcel.roof;
+    roof.turned = b.depth > b.width;
+    roof.pitch = climate == Cold ? 2u + ((h >> 23) & 1u) : (h >> 22) & 3u;
+    if (type == Use::Works) {
+        constexpr RoofSpec::Surface stock[] = {RoofSpec::Grey,   RoofSpec::Blue, RoofSpec::Green,
+                                               RoofSpec::Silver, RoofSpec::Grey, RoofSpec::Oxide,
+                                               RoofSpec::Silver, RoofSpec::Sand};
+        roof.finish = stock[accent];
+        if (roll < 77u)
+            roof.form = roll < 39u && std::min(b.width, b.depth) >= 18 ? RoofSpec::Multi : RoofSpec::Gabled;
+    } else {
+        constexpr RoofSpec::Surface tiles[4][8] = {
+            {RoofSpec::Clay, RoofSpec::Clay, RoofSpec::Slate, RoofSpec::Oxide, RoofSpec::Grey, RoofSpec::Slate,
+             RoofSpec::Clay, RoofSpec::Slate},
+            {RoofSpec::Clay, RoofSpec::Sand, RoofSpec::Sand, RoofSpec::Silver, RoofSpec::Clay, RoofSpec::Sand,
+             RoofSpec::Oxide, RoofSpec::Sand},
+            {RoofSpec::Slate, RoofSpec::Slate, RoofSpec::Green, RoofSpec::Clay, RoofSpec::Oxide,
+             RoofSpec::Slate, RoofSpec::Grey, RoofSpec::Slate},
+            {RoofSpec::Clay, RoofSpec::Blue, RoofSpec::Slate, RoofSpec::Silver, RoofSpec::Green,
+             RoofSpec::Oxide, RoofSpec::Clay, RoofSpec::Grey}};
+        constexpr unsigned share[] = {74, 17, 91, 81};
+        roof.finish = tiles[climate][accent];
+        if (roll < share[climate])
+            roof.form = (h >> 17) % 10u < (climate == Humid ? 6u : 4u) ? RoofSpec::Hipped : RoofSpec::Gabled;
+    }
+    return parcel;
 }
 double Quarter::yard(V p, double& height, bool& covered) const {
     // Grade just the forecourt. The last knot is four metres from

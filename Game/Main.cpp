@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1137;
+constexpr int lastScene = 1153;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -1959,6 +1959,33 @@ Game scene(int n) {
         g.earth = g.proper = std::fmod(
             86400. + ((n >= 951 ? 20.32 : 15.25) - 7.5 - geography(g.active().pos).lon * 12. / pi) * 3600.,
             86400.);
+    }
+    if (n >= 1138 && n <= 1153) {
+        // Service districts in Shanghai, Cairo, Kuala Lumpur, Moscow, Bangkok,
+        // Berlin, Lisbon and Tokyo. Two heights with the same sun and focus.
+        struct Overlook {
+            V cell;
+            double hour;
+        };
+        const Overlook streets[] = {{{32592., 4., -47120.}, 10.47},      {{5135760., 155., -6656048.}, 15.63},
+                                    {{-2435760., 42., -2857136.}, 9.22}, {{6038352., 133., -3277808.}, 12.74},
+                                    {{-1243536., 4., -2634704.}, 15.75}, {{7626000., 54., -3628976.}, 9.87},
+                                    {{9733968., 35., -4593392.}, 14.56}, {{339792., 24., 1690960.}, 16.23}};
+        auto a = streets[(n - 1138) % 8];
+        g = Game{};
+        startExercise(g, Exercise::Bends);
+        V eye = a.cell + (n < 1146 ? V(98., 99., 121.) : V(32., 32., 33.));
+        V aim = unit(a.cell + V(0., 6., 0.) - eye);
+        g.mode = Mode::Drone;
+        g.thirdPerson = false;
+        g.toastTime = 0.;
+        g.quad.live = false;
+        g.drone = {eye, azimuth(aim), asin(aim.y)};
+        g.earth = g.proper =
+            std::fmod(86400. + (a.hour - 7.5 - geography(eye).lon * (12. / pi)) * 3600., 86400.);
+        g.car.pos = g.body.pos = a.cell + V(192., 0., 144.);
+        g.car.pos.y = g.body.pos.y = earthFloor(g.car.pos.x, g.car.pos.z);
+        g.traffic.neighbourhood(0., g.earth, eye, g.body.pos, g.car.pos, {}, g.car.yaw, {});
     }
     if (n >= 1124 && n <= 1135) {
         // Inspect both the kerb and the roof line, with the same camera in

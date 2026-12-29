@@ -109,6 +109,12 @@ We acknowledge the use of data from NASA's Global Imagery Browse Services (GIBS)
 
 `Game/tools/landcover.py` checks the source bytes and converts 50 categorical tiles to runs in `landcover.bin`. The overview covers the world at 0.0703125° per cell, about 7.8 km at the equator. MODIS categories inform local canopy, settlement probability, fields and land colour. Their boundaries, individual plants, street plans, moisture, relief details and land use at player scale are generated. No satellite tiles are requested while playing.
 
+### Climate and buildings
+
+Beck, H. E., McVicar, T. R., Vergopolan, N. et al. (2023). [High-resolution (1 km) Köppen-Geiger maps for 1901–2099 based on constrained CMIP6 projections](https://doi.org/10.1038/s41597-023-02549-6), Scientific Data 10, 724. [Data, version 2](https://doi.org/10.6084/m9.figshare.21789074.v2) and [licence information](https://www.gloh2o.org/koppen/). The source maps and the repacked `climate.bin` are licensed separately under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+The game uses only the historical 1991–2020 classification at 0.1° resolution. `python Game/tools/climate.py path/to/koppen_geiger_tif.zip` checks the source raster hash and losslessly recodes its 30 land classes and its unclassified pixels into 240-sample row segments. For a coastal building district the game may consult a nearby classified cell. Roof pitches, materials, cloud effects and local vegetation are procedural interpretations. The maps identify climate regions, not individual buildings or street layouts.
+
 ## Terrain and vegetation
 
 The following assets come from [Poly Haven](https://polyhaven.com/), distributed under its [CC0 license](https://polyhaven.com/license).

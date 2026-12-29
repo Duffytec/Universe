@@ -21,7 +21,12 @@ struct Quarter {
         double grade() const { return graded() ? (int(ramp) - 128) * .004 : 0.; }
     };
     uint16_t cell = 0;
-    uint8_t layout = 0, gates = 0;
+    uint8_t layout : 3;
+    uint8_t climate : 2;
+    uint8_t finish : 3;
+    uint8_t gates = 0;
+    Quarter() : layout(0), climate(0), finish(0) {}
+    enum Zone { Temperate, Dry, Cold, Humid };
     unsigned approach(int i) const { return (gates >> (i * 2)) & 3u; }
     uint32_t seed = 0;
     std::array<Plot, 4> plots{};

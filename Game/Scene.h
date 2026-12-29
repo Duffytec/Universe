@@ -44,7 +44,10 @@ enum Material {
     BridgeDeck = 45,
     RollerDoor = 46,
     ShopGlass = 47,
-    QuayRoad = 48
+    QuayRoad = 48,
+    RoofTile = 49,
+    StandingSeam = 50,
+    RoofLight = 51
 };
 enum Shape {
     Box,
@@ -55,6 +58,7 @@ enum Shape {
     Gore,
     Ball,
     Gable,
+    Hip,
     Sedan,
     Suv,
     Van,

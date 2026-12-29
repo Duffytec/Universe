@@ -63,31 +63,31 @@ std::vector<unsigned char> unpackRelief(const std::filesystem::path& path) {
     return data;
 }
 
-// Each row segment spans 128 cells. Skip the block in constant time, then
-// scan contiguous runs only. No expansion to a 12.5 MiB global byte grid.
-constexpr int coverX = 5120, coverY = 2560, bandWidth = 128;
-struct Cover {
+// Categorical maps with independently addressable runs. Neither the CPU
+// nor the GPU expands the global labels into per-sample arrays.
+constexpr int coverX = 5120, coverY = 2560, climateX = 3600, climateY = 1800;
+template <int cols, int rows, int bandWidth, int last, int missing> struct Categories {
+    static_assert(cols % bandWidth == 0 && bandWidth <= 263 && last < 32);
     std::vector<uint8_t> runs;
     std::vector<uint32_t> starts;
-    void load(const std::filesystem::path& file) {
+    void load(const std::filesystem::path& file, const char* signature, const char* error) {
         std::ifstream input(file, std::ios::binary | std::ios::ate);
         auto size = input.tellg();
-        const char* error = "Bad Earth land cover grid";
-        if (!input || size < 9 || size > coverX * coverY + 8)
+        if (!input || size < 9 || size > cols * rows + 8)
             throw std::runtime_error(error);
         input.seekg(0);
         char tag[8];
         runs.resize(size_t(size) - 8);
-        if (!input.read(tag, 8) || std::string(tag, 8) != "FTIGBP24" ||
+        if (!input.read(tag, 8) || std::string(tag, 8) != signature ||
             !input.read(reinterpret_cast<char*>(runs.data()), std::streamsize(runs.size())))
             throw std::runtime_error(error);
         uint32_t p = 0;
-        starts.resize(coverX * coverY / bandWidth);
+        starts.resize(cols * rows / bandWidth);
         for (auto& offset : starts) {
             offset = p;
             int count = 0;
             while (count < bandWidth) {
-                if (p >= runs.size() || (runs[p] >> 3) > 18)
+                if (p >= runs.size() || (runs[p] >> 3) > last)
                     throw std::runtime_error(error);
                 int c = (runs[p++] & 7) + 1;
                 if (c == 8) {
@@ -105,9 +105,9 @@ struct Cover {
     }
     int at(int x, int y) const {
         if (runs.empty())
-            return 18;
-        x = (x + coverX) % coverX;
-        uint32_t p = starts[(std::clamp(y, 0, coverY - 1) * coverX + x) / bandWidth];
+            return missing;
+        x = (x + cols) % cols;
+        uint32_t p = starts[(std::clamp(y, 0, rows - 1) * cols + x) / bandWidth];
         int left = x % bandWidth;
         for (;;) {
             int code = runs[p++], n = (code & 7) + 1;
@@ -118,7 +118,11 @@ struct Cover {
             left -= n;
         }
     }
-} surface;
+};
+using Cover = Categories<coverX, coverY, 128, 18, 18>;
+using Zones = Categories<climateX, climateY, 240, 30, 0>;
+Cover surface;
+Zones climateZones;
 struct Biome {
     double forest, crops, built, pine, arid, ice;
 };
@@ -172,10 +176,12 @@ double heightAt(int x, int y) {
 }
 Region blend(Region a, Region b, double t) {
     double r = 1. - t;
-    return {r * a.mean + t * b.mean,       r * a.roughness + t * b.roughness, r * a.snow + t * b.snow,
-            r * a.dryness + t * b.dryness, r * a.forest + t * b.forest,       r * a.crops + t * b.crops,
-            r * a.urban + t * b.urban,     r * a.conifer + t * b.conifer,     r * a.east + t * b.east,
-            r * a.south + t * b.south};
+    return {r * a.mean + t * b.mean,     r * a.roughness + t * b.roughness,
+            r * a.snow + t * b.snow,     r * a.dryness + t * b.dryness,
+            r * a.forest + t * b.forest, r * a.crops + t * b.crops,
+            r * a.urban + t * b.urban,   r * a.conifer + t * b.conifer,
+            r * a.east + t * b.east,     r * a.south + t * b.south,
+            r * a.soil + t * b.soil};
 }
 // Geographic trigonometry and climate estimates are amortized over
 // thousands of metre-scale terrain vertices in a thread-local lattice.
@@ -200,14 +206,23 @@ Region cell(int i, int j) {
         double dry = smooth((lat - 9.) / 14.) * smooth((42. - lat) / 12.) * smooth(h / 270.) *
                      smooth((750. - slope) / 670.);
         auto b = biome(p, dry);
+        // Let observed farms and forests stay green in an otherwise arid
+        // region. A built-up land-cover pixel alone says little about rain.
+        int code = climateClass(p);
+        double soil = (code == 4 || code == 5   ? .921
+                       : code == 6 || code == 7 ? .564
+                       : code == 8 || code == 9 ? .287
+                       : code == 3              ? .182
+                                                : 0.) *
+                      (1. - .83 * std::max(b.forest, b.crops));
         double angle = gridNorth({i * 2048., 0., j * 2048.});
         V gradient = (right(angle) * dx + forward(angle) * dz) / std::max(455., slope);
         snow -= (snow + 31.) * smooth((b.ice - .25) / .67);
         c = {i,
              j,
              true,
-             {h, smooth(slope / 950.), snow, b.arid, b.forest, b.crops, b.built, b.pine, gradient.x,
-              gradient.z}};
+             {h, smooth(slope / 950.), snow, b.arid, b.forest, b.crops, b.built, b.pine, gradient.x, gradient.z,
+              soil}};
     }
     return c.region;
 }
@@ -258,7 +273,9 @@ void loadRelief(const std::filesystem::path& directory, GroundData level) {
     std::call_once(once, [&] {
         auto data = unpackRelief(directory / "relief.bin");
         Cover cover;
-        cover.load(directory / "landcover.bin");
+        cover.load(directory / "landcover.bin", "FTIGBP24", "Bad Earth land cover grid");
+        Zones zones;
+        zones.load(directory / "climate.bin", "FTKG2020", "Bad Earth climate grid");
         loadPlaces(directory);
         loadCoast(directory);
         loadTerraces(directory);
@@ -267,6 +284,7 @@ void loadRelief(const std::filesystem::path& directory, GroundData level) {
         if (level == GroundData::Full)
             loadBerths(directory);
         surface = std::move(cover);
+        climateZones = std::move(zones);
         raster = std::move(data);
     });
 }
@@ -274,6 +292,29 @@ const unsigned char* elevationData(int& w, int& h) {
     w = width;
     h = height;
     return raster.data();
+}
+int climateClass(Geo p, bool coast) {
+    const double x = (wrap(p.lon) / (pi * 2.) + .5) * climateX;
+    const double y = (.5 - std::clamp(p.lat, -pi * .5, pi * .5) / pi) * climateY;
+    int ix = int(floor(x)), iy = int(floor(y));
+    int climate = climateZones.at(ix, iy);
+    if (!coast || climate)
+        return climate;
+    double best = 3.23;
+    const double scale = cos(p.lat);
+    for (int dz = -2; dz <= 2; ++dz)
+        for (int dx = -2; dx <= 2; ++dx) {
+            double u = (ix + dx + .5 - x) * scale, v = iy + dz + .5 - y;
+            double d = u * u + v * v;
+            if (d >= best)
+                continue;
+            int sampled = climateZones.at(ix + dx, iy + dz);
+            if (sampled) {
+                best = d;
+                climate = sampled;
+            }
+        }
+    return climate;
 }
 int landClass(Geo p) {
     return surface.at(int(floor((wrap(p.lon) / (pi * 2.) + .5) * coverX)),

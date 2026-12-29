@@ -1009,6 +1009,27 @@ void fillQuarters(Page& a) {
         return;
     auto result = std::make_shared<CityPage>();
     result->corner = a.corner;
+    // A regional bias overlaid with a shared 3 x 3 block palette. Sample the
+    // climate at most once per page, never per visible house or wheel probe.
+    const auto place = geography(mid);
+    const int code = climateClass(place, true);
+    const auto climateBand = [&] {
+        if (!code) {
+            auto proxy = regionAt(mid.x, mid.z);
+            if (proxy.dryness > .418)
+                return Quarter::Dry;
+            if (proxy.mean > 1730. || std::abs(place.lat) > .796)
+                return Quarter::Cold;
+            return std::abs(place.lat) < .462 ? Quarter::Humid : Quarter::Temperate;
+        }
+        if (code >= 4 && code <= 7)
+            return Quarter::Dry;
+        if (code >= 17 || code == 10 || code == 13 || code == 16)
+            return Quarter::Cold;
+        if (code <= 3 || ((code == 11 || code == 14) && std::abs(place.lat) < .462))
+            return Quarter::Humid;
+        return Quarter::Temperate;
+    }();
     // Terrain is immutable while a page is laid out. Share corner and
     // midpoint samples between adjoining lots. Probe the finished cuts,
     // before building any yards, without recursively loading another page.
@@ -1139,6 +1160,8 @@ void fillQuarters(Page& a) {
             plots(13, -10, 39, 39, 18., 32.);
         }
         block.layout = uint8_t(pattern);
+        block.climate = uint8_t(climateBand);
+        block.finish = uint8_t((districtSeed >> 11) & 7u);
         for (int n = 0; n < number; ++n) {
             if (n > 0 && rng.next() > .69 + .27 * intensity)
                 continue;
@@ -2235,8 +2258,11 @@ Block blockPlan(const Town& t, int i, int j) {
     return out;
 }
 double roofHeight(const Parcel& lot, double x, double z, double radius) {
-    if (lot.shell == Exterior::Ordinary)
-        return lot.size.y;
+    if (lot.shell == Exterior::Ordinary) {
+        if (lot.roof.form == RoofSpec::Level && lot.use != Use::House)
+            return lot.size.y;
+        return lot.size.y - RoofFrame(lot).drop(x, z, radius);
+    }
     static constexpr uint8_t heights[][24 * 24] = {
 #include "Roofs.inc"
     };
@@ -2482,7 +2508,9 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
                     if (std::abs(q.x - m.base.x) > m.size.x * .5 + radius ||
                         std::abs(q.z - m.base.z) > m.size.z * .5 + radius)
                         break;
-                    double h = lot.base.y + m.roof();
+                    double h =
+                        lot.base.y +
+                        (lot.roof.form == RoofSpec::Level ? m.roof() : roofHeight(lot, q.x, q.z, radius));
                     if (landing ? h <= p.y + .46 : h > p.y)
                         best = std::max(best, h);
                 }
@@ -2497,9 +2525,7 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
         const double z = std::abs(d.Dot(plot.v));
         if (d.y < -1. || std::abs(d.Dot(plot.u)) > lot.size.x * .5 + radius || z > lot.size.z * .5 + radius)
             continue;
-        double height = lot.shell == Exterior::Ordinary
-                            ? lot.size.y - ridge(lot) * saturate((z - radius) * 2. / lot.size.z)
-                            : roofHeight(lot, d.Dot(plot.u), d.Dot(plot.v), radius);
+        double height = roofHeight(lot, d.Dot(plot.u), d.Dot(plot.v), radius);
         if (height <= 0.)
             continue;
         double top = lot.base.y + height;
@@ -2554,8 +2580,8 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
                             break;
                         top = lot.base.y + segment.roof();
                     }
-                    double across = std::max(0., std::abs(v) - radius);
-                    top -= ridge(lot) * saturate(across * 2. / lot.size.z);
+                    if (lot.use == Use::House)
+                        top -= RoofFrame(lot).drop(u, v, radius);
                     if (landing ? top <= p.y + .46 : top > p.y)
                         best = std::max(best, top);
                 }

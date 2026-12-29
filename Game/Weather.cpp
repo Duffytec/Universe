@@ -101,9 +101,9 @@ Weather CloudAtlas::site(V eye, double seconds) const {
     // A low-frequency weather front follows the same Earth-relative
     // phase as the orbital cloud map. Smaller clouds advect in projected
     // metres. The two layers have independent velocities and periods.
-    const double humid = saturate(.36 + .45 * land.forest + .23 * land.crops - .46 * land.dryness);
+    const double humid = saturate(.36 + .45 * land.forest + .23 * land.crops - .46 * land.surfaceDryness());
     w.cover = saturate(.038 + 1.17 * global + .098 * humid);
-    const double ceiling = 1840. + 710. * land.dryness - 646. * w.cover + std::max(0., land.mean);
+    const double ceiling = 1840. + 710. * land.surfaceDryness() - 646. * w.cover + std::max(0., land.mean);
     w.height = std::max(1., ceiling - eye.y);
     w.visible = smooth((w.height - 18.) / 552.);
     w.u = turnFraction(.2630 + eye.x / Weather::width - 9.75 * seconds / Weather::width);
@@ -116,7 +116,8 @@ Weather CloudAtlas::site(V eye, double seconds) const {
     double lowland = smooth((448. - land.mean) / 460.);
     double plains = 1. - smooth(land.roughness);
     double wet = saturate(humid * .45 + lowland * .25 + land.urban * .22);
-    w.mist = saturate(.07 + .13 * wet + .13 * land.urban + .73 * w.cover * w.cover + .08 * land.dryness);
+    w.mist =
+        saturate(.07 + .13 * wet + .13 * land.urban + .73 * w.cover * w.cover + .08 * land.surfaceDryness());
     w.sediment = saturate(.12 + lowland * (.42 * plains + .43 * land.urban + .27 * land.crops) +
                           .05 * std::abs(std::sin(loc.lat)));
     return w;

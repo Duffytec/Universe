@@ -23,6 +23,7 @@ layout(location=7) in vec3 painted;
 layout(location=8) in vec2 rawUV;
 layout(location=9) in vec4 surface;
 out vec2 texCoord;
+flat out vec3 faceData;
 flat out vec2 channel;
 out vec2 finish;
 out vec3 trim;
@@ -107,6 +108,7 @@ void main(){
 #endif
 #ifndef HEIGHTFIELD
     texCoord=rawUV;
+    faceData=vec3(0.);
     channel=surface.xw;
     finish=surface.yz/255.;
     trim=painted;
@@ -122,7 +124,19 @@ void main(){
         }else{
             modelPos=vec3((u+.5)*w,(local.y+.5)*h,w);
         }
-        texCoord=vec2(abs(normal.y)>.5 ? length(az) : h,fract(length(ax)*.917+length(az)*.397+h*.311));
+        // Dimensions and seed are per face. Perspective interpolation before
+        // hashing the seed makes lit windows break up into flickering pixels.
+        faceData=vec3(modelPos.z,abs(normal.y)>.5 ? length(az) : h,
+                      fract(length(ax)*.917+length(az)*.397+h*.311));
+        // Slope-local metres from the eave, including the triangular hip ends.
+        if((material.w==49.||material.w==50.) && normal.y>.01){
+            bool end=abs(normal.x)>.5;
+            float run=end?length(ax)*.25:length(az)*.5;
+            float along=end?length(az):length(ax);
+            float rake=length(vec2(run,h));
+            modelPos=vec3(((end?local.z:local.x)+.5)*along,(local.y+.5)*rake,along);
+            faceData.xy=vec2(along,rake);
+        }
     }
     if(paintedSurface.w<0.){
         // Architectural AO is an occlusion factor, not another paint layer.

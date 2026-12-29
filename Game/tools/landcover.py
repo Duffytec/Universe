@@ -68,10 +68,12 @@ def labels(cache):
     return data
 
 
-def encode(cells):
+def encode(cells, width=128, magic=b"FTIGBP24"):
+    if not 1 <= width <= 263 or cells.shape[1] % width or len(magic) != 8 or cells.max() > 31:
+        raise ValueError("invalid categorical grid")
     flat = cells.ravel()
     first = np.r_[True, flat[1:] != flat[:-1], True]
-    first[::128] = True
+    first[::width] = True
     indices = np.flatnonzero(first)
     count = np.diff(indices)
     extended = count >= 8
@@ -79,7 +81,7 @@ def encode(cells):
     out = np.empty(len(start) + int(np.sum(extended)), dtype=np.uint8)
     out[start] = (flat[indices[:-1]] << 3) | np.minimum(count-1, 7)
     out[start[extended] + 1] = count[extended] - 8
-    return b"FTIGBP24" + out.tobytes()
+    return magic + out.tobytes()
 
 
 if __name__ == "__main__":

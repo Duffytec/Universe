@@ -24,9 +24,15 @@ double relief(Geo place);
 const unsigned char* elevationData(int& width, int& height);
 // MODIS IGBP class at the nearest 2024 GIBS sample. 0 water, 18 unavailable.
 int landClass(Geo place);
+// Beck et al. (2023), 1991-2020 GeoTIFF legend. Zero is unclassified.
+// For development on an island, allow a nearby land cell if requested.
+int climateClass(Geo place, bool coast = false);
 struct Region {
     double mean, roughness, snow, dryness;
     double forest = .47, crops = .42, urban = .0, conifer = .49, east = .0, south = .0;
+    // Preserve the original terrain and road cuts. Only shade and ground cover change.
+    double soil = .0;
+    double surfaceDryness() const { return std::max(dryness, soil); }
 };
 Region regionAt(double x, double z);
 double frontier(double x, double z);

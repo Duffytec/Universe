@@ -1936,7 +1936,7 @@ void Render::drawLand(const Game& g, const View& v, int pass, V lx, V ly) {
     V relative = land.anchor - scenes[g.site()].moving.origin;
     pr.set("terrainCentre", float(relative.x), float(relative.z));
     auto region = regionAt(v.pos.x, v.pos.z);
-    pr.set("climate", float(region.snow), float(region.dryness));
+    pr.set("climate", float(region.snow), float(region.surfaceDryness()));
     pr.set("habitat", float(region.forest), float(region.conifer));
     auto shift = scenes[g.site()].moving.origin;
     if (pass != 2) {

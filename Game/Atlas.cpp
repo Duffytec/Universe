@@ -657,7 +657,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         chart.set("viewOrigin", 0.f, 0.f);
         chart.set("walkOrigin", float(origin.x), float(origin.z));
         auto biome = g.system ? Region{} : regionAt(location.x, location.z);
-        chart.set("biome", g.alpine ? 2700.f : float(biome.snow), float(biome.dryness));
+        chart.set("biome", g.alpine ? 2700.f : float(biome.snow), float(biome.surfaceDryness()));
     } else
         chart.set("viewOrigin", float(origin.x), float(origin.z));
     double detailRadius = globeRadius * (focus == 9 ? .58 : focus == 6 ? .70 : .85);

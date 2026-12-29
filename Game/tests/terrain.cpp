@@ -32,6 +32,19 @@ int main(int argc, char** argv) {
             weighted += uint64_t(1 + i + j * 5120) * c;
         }
     TEST(sum == 47553389 && weighted == 345690474429400ull);
+    sum = weighted = 0;
+    for (int j = 0; j < 1800; ++j)
+        for (int i = 0; i < 3600; ++i) {
+            int c = climateClass({((i + .5) / 3600. - .5) * 2. * pi, (.5 - (j + .5) / 1800.) * pi});
+            sum += c;
+            weighted += uint64_t(1 + i + j * 3600) * c;
+        }
+    TEST(sum == 43227163 && weighted == 148575620847407ull);
+    TEST(climateClass({pi, .275}) == climateClass({-pi, .275}));
+    auto zone = [](double lon, double lat) { return climateClass({lon * pi / 180., lat * pi / 180.}); };
+    TEST(zone(31.25, 30.15) == 4 && zone(-60.05, -4.05) == 1 && zone(121.45, 31.25) == 14);
+    TEST(zone(2.35, 48.85) == 15 && zone(37.65, 55.75) == 26 && zone(86.95, 27.95) == 30);
+    std::cout << "Climate classes 6,480,000 probes, desert to ice cap\n";
     auto bioregion = [](double lon, double lat) {
         auto p = groundPoint({lon * pi / 180., lat * pi / 180.});
         return regionAt(p.x, p.z);
@@ -41,6 +54,8 @@ int main(int argc, char** argv) {
               << ", Nebraska farms " << plains.crops << "\n";
     TEST(dry.dryness > .68 && rainy.forest > .85 && rainy.dryness < .13 && plains.crops > .74);
     TEST(bioregion(121.5, 31.23).urban > .5);
+    TEST(bioregion(31.25, 30.15).surfaceDryness() > .53);
+    TEST(rainy.surfaceDryness() < .13);
     TEST(landClass({pi, .275}) == landClass({-pi, .275}));
     Random rng{9328501};
     double err = 0.;

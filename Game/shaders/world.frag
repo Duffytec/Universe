@@ -98,7 +98,7 @@ float visibility(float cosine){
     return mix(s,cityLight(P,cosine),smoothstep(.415,.49,edge));
 }
 #ifndef HEIGHTFIELD
-in vec2 texCoord;
+flat in vec3 faceData;
 #include "facade.glsl"
 #endif
 uniform vec3 cabinLight,dial,ram;
@@ -290,7 +290,7 @@ void main(){
             float w=.5*modelPos.z-mat.z;
             float aa=max(.016,fwidth(q)*.67);
             float edge=(1.-smoothstep(.072-aa,.072+aa,abs(w-.291-q)));
-            float dash=abs(fract(modelPos.y/texCoord.x*3.)-.5);
+            float dash=abs(fract(modelPos.y/faceData.y*3.)-.5);
             float center=(1.-smoothstep(.062-aa,.062+aa,q))*(1.-smoothstep(.266,.315,dash));
             vec3 fine=texture(noiseMap,(P.xz+geoShift)*.169).rgb;
             vec3 coarse=texture(noiseMap,(P.xz+geoShift)*.027).rgb;
@@ -301,7 +301,7 @@ void main(){
             float chalk=(.69+.279*fine.y)*(1.-smoothstep(.14,1.1,aa));
             base=mix(base,vec3(.822,.837,.829),edge*chalk);
             base=mix(base,vec3(.92,.74,.34),center*chalk);
-            float joint=min(modelPos.y,texCoord.x-modelPos.y);
+            float joint=min(modelPos.y,faceData.y-modelPos.y);
             base*=1.-.423*(1.-smoothstep(.014,.071,joint))*(1.-smoothstep(31.,89.,dist));
             base*=1.-.22*smoothstep(w-.124,w+.82,q);
             spec=.038;shine=25.;
@@ -321,7 +321,7 @@ void main(){
         base*=.56;
         light+=bulb*(1.-smoothstep(.112-fw,.14+fw,radius))*1.68;
         light+=bulb*exp(-radius*6.23)*(.382-.32*day);
-    }else if((kind>=26&&kind<=40)||kind==46||kind==47){
+    }else if((kind>=26&&kind<=40)||kind==46||kind==47||(kind>=49&&kind<=51)){
         architecture(base,light,spec,shine,n,ray,ref,dist,fres,day,warm,kind);
     }else if((kind==3||kind==18)&&abs(n.y)<.8){
         curtainWall(base,light,spec,shine,n,ray,ref,dist,fres,day,warm,kind==18);

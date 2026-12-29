@@ -140,7 +140,7 @@ V overflightTint(double x, double z, double h) {
         field = mix(field, {.368, .261, .163}, smooth((parcel.shade - .848) / .104));
         grass = mix(grass, field * .917, parcel.cover * .924);
     }
-    grass = mix(grass, {.66, .514, .341}, c.dryness);
+    grass = mix(grass, {.66, .514, .341}, c.surfaceDryness());
     return mix(grass, {.807, .853, .891}, smooth((h - c.snow + 5.) / 50.));
 }
 bool portDeck(double x, double z) {
@@ -642,7 +642,7 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
     if (!site && step == 2 && hi > .45f && rangeToCity(x + 16., z + 16.) > 11.) {
         Random r{hash2(x + 17, z - 53)};
         Region area = regionAt(x + 16., z + 16.);
-        if (area.dryness < .94 && lo < area.snow) {
+        if (area.surfaceDryness() < .94 && lo < area.snow) {
             tile.grass.reserve(256);
             static const auto turns = [] {
                 std::array<std::array<int8_t, 2>, 128> angles{};
@@ -687,7 +687,7 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
                             tufts(2. * i + u, 2. * j + v, h * .545, true);
                         }
                     }
-                    double green = (1. - area.dryness) * (1. - .64 * crops) * (1. - .36 * canopy);
+                    double green = (1. - area.surfaceDryness()) * (1. - .64 * crops) * (1. - .36 * canopy);
                     int n = int((2.84 + mask * 3.11) * green + r.next());
                     double h = std::max(.15, .98 + mask * .37);
                     for (int l = 0; l < n; ++l) {

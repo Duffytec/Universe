@@ -109,6 +109,17 @@ enum class Exterior : uint8_t {
     Depot,
     Count
 };
+// Packed in the last padding byte of a temporary parcel. The 8-byte plots
+// on persistent city pages don't allocate any per-building roof state.
+struct RoofSpec {
+    enum Form : uint8_t { Level, Gabled, Hipped, Multi };
+    enum Surface : uint8_t { Clay, Slate, Sand, Grey, Blue, Oxide, Green, Silver };
+    Form form : 2;
+    Surface finish : 3;
+    uint8_t turned : 1;
+    uint8_t pitch : 2;
+};
+static_assert(sizeof(RoofSpec) == 1);
 struct Parcel {
     V base, size;
     uint32_t id;
@@ -116,12 +127,46 @@ struct Parcel {
     int floors;
     Exterior shell = Exterior::Ordinary;
     bool flipped = false, rowhouse = false;
+    RoofSpec roof{};
 };
+static_assert(sizeof(Parcel) == 64);
 void fitDwelling(const Town&, Parcel&, bool fringe);
 // Positions relative to the lot centre, in the street basis. A zero height is a gap.
 double roofHeight(const Parcel& lot, double x, double z, double radius = 0.);
+// One analytic roof in local metres. Its ridge stays at the mapped height.
+// Taper at a hipped end is linear over a quarter of the span. With three
+// bays, the middle ridge is still centred on the plot.
+struct RoofFrame {
+    double span, run, rise;
+    int bays;
+    bool turned, hip;
+    explicit RoofFrame(const Parcel& lot) {
+        auto r = lot.roof;
+        turned = r.turned;
+        hip = r.form == RoofSpec::Hipped || (lot.use == Use::House && (lot.id >> 13) % 5 < 2);
+        bays = r.form == RoofSpec::Multi ? 3 : 1;
+        span = (turned ? lot.size.z : lot.size.x) + .72;
+        run = ((turned ? lot.size.x : lot.size.z) + (bays == 1 ? .76 : 0.)) / (2 * bays);
+        if (lot.use == Use::House)
+            rise = std::min({2.18, lot.size.z * .154, std::max(.34, lot.size.y - 2.97)});
+        else {
+            double limit = lot.use == Use::Works ? (lot.floors == 1 ? .635 : 2.24) : .62 + .482 * lot.floors;
+            double pitch = lot.use == Use::Works ? .119 + .052 * r.pitch : .183 + .071 * r.pitch;
+            rise = std::min(limit, run * pitch);
+        }
+    }
+    double drop(double x, double z, double radius) const {
+        double along = std::abs(turned ? z : x), across = std::abs(turned ? x : z);
+        if (bays > 1 && across > run)
+            across = std::abs(across - 2. * run);
+        double slope = (across - radius) / run;
+        if (hip)
+            slope = std::max(slope, (along - radius) * (4. / span) - 1.);
+        return rise * saturate(slope);
+    }
+};
 inline double ridge(const Parcel& lot) {
-    return lot.use == Use::House ? std::min(2.18, lot.size.z * .154) : 0.;
+    return lot.use == Use::House || lot.roof.form != RoofSpec::Level ? RoofFrame(lot).rise : 0.;
 }
 // Local metres from the plot centre. Each box is supported by the preceding
 // box. Rendering, the collision solver and the reflection map have one source.
