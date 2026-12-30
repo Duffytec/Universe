@@ -262,15 +262,17 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         bool hover = action && hotspot(ox + x, oy + y, w, h, action);
         if (action && ui.deck.pressed == action)
             active = true;
-        DialTint back = !action ? DialTint{.073, .105, .13, .81}
-                        : hover ? DialTint{.158, .257, .327, 1.}
-                                : DialTint{.071, .123, .167, .978};
-        rect(x, y + 2, w, h, {.004, .013, .019, 1.});
-        rect(x, y, w, h, active ? DialTint{c.r * .165f, c.g * .174f, c.b * .194f, 1.} : back);
-        rect(x, y, w, 1.3, hover ? c : active ? c : grid);
+        DialTint back = !action ? palette::panel : hover ? bright : active ? palette::selected : palette::key;
+        rect(x, y, w, h, back);
         if (active)
-            rect(x + 7, y + h * .5 - 4., 2., 8., c);
-        label(x + w * .5, y + h * .5, s, 15., !action ? muted : active || hover || c.r > .93f ? c : bright, .5);
+            rect(x, y, 2.8, h, hover ? palette::night : c);
+        double size = std::min(15.7, (w - 9.) / std::max(.1, measure(s, 1.)));
+        label(x + w * .5, y + h * .49, s, size,
+              !action                ? muted
+              : hover                ? palette::night
+              : active || c.r > .93f ? c
+                                     : bright,
+              .5);
     };
     auto& f = g.flight;
     auto& route = f.plan;

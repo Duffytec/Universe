@@ -22,7 +22,9 @@ bool regular(const File& p) {
     return p.is_absolute() && fs::is_regular_file(p, ec) && !ec;
 }
 File executable(bool blender, const File& assets) {
-    const char* setting = std::getenv(blender ? "FARTIDE_BLENDER" : "FARTIDE_FREECAD_PYTHON");
+    const char* setting = std::getenv(blender ? "UNIVERSE_BLENDER" : "UNIVERSE_FREECAD_PYTHON");
+    if (!setting || !*setting)
+        setting = std::getenv(blender ? "FARTIDE_BLENDER" : "FARTIDE_FREECAD_PYTHON");
     if (setting && regular(fs::u8path(setting)))
         return fs::u8path(setting);
     // Optional paths for an existing local toolchain. Never search next to a

@@ -233,7 +233,7 @@ struct Temporary {
     File dir, file;
     void create() {
         std::random_device rng;
-        dir = fs::temp_directory_path() / ("FarTide-" + std::to_string(rng()) + "-" + std::to_string(rng()));
+        dir = fs::temp_directory_path() / ("universe-" + std::to_string(rng()) + "-" + std::to_string(rng()));
         ensure(fs::create_directory(dir), "无法创建临时目录");
         file = dir / "surface.ftb";
     }

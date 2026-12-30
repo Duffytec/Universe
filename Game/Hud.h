@@ -169,6 +169,9 @@ struct Display {
         return saturate((pointerX * canvasX - 47.) / (canvasX - 318. - 94.)) * timeSpan;
     }
 
+    // Glance is momentary. Only the user's preferred instrument layout is saved.
+    bool glance = false, detailed = false;
+    bool expanded() const { return glance || detailed; }
     bool title = false, hasSave = false, guided = false;
     static constexpr std::array<int, 7> startKeys = {GLFW_KEY_ENTER, GLFW_KEY_E,  GLFW_KEY_TAB, GLFW_KEY_R,
                                                      GLFW_KEY_F10,   GLFW_KEY_F1, GLFW_KEY_Q};
@@ -402,12 +405,10 @@ struct Hud {
     void drawHangar(const Game&, const Display&);
     void drawScope(const Game&, const View&, const Display&, const Stats&);
     void edgeLights(double hi, double lo);
-    void drawClock(const Game&);
     void drawCompass(const Game&, const View&, bool);
-    void drawDrive(const Game&, const View&, const std::string&);
+    void drawDrive(const Game&, const View&, const std::string&, bool detail);
     void dial(double x, double y, double r, double level, Color c);
     void drawDeck(const Game&, const View&, const Display&, bool);
-    void groundGauge(const Game&, const View&);
     void drawPilot(const Game&, const View&, const Display&);
     void drawConsole(const Game&, const Display&);
     void drawAttitude(double x, double y, Quaternion q, V up, V velocity, V north, V aim, bool mark,
@@ -437,7 +438,63 @@ struct Hud {
     bool neighbourhoodPlan(V origin, double span, double cx, double cy, double pane);
     void roadChart(V origin, double span, double cx, double cy, double pane, const Display& ui, const Game& g,
                    double morph, double globeRadius, V east, V north, V front);
-    void roadCue(const Game& g, const RoadPlan& trip);
+    // All readouts share the existing monochrome atlas and HUD batch.
+    enum class Symbol {
+        Bolt,
+        Bearing,
+        Launch,
+        Down,
+        Wheel,
+        Rotor,
+        Anchor,
+        Risk,
+        Eye,
+        Wave,
+        Time,
+        Goal,
+        Ski,
+        Cargo,
+        Route,
+        Radio,
+        Planet,
+        Settings,
+        Exit,
+        Arrow,
+        Compass,
+        Ship,
+        Pause
+    };
+    void arc(double x, double y, double r, double start, double sweep, double thick, Color color,
+             int steps = 0);
+    void haze(double x, double y, double w, double h, double alpha = .95);
+    void icon(Symbol icon, double x, double y, double r, Color color);
+    void label(std::string_view s, double x, double y, double size, Color c, double align = 0.);
+    double digits(std::string_view s, double x, double y, double h, Color c, double align = 1.,
+                  double lean = 0.);
+    void ribbon(Symbol sym, std::string_view a, std::string_view b, double x, double y, Color c, bool right);
+    void controls(std::string_view s, double y, double fade = 1.);
+    void notification(const Game&, double y);
+    void battery(double x, double y, double fraction, bool charge);
+    void legend(const Game&, const Display&, double y);
+    void surfacePanel(const Game&, const View&, const Display&, const Goal&, const Goal&);
+    void groundVehicle(const Game&, const View&, const Display&);
+    void quadPanel(const Game&, const View&, const Display&);
+    void watercraft(const Game&, const Display&);
+    void shorePanel(const Game&, const Display&);
+    void clockPanel(const Game&, const Display&);
+    void speedDial(double speed, double maximum, double drive, char gear, bool brake);
+    struct LocalPlan {
+        V centre{1.e9, 0., 1.e9};
+        std::vector<Link> lines;
+        // Relative to centre, preserving metre precision far from the harbour.
+        struct Roof {
+            float x, z, dx, dz, depth;
+        };
+        std::vector<Roof> roofs;
+    } inset;
+    std::future<LocalPlan> insetTask;
+    void roadInset(const Game&, const Display&);
+    void roadCue(const Game& g, const RoadPlan& trip, const RoadCue& cue);
     void headingMarker(V centre, double yaw);
     void compass(double x, double y, double north, double radius);
     void mapCompass(double pane, double north);
@@ -463,6 +520,8 @@ struct Hud {
     void drawJourney(const Display&, double edge);
     void drawPractice(const Display&);
     void wordmark(double x, double y, double s, double phase);
+    void option(double x, double y, double w, std::string_view title, std::string_view keyName, bool active,
+                bool hover);
     void shadeEdge(double x, double y, double w, double h, Color left, Color right, bool vertical = false);
     void marker(double x, double y, double r, Color c);
     void line(double x, double y, double x2, double y2, double size, Color c);

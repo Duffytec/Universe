@@ -144,8 +144,8 @@ void Hud::drawHangar(const Game& g, const Display& u) {
                         int((height - shelf + 36) * scale), int((span - 12) * scale), int((shelf - 82) * scale),
                         &k, slot == 0 && bay.open ? 6 : slot);
     glViewport(0, 0, wpx, hpx);
-    text(k.body().part.name, left + 26, 34, 24, ice);
-    text(num("0%d    /    %s", slot + 1, bays[slot]), right - 26, 35, 14, mint, 1.);
+    text(k.body().part.name, left + 26, 38, 26., ice);
+    text(bays[slot], right - 26, 38, 16., mint, 1.);
     if (slot == 0) {
         button(left + 17, shelf - 46, 162, 34, n >= 3 ? "Tab    原创机体" : "Tab    航天实型", shipFamily);
         if (k.orbiter())
@@ -156,8 +156,9 @@ void Hud::drawHangar(const Game& g, const Display& u) {
         text("拖动旋转     滚轮缩放", cx, shelf - 26, 13, muted, .5);
     tile(left, 0, 1, height, horizon);
     tile(right, 0, 1, height, horizon);
-    text("轨道船坞", 26, y0 + 35, 21, ice);
-    text("U", left - 26, y0 + 35, 15, mint, 1.);
+    icon(Symbol::Ship, 36., y0 + 34., 11., mint);
+    text("轨道船坞", 61., y0 + 34., 19.5, ice);
+    button(left - 60., y0 + 18., 40., 32., "U", GLFW_KEY_U);
     for (int i = 0; i < 5; ++i) {
         double y = y0 + 91 + i * 83. + (i >= 3 ? 35 : 0);
         bool lit = i == slot, over = hotspot(12, y - 35, left - 24, 70, shipSlot + i);
@@ -210,8 +211,8 @@ void Hud::drawHangar(const Game& g, const Display& u) {
         int i = col + (slot == 0 && n >= 3 ? 3 : 0);
         double x = left + 17 + col * (cell + 8.);
         bool active = n == i, hover = hotspot(x, shelf, cell, 132, shipVariant + i);
-        tile(x, shelf, cell, 132, active ? fog : hover ? horizon : field);
-        tile(x, shelf, cell, active ? 2. : 1., active ? mint : horizon);
+        tile(x, shelf, cell, 132, active ? palette::key : hover ? fog : field);
+        tile(x, shelf, cell, active ? 3. : 1., active ? mint : horizon);
         text(Loadout::label(slot, i), x + 15, shelf + 28, 21, active ? mint : ice);
         if (i == base.pick[slot])
             text("在用", x + cell - 14, shelf + 28, 13, muted, 1.);
@@ -250,7 +251,7 @@ void Hud::drawHangar(const Game& g, const Display& u) {
     text("在轨余量", x, y0 + 35, 16, muted);
     text(g.boost ? "增推" : "标准", e, y0 + 35, 13, mint, 1.);
     double dv = orb.budget(g.boost);
-    text(num("%.0f", dv), x, y0 + 81, 37, ice);
+    digits(num("%.0f", dv), x, y0 + 79., 31., ice, 0.);
     text("m/s", e, y0 + 82, 17, muted, 1.);
     tile(x, y0 + 115, e - x, 3, horizon);
     tile(x, y0 + 115, (e - x) * saturate(dv / 10000.), 3, mint);
@@ -263,7 +264,8 @@ void Hud::drawHangar(const Game& g, const Display& u) {
     row(255, "满载", num("%.2f t", orb.mass() * .001));
     row(288, "初始加速度", num("%.2f m/s²", orb.thrust(g.boost) / orb.mass()));
     tile(x, y0 + 315, e - x, 1, horizon);
-    text("离架", x, y0 + 347, 17, ice);
+    icon(Symbol::Launch, x + 10., y0 + 347., 9., mint);
+    text("离架", x + 29., y0 + 347, 17, ice);
     text(num("%.0f km    %03.0f°", stage.target, stage.heading), e, y0 + 347, 15, muted, 1.);
     row(384, "起飞质量", num("%.1f t", stage.mass(orb.mass()) * .001));
     auto twr = stage.twr(orb.mass());

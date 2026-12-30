@@ -1,4 +1,4 @@
-"""Far Tide local CAD bridge. Invoked in an isolated subprocess, never via eval."""
+"""universe local CAD bridge. Invoked in an isolated subprocess, never via eval."""
 import math
 import struct
 import sys

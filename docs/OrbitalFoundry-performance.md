@@ -1,8 +1,33 @@
-# 轨道工坊 · 城市与载具测试
+# universe · 城市与载具测试
 
 [返回首页](../README.md) · [试玩路线](OrbitalFoundry.md) · [完整操作表](../Game/PLAY.md)
 
-测试使用游戏代码 `41f554d`，Windows x64 Release，Core i5-12400F，NVIDIA T600 4 GB，驱动 597.06。分辨率 1920 × 1080，画质 2，渲染比例 1.0。结果只代表这台电脑上的特定场景。加载存档、首次编译着色器、不同显卡和可见窗口下的实际游玩体验需另测。
+## 动态仪表实测
+
+在同一台 Windows 电脑上对照上一版 Passage 和当前的 `universe`。以下为 NVIDIA T600、1920 × 1080、高画质的隐藏窗口测试。每个版本各测 17 个城市与车损场景。P95 表示约 95% 的样本耗时不超过表中数值。`hud_ms` 是 CPU 准备和提交界面的用时，不包含全部 GPU 绘制时间。
+
+| 方式 | 版本 | 帧数 | 界面 CPU P95 | 整帧 P95 | 超过 16.67 ms | 工作集峰值 |
+|---|---|---:|---:|---:|---:|---:|
+| 正常交换缓冲 | 旧版 | 8,160 | 0.144 ms | 8.70 ms | 6 | 269.6 MiB |
+| 正常交换缓冲 | 新版 | 8,160 | 0.105 ms | 8.45 ms | 7 | 266.1 MiB |
+| 离屏等待 GPU 完成 | 旧版 | 4,080 | 0.105 ms | 7.89 ms | 1 | 263.4 MiB |
+| 离屏等待 GPU 完成 | 新版 | 4,080 | 0.114 ms | 9.23 ms | 5 | 256.1 MiB |
+
+两轮的整帧结果方向不同。正常交换时，新版最慢一帧为 77.35 ms，其中等待交换占 77.03 ms，界面 CPU 用时 0.039 ms。单次对照无法断言整场游戏提速，也不能保证没有卡顿。
+
+单独记录 GPU 各阶段，每个场景每版 240 帧。取 `gpu_passes.csv` 的 `interface` 列，三组界面绘制耗时的中位数如下。
+
+| 场景 | 旧版 | 新版 |
+|---|---:|---:|
+| 0 · 昼岸港步行 | 0.0535 ms | 0.0080 ms |
+| 1182 · 无人机飞越街区 | 0.0511 ms | 0.0295 ms |
+| 1564 · 上海驾驶 | 0.0573 ms | 0.0427 ms |
+
+复测时在独立空目录中运行游戏，参数分别为 `--benchmark --cities --frames 480 --width 1920 --height 1080 --quality 2 --timings` 和帧数改为 240 后添加 `--offscreen`。测单个场景时，将第二组参数的 `--cities` 换为 `--bench-scene 1564 --passes`，可替换场景编号。
+
+## 此前的测试环境
+
+下文沿用界面改版前的记录。测试使用游戏代码 `41f554d`，Windows x64 Release，Core i5-12400F，NVIDIA T600 4 GB，驱动 597.06。分辨率 1920 × 1080，画质 2，渲染比例 1.0。结果只代表这台电脑上的特定场景。加载存档、首次编译着色器、不同显卡和可见窗口下的实际游玩体验需另测。
 
 ## 每帧需要多久
 
@@ -45,7 +70,7 @@
 
 ## 复测
 
-Windows 解压后在游戏目录执行 `Benchmark.cmd --cities --quiet`。运行结束在 `%LOCALAPPDATA%\Duffytec\Universe\Benchmarks` 下查看本次目录中的 `run.log` 和 `frames.csv`。下方命令在仓库根目录运行，假设已经按照[构建说明](../README.md)安装到 `dist/OrbitalFoundry`。每轮性能测试请使用不同的工作目录以保留日志。Windows 可执行文件名加 `.exe`。
+Windows 解压后在游戏目录执行 `Benchmark.cmd --cities --quiet`。运行结束在 `%LOCALAPPDATA%\Duffytec\Universe\Benchmarks` 下查看本次目录中的 `run.log` 和 `frames.csv`。下方命令在仓库根目录运行，假设已经按照[构建说明](../README.md)安装到 `dist/universe`。每轮性能测试请使用不同的工作目录以保留日志。Windows 可执行文件名加 `.exe`。
 
 ```sh
 cd build
@@ -56,7 +81,7 @@ build/Game/roadpilot_test Game/data --all
 build/Game/scoutpilot_test Game/data --all
 mkdir -p build/city-passes
 cd build/city-passes
-../../dist/OrbitalFoundry/far_tide --benchmark --cities --frames 480 --width 1920 --height 1080 --quality 2 --offscreen --passes --timings
+../../dist/universe/universe --benchmark --cities --frames 480 --width 1920 --height 1080 --quality 2 --offscreen --passes --timings
 ```
 
-完整图形操作回归使用 `far_tide --verify`。Windows 验证使用本机显卡和 1280 × 720。Ubuntu 26.04 验证在 WSL 的 Mesa llvmpipe 软件渲染下运行，分辨率 896 × 504，仅用于检查安装、逻辑和图形兼容性。
+完整图形操作回归使用 `universe --verify`。Windows 验证使用本机显卡和 1280 × 720。Ubuntu 26.04 验证在 WSL 的 Mesa llvmpipe 软件渲染下运行，分辨率 896 × 504，仅用于检查安装、逻辑和图形兼容性。

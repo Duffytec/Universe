@@ -1633,7 +1633,12 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(app.ui.title && !fs::exists(app.path) && g.work.pieces.empty(), "skiff trial isolated");
     log << "Printed twin jet, helm, passenger camera, turn, brake, dismount OK\n";
     clickAction(GLFW_KEY_F1);
-    require(app.ui.paused, "main settings");
+    require(app.ui.paused && !app.ui.expanded(), "main settings with adaptive HUD");
+    app.ui.glance = true;
+    require(app.ui.expanded() && !app.ui.detailed, "temporary instruments");
+    app.ui.glance = false;
+    clickAction(GLFW_KEY_H);
+    require(app.ui.detailed && app.ui.expanded(), "detailed instruments");
     clickAction(GLFW_KEY_4);
     require(app.ui.guide == 3, "launch guide");
     press(GLFW_KEY_RIGHT);
@@ -1646,13 +1651,26 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     prefs += ".ini";
     Display loaded;
     require(app.ui.saveOptions(prefs) && loaded.readOptions(prefs) && loaded.sensitivity == 11 &&
-                loaded.soundLevel == 7 && loaded.menuStill,
+                loaded.soundLevel == 7 && loaded.menuStill && loaded.detailed,
             "pilot settings persist");
+    // Prior releases saved the same options without the optional HUD section.
+    {
+        std::ifstream previous(prefs);
+        std::string prefix, line;
+        while (std::getline(previous, line) && line.rfind("Hud1 ", 0) != 0)
+            prefix += line + "\n";
+        previous.close();
+        std::ofstream(prefs, std::ios::trunc) << prefix;
+        require(loaded.readOptions(prefs) && !loaded.detailed && loaded.sensitivity == 11 &&
+                    loaded.soundLevel == 7 && loaded.menuStill,
+                "pre-HUD preferences retain settings and default to adaptive instruments");
+    }
+    press(GLFW_KEY_H);
     clickAction(GLFW_KEY_J);
     clickAction(GLFW_KEY_EQUAL);
     press(GLFW_KEY_T);
     require(app.ui.saveOptions(prefs) && loaded.readOptions(prefs) && loaded.sensitivity == 10 &&
-                loaded.soundLevel == 8 && !loaded.menuStill,
+                loaded.soundLevel == 8 && !loaded.menuStill && !loaded.detailed,
             "restore pilot settings");
     fs::remove(prefs);
     clickAction(GLFW_KEY_ESCAPE);

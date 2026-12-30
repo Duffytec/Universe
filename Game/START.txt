@@ -1,8 +1,9 @@
-远潮  /  轨道工坊
+universe
 
-Windows 双击 far_tide.exe，Linux 在本目录运行 ./far_tide。
+Windows 双击 universe.exe，Linux 在本目录运行 ./universe。
 请先解压整个目录，保留 data 和 shaders。游玩无需联网。
-第一次进游戏推荐先试下面几条路线，均不改生存存档。
+按住右 Alt 临时查看详细仪表和操作提示。Esc → H 切换动态与详细模式，F2 隐藏界面。
+下面的练习都不会改动生存存档。
 
 上路
     主菜单按 Tab，点“车流”，按 1 开进上海，按 3 看北京夜景。

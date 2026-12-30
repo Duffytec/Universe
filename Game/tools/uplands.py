@@ -58,7 +58,7 @@ def request(key, start, end):
         f"{URL}/{key}/{key}.tif",
         headers={
             "Range": f"bytes={start}-{end}",
-            "User-Agent": "FarTide/3.0 (offline terrain bake, https://github.com/Duffytec/Universe)",
+            "User-Agent": "universe/3.0 (offline terrain bake, https://github.com/Duffytec/Universe)",
         },
     )
     with urllib.request.urlopen(req, timeout=44) as f:

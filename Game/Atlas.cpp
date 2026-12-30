@@ -60,18 +60,22 @@ bool Hud::hotspot(double x, double y, double w, double h, int code) {
 }
 void Hud::button(double x, double y, double w, double h, const std::string& label, int code, bool selected) {
     bool over = hotspot(x, y, w, h, code);
-    Color fill = over ? mint : selected ? palette::selected : palette::key;
+    // The painted rectangle and the actual pointer target share a boundary.
+    // A selection has a high contrast rail even without colour perception.
+    if (selected && w > 155. && h >= 37. &&
+        (code == GLFW_KEY_ENTER || code == GLFW_KEY_J || code == GLFW_KEY_F)) {
+        tile(x, y, w, h, over ? paper : mint);
+        text(label, x + w * .5, y + h * .49, std::min(16.5, (w - 26.) / std::max(.1, measure(label, 1.))),
+             palette::night, .5);
+        return;
+    }
+    Color fill = over ? paper : selected ? palette::selected : palette::key;
     Color glyph = over ? palette::night : selected ? mint : paper;
-    double cut = (std::min({w, h, 40.}) * .168);
-    // One clipped corner keeps compact clusters legible as controls.
-    Point a{float(x), float(y), -1, 0, fill}, b{float(x + w), float(y), -1, 0, fill},
-        c{float(x + w), float(y + h - cut), -1, 0, fill}, d{float(x + w - cut), float(y + h), -1, 0, fill},
-        e{float(x), float(y + h), -1, 0, fill};
-    points.insert(points.end(), {a, b, c, a, c, d, a, d, e});
-    if (selected && !over)
-        tile(x, y, 2.3, h, mint);
-    double size = std::min(15., (w - 10.) * 15. / std::max(1., measure(label, 15.)));
-    text(label, x + w * .5, y + h * .48, size, glyph, .5);
+    tile(x, y, w, h, fill);
+    if (selected)
+        tile(x, y, 2.7, h, over ? palette::night : mint);
+    double size = std::min({h >= 39. ? 16.2 : 15., h * .58, (w - 9.) / std::max(.01, measure(label, 1.))});
+    text(label, x + w * .5, y + h * .485, size, glyph, .5);
 }
 void Hud::dot(double x, double y, double r, Color color, int steps) {
     if (r < 1.4) {
@@ -79,9 +83,13 @@ void Hud::dot(double x, double y, double r, Color color, int steps) {
         return;
     }
     Point a{float(x), float(y), -1, 0, color}, b{float(x + r), float(y), -1, 0, color};
+    const double angle = 2. * pi / std::max(3, steps), co = cos(angle), si = sin(angle);
+    double dx = r, dy = 0.;
     for (int j = 1; j <= steps; ++j) {
-        double q = 2 * pi * j / steps;
-        Point c{float(x + r * cos(q)), float(y + r * sin(q)), -1, 0, color};
+        const double next = co * dx - si * dy;
+        dy = si * dx + co * dy;
+        dx = next;
+        Point c{float(x + dx), float(y + dy), -1, 0, color};
         points.push_back(a);
         points.push_back(b);
         points.push_back(c);
@@ -863,10 +871,13 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         drawStars(g, cat, u, cx, cy, pane);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
-    auto rule = [&](double y) { tile(x0, y, 268, 1, divider); };
+    // Leave the star catalogue's photometric inset alone.
+    if (layer != 3)
+        tile(pane, 0., width - pane, height, palette::night);
+    auto rule = [&](double y) { shadeEdge(x0, y, 268, 1, divider, alpha(divider, .08)); };
     auto pair = [&](double y, const std::string& name, const std::string& value, Color c = paper) {
-        text(name, x0, y, 14, muted);
-        text(value, r, y, 15, c, 1.);
+        text(name, x0, y, 15, muted);
+        text(value, r, y, 16, c, 1.);
     };
     auto surfaceName = g.alpine                               ? "雪岭"
                        : g.system == 2                        ? "赤原"
@@ -1097,12 +1108,14 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                 }
             }
         }
-        text(g.system == 0   ? "地球   /   SOL 03"
-             : g.system == 1 ? "回声   /   ECHO 09"
-                             : "比邻星 b   /   PROX b",
-             x0, 115, 14, mint);
-        text(!g.site() && groundChart && u.road.active() && span > 17800. ? "公路导航" : surfaceName, x0, 165,
-             31, paper);
+        bool navigating = !g.site() && groundChart && u.road.active() && span > 17800.;
+        icon(navigating   ? Symbol::Route
+             : g.mapped() ? Symbol::Compass
+                          : Symbol::Radio,
+             x0 + 11., 104., 11., mint);
+        text(g.system == 0 ? "地球" : g.system == 1 ? "回声星域" : "比邻星 b", x0 + 34., 104., 15.5, mint);
+        std::string_view title = navigating ? "公路导航" : surfaceName;
+        text(title, x0 - 1., 157., std::min(31., 265. / std::max(.1, measure(title, 1.))), paper);
         rule(202);
         if (groundChart && span > localSpan(g) * 2.4) {
             if (!g.site() && span < 2250000.)
@@ -1385,7 +1398,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     }
     tile(pane, 16., 1., height - 32., divider);
     shadeEdge(0, 0, pane, 86, alpha(navy, .92), alpha(navy, 0.), true);
-    marker(37, 37, 9., mint);
+    icon(g.orbit() ? Symbol::Planet : Symbol::Compass, 37., 36., 11., mint);
     if (u.surveying)
         mapLink(57, 36, 130, "轨道导航", switchA);
     else if (layer != 5) {
@@ -1445,9 +1458,9 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                        : layer == 4  ? "拖动旋转   滚轮缩放"
                        : u.surveying ? "拖动旋转   H 返回"
                                      : "滚轮放大到当地地形   Home 居中";
-    double w = measure(note, 13) + 31;
+    double w = measure(note, 14.5) + 31;
     shadeEdge(0, height - 55, w + 53, 44, dark, alpha(dark, 0));
-    text(note, 34., height - 34., 13., muted);
+    label(note, 34., height - 34., 14.5, paper);
 }
 } // namespace tide
 

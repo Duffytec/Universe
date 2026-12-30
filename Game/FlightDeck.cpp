@@ -1078,7 +1078,8 @@ void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
     auto el = elements(p, mu);
     double y = height - 144, x = width * .5, mid = height * .5;
     shadeEdge(0, y - 16, 430, 160, tint(palette::night, .58), tint(palette::night, 0));
-    text(number("%.3f  km/s", length(p.v)), 40, y + 22., 22., ivory);
+    const double speedW = digits(number("%.3f", length(p.v)), 40., y + 16., 23., ivory, 0.);
+    text("km/s", 47. + speedW, y + 21., 14., ivory);
     text(number("高度  %.1f km", length(p.r) - rad), 292, y + 22., 14, link, 1.);
     tile(40, y + 44, 252, 1, grid);
     text(number("Pe   %.0f", el.low - rad), 40, y + 61., 14.,
@@ -1126,6 +1127,18 @@ void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
              rightX + 16, y + 66., 15, quiet);
         text(deltaTime(drive.transferWarp), width - 39., y + 66., 15., amber, 1.);
         text("空格  结束加速    V  视角", rightX + 16., y + 101., 14., quiet);
+    } else if (!u.expanded()) {
+        if (g.approach.requested || g.autoNav)
+            text(g.approach.requested ? "L   取消手动进近" : "F   取消接驳", rightX + 16., y + 75., 15., amber);
+        else {
+            // Actual radial velocity and remaining acceleration capability.
+            double vertical = p.v.Dot(el.radial) * 1000.;
+            text(number("升降   %+.1f m/s", vertical), rightX + 16., y + 69., 15.5, ivory);
+            text(number("%.1f m/s²", throttle * drive.thrust(g.boost) / drive.mass()), width - 39., y + 69.,
+                 15.5, link, 1.);
+            if (throttle > .001)
+                text("空格   切断推力", rightX + 16., y + 102., 14., amber);
+        }
     } else {
         text(g.approach.requested ? "L 取消手动进近"
              : g.autoNav          ? "F 取消接驳"
@@ -1164,9 +1177,11 @@ void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
         aim = r.continuous ? r.program[0].aim : rtn(kepler(p, r.burns[0].time, mu)).vector(r.burns[0].dv);
     }
     drawAttitude(x, yc, drive.attitude, el.radial, p.v, g.orbitPole(), aim, true, 51.);
-    text(number("%.0f×", warp), x - 68, yc - 13., 17., ivory, 1.);
-    text(",  .  倍速", x - 68, yc + 12., 13., quiet, 1.);
+    if (warp > 1. || u.expanded())
+        text(number("%.0f×", warp), x - 68, yc - 13., 17., ivory, 1.);
+    if (u.expanded())
+        text(",  .  倍速", x - 68, yc + 12., 13., quiet, 1.);
     text(number("%+.1f°", alt * 180 / pi), x + 68, yc - 13., 15., ivory);
-    text(u.trial ? "俯仰  /  试飞" : "俯仰", x + 68, yc + 12., 13., quiet);
+    text(u.trial && u.expanded() ? "俯仰  /  试飞" : "俯仰", x + 68, yc + 12., 13., quiet);
 }
 } // namespace tide

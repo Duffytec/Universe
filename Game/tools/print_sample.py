@@ -32,14 +32,14 @@ if 'bpy' not in sys.modules:
     step.write_text('\n'.join(l.rstrip() for l in step.read_text().splitlines())+'\n',encoding='ascii')
     verts,faces=s.tessellate(.035)
     with path.with_suffix('.stl').open('wb') as f:
-        f.write(struct.pack('<80sI',b'Far Tide / rail saddle, mm',len(faces)))
+        f.write(struct.pack('<80sI',b'universe / rail saddle, mm',len(faces)))
         for face in faces:
             pts=[verts[i] for i in face]
             n=(pts[1]-pts[0]).cross(pts[2]-pts[0])
             n.normalize()
             f.write(tri.pack(*n,*pts[0],*pts[1],*pts[2],0))
     with path.with_suffix('.obj').open('w',encoding='ascii') as f:
-        f.write('# Far Tide / rail saddle in metres, Y up\n')
+        f.write('# universe / rail saddle in metres, Y up\n')
         for x,y,z in verts:
             f.write('v %.9g %.9g %.9g\n'%(x*.001,z*.001,-y*.001))
         for face in faces:

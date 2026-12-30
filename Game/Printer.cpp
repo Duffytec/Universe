@@ -366,7 +366,8 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
     tile(right, 0, 1, height, low);
     bool remote = (g.mode == Mode::Car || g.mode == Mode::Drone) && b.subject <= scanDonor &&
                   b.subject > scanDonor - donorCount;
-    text(remote ? "远程扫描" : "打印机", 24, 33, 21, pale);
+    icon(remote ? Symbol::Radio : Symbol::Cargo, 34., 33., 10.5, teal);
+    text(remote ? "远程扫描" : "打印机", 55., 33., 20., pale);
     button(151, 16, 76, 33, "I   返回", GLFW_KEY_I);
     int n = w.count();
     bool drawing = b.subject == 0;
@@ -379,8 +380,8 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
             tile(14, y - 16, 216, 32, tint(teal, focus ? .146f : .085f));
             tile(14, y - 16, 2.5, 32, teal);
         }
-        text(key, 28, y, 13, focus ? teal : soft);
-        text(crop(name, 15), 60, y, 15, focus ? teal : pale);
+        text(key, 28, y, 13.5, focus ? teal : soft);
+        text(crop(name, 15), 60, y, 15.6, focus ? teal : pale);
     };
     if (drawing) {
         for (int i = 0; i < builtins; ++i) {
@@ -392,9 +393,11 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
         tile(21, mid - 20, 203, 1, low);
         text(str("本地蓝图     %d / %d", n - Custom, maxBlueprints), 24, mid, 14, soft);
         if (n == Custom) {
-            text("拖入自己的模型", 25, mid + 38, 17, pale);
-            text("STL    OBJ    STEP    BLEND", 25, mid + 65, 13, teal);
-            text("只读取本地文件", 25, mid + 93, 13, soft);
+            shadeEdge(19., mid + 24., 203., 99., tint(teal, .062), tint(teal, .018), true);
+            icon(Symbol::Down, 47., mid + 48., 10., teal);
+            text("拖入模型", 69., mid + 48., 17.5, pale);
+            text("STL    OBJ    STEP    BLEND", 35., mid + 78., 13.4, teal);
+            text("只读取本地文件", 35., mid + 104., 13.5, soft);
         } else
             for (int i = Custom; i < n; ++i)
                 row(i + 1, w.library[i - Custom].name, designChoice + i, drawing && a.product == i,
@@ -429,8 +432,8 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
     text(crop(part.name, 21), left + 26, 36, 22, pale);
     if (drawing && a.product >= Custom)
         button(right - 111, 19, 92, 32, "删除蓝图", GLFW_KEY_DELETE);
-    else
-        text(b.subject ? str("ID  %03d", std::abs(b.subject)) : "3D", right - 23, 37, 14, soft, 1.);
+    else if (b.subject)
+        text(str("ID  %03d", std::abs(b.subject)), right - 23., 37., 14., soft, 1.);
     if (length(part.size) > 0) {
         V d = mountSize(part.size, a.face) * 1000.;
         text(str("%.1f  x  %.1f  x  %.1f  mm", d.x, d.y, d.z), left + 26, 67, 14, soft);
@@ -550,14 +553,17 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
     text("元素", sx, 121, 14, soft);
     text(drawing ? "需要" : "回收", sx + 151, 121, 14, soft, 1.);
     text("库存", tx, 121, 14, soft, 1.);
+    const double totalMass = std::max(1.e-18, part.bill.mass());
     for (int i = 0; i < Elements; ++i) {
         double y = 156. + i * 30.;
         double amount = part.bill.kg[i], stored = w.store.kg[i];
         bool lowStock = drawing && amount > stored + 1.e-9;
         auto c = lowStock ? gold : amount > 0. ? teal : soft;
-        text(symbol[i], sx, y, 15, c);
+        if (lowStock)
+            shadeEdge(sx - 8., y - 14., tx - sx + 15., 28., tint(gold, .094), tint(gold, .011));
+        text(symbol[i], sx, y, 15.6, c);
         tile(sx + 29, y - 2, 39, 4, low);
-        tile(sx + 29, y - 2, 39 * sqrt(amount / std::max(1.e-18, part.bill.mass())), 4, c);
+        tile(sx + 29, y - 2, 39 * sqrt(amount / totalMass), 4, c);
         text(mass(amount), sx + 151, y, 15, lowStock ? gold : pale, 1.);
         text(mass(stored), tx, y, 14, soft, 1.);
     }

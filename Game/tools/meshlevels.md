@@ -33,7 +33,7 @@ The packer bakes hard edges, vertex colours and ambient occlusion. [Attribute-aw
 To compare the same scene, run the following sequence in a separate output directory. Add `--full-mesh` to the second command. The two triangle columns on each scene row are for the final measured frame, counting indexed model instances over the geometry passes. They exclude height fields, vegetation, post-processing and UI. The wall and GPU quantiles come from the complete measured interval.
 
 ```sh
-./far_tide --benchmark --timings --offscreen --width 1920 --height 1080 --quality 2 --frames 480 --bench-scene 497
+./universe --benchmark --timings --offscreen --width 1920 --height 1080 --quality 2 --frames 480 --bench-scene 497
 ```
 
 Add `--passes` to this command to save `gpu_passes.csv`. Each row gives the measured GPU time of successive rendering stages in milliseconds. The program uses [OpenGL timestamp queries](https://wikis.khronos.org/opengl/Query_Object) in a ring. A skipped stage has zero cost. A value for a stage includes any setup since the previous marker. This optional diagnostic can affect timings. Use a separate run without it to compare overall frame times.

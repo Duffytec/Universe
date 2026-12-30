@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 OUTPUT = HERE.parent / "data"
 SOURCE = HERE / "habitat.json"
 USER_AGENT = (
-    "FarTide/3.0 (https://github.com/Duffytec/Universe; offline game scenery builder)"
+    "universe/3.0 (https://github.com/Duffytec/Universe; offline game scenery builder)"
 )
 MATERIALS = (
     "leafy_grass",

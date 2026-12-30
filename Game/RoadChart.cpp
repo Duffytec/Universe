@@ -929,7 +929,7 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
         text(s, p.x, p.y - 23., 14., tint(hot || dest ? palette::ice : palette::white, .98), .5);
     }
 }
-void Hud::roadCue(const Game& g, const RoadPlan& trip) {
+void Hud::roadCue(const Game& g, const RoadPlan& trip, const RoadCue& cue) {
     using namespace palette;
     auto distance = [](double m) {
         char s[32];
@@ -940,9 +940,7 @@ void Hud::roadCue(const Game& g, const RoadPlan& trip) {
         return std::string(s);
     };
     auto& p = g.active();
-    V face = forward(p.yaw);
-    auto cue = trip.cue(p.pos, face);
-    double x = 27., y = 112.;
+    double x = 32., y = 25.;
     bool missed = cue.off > 22. && !cue.arrived;
     bool wrong = !missed && cue.reverse && !cue.arrived;
     bool turn = cue.angle && cue.distance < 560. && !wrong && !missed;
@@ -960,11 +958,11 @@ void Hud::roadCue(const Game& g, const RoadPlan& trip) {
     }
     if (title != trip.destination)
         title += "...";
-    tile(x, y, 249., 97., glass);
-    tile(x, y + 34., 249., 1., rule);
-    text(title, x + 13., y + 17., 15., white);
-    text(cue.arrived ? "已抵达" : distance(cue.remaining), x + 236., y + 17., 15., c, 1.);
-    double centre = x + 33., mid = y + 65.;
+    haze(x + 91., y + 37., 270., 114., .96);
+    haze(x + 63., y + 35., 147., 93., .72);
+    double centre = x + 25., mid = y + 31.;
+    circle(centre, mid, 24.7, fade(white, .29), 1.45, 40);
+    arc(centre, mid, 24.7, -pi * .5, 2. * pi * saturate(1. - cue.distance / 175.), 2.7, c);
     auto trace = [&](double u, double v, double a, double b) {
         line(centre + u, mid + v, centre + a, mid + b, 3.4, c);
     };
@@ -997,13 +995,13 @@ void Hud::roadCue(const Game& g, const RoadPlan& trip) {
                               : wrong     ? "请掉头"
                               : turn      ? (cue.angle > 0. ? "右转" : "左转")
                                           : "沿路前行";
-    text(instruction, x + 65., y + 56., 17., c);
-    if (!cue.arrived && !wrong)
-        text(distance(missed ? cue.off : cue.distance), x + 236., y + 56., 18., white, 1.);
-    if (turn && cue.distance < 200.) {
-        auto speed = std::to_string(std::max(1, int(cue.curveSpeed * 3.6 / 5.)) * 5);
-        text("弯道建议   " + speed + " km/h", x + 65., y + 80., 13., warn ? amber : muted);
-    } else
-        text("M   选城镇     N   结束", x + 65., y + 80., 13., muted);
+    std::string primary = wrong || cue.arrived ? instruction : distance(missed ? cue.off : cue.distance);
+    label(primary, x + 67., y + 17., 21.4, white);
+    if (!wrong && !cue.arrived)
+        label(instruction, x + 80. + measure(primary, 21.4), y + 18., 15.4, c);
+    auto summary = cue.arrived ? title : title + "    " + distance(cue.remaining);
+    if (turn && cue.distance < 175.)
+        summary = "弯道建议    " + std::to_string(std::max(1, int(cue.curveSpeed * 3.6 / 5.)) * 5) + " km/h";
+    label(summary, x + 67., y + 47., 14., warn ? amber : white);
 }
 } // namespace tide

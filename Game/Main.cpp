@@ -4322,6 +4322,11 @@ struct Controller {
                 ui.guide = (ui.guide + (k == GLFW_KEY_LEFT ? 7 : 1)) % 8;
                 return;
             }
+            if (k == GLFW_KEY_H) {
+                ui.detailed = !ui.detailed;
+                ui.preferencesDirty = true;
+                return;
+            }
             if (k == GLFW_KEY_HOME && !ui.title && !suspended) {
                 if (readOnly || !game.save(path)) {
                     ui.paused = false;
@@ -5354,6 +5359,8 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             app.game.stepSatellites(dt, true);
         }
         app.ui.uiTime += dt;
+        app.ui.glance = !app.menu() && (glfwGetKey(w, GLFW_KEY_GRAVE_ACCENT) == GLFW_PRESS ||
+                                        glfwGetKey(w, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS);
         sound.update(app.game, app.ui.muted || app.menu(), app.ui.soundLevel * .1);
         if (app.ui.preferencesDirty && !app.ui.paused) {
             if (!app.ui.saveOptions(options))
@@ -5871,6 +5878,7 @@ int main(int argc, char** argv) {
     bool directDemo = false, recordFlight = false, timings = false, passes = false;
     int onlyScene = -1;
     std::vector<int> captureList;
+    bool instrumentShot = false;
     bool shots = false, bench = false, clean = false, selftest = false, noSwap = false, fullMeshes = false,
          fullMirrors = false, unpackMaps = false, directStreets = false, unpackSurfaces = false,
          syncStreets = false, fullStreets = false;
@@ -5927,6 +5935,8 @@ int main(int argc, char** argv) {
             noSwap = true;
         if (arg == "--verify")
             selftest = true;
+        if (arg == "--instruments")
+            instrumentShot = true;
         if (arg == "--clean")
             clean = true;
         if (arg == "--benchmark")
@@ -5974,7 +5984,7 @@ int main(int argc, char** argv) {
             width = std::min({1600, int(w * .9), int(h * .9 * 16 / 9)});
             height = width * 9 / 16;
         }
-        window = glfwCreateWindow(width, height, "Universe   /   远潮   FAR TIDE", nullptr, nullptr);
+        window = glfwCreateWindow(width, height, "universe", nullptr, nullptr);
         if (!window)
             throw std::runtime_error("OpenGL 3.3 required");
         if (!test)
@@ -6103,6 +6113,7 @@ int main(int argc, char** argv) {
                         }
                     }
                     ui.hidden = clean;
+                    ui.glance = instrumentShot;
                     ui.plot.open = i >= 799 && i <= 805;
                     ui.plot.zoom = i == 802 ? 5.4 : i == 805 ? 14. : i == 800 ? 20. : 1.;
                     ui.plot.tilt = i == 804 ? .11 : .58;

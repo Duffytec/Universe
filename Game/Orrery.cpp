@@ -61,16 +61,16 @@ double Display::chartTimeOffset(const Game& g) const {
     return span * day * epochFraction * epochFraction;
 }
 void Hud::mapLink(double x, double y, double w, const std::string& s, int action, bool on) {
-    bool over = hotspot(x, y - 17, w, 34, action);
-    if (over || on) {
-        shadeEdge(x, y - 17, w, 34, fade(ice, 0.), fade(ice, over ? .23 : .095), true);
-        tile(x + 5, y + 16, w - 10, 1.5, over ? white : ice);
-    }
-    text(s, x + w * .5, y, std::min(14.5, (w - 10.) / std::max(.1, measure(s, 1))),
-         over ? white
-         : on ? ice
-              : muted,
-         .5);
+    bool over = hotspot(x, y - 18., w, 36., action);
+    if (over)
+        tile(x, y - 18., w, 36., fade(ice, .14));
+    if (on || over)
+        tile(x + 4., y + 17., w - 8., on ? 2.6 : 1.35, on ? ice : white);
+    label(s, x + w * .5, y - .5, std::min(15.7, (w - 10.) / std::max(.1, measure(s, 1))),
+          on     ? ice
+          : over ? white
+                 : fade(white, .9),
+          .5);
 }
 void Hud::drawOrrery(const Game& g, const Display& u) {
     int layout = u.solarChart(g) ? u.orbitScale : 0;
@@ -445,7 +445,7 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
     shadeEdge(0, 0, width, 88, fade(night, .81), fade(night, 0.), true);
     shadeEdge(0, height - 166, width, 166, fade(night, 0.), night, true);
 
-    marker(40, 36, 9.5, ice);
+    icon(Symbol::Planet, 40., 35., 13., ice);
     text(g.system == 1 ? "回声星域"
          : g.system    ? "比邻星系"
          : u.lunar     ? "地月系"
@@ -535,13 +535,13 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
         text("入口", q.x + (q.x > fx ? -19. : 19.), q.y, 13.5, ice, q.x > fx ? 1. : 0.);
     }
     auto tint = portal ? violet : planetHue[focus];
-    text(portal ? "土星虫洞" : def.name, fx, top + 23., 25., white, .5);
+    text(portal ? "土星虫洞" : def.name, fx, top + 23., 27., white, .5);
     mapLink(a - 1, top + 22., 35., "[", GLFW_KEY_LEFT_BRACKET);
     mapLink(b - 34, top + 22., 35., "]", GLFW_KEY_RIGHT_BRACKET);
     text(distanceText(d), fx, top + 58., 19., tint, .5);
     auto row = [&](double y, const char* name, const std::string& val) {
-        text(name, a, y, 13.5, muted);
-        text(val, b, y, 15., white, 1.);
+        text(name, a, y, 14.5, muted);
+        text(val, b, y, 16., white, 1.);
     };
     tile(a, top + 85., b - a, 1., rule);
     if (observing) {
@@ -595,7 +595,7 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
     dot(knob, sy, 5.5, night);
     circle(knob, sy, 5.5, hot ? white : ice, 1.6);
     dot(knob, sy, 1.6, ice);
-    text(",  .", r + 19, sy, 14., muted); // time step
+    text(",  .     调整日期", r + 19, sy, 14., muted);
     double rail = height - 47.;
     if (future)
         button(a, rail - 20, 240., 40., "空格   返回当前时刻", chartNow, true);

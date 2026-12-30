@@ -111,7 +111,7 @@ class WorldCover:
                 ROOT + name + "_Map.tif",
                 headers={
                     "Range": f"bytes={start}-{end}",
-                    "User-Agent": "FarTide/3.0 (offline terrain generation, https://github.com/Duffytec/Universe)",
+                    "User-Agent": "universe/3.0 (offline terrain generation, https://github.com/Duffytec/Universe)",
                 },
             )
             with urllib.request.urlopen(req, timeout=45) as res:

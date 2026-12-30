@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "GAME=%~dp0far_tide.exe"
+set "GAME=%~dp0universe.exe"
 if not exist "%GAME%" goto fail
 if not defined LOCALAPPDATA goto fail
 :choose
@@ -15,7 +15,7 @@ for %%I in ("%~1" "%~2") do (
   if /i "%%~I"=="--classic" set "SUITE="
   if /i "%%~I"=="--cities" set "SUITE=--cities"
 )
-echo Far Tide - 1920 x 1080, High, 480 measured frames per view, %SUITE%
+echo universe - 1920 x 1080, High, 480 measured frames per view, %SUITE%
 echo The game runs in a hidden window. Save files are left untouched.
 echo Results will stay on this computer in "%OUT%\run.log".
 "%GAME%" --benchmark %SUITE% --width 1920 --height 1080 --quality 2 --frames 480 --timings
@@ -39,7 +39,7 @@ echo three assisted drives, aerial traffic, body damage and a rear-end impact.
 echo 1626 stresses one body update per frame. 1627 records a single hit.
 goto summary
 :suite
-echo Orbital Foundry: launch and entry, map zoom, flight deck, rover, workshop,
+echo universe - launch and entry, map zoom, flight deck, rover, workshop,
 echo car and quadrotor, tidal sea, skis, wormhole, orbital manoeuvres and Moon.
 echo For street traffic and vehicle impacts use Benchmark.cmd --cities
 echo For the older 21 scenes use Benchmark.cmd --classic

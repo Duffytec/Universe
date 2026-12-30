@@ -20,10 +20,6 @@ template <class... Args> std::string fmt(const char* f, Args... args) {
     std::snprintf(s, sizeof(s), f, args...);
     return s;
 }
-std::string elapsed(double seconds) {
-    int64_t s = int64_t(seconds);
-    return fmt("%02lld:%02d:%02d", static_cast<long long>(s / 3600), int(s / 60 % 60), int(s % 60));
-}
 uint32_t codepoint(std::string_view& s) {
     uint32_t c = uint8_t(s.front());
     s.remove_prefix(1);
@@ -124,10 +120,7 @@ void Hud::line(double x, double y, double x2, double y2, double size, Color c) {
     points.insert(points.end(), {a, b, e, e, d, a});
 }
 void Hud::circle(double x, double y, double r, Color c, double stroke, int sides) {
-    for (int i = 0; i < sides; i++) {
-        double a = 2 * pi * i / sides, b = 2 * pi * (i + 1) / sides;
-        line(x + r * cos(a), y + r * sin(a), x + r * cos(b), y + r * sin(b), stroke, c);
-    }
+    arc(x, y, r, 0., 2. * pi, stroke, c, sides);
 }
 void Hud::diamond(double x, double y, double r, Color c) {
     for (int j : {-1, 1})
@@ -289,7 +282,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         double y0 = height - 105;
         edgeLights(96., 215.);
         if (!ui.guided && !ui.perf)
-            drawClock(g);
+            clockPanel(g, ui);
         text(hub[g.system], x - 245, y0 + 21, 16, faint);
         text(hub[g.destination()], x + 245, y0 + 21, 16, aqua, 1.);
         text(fmt("%+.1f km/s", p.speed), x - 8, y0 + 21, 18, white, 1.);
@@ -301,8 +294,12 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             tile(x - 246 + j * 24.6, y0 + 46 - h * .5, 1, h, j <= k * 20 ? aqua : lineColor);
         }
         diamond(x - 246 + 492 * k, y0 + 46, 5, aqua);
-        text(p.trim ? "F 手动接管" : "W/S 推进    A/D 横移    空格 / Ctrl 升降    Q/E 滚转    F 稳定", x,
-             y0 + 66, 13, faint, .5);
+        if (!ui.expanded())
+            ribbon(Symbol::Ship, p.trim ? "稳定辅助" : "手动穿越", p.trim ? "F   接管" : "F   稳定",
+                   width - 36., height - 66., aqua, true);
+        else
+            text(p.trim ? "F 手动接管" : "W/S 推进    A/D 横移    空格 / Ctrl 升降    Q/E 滚转    F 稳定", x,
+                 y0 + 66, 13, faint, .5);
         double px = 104, py = height - 104;
         shadeEdge(0, py - 116, 280, 230, fade(solid, .5), fade(solid, .0));
         text(fmt("横偏   %.1f km", length(p.offset)), px, py - 59, 14, faint, .5);
@@ -318,7 +315,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
              gold);
         dot(px + a.x, py - a.y, 3., aqua);
         text(fmt("%+.1f km/s", length(p.lateral)), px, py + 60, 13, aqua, .5);
-        if (ui.trial && !ui.guided)
+        if (ui.expanded() && ui.trial && !ui.guided)
             text("F6   退出试飞", 36, 39, 14, gold);
         if (ui.perf)
             text(fmt("%.0f FPS   GPU %.2f ms", stats.fps, stats.gpu), width - 32, 39, 15, aqua, 1.);
@@ -332,8 +329,11 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         return fmt("%.0f km", dist);
     };
     const bool intoField = !g.site() && g.phase == Phase::Ground && flat(g.active().pos, initial) > 420.;
-    auto goal = g.goal();
-    auto near = g.interact();
+    bool track = !g.sailing() && (!car || g.system || ui.expanded()) &&
+                 (!drone || !ui.trial || ui.expanded()) &&
+                 (!ui.trial || g.system || !g.returned || ui.expanded());
+    auto goal = track ? g.goal() : Goal{Target::None, {}, ""};
+    auto near = car && std::abs(g.velocity) > .22 ? Goal{Target::None, {}, ""} : g.interact();
     drawDeck(g, v, ui, intoField);
     if (ui.scout.current(g) && ui.scout.moving()) {
         V dest = ui.scout.target;
@@ -349,42 +349,10 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         goal.type = Target::None;
     }
     if (g.sailing()) {
-        const auto& p = *g.helmPod();
-        const auto& d = p.drive;
-        const auto& hull = g.work.pieces[p.base];
-        double b = height - 88, rx = width - 33;
-        double speed = std::hypot(p.v.x, p.v.z);
-        double margin = hull.volume * 1.025 - hull.mass() - PumpDrive::pilotMass;
-        dial(81., b, 51., saturate(speed * .1), aqua);
-        text(fmt("%.1f", speed * 3.6), 81., b - 5., 25.5, white, .5);
-        text("km/h", 81., b + 20, 13., aqua, .5);
-        text(fmt("%.0f %%    %.1f kW", d.energy * 100., .001 * d.watts), 154, b - 29, 16,
-             d.energy > .12 ? white : gold);
-        for (int k : {-1, 1}) {
-            double power = k < 0 ? d.port : d.starboard;
-            double y0 = b + 7 + 11 * k;
-            text(k < 0 ? "L" : "R", 154, y0, 13., white);
-            tile(174, y0 - 2, 123, 4, lineColor);
-            tile(235, y0 - 5, 1.5, 10, white);
-            tile(235, y0 - 2, power * 61., 4, power < 0. ? gold : aqua);
-        }
-        text(d.solar > 1. ? fmt("光伏  +%.0f W", d.solar) : fmt("生命维持   %.0f %%", g.charge), 154, b + 39,
-             13.5, white);
-        text(fmt("横滚  %+.1f°     纵倾  %+.1f°", p.bank * 180. / pi, p.pitch * 180. / pi), rx, b - 25, 15,
-             white, 1.);
-        text(fmt("剩余浮力   %+.0f kg", margin), rx, b + 3, 15, margin < 22. ? gold : aqua, 1.);
-        text("B 电芯     Tab 视角     E 离座", rx, b + 39, 14., white, 1.);
-        if (ui.scout.current(g) && d.energy > .001) {
-            text(std::string(ui.scout.status()) + fmt("   %.0f m", ui.scout.distance), x, b + 8., 16., aqua,
-                 .5);
-        } else if (d.energy <= .001)
-            text("B    接入电芯", x, b + 10, 18, gold, .5);
-        else if (d.wet < .41)
-            text("进水口露出水面", x, b + 10, 15, gold, .5);
-        text(ui.scout.current(g) ? "WASD 或刹车接管    J 手动    T 六倍速"
-                                 : "W/S 推进    A/D 转向    空格 制动    M 地图    J 自动",
-             x, b + 39, 14., white, .5);
-        return;
+        watercraft(g, ui);
+        if (g.system == 1)
+            shorePanel(g, ui);
+        legend(g, ui, height - 37.);
     }
     if (drone && g.quad.live) {
         const auto& d = g.quad;
@@ -420,9 +388,6 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                 text(fmt("%d", i * 10), tag.x, tag.y, 12, c, .5);
             }
         }
-        double z = height - 71;
-        double w = std::min(228., width - 700.);
-
         V charge;
         int bay = g.site() ? -1 : roofCharger(g.drone.pos, charge);
         if (bay < 0 && stats.visibleDock.y > 0. && !g.site()) {
@@ -459,14 +424,6 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                                   : fmt("偏移   %.2f m", lateral),
                  dx, dy + 64., 14., color, .5);
         }
-        double step = (w - 27.) / 4.;
-        for (int i = 0; i < 4; i++) {
-            double col = x - w * .5 + 13. + step * i;
-            tile(col, z - 11., step - 5., 3., lineColor);
-            tile(col, z - 11., (step - 5.) * d.speed[i] / d.spec().maxSpeed, 3., aqua);
-            text(fmt("%.0f", d.speed[i] * 30. / pi), col + step * .5 - 2., z + 5, 12.5, white, .5);
-        }
-        text(fmt("%s   RPM    %.0f%%", d.spec().name, 100 * d.collective), x, z + 23, 12.6, aqua, .5);
     }
     if (g.deep()) {
         V delta = g.cruiseGoal() - g.cruisePos;
@@ -490,16 +447,17 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                 line(x + dx * t, y + dy * t, x + dx * t - 16 * cos(angle + a), y + dy * t - 16 * sin(angle + a),
                      2.1, gold);
         }
-        drawDrive(g, v, navRange(length(delta)));
+        drawDrive(g, v, navRange(length(delta)), ui.expanded());
     }
     V separation;
     bool canFollow = g.phase == Phase::Space && g.drop.orbital && g.surveyPosition(separation);
     const bool surveyStrip =
         canFollow ||
-        ((g.system || g.flight.lunar) && (g.phase == Phase::Ground || g.phase == Phase::Space) && !g.mapped());
+        ((g.system || g.flight.lunar) && (g.phase == Phase::Ground || g.phase == Phase::Space) && !g.mapped() &&
+         !g.sailing() && (ui.expanded() || (g.flight.lunar ? g.lunarSurvey : g.satellites[g.system]) >= 0.));
     if (surveyStrip) {
         double age = g.flight.lunar ? g.lunarSurvey : g.satellites[g.system];
-        double bar = height - (space ? 195. : 150.) - (g.system == 1 && !space ? 99. : 0.);
+        double bar = height - (space ? 195. : car ? 266. : 189.) - (g.system == 1 && !space ? 82. : 0.);
         shadeEdge(width - 415, bar, 415, 34, fade(solid, 0.), fade(solid, .86));
         std::string msg = age < 0. ? "H    发射测绘卫星   /   暂无地形图"
                           : g.drop.primary && g.drop.age < 0.
@@ -509,48 +467,6 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             msg = fmt("%s    %.1f m     H %s    M 星图", g.flight.lunar ? "月面测绘" : "测绘卫星",
                       length(separation), g.dropView ? "返回飞船" : "跟拍");
         text(msg, width - 35, bar + 17, 14, aqua, 1.);
-    }
-    if (g.system == 1 && g.phase == Phase::Ground) {
-        Tide tide = g.ocean();
-        double ry = height - 211., right = width - 35., left = right - 273.;
-        bool warn = tide.until < 15. && tide.amplitude > 24.;
-        shadeEdge(width - 444, ry - 3, 444, 99, fade(solid, 0.), fade(solid, .88));
-        text(fmt("潮位  %+.1f m", tide.height + 16.), left, ry + 13, 14, aqua);
-        text(fmt("外海峰高  %.1f m", tide.amplitude), right, ry + 13, 14, white, 1.);
-        // Read the same physical station as the tide gauge. Keep twelve
-        // seconds of history and a forecast instead of animating a sine wave.
-        double now = g.nightTime(), prev = 0;
-        const double y0 = ry + 57;
-        tile(left, y0, 273, 1., lineColor);
-        for (int i = 0; i <= 120; ++i) {
-            double t = .5 * i - 12.;
-            Tide sample = tideAt(now + t);
-            double h = y0 - std::clamp((sample.level(0., 99.) - sample.height) * .61, 0., 30.);
-            double px = left + 2.275 * i;
-            if (i)
-                line(px - 2.275, prev, px, h, 1.4, i <= 24 ? aqua : warn ? gold : faint);
-            if (i == 24) {
-                tile(px, ry + 29, 1., 33., aqua);
-                dot(px, h, 2.65, aqua);
-            }
-            if (i % 20 == 4)
-                tile(px, y0 + 2, 1, 3, lineColor);
-            prev = h;
-        }
-        double shore = -tide.phaseDistance(pads[1].x, pads[1].z) / tide.speed;
-        if (tide.amplitude > 12. && shore < 5.7 && shore > -3.7) {
-            text(g.wash.tipped() ? "飞船倾覆    留在高处"
-                 : shore > 0.    ? "大浪上岸    留在高处"
-                                 : "回流    留在高处",
-                 left, ry + 78, 14, gold);
-            text(fmt("浪高 %.1f m", tide.level(pads[1].x, pads[1].z) - tide.height), right, ry + 78, 15, gold,
-                 1.);
-        } else if (g.wash.tipped() && !warn) {
-            text("飞船倾覆    R 扶正回收", left, ry + 78, 14, gold);
-        } else {
-            text(warn ? "大浪接近   留在高处" : "下次外海浪峰", left, ry + 78, 14, warn ? gold : faint);
-            text(fmt("%.1f s", tide.until), right, ry + 78, 18, warn ? gold : white, 1.);
-        }
     }
     // Anchor objectives in world space. At long range leave the object itself unobscured.
     if (goal.type != Target::None && (near.type != goal.type || near.id != goal.id)) {
@@ -623,154 +539,19 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             shadeEdge(tx + s * w / 2, label - 13, s * 18., 26, fade(solid, .73), fade(solid, 0.));
         text(tag, tx, label, 14, gold, .5);
     }
-    for (int k : {-1, 1}) {
-        line(x + 5 * k, y, x + 10 * k, y, 3, dark);
-        line(x, y + k * 5, x, y + 10 * k, 3, dark);
-        line(x + 5 * k, y, x + 10 * k, y, 1.5, white);
-        line(x, y + k * 5, x, y + 10 * k, 1.5, white);
-    }
-    if (near.type != Target::None &&
-        !(near.type == Target::Ship && g.system && (near.pos - g.active().pos).Dot(v.z) < -1.5)) {
-        std::string hint = near.name;
-        if (near.type == Target::Node) {
-            auto& n = nodes[near.id];
-            hint = fmt("拆解 %s   %.1f L   %.1f kg", n.name, n.litres(), n.yield().mass());
-            if (drone || g.mode == Mode::Car)
-                hint += "    I 扫描";
-        } else if (near.type == Target::Station)
-            hint = g.stage < 5 ? "使用制造台" : g.sampled && !g.returned ? "提交观测记录" : "补充生命维持";
-        else if (near.type == Target::Ship)
-            hint = g.outpost() && RangeDeck::near(g.body.pos) ? "制导发射    G 手动发射    R 回港"
-                   : g.outpost()                              ? "转运制导    G 手动发射    R 回港"
-                   : g.system                                 ? "快速升空    G 手动起飞"
-                                                              : "制导发射    G 手动发射    U 装配";
-        else if (near.type == Target::Beacon)
-            hint = "记录两地时差";
-        double w = measure(hint, 16) + 68;
-        panel(x - w * .5, y + 62, w, 43);
-        key(drone ? "K" : "E", x - w * .5 + 11, y + 83);
-        text(hint, x - w * .5 + 48, y + 83, 16, white);
-    }
+    if ((space && !g.deep()) || (drone && !v.exterior) ||
+        (onFoot && !v.exterior && (near.type != Target::None || ui.expanded())))
+        for (int k : {-1, 1}) {
+            line(x + 5 * k, y, x + 10 * k, y, 3, dark);
+            line(x, y + k * 5, x, y + 10 * k, 3, dark);
+            line(x + 5 * k, y, x + 10 * k, y, 1.5, white);
+            line(x, y + k * 5, x, y + 10 * k, 1.5, white);
+        }
     if (g.phase == Phase::Space)
         drawPilot(g, v, ui);
-    else if (!g.deep()) {
-        double b = height - 108;
-        groundGauge(g, v);
-        double rx = width - 35;
-        std::string next, tip;
-        if (g.mode == Mode::Ship) {
-            next = space ? (g.toGate ? "穿越虫洞" : "降落到行星") : goal.name;
-            tip = space ? "F 领航    G 换目标    J 巡航    M 星图" : "姿态控制已接管";
-        } else if (car) {
-            next = fmt("转向 %+.0f°    侧偏 %.1f°", g.wheelAngle * 180. / pi, g.motion.tireSlip * 180. / pi);
-            tip = g.roadSeat() && std::abs(g.velocity) < .25
-                      ? "N 导航    M 地图    [  ] 换车身    C 返回"
-                      : "W/S 驱动   A/D 转向    空格 刹车   Z 防滑   C 返回";
-            if (ui.roadMode(g)) {
-                if (ui.road.active())
-                    roadCue(g, ui.road);
-                if (ui.driver.engaged()) {
-                    next = ui.driver.status();
-                    if (ui.driver.moving())
-                        next += fmt("    %.0f km/h", std::abs(ui.driver.target) * 3.6);
-                    tip = ui.driver.moving() ? "WASD 或刹车接管   T 六倍速   J 手动   M 地图"
-                                             : "WASD 接管    J 手动    M 地图";
-                } else if (ui.driver.queued)
-                    next = "正在选路    J 取消";
-                else if (ui.road.active() || std::abs(g.velocity) < .25)
-                    tip = g.roadSeat() && std::abs(g.velocity) < .25
-                              ? "J 自动驾驶   M 地图   N 导航   [ ] 换车身   C 返回"
-                              : "J 自动驾驶    M 地图    N 导航    C 返回";
-            }
-            if (g.roadSeat() && g.panels[g.coach].peak()) {
-                next += "    车身受损";
-                if (std::abs(g.velocity) < .25 && !ui.driver.moving())
-                    tip = "退格 修复车身    J 自动驾驶    M 地图    C 返回";
-            }
-        } else if (drone) {
-            next =
-                fmt("离地   %.1f m", g.drone.pos.y - std::max(g.floorAt(g.drone.pos), g.waterAt(g.drone.pos)));
-            if (g.quad.fpv && !v.exterior)
-                next = fmt("FPV   %+.0f°    ", double(g.quad.uptilt)) + next;
-            else
-                next = "F   广角    " + next;
-            tip = g.quad.stopped                ? "G 启动电机    [ ] 换机   M 地图   J 自动    V 返回"
-                  : g.quadTouchdown()           ? "G 停桨     空格升高     V 返回"
-                  : g.quad.mode == Quad::Height ? "空格 / Ctrl 升降   Q/E 航向   M 地图   J 自动   V 返回"
-                                                : "空格 / Ctrl 油门    X 定高   V 返回";
-            if (ui.scout.current(g)) {
-                next = std::string(ui.scout.status()) + fmt("    %.0f m", ui.scout.distance);
-                tip = ui.scout.moving() ? "WASD 接管   J 手动    T 六倍速    M 地图"
-                                        : "WASD 接管    J 手动    V 返回";
-            }
-        } else if (onFoot && !g.site() && ShuttleBoat::atPier(g.body.pos)) {
-            double wait = ShuttleBoat::schedule(g.earth);
-            next = wait > 0. ? fmt("渡船    %.0f s 后到港", ceil(wait))
-                             : fmt("靠岸    %.0f s 后离港", ceil(-wait));
-            tip = "走到栈桥尽头登船    T 六倍速";
-        } else if (onFoot && near.type == Target::Ferry && g.swim.wet < .3) {
-            auto ship = g.nearFerry(g.body.pos);
-            next = fmt("渡船    %.1f km/h", ship ? ship->speed * 3.6 : 0.);
-            tip = "E 离船    Tab 切换视角    T 六倍速";
-        } else if (g.swim.wet > .32 && onFoot) {
-            next = g.swim.depth > 1.69 ? fmt("水深 %.1f m    氧气 %.0f s", g.swim.depth - 1.69, g.swim.air)
-                                       : fmt("水深   %.1f m", g.swim.depth);
-            tip = "WASD 划水   空格 上浮   Ctrl 下潜   R 回收";
-        } else if (g.ski.on) {
-            next = fmt("滑行 %.0f m    落差 %.0f m", g.ski.run, g.ski.drop);
-            tip = g.alpine ? "1 / 2 / 3 上山   S 制动   空格 起跳   G 卸板" : "S 制动   空格 起跳   G 卸板";
-        } else if (g.alpine) {
-            next = "雪岭   /   山谷探索";
-            tip = g.stage >= 1 ? "1 雪脊   2 中站   3 主峰   G 滑雪   C 车辆   P 返回"
-                               : "1 雪脊   2 中站   3 主峰   G 滑雪   P 返回";
-        } else if (g.system == 2) {
-            next = g.survey == 3 ? "光谱已集齐，可返航" : fmt("采集光谱    %d / 3", g.survey);
-            tip = "E 采样    I 打印    C 勘探车    V 无人机";
-        } else if (g.system) {
-            next = g.sampled ? "带着记录返回昼岸" : "在岩岸测定时差";
-            tip = "Y 等待大浪    T 快进    E 交互";
-        } else if (intoField) {
-            Geo pos = g.location();
-            next = fmt("%.4f° %s    %.4f° %s", std::abs(pos.lat) * 180. / pi, pos.lat < 0. ? "S" : "N",
-                       std::abs(pos.lon) * 180. / pi, pos.lon < 0. ? "W" : "E");
-            tip = "K 取样   I 打印   M 选点   R 回收";
-        } else if (ui.trial && g.returned && g.scanned == 0.) {
-            next = "自由探索";
-            tip = "E 交互   K 采集   G 发射   U 装配";
-        } else if (g.returned) {
-            next = "观测时差   +" + elapsed(g.scanned);
-            tip = g.route == 2 ? "已锁定比邻星 b    E 登船" : "登船后按 M    选择比邻星 b";
-        } else if (g.stage == 5) {
-            next = g.sampled ? "在制造台交付记录" : "驾驶飞船前往虫洞";
-            tip = g.sampled ? "观测时差   +" + elapsed(g.scanned) : "E 登船    M 地图    F1 操作说明";
-        } else {
-            auto recipe = plans[g.stage];
-            next = fmt("%02d / 05    制造%s", g.stage + 1, recipe.name);
-            tip = fmt("%.1f L   %.1f kg    %s", recipe.litres(), recipe.bill().mass(),
-                      g.canBuild() ? "前往制造台" : "E 拆解   K 采集");
-        }
-        marker(rx - 9, b + 32, 8.5, gold);
-        text(next, rx - 35, b + 30, 18.5, white, 1.);
-        text(tip, rx, b + 67, 14, white, 1.);
-        if (!g.returned && !g.system && !g.alpine && g.stage < 5 && onFoot && !intoField)
-            for (int i = 0; i < 5; ++i)
-                tile(rx - 131 + i * 27, b + 4, 23, 2, i < g.stage ? aqua : i == g.stage ? gold : lineColor);
-        if (onFoot) {
-            auto keys = g.swim.wet > .32 ? "Tab 视角     Shift 加速"
-                        : g.system       ? "V 无人机       M 地图       Esc 暂停"
-                        : g.ski.on       ? "W 撑杖    A / D 压刃    Shift 收身    X 回正"
-                        : g.alpine       ? "WASD 移动      Shift 冲刺      空格 跳跃"
-                        : g.stage >= 2   ? "C 车辆     V 无人机     P 雪岭     M 地图"
-                        : g.stage        ? "C 车辆     P 雪岭     M 地图     E 交互"
-                                         : "WASD 移动    E 交互    M 地图    P 雪岭    F6 试飞    F1 帮助";
-            text(keys, x, height - 40, 13.5, white, .5);
-        }
-        if (g.pendingCells() && g.mode == Mode::Foot) {
-            tile(24, b - 36, 254, 30, dark);
-            text(fmt("昼岸储能站    %d 枚电芯待领取", g.pendingCells()), 40, b - 21, 14, aqua);
-        }
-    }
-    if (g.relay.enabled) {
+    else if (!g.deep() && !g.sailing())
+        surfacePanel(g, v, ui, near, goal);
+    if (g.relay.enabled && !space && onFoot && (!g.site() || ui.expanded())) {
         int offset = ui.perf ? 34 : -67;
         panel(24, 166 + offset, 276, 59);
         text(g.site() || g.phase != Phase::Ground || flat(g.active().pos, {3, 0, -12}) >= 55.
@@ -781,12 +562,13 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
              faint);
     }
     if (ui.perf) {
-        panel(24, 95, 276, 87);
-        text(fmt("%3.0f FPS     GPU %.2f ms", stats.fps, stats.gpu), 38, 113, 15, aqua);
+        const double dy = g.deep() ? 216. : 0.;
+        panel(24, 95. + dy, 276, 87);
+        text(fmt("%3.0f FPS     GPU %.2f ms", stats.fps, stats.gpu), 38, 113 + dy, 15, aqua);
         text(fmt("CPU %.2f ms     %d%%    %d calls", stats.cpu, int(stats.scale * 100. + .5), stats.calls), 38,
-             138, 14, white);
-        text(fmt("可见 %d / %d     %s", stats.visible, stats.total, ui.automatic ? "自动" : "固定"), 38, 163,
-             14, faint);
+             138 + dy, 14, white);
+        text(fmt("可见 %d / %d     %s", stats.visible, stats.total, ui.automatic ? "自动" : "固定"), 38,
+             163 + dy, 14, faint);
     }
 }
 void Hud::drawMap(const Game& g, const Catalog& c, const Display& d) {

@@ -59,11 +59,13 @@ void Hud::atmosphericDeck(const Game& g, const Display& ui) {
     marker(42, 38, 10, accent);
     text(stage, 67., 36., 22., white);
     text("T + " + duration(age), 87. + measure(stage, 22), 37., 17., ice);
-    text(ui.trial ? "F6    返回原进度" : "地球   /   飞行", 67., 66., 14., ui.trial ? amber : muted);
+    if (ui.trial && ui.expanded())
+        text("F6    返回原进度", 67., 66., 14., amber);
     text(start ? l.mode() : a.guide ? "自动制导" : "手动", width - 126., 36., 18., accent, 1.);
     tile(width - 108., 28., 1., 18., rule);
     text(fmt("%.0f ×", speed), width - 35., 36., 20., speed > 1 ? amber : white, 1);
-    text("T   快进     ,  .   倍速", width - 35., 65., 14., white, 1.);
+    if (ui.expanded())
+        text("T   快进     ,  .   倍速", width - 35., 65., 14., white, 1.);
     if (g.toastTime > 0. && !g.message.empty()) {
         double sz = std::min(16., (width - 600.) / std::max(.1, measure(g.message, 1.)));
         text(g.message, x, 39., sz, white, .5);
@@ -181,9 +183,10 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
     auto padButton = [&](double left, double top, double w, double h, const char* name, int code,
                          const char* description, bool active = false) {
         bool hover = control(left, top, w, h, code, description);
-        tile(left, top, w, h, hover ? fade(ice, .96) : active ? palette::selected : glass);
-        tile(left, top + h - 1.5, w, 1.5, hover ? white : active ? ice : rule);
-        text(name, left + w * .5, top + h * .5 - 1., 13.75, hover ? night : active ? ice : white, .5);
+        tile(left, top, w, h, hover ? white : active ? palette::selected : glass);
+        if (active)
+            tile(left, top, 2.5, h, hover ? night : ice);
+        text(name, left + w * .5, top + h * .5 - .5, 14., hover ? night : active ? ice : white, .5);
     };
     edgeLights(148., 245.);
     // The top strip uses stationary digit wells. A changing least significant digit must
@@ -207,7 +210,8 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
     for (size_t i = 0; i < 8; i++) {
         const double k = x - 161. + i * 20. + (i > 1 ? 3. : 0.) + (i > 4 ? 3. : 0.);
         tile(k - 9.4, 10., 18.8, 33., i < leading ? fade(palette::key, .43) : palette::key);
-        text(digits.substr(i, 1), k, 25., 25., i < leading ? fade(muted, .41) : white, .5);
+        this->digits(std::string_view(digits).substr(i, 1), k, 26., 20.8,
+                     i < leading ? fade(muted, .43) : white, .5);
     }
     text("m", x + 6., 31., 16., ice);
     tile(x + 32., 12., 1., 29., grid);
@@ -257,10 +261,12 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
         if (width > 1280. && switchable)
             text("PgUp  /  PgDn", left + 276., 61., 13., muted);
     } else {
-        text(l.port().name, left, 59., 14., ice);
+        if (ui.expanded())
+            text(l.port().name, left, 59., 14., ice);
         bool limited = warp != Ascent::rate[l.warp];
-        text(limited ? fmt("当前  %.1f×", warp) : "按住 T 快进    ,  . 调速", left + 82., 59., 13.5,
-             limited ? amber : muted);
+        if (limited || ui.expanded())
+            text(limited ? fmt("当前  %.1f×", warp) : "按住 T 快进    ,  . 调速", left + 82., 59., 13.5,
+                 limited ? amber : muted);
     }
     text(l.mode(), right, 30., 20., accent, 1.);
     text(l.running ? (l.level ? "二级" : "一级") : (l.armed ? "点火待命" : "发射台"), right - 114., 30., 18.,
@@ -597,6 +603,8 @@ void Hud::drawLaunch(const Game& g, const Display& ui) {
         padButton(k, by + 141., 87., 30., "Tab  座舱", GLFW_KEY_TAB, "Tab    操作台");
         padButton(k + 94., by + 141., 86., 30., "V   视角", GLFW_KEY_V, "V    舱内外视角");
         padButton(k + 187., by + 141., 93., 30., "F1   按键", GLFW_KEY_F1, "查看完整操作");
+        if (hint.empty() && !ui.expanded() && l.running)
+            return;
         if (hint.empty())
             hint = a.classic    ? "W / S 油门     方向键 姿态     H 切换"
                    : !l.running ? "Shift / Ctrl 油门    空格 点火    右拖视角"
@@ -656,7 +664,8 @@ void Hud::drawEntry(const Game& g, const Display& ui) {
                                      : "空格   预置减速伞";
     text(s, x, b - 22., 20., accent, .5);
     text(a.guide ? "F   手动接管" : "上下   攻角     左右   倾侧     F   自动", x, b + 15., 15., white, .5);
-    text("Tab   座舱      V   视角      R   逃逸", x, b + 48., 14., muted, .5);
+    if (ui.expanded())
+        text("Tab   座舱      V   视角      R   逃逸", x, b + 48., 14., muted, .5);
 }
 } // namespace tide
 
@@ -665,64 +674,45 @@ void Hud::lunarDeck(const Game& g, const View& v, const Display& ui) {
     const auto& l = g.luna;
     const auto& r = l.radar;
     double x = width * .5, b = height - 90., rightEdge = width - 36.;
-    auto p = g.location();
-    bool local = g.lowFlight(), flying = g.onThrusters(), rover = g.mode == Mode::Car;
+    const bool local = g.lowFlight();
     double delta = g.flight.budget(g.boost);
     bool guide = l.program == Lander::Guide;
-    edgeLights(129., 229.);
-    drawCompass(g, v, false);
-    marker(42., 38., 9., ice);
-    text(local    ? (g.system == 1 ? "夜海   /   垂直飞行" : "赤原   /   垂直飞行")
-         : flying ? "月球   /   轨道与地表"
-         : rover  ? "月球   /   勘探车"
-                  : "月球   /   舱外",
-         65., 37., 20., white);
-    if (local)
-        text(fmt("%.2f m/s²     %.2f t", r.gravity, g.flight.mass() * .001), 65., 64., 14., ice);
-    else
-        text(fmt("%.3f° %c    %.3f° %c", fabs(p.lat) * 180 / pi, p.lat > 0. ? 'N' : 'S', fabs(p.lon) * 180 / pi,
-                 p.lon > 0. ? 'E' : 'W'),
-             65., 64., 14., ice);
-    if (ui.trial)
-        text("F6   返回原进度", 65., 88., 13., muted);
-    if (ui.lunarPractice)
-        text("1  低月轨     2  进近     3  接地", 65., 113., 14., ice);
-    if (g.toastTime > 0. && !g.message.empty() && !l.crash) {
-        double size = std::clamp((width - 460.) / std::max(.1, measure(g.message, 1.)), 12., 16.);
-        double w = measure(g.message, size) + 41.;
-        tile(x - w * .5, 75., w, 33., fade(night, .67));
-        text(g.message, x, 91., size, white, .5);
-    }
-    if (!flying) {
-        drawClock(g);
-        auto pos = g.active().pos;
-        double far = flat(pos, {});
-        V to = -pos;
-        if (far > 7.5) {
-            double offset = wrap(azimuth(to) - azimuth(v.z));
-            double hx = x + std::clamp(offset * 270., -211., 211.);
-            diamond(hx, 70., 5., amber);
-            text(fmt("%.0f m", far), hx, 86., 13.5, amber, .5);
-        }
+    if (!g.onThrusters()) {
+        const auto pos = g.active().pos;
+        const double far = flat(pos, {});
+        const bool rover = g.mode == Mode::Car;
         if (rover)
-            groundGauge(g, v);
+            groundVehicle(g, v, ui);
         else {
-            dial(85., b, 49., g.charge * .01, g.charge > 24. ? ice : alarm);
-            text(fmt("%.0f", g.charge), 85., b - 2., 27., white, .5);
-            text("%", 85., b + 22., 14., muted, .5);
-            text("生命维持", 153., b - 24., 15., white);
-            text(fmt("月面重力   %.2f m/s²", r.gravity), 153., b + 4., 15., ice);
-            text(fmt("离地   %.2f m", std::max(0., pos.y - g.floorAt(pos))), 153., b + 32., 14., muted);
+            haze(95., height - 62., 213., 108.);
+            label("生命维持", 36., height - 80., 14.4, white);
+            battery(126., height - 51., g.charge * .01, false);
+            if (far < 6.8)
+                controls("E   登船      C   月球车      K   取样", height * .5 + 92.);
+            else if (ui.expanded())
+                controls("K   取样     R   返回着陆器", height - 73.);
+            if (ui.expanded() || delta < 1800.)
+                ribbon(Symbol::Launch, fmt("返航余量   %.0f m/s", delta), fmt("载荷   %.1f kg", g.flight.cargo),
+                       rightEdge, height - 64., delta < 1800. ? amber : ice, true);
         }
-        text(fmt("返航余量    %.0f m/s", delta), rightEdge, b - 35., 17., delta < 1800. ? amber : white, 1.);
-        text(fmt("载荷    %.1f kg", g.flight.cargo), rightEdge, b - 6., 15., ice, 1.);
-        text(rover       ? "空格   制动     Z   防滑     C   下车"
-             : far < 6.8 ? "E   登船     C   月球车     K   取样"
-                         : "K   取样     R   返回着陆器",
-             rightEdge, b + 30., 16., white, 1.);
-        text("M   地图       Tab   视角       B   工作灯", x, height - 33., 14., muted, .5);
+        if (far > 7.5) {
+            double offset = wrap(azimuth(-pos) - azimuth(v.z));
+            double hx = x + std::clamp(offset * 270., -211., 211.);
+            diamond(hx, 34., 5., amber);
+            label(fmt("着陆器  %.0f m", far), hx, 57., 14., amber, .5);
+        }
+        notification(g, far > 7.5 ? 95. : 45.);
+        legend(g, ui, height - 37.);
         return;
     }
+    edgeLights(101., 212.);
+    drawCompass(g, v, false);
+    ribbon(Symbol::Down, r.speed.y > 0. ? "上升" : "下降",
+           fmt("%.2f m/s²     %.2f t", r.gravity, g.flight.mass() * .001), 35., 50., ice, false);
+    if (!l.crash)
+        notification(g, 91.);
+    if (ui.lunarPractice && ui.expanded())
+        label("1  低月轨     2  进近     3  接地", 35., 95., 14., ice);
 
     const char* steps[] = {"轨道接入", "降低近月点", "无动力滑行", "制动", "上升", "滑向远月点", "修圆"};
     const char* label = guide ? (local && l.leg < Lander::Rise ? "辅助着陆" : steps[int(l.leg)])
@@ -731,7 +721,8 @@ void Hud::lunarDeck(const Game& g, const View& v, const Display& ui) {
     text(label, rightEdge - 92., 37., 18., guide ? ice : amber, 1.);
     tile(rightEdge - 75., 28., 1., 18., rule);
     text(fmt("%.0f ×", l.rate), rightEdge, 37., 19., l.rate > 1. ? amber : white, 1.);
-    text("T   快进      ,  .   倍速", rightEdge, 66., 14., muted, 1.);
+    if (ui.expanded())
+        text("T   快进      ,  .   倍速", rightEdge, 66., 14., muted, 1.);
     auto vel = r.speed;
     V up{0., 1., 0.};
     drawAttitude(97., b - 2., g.vessel(), up, vel, {0., 0., -1.}, -unit(vel), true, 55.);
@@ -795,17 +786,21 @@ void Hud::lunarDeck(const Game& g, const View& v, const Display& ui) {
     tile(rightEdge - (1. - match) * w, b - 55., 1.5, 12., amber);
     text(fmt("%.0f kg     %.0f m/s", g.flight.propellant, delta), rightEdge, b - 22., 18.,
          delta < 650. ? amber : white, 1.);
-    text("W S   油门     空格   配平     X   关机", rightEdge, b + 10., 15., white, 1.);
-    text("上下   俯仰    A D   侧倾    Q E   航向", rightEdge, b + 39., 14., muted, 1.);
-    text(guide                   ? "F   接管"
-         : l.leg >= Lander::Rise ? (local ? "F   辅助爬升" : "F   辅助入轨")
-                                 : "F   辅助下降",
-         x, b + 14., 17., guide ? amber : white, .5);
-    text(local && !l.seated   ? "G   平移制动     Tab   仪表"
-         : !local && l.safe() ? "L   回轨     Tab   仪表"
-         : l.seated           ? "R   离座     Tab   仪表"
-                              : "G   逆速     Tab   仪表",
-         x, b + 41., 14., muted, .5);
+    if (ui.expanded()) {
+        text("W S   油门     空格   配平     X   关机", rightEdge, b + 10., 15., white, 1.);
+        text("上下   俯仰    A D   侧倾    Q E   航向", rightEdge, b + 39., 14., muted, 1.);
+    }
+    if (!l.crash)
+        text(guide                   ? "F   接管"
+             : l.leg >= Lander::Rise ? (local ? "F   辅助爬升" : "F   辅助入轨")
+                                     : "F   辅助下降",
+             x, b + 14., 17., guide ? amber : white, .5);
+    if ((ui.expanded() || l.seated || (!local && l.safe())) && !l.crash)
+        text(local && !l.seated   ? "G   平移制动     Tab   仪表"
+             : !local && l.safe() ? "L   回轨     Tab   仪表"
+             : l.seated           ? "R   离座     Tab   仪表"
+                                  : "G   逆速     Tab   仪表",
+             x, b + 41., 14., muted, .5);
     if (l.crash) {
         tile(x - 218., height * .5 - 52., 436., 118., fade(night, .92));
         text(local && g.approach.unsafe() ? (g.approach.wet        ? "落入海面"

@@ -205,7 +205,7 @@ Sound::Sound() {
     auto d = std::make_unique<Output>();
     // 40 ms server target plus a three-block client queue.
     pa_buffer_attr attr{UINT32_MAX, 1920, 960, 480, UINT32_MAX};
-    d->out = pa_simple_new(nullptr, "Universe", PA_STREAM_PLAYBACK, nullptr, "Far Tide", &spec, nullptr, &attr,
+    d->out = pa_simple_new(nullptr, "universe", PA_STREAM_PLAYBACK, nullptr, "universe", &spec, nullptr, &attr,
                            nullptr);
     if (!d->out)
         return;
