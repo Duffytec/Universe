@@ -1284,6 +1284,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                     log<<"Pressed "<<active<<" utility shells max "<<peak<<" B, mixed crash "<<bytes<<" B, idle reuse OK\n";
                 }
 #include "Axles.inl"
+#include "Gauges.inl"
                 auto& u = app.ui;
                 press(GLFW_KEY_M);
                 press(GLFW_KEY_SLASH);

@@ -1,4 +1,5 @@
 #include "Palette.h"
+#include "Dashboard.h"
 #include "Quarters.h"
 #include "Suburbs.h"
 #include "Promenade.h"
@@ -294,8 +295,8 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
                              : speed > 240.         ? std::max(320., 80. * std::ceil(speed / 80.))
                                                     : 240.;
     // The in-world cluster is readable in normal forward view.
-    bool onDash = road && !v.exterior && g.roadSkin().sealed() && std::abs(g.tiltSurface) < .152 &&
-                  std::abs(g.panSurface) < .27;
+    bool onDash = road && !v.exterior && !g.cycling() && std::abs(g.panSurface) < .413 &&
+                  Dashboard::at(g).readable(v, height * scale);
     if (crawler) {
         // Two signed ribbon gauges. Neutral steering can have near-zero
         // road speed while both belts are moving in opposite directions.
@@ -332,6 +333,15 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
                   : g.velocity > .1 ? 'D'
                                     : 'P',
                   g.brakeLights());
+    else if (double a = Dashboard::backup(g); a > .006) {
+        const double cx = width - 91., cy = height - 71.;
+        haze(cx, cy, 175., 113., a * .87);
+        digits(fmt("%.0f", speed), cx, cy - 9., 34., fade(white, a), .5);
+        label(g.velocity < -.1  ? "R    km/h"
+              : g.velocity > .1 ? "D    km/h"
+                                : "P    km/h",
+              cx, cy + 19., 13.5, fade(g.velocity < -.1 ? amber : ice, a), .5);
+    }
     if (g.roadSeat() && d.signals.side() && !g.cycling()) {
         for (int sign : {-1, 1}) {
             if (d.signals.side() != 2 && d.signals.side() != sign)

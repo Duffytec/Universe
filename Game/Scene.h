@@ -62,7 +62,10 @@ enum Material {
     AvenuePaint = 62,
     SpeedCluster = 63,
     Buoy = 64,
-    Mooring = 65
+    Mooring = 65,
+    RoadGauge = 66,
+    TorqueGauge = 67,
+    SlipGauge = 68
 };
 enum Shape {
     Box,

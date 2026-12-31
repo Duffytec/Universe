@@ -134,29 +134,94 @@ float numeral(vec2 p,int digit,float aa) {
     float d=min((bits&bar)==0?1.:a,(bits&upright)==0?1.:b);
     return 1.-smoothstep(-aa,aa,d);
 }
+float speedDigits(vec2 p,float value,float aa){
+    int speed=int(clamp(floor(abs(value)+.5),0.,999.));
+    int columns=speed>=100?3:speed>=10?2:1;
+    float x=p.x-.395*float(columns-1);
+    float ink=0.;
+    for(int i=0;i<columns;++i){
+        ink=max(ink,numeral(vec2(x,p.y),speed%10,aa));
+        speed/=10;x+=.79;
+    }
+    return ink;
+}
+float dashGear(vec2 p,float speed,float aa){
+    // Drive, park, reverse. Distinct shapes as well as colour.
+    float r=abs(p.y);
+    float top=max(abs(p.y-.41),max(0.,abs(p.x+.03)-.23));
+    float stem=max(abs(p.x+.27),r-.41);
+    float glyph=min(top,stem);
+    if(speed>.36){
+        float outer=length(vec2(p.x,max(0.,abs(p.y)-.16)));
+        glyph=min(glyph,min(max(abs(outer-.25),-p.x),max(abs(r-.41),abs(p.x+.14)-.13)));
+    }else{
+        float curve=length(vec2(p.x,p.y-.195));
+        glyph=min(glyph,min(max(abs(curve-.214),-p.x),max(abs(p.y+.02),abs(p.x+.14)-.13)));
+        if(speed<-.36)
+            glyph=min(glyph,max(abs((p.x-.018)+p.y*.68)*.837,abs(p.y+.217)-.19));
+    }
+    return 1.-smoothstep(.05-aa,.05+aa,glyph);
+}
+const vec3 coldDial=vec3(.127,.906,.866), hotDial=vec3(1.,.542,.163), ivoryDial=vec3(.909,.957,1.);
 vec3 speedDisplay(vec3 data){
     vec2 p=modelPos.xy*vec2(3.38,1.);
-    vec3 c=vec3(.005,.016,.026)+.011*p.y;
-    float aa=clamp(fwidth(p.x)*.54,.006,.09);
-    vec3 ice=vec3(.093,.881,.81), amber=vec3(.97,.337,.068);
-    int speed=int(clamp(floor(data.x+.5),0.,999.));
-    int columns=speed>=100?3:speed>=10?2:1;
-    float x=p.x-.399*float(columns-1);
-    for(int i=0;i<columns;++i){
-        c+=vec3(.794,.912,1.)*numeral(vec2(x,p.y-.04),speed%10,aa);
-        speed/=10;x+=.798;
-    }
-    float t=clamp(abs(data.y)*.135,0.,1.);
+    vec3 c=vec3(.006,.019,.029)+vec3(.014,.029,.042)*smoothstep(-.81,.6,p.y);
+    float aa=clamp(fwidth(p.x)*.57,.008,.089);
+    c+=ivoryDial*speedDigits(vec2(p.x,p.y-.078),data.x,aa);
     float side=abs(p.x);
-    if(side>1.44 && side<3.08 && abs(p.y)<.574) {
-        float tick=step(.24,fract((p.y+.585)*8.));
-        float level=p.x<0.?clamp(data.x/200.,0.,1.):t;
-        float bars=step(side,2.22+p.y*.46)*tick;
-        c+=(p.x>0.&&data.z<0.?amber:ice)*bars*(.115+.79*step(p.y,level*1.16-.58));
-        c+=ice*.37*(1.-smoothstep(.015,.06,abs(side-2.974)));
+    bool reverse=data.x<-.36,brake=data.y<-.1;
+    vec3 ink=reverse?hotDial:coldDial;
+    if(p.x<-1.61){
+        vec2 q=vec2((p.x+2.19)*1.18,p.y);
+        float box=length(max(abs(q)-vec2(.207,.286),vec2(0.)));
+        c+=ink*.71*(1.-smoothstep(.021,.021+aa,abs(box-.273)));
+        c+=ivoryDial*dashGear(q*1.26,data.x,aa);
     }
-    c+=(data.z<0.?amber:ice)*.48*step(side,.49)*step(abs(p.y+.747),.026);
+    if(p.x>1.58){
+        float amount=clamp(abs(data.y)*.138,.0,1.);
+        float level=clamp((p.y+.607)/1.21,.0,1.);
+        float stripes=1.-smoothstep(.305,.496,abs(fract(level*7.)-.5));
+        float bar=stripes*step(side,2.61+p.y*.4)*step(abs(p.y),.61);
+        c+=(brake?hotDial:coldDial)*bar*(.172+.782*step(level,amount));
+    }
+    c+=ink*.6*(1.-smoothstep(.018,.019+aa,abs(p.y+.73)))*(1.-smoothstep(.15,1.,side));
+    float slip=smoothstep(.027,.356,data.z);
+    c+=hotDial*slip*step(side,1.14)*step(abs(p.y-.852),.062);
     return c;
+}
+vec3 analogCluster(vec3 data,int id){
+    vec2 p=vec2(modelPos.x,-modelPos.z);
+    float aa=clamp(length(fwidth(p))*.47,.007,.085);
+    float radius=length(p);
+    float angle=atan(p.x,p.y);
+    float u=clamp(.5+angle/4.72,0.,1.);
+    bool centre=id==66,left=id==67;
+    float level=centre?abs(data.x)/240.:left?.133*abs(data.y):data.z;
+    vec3 needleColour=(left && data.y<-.1)||(!left && !centre && data.z>.076)?hotDial:coldDial;
+    vec3 c=vec3(.014,.033,.051)+vec3(.012,.024,.032)*(p.y*.53+.5);
+    float lane=1.-smoothstep(2.32,2.39,abs(angle));
+    float ticks=centre?36.:16.;
+    float graduated=1.-smoothstep(.13,.22,abs(fract(u*ticks+.5)-.5));
+    float major=1.-smoothstep(.092,.21,abs(fract(u*ticks*.25+.5)-.5));
+    float marks=graduated*smoothstep(.781-.08*major-aa,.806-.08*major+aa,radius);
+    float outline=1.-smoothstep(.018,.018+aa,abs(radius-.861));
+    float sweep=1.-smoothstep(-.01,.006,u-clamp(level,0.,1.));
+    c+=lane*(ivoryDial*(.15+.62*major)*marks+needleColour*outline*(.235+.765*sweep));
+    float alpha=(clamp(level,0.,1.)-.5)*4.72;
+    vec2 arm=vec2(sin(alpha),cos(alpha));
+    vec2 projection=vec2(dot(p,arm),abs(dot(p,vec2(arm.y,-arm.x))));
+    float needle=(1.-smoothstep(.017,.034+aa,projection.y))*step(centre?.64:-.166,projection.x);
+    c+=hotDial*needle;
+    if(centre) {
+        float size=abs(data.x)>99.49?.534:.672;
+        c+=ivoryDial*speedDigits((p-vec2(0.,.051))/size,data.x,aa/size);
+        c+=(data.x<-.36?hotDial:coldDial)*dashGear((p+vec2(0.,.621))*2.79,data.x,aa*2.4);
+    } else{
+        c+=ivoryDial*(1.-smoothstep(.05,.14,radius))*.58;
+        c+=needleColour*step(abs(p.y+.594),.052)*step(abs(p.x),.27)*(.26+.67*level);
+    }
+    float edge=1.-smoothstep(.932,.995,radius);
+    return mix(vec3(.061,.086,.113),c,edge);
 }
 vec3 panelColor(){
     vec2 q=modelPos.xy;
@@ -248,6 +313,10 @@ void main(){
         vec3 inner=mix(mat.rgb*.39,vec3(.06,.072,.09),clamp(.81*rubber+plug,0.,1.));
         inner=mix(inner,alloy,1.-smoothstep(.106-aa,.106+aa,d));
         mat=vec4(mix(outer,inner,cap),0.);
+    }
+    if(mat.w>=66. && mat.w<=68.) {
+        pixel=vec4(analogCluster(mat.rgb,int(mat.w)),1.);
+        return;
     }
     if(mat.w==63.) {
         pixel=vec4(speedDisplay(mat.rgb),1.);

@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "Dashboard.h"
 #include "Forecourt.h"
 #include "RoofPlant.h"
 #include "Streetfront.h"
@@ -2113,9 +2114,11 @@ void courierEV(Model frame, const Game* g, double advance, double angle, V shade
     body.stockPart(info.glass);
     if (distance < 23.) {
         const auto& h = stock(info.hand);
-        auto q = Quaternion::axis(unit({0., index == 5 ? .94 : .45, 1.}) * (-angle * 12.7));
-        body.put(h.centre, q.turn(X) * h.span.x, q.turn(Y) * h.span.y, q.turn(Z) * h.span.z, V(1.), state,
-                 info.hand);
+        auto q = Quaternion::axis(Dashboard::spindle(index) * (-angle * Dashboard::ratio));
+        // Tilt-column trim. Leave the scale visible through the rim.
+        double rise = index == 2 ? .034 : index == 7 ? .022 : 0.;
+        body.put(h.centre + Y * rise, q.turn(X) * h.span.x, q.turn(Y) * h.span.y, q.turn(Z) * h.span.z, V(1.),
+                 state, info.hand);
     }
     Model running = frame;
     align(running, pitch, bank);
@@ -2142,6 +2145,34 @@ void courierEV(Model frame, const Game* g, double advance, double angle, V shade
                             stock(ApexPad).span, V(1.), Finish, ApexPad, turn);
             }
         }
+    }
+}
+// Measured in the stock car frames (metres). Only the occupied cabin
+// uses live instrument glass. No new draw lists for traffic or parked cars.
+V wheelReadings(const Game& g) {
+    auto& d = g.motion;
+    double speed = std::hypot(g.velocity, d.lateral) * 3.6;
+    double load = g.velocity < -.1 ? -d.drive : d.drive;
+    return {g.velocity < -.1 ? -speed : speed, g.brakeLights() ? -std::max(.8, std::abs(load)) : load,
+            std::max(d.skid, d.intervention)};
+}
+void driverCluster(Model m, const Game& g) {
+    auto p = Dashboard::at(g);
+    m.p = p.centre;
+    m.u = p.side;
+    m.v = p.up;
+    m.w = p.normal;
+    auto data = wheelReadings(g);
+    if (!p.round) {
+        m.gem(-Z * .010, {p.width + .012, p.height + .012, .018}, {.031, .043, .052});
+        m.box({}, {p.width, p.height, .002}, data, SpeedCluster);
+        return;
+    }
+    for (int side = -1; side <= 1; ++side) {
+        double d = side ? p.trim : p.width;
+        V face = X * (side * p.spacing) - Z * (side ? .0062 : 0.);
+        auto surface = side < 0 ? TorqueGauge : side > 0 ? SlipGauge : RoadGauge;
+        m.put(face, X * d, Z * .0025, -Y * d, data, surface, Tube);
     }
 }
 // Utility and bus exteriors are sealed one-piece models. Draw the cab
@@ -2210,12 +2241,7 @@ void utilityCab(Model m, const Game& g) {
     m.box({centre, -.401, -.731}, {wide * 2., .019, .026}, trim);
     m.gem({0., -.337, -.964}, {.553, .271, .152}, ink);
     m.gem({0., -.279, -.887}, {.5, .164, .029}, rubber);
-    m.box({0., -.279, -.861}, {.447, .124, .011},
-          {std::abs(g.velocity) * 3.6, g.motion.drive,
-           g.brakeLights()     ? -1.
-           : g.velocity < -.16 ? .5
-                               : 1.},
-          SpeedCluster);
+    m.box({0., -.279, -.861}, {.447, .124, .011}, wheelReadings(g), SpeedCluster);
     m.gem({0., -.2, -.916}, {.504, .023, .19}, rubber);
     for (int k : {-1, 1}) {
         V p(k * .384, -.337, -.817);
@@ -4891,6 +4917,8 @@ void Scene::update(const Game& g, bool exterior) {
             else
                 roadVehicle(car, g.roadSkin(), live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0.,
                             false, live, flat(ev.pos, eye));
+            if (live && !exterior && !g.cycling() && !g.roadSkin().sealed())
+                driverCluster(car, g);
         }
     }
     if (!system && g.streaming()) {

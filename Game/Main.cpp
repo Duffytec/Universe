@@ -1,4 +1,5 @@
 #include "Hud.h"
+#include "Dashboard.h"
 #include "Kerr.h"
 #include "RoadRequest.h"
 #include "ShoreRequest.h"
@@ -24,7 +25,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1890;
+constexpr int lastScene = 1932;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -213,6 +214,30 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1919 && n <= 1932) {
+        g = scene(1893 + (n - 1919) % 7);
+        g.wheelAngle = n < 1926 ? .119 : -.191;
+        g.velocity = n < 1926 ? 73. / 3.6 : -19. / 3.6;
+        g.motion.lateral = 0.;
+        return g;
+    }
+    if (n >= 1891 && n <= 1918) {
+        int k = (n - 1891) % MotorSkin::Count;
+        startExercise(g, n > 1904 ? Exercise::AvenueNight : Exercise::AvenueDay);
+        g.setFreeDrive(true);
+        if (auto problem = g.chooseRide(k))
+            throw std::runtime_error(problem);
+        g.thirdPerson = false;
+        RoadPilot pilot;
+        auto road = garageCruise(g);
+        if (!road.active())
+            road = planRoad(g.car.pos, forward(g.car.yaw), g.car.pos, true);
+        if (pilot.engage(g, road))
+            for (int i = 0; i < 431; ++i)
+                g.step(pilot.update(g, road));
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 1879 && n <= 1890) {
         int i = (n - 1879) % 5;
         startExercise(g, Exercise(int(Exercise::RainDrive) + i));
