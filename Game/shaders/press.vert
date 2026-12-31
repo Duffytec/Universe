@@ -8,6 +8,7 @@ layout(location=1) in vec3 normal;
 layout(location=7) in vec3 painted;
 uniform vec3 origin,extent,partCentre,partSpan;
 uniform vec4 ends,sides;
+uniform int singleBody;
 out vec3 pressed;
 flat out uvec2 coating;
 
@@ -20,8 +21,13 @@ vec3 press(vec3 v,out float mark) {
     float door=mix(sidePair.x,sidePair.y,smoothstep(-.43,.43,h.z));
     float x=abs(h.x),z=abs(h.z);
     float low=1.-smoothstep(.82,1.68,p.y);
-    float cap=nose*smoothstep(.48,.974,z)*low;
-    float rail=door*smoothstep(.30,.709,x)*(1.-smoothstep(.52,1.43,p.y))
+    // Single-piece meshes include the tyre/track and contact patch.
+    // Keep the lower running gear fixed, allowing the panels above
+    // the axle line to take a bounded crease.
+    float guard=singleBody!=0?smoothstep(.029,.226,.5+.5*h.y):1.;
+    if(singleBody!=0)low=1.-smoothstep(.475,.91,.5+.5*h.y);
+    float cap=guard*nose*smoothstep(.48,.974,z)*low;
+    float rail=guard*door*smoothstep(.30,.709,x)*(1.-smoothstep(.52,1.43,p.y))
                *(1.-smoothstep(.44,.897,z));
     // Allow the bonnet and boot lid to fold up, keeping the rigid
     // lamp/bumper envelope outside the rolling radius of the tyres.

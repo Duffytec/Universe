@@ -64,6 +64,18 @@ struct Fleet {
     static constexpr int limit = 64;
     MotorSkin current{{MotorSource::Personal, 0}};
     std::vector<ParkedMotor> rest;
+    // Sparse records only for AI cars with a real impact. Reuse the
+    // stable transfer identity even if a street cell is resubscribed.
+    struct Strike {
+        MotorID key;
+        Bodywork panels;
+    };
+    static constexpr int history = 16;
+    std::vector<Strike> marks;
+    const Bodywork* damage(MotorID key) const;
+    void strike(MotorID key, double speed, double across, double along, double x, double z);
+    void saveMarks(std::ostream&) const;
+    bool loadMarks(std::istream&);
     bool aboard = false;
     bool has(MotorID key) const;
     bool moved(V p, bool bus = false) const { return has(MotorID::stationary(p, bus)); }

@@ -1898,9 +1898,27 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         if (pass == 2 && detailed(k) && vehicleInfo[k - firstVehicle].glass)
             continue;
         auto& b = batch[k];
-        int slot = s.bent[0].shape == k ? 0 : s.bent[1].shape == k ? 1 : -1;
-        const Instance* dented = nullptr;
-        const Detail* lod = nullptr;
+        // Select exceptions by draw-list index. The rest of the road
+        // fleet still shares one draw per mesh and detail level.
+        struct Exception {
+            size_t index;
+            GLuint array;
+            const Instance* item;
+            const Detail* lod;
+        };
+        Exception changed[3];
+        int changes = 0;
+        auto match = [&](const auto& parts, const Press& buffers) {
+            int slot = parts[0].shape == k ? 0 : parts[1].shape == k ? 1 : -1;
+            if (slot >= 0)
+                changed[changes++] = {parts[slot].at, buffers.array[slot], nullptr, nullptr};
+        };
+        if (detailed(k)) {
+            match(s.bent, press);
+            for (unsigned i = 0; i < s.nearbyCount; ++i)
+                match(s.nearbyDents[i].parts, nearbyPress[i]);
+        }
+        bool dented = false;
         for (auto& obj : s.moving[k]) {
             V c = V(obj.center.x, obj.center.y, obj.center.z) + shift;
             if (pass == 1)
@@ -1910,10 +1928,17 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 continue;
             if (pass == 2 && length(c - lightCenter) > shadowExtent.x * 1.78)
                 continue;
-            if (slot >= 0 && &obj == s.moving[k].data() + s.bent[slot].at) {
-                dented = &obj;
-                lod = detailFor(k, c, radius);
-            } else
+            bool special = false;
+            for (int i = 0; i < changes; ++i) {
+                auto& d = changed[i];
+                if (&obj == s.moving[k].data() + d.index) {
+                    d.item = &obj;
+                    d.lod = detailFor(k, c, radius);
+                    dented = special = true;
+                    break;
+                }
+            }
+            if (!special)
                 submit(k, obj, c, radius);
         }
         const bool rider = k == StreetCycle && s.cycle.active;
@@ -1986,9 +2011,12 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             draw(level.objects.data(), level.objects.size(), level.count, level.offset);
             level.objects.clear();
         }
-        if (dented) {
-            glBindVertexArray(press.array[slot]);
-            draw(dented, 1, lod ? lod->count : meshCount[k], lod ? lod->offset : 0);
+        for (int i = 0; i < changes; ++i) {
+            const auto& d = changed[i];
+            if (!d.item)
+                continue;
+            glBindVertexArray(d.array);
+            draw(d.item, 1, d.lod ? d.lod->count : meshCount[k], d.lod ? d.lod->offset : 0);
         }
         if (twoSided)
             glEnable(GL_CULL_FACE);

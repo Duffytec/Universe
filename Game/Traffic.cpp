@@ -936,6 +936,11 @@ double Traffic::contact(V& p, double yaw, double width, double depth, double hei
                 panels->strike(next, -axis.Dot(r), -axis.Dot(f), std::clamp(-d.Dot(r) / (2. * width), -1., 1.),
                                std::clamp(-d.Dot(f) / (2. * depth), -1., 1.));
             }
+            // The second body feels the opposite impulse. Map it to
+            // the other vehicle's own frame even when it follows rails.
+            if (impulse > 1660. * 3.25)
+                fleet.strike(key(k), std::min(closing, impulse / 1660.), axis.Dot(s), axis.Dot(g),
+                             std::clamp(d.Dot(s) / 2.056, -1., 1.), std::clamp(d.Dot(g) / 4.732, -1., 1.));
             velocity += axis * std::max(0., next);
             if (spin) {
                 double arm = std::clamp(d.Dot(f), -depth, depth) * axis.Dot(r) -

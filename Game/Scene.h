@@ -227,6 +227,15 @@ struct Scene {
         std::array<Instance, Parts> part{};
         bool active = false;
     } cycle;
+    struct NearbyDent {
+        std::array<CarPart, 2> parts{};
+        Bodywork panels;
+        double distance = 55.;
+    };
+    std::array<NearbyDent, 2> nearbyDents{};
+    unsigned nearbyCount = 0;
+    std::array<CarPart, 2> shell(MotorSkin) const;
+    void noteNearby(MotorSkin, const Bodywork&, double distance);
     void noteDamage(const Game&);
     std::vector<Plant> plants, avenue;
     struct Urban {

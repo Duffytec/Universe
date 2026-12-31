@@ -958,6 +958,50 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                 paint();
                 require(!g.panels[g.coach].peak() && r.scenes[0].bent[0].shape < 0 && !pressMesh.bytes,
                         "return to unmodified mesh");
+                {
+                    auto previousVehicle=std::make_unique<Game>(g);
+                    int active=0;
+                    size_t peak=0;
+                    const Shape shells[]={LowFloorBus,DonorEV,EarthMover,FlatTruck};
+                    for(int k=0;k<4;++k) {
+                        g=scene(1673+k);
+                        paint();
+                        auto& pts=r.scenes[0].bent;
+                        require(pts[0].shape==shells[k]&&pts[1].shape==-1&&
+                                pts[0].at<r.scenes[0].moving[shells[k]].size()&&r.press.type==shells[k]&&
+                                r.press.bytes==r.vertexCount[shells[k]-firstVehicle]*Render::Press::stride,
+                                "utility body did not use one mesh");
+                        auto before=r.press.generations;
+                        paint();
+                        require(r.press.generations==before,"utility press repeated");
+                        peak=std::max(peak,r.press.bytes);
+                        ++active;
+                    }
+                    g=scene(1625);
+                    paint();
+                    require(r.scenes[0].nearbyCount==1&&r.nearbyPress[0].bytes&&
+                            !r.nearbyPress[1].bytes,"both traffic shells on contact");
+                    auto& fleet=g.traffic.fleet;
+                    for(int i=0;i<5;++i){
+                        auto p=g.car.pos+V{double(6+i*4),0.,0.};
+                        ParkedMotor parked;
+                        parked.car=bayMotor(p,0.,{0.,1.,0.},0);
+                        parked.damage.strike(10.+i,0.,1.,0.,1.);
+                        fleet.rest.push_back(parked);
+                    }
+                    paint();
+                    size_t bytes=r.press.bytes+r.nearbyPress[0].bytes+r.nearbyPress[1].bytes;
+                    require(r.scenes[0].nearbyCount==2&&r.nearbyPress[1].bytes&&bytes<=3*700000,
+                            "bounded nearby shell buffers");
+                    unsigned before=r.nearbyPress[0].generations+r.nearbyPress[1].generations;
+                    paint();
+                    require(before==r.nearbyPress[0].generations+r.nearbyPress[1].generations,"repeated nearby press");
+                    g=std::move(*previousVehicle);
+                    paint();
+                    require(!r.nearbyPress[0].bytes&&!r.nearbyPress[1].bytes&&!r.press.bytes,"release press buffers");
+                    checkGL("transferred panels");
+                    log<<"Pressed "<<active<<" utility shells max "<<peak<<" B, mixed crash "<<bytes<<" B, idle reuse OK\n";
+                }
                 auto& u = app.ui;
                 press(GLFW_KEY_M);
                 press(GLFW_KEY_SLASH);

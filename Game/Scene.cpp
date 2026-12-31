@@ -4419,15 +4419,40 @@ void Scene::landingShadow(const Game& g) {
             part(a, p, 1., 0.);
         }
 }
+std::array<Scene::CarPart, 2> Scene::shell(MotorSkin skin) const {
+    std::array<CarPart, 2> parts{};
+    if (skin.special()) {
+        Shape body = skin.key.source == MotorSource::Terminal ? LowFloorBus
+                     : skin.key.id == 7                       ? EarthMover
+                     : skin.key.id == 11                      ? FlatTruck
+                                                              : DonorEV;
+        parts[0] = {int(body), moving[body].size()};
+    } else {
+        const auto& c = coaches[skin.model];
+        parts[0] = {int(c.body), moving[c.body].size()};
+        parts[1] = {int(c.glass), moving[c.glass].size()};
+    }
+    return parts;
+}
 void Scene::noteDamage(const Game& g) {
-    if (g.roadSkin().bicycle() || !g.panels[g.coach].peak())
+    if (!g.roadSkin().bicycle() && g.panels[g.coach].peak())
+        bent = shell(g.roadSkin());
+}
+void Scene::noteNearby(MotorSkin skin, const Bodywork& damage, double distance) {
+    if (distance >= 55. || skin.bicycle() || !damage.peak())
         return;
-    const auto& c = coaches[g.coach];
-    bent[0] = {int(c.body), moving[c.body].size()};
-    bent[1] = {int(c.glass), moving[c.glass].size()};
+    unsigned index = nearbyCount;
+    if (index == nearbyDents.size()) {
+        index = nearbyDents[0].distance > nearbyDents[1].distance ? 0 : 1;
+        if (nearbyDents[index].distance <= distance)
+            return;
+    } else
+        ++nearbyCount;
+    nearbyDents[index] = {shell(skin), damage, distance};
 }
 void Scene::update(const Game& g, bool exterior) {
     bent = {};
+    nearbyCount = 0;
     cycle.active = false;
     plants.clear();
     // Rebase before converting metres to GPU floats, including at sites
@@ -4617,7 +4642,7 @@ void Scene::update(const Game& g, bool exterior) {
                 car.v = unit(car.w.Cross(car.u + Y * camber));
                 car.u = car.v.Cross(car.w);
             }
-            if (!g.roadSkin().special())
+            if (!live || exterior || !g.roadSkin().special())
                 noteDamage(g);
             // Some one-piece utility meshes have no transparent cabin.
             if (live && g.cycling())
@@ -4633,6 +4658,7 @@ void Scene::update(const Game& g, bool exterior) {
         for (auto& stored : g.traffic.fleet.rest) {
             auto& a = stored.car;
             double d = length(a.pos - eye);
+            noteNearby(a.skin, stored.damage, d);
             if (d < 376.)
                 roadVehicle(Model(moving, a.pos, a.yaw), a.skin, nullptr, stored.spin, 0., false, false, d);
         }
@@ -4647,6 +4673,9 @@ void Scene::update(const Game& g, bool exterior) {
             Model agent(moving, a.pos, a.yaw);
             agent.v = a.up;
             agent.w = agent.u.Cross(a.up);
+            if (d < 55. && !g.traffic.fleet.marks.empty())
+                if (auto* damage = g.traffic.fleet.damage(a.skin.key))
+                    noteNearby(a.skin, *damage, d);
             roadVehicle(agent, a.skin, nullptr, g.traffic.travel(k) / .344, g.traffic.steer(k),
                         g.traffic.braking(k), true, d);
         }
@@ -4843,6 +4872,7 @@ void Scene::update(const Game& g, bool exterior) {
 double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& assembly, const Loadout* choice,
                       int focus, V& centre) {
     bent = {};
+    nearbyCount = 0;
     cycle.active = false;
     moving.origin = {};
     for (auto& v : moving)
@@ -4862,8 +4892,7 @@ double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& 
     else if (id == scanHull)
         shipShell(m, choice ? *choice : g.flight.kit, false, 0., focus, 0., focus == 6 ? 1. : 0.);
     else if (id == scanEV) {
-        if (!g.roadSkin().special())
-            noteDamage(g);
+        noteDamage(g);
         roadVehicle(m, g.roadSkin(), nullptr, 0., 0., false, true, 0.);
     } else if (id <= scanDonor && id > scanDonor - int(nodes.size()))
         wreck(m, scanDonor - id);
@@ -4914,6 +4943,7 @@ void Scene::vehicleView(const Game& g) {
     const bool placed = g.padStack();
     if (!placed) {
         bent = {};
+        nearbyCount = 0;
         cycle.active = false;
         moving.origin = {};
         for (auto& a : moving)
@@ -4997,6 +5027,7 @@ void Scene::vehicleView(const Game& g) {
 // Cockpit coordinates are camera-relative, with x/y scaled by the view frustum.
 void Scene::console(const Game& g, int width, int height) {
     bent = {};
+    nearbyCount = 0;
     cycle.active = false;
     moving.origin = {};
     for (auto& a : moving)

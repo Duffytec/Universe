@@ -319,6 +319,8 @@ struct Render {
         void release();
         ~Press() { release(); }
     } press;
+    std::array<Press, 2> nearbyPress;
+    void stampDamage(Press&, const std::array<Scene::CarPart, 2>&, const Bodywork&);
     std::array<uint16_t, FirstDesign - firstVehicle> vertexCount{};
     void updatePanels(const Game&, const Scene&);
     bool adaptiveMeshes = true;

@@ -109,6 +109,27 @@ StreetMotor Traffic::vehicle(int i) const {
     }
     return a;
 }
+const Bodywork* Fleet::damage(MotorID key) const {
+    for (const auto& a : marks)
+        if (a.key == key)
+            return &a.panels;
+    return nullptr;
+}
+void Fleet::strike(MotorID key, double speed, double across, double along, double x, double z) {
+    if (speed <= 3.25 || !key.traffic())
+        return;
+    for (auto& a : marks)
+        if (a.key == key) {
+            a.panels.strike(speed, across, along, x, z);
+            return;
+        }
+    Strike fresh{key, {}};
+    if (!fresh.panels.strike(speed, across, along, x, z))
+        return;
+    if (marks.size() >= history)
+        marks.erase(marks.begin());
+    marks.push_back(fresh);
+}
 bool Fleet::has(MotorID key) const {
     if (current.key == key)
         return true;
@@ -308,6 +329,14 @@ bool Game::takeWheel(const MotorTarget& target) {
         fleet.rest.push_back({{roadSkin(), car.pos, car.yaw}, panels[coach], drift, wheelSpin});
         panels[coach] = {};
     }
+    if (key.traffic()) {
+        auto it =
+            std::find_if(fleet.marks.begin(), fleet.marks.end(), [&](const auto& a) { return a.key == key; });
+        if (it != fleet.marks.end()) {
+            dent = it->panels;
+            fleet.marks.erase(it);
+        }
+    }
     if (key.source == MotorSource::Salvage)
         taken |= 1u << key.id;
     work.stripped = false;
@@ -437,6 +466,42 @@ bool skinIn(std::istream& s, MotorSkin& a, bool empty) {
     }
 }
 } // namespace
+void Fleet::saveMarks(std::ostream& out) const {
+    out << "IMPACTS " << marks.size() << '\n';
+    for (auto& a : marks) {
+        out << int(a.key.source) << ' ' << a.key.id;
+        for (auto d : a.panels.dent)
+            out << ' ' << int(d);
+        out << '\n';
+    }
+}
+bool Fleet::loadMarks(std::istream& in) {
+    std::string tag;
+    int count;
+    if (!(in >> tag >> count) || tag != "IMPACTS" || count < 0 || count > history)
+        return false;
+    marks.clear();
+    for (int i = 0; i < count; ++i) {
+        Strike a;
+        int type;
+        if (!(in >> type >> a.key.id) || type < int(MotorSource::Harbour) || type > int(MotorSource::Service))
+            return false;
+        a.key.source = MotorSource(type);
+        if ((a.key.source == MotorSource::Harbour && a.key.id >= Traffic::count) ||
+            (a.key.source == MotorSource::Service && a.key.id > 0xffffffffu) || has(a.key) || damage(a.key))
+            return false;
+        for (auto& d : a.panels.dent) {
+            int v;
+            if (!(in >> v) || v < 0 || v > 255)
+                return false;
+            d = uint8_t(v);
+        }
+        if (!a.panels.peak())
+            return false;
+        marks.push_back(a);
+    }
+    return true;
+}
 void Fleet::save(std::ostream& out) const {
     out << "FLEET " << aboard << ' ' << rest.size();
     skinOut(out, current);
@@ -458,6 +523,7 @@ bool Fleet::load(std::istream& in) {
     if (!(in >> tag >> aboard >> n) || tag != "FLEET" || n < 0 || n > limit || !skinIn(in, current, true))
         return false;
     rest.clear();
+    marks.clear();
     for (int i = 0; i < n; ++i) {
         ParkedMotor a;
         if (!(in >> tag) || tag != "PARK" || !skinIn(in, a.car.skin, false) || has(a.car.skin.key) ||

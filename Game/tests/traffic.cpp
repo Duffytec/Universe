@@ -123,13 +123,32 @@ int main(int argc, char** argv) {
     Game next;
     check(g.save(path) && next.load(path), "save a queue");
     {
-        // The previous release ended just before the traffic table.
+        auto target = g.traffic.key(3);
+        auto* their = g.traffic.fleet.damage(target);
+        auto* kept = next.traffic.fleet.damage(target);
+        check(their && kept && their->peak() > 0 && their->dent == kept->dent,
+              "other vehicle damage after save");
+        check(their->dent[Bodywork::RearLeft] > 0 && their->dent[Bodywork::FrontLeft] == 0,
+              "contact on rear of other vehicle");
+        auto test = next;
+        check(test.takeWheel({test.traffic.vehicle(3)}) && test.panels[test.coach].dent == their->dent &&
+                  !test.traffic.fleet.damage(target),
+              "damage follows transfer from traffic");
+        std::istringstream invalid("IMPACTS 1 2 1 -1 0 0 0 0 0 0 0");
+        Fleet marks;
+        check(!marks.loadMarks(invalid), "invalid impact accepted");
+    }
+    {
+        // v22 ended before the traffic table and predates the later
+        // fleet, vacant-slot and impact history records.
         std::ifstream in(path, std::ios::binary);
         std::string old((std::istreambuf_iterator<char>(in)), {});
         in.close();
         auto block = old.find("\nTRAFFIC ");
         check(block != std::string::npos, "missing traffic block");
-        old.erase(block + 1);
+        auto fleet = old.find("\nFLEET ");
+        check(fleet < block, "expected fleet before traffic");
+        old.erase(fleet + 1);
         old.replace(0, 10, "FARTIDE 22");
         // v28 adds a fourth field to the drive line. A v22 reader
         // expects the next tag after the gate flag.
