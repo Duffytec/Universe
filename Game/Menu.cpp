@@ -88,44 +88,53 @@ void Hud::option(double x, double y, double w, std::string_view title, std::stri
 }
 
 void Hud::drawPractice(const Display& u) {
-    const double left = std::clamp(.0625 * width, 58., 150.);
-    const double edge = width - left;
-    double top = height * .5 - 117.;
-    shadeEdge(0., 0., left + 290., height, fade(night, .96), fade(night, .74));
-    shadeEdge(left + 290., 0., 243., height, fade(night, .74), fade(night, 0.));
-    shadeEdge(0, 0, width, 205, fade(night, .94), fade(night, 0.), true);
-    shadeEdge(0, height - 157, width, 157, fade(night, 0.), fade(night, .91), true);
-    bool back = hotspot(left - 16, 28., 141., 52., GLFW_KEY_ESCAPE);
+    // One live scene. Keep the horizon and environmental lighting intact
+    // across the top and place the entire selector within thumb reach.
+    const double left = std::clamp(.067 * width, 58., 148.), edge = width - left;
+    const double top = height * .5 - 247., span = 334., cell = 73., row = 39.;
+    shadeEdge(0., 0., left + span - 22., height, fade(night, .962), fade(night, .781));
+    shadeEdge(left + span - 22., 0., 268., height, fade(night, .781), fade(night, 0.));
+    shadeEdge(0, height - 154, width, 154, fade(night, 0.), fade(night, .93), true);
+    bool back = hotspot(left - 16, 30., 152., 49., GLFW_KEY_ESCAPE);
     for (double d : {-1., 1.})
         line(left, 54., left + 6., 54. + d * 6., 1.85, back ? ice : white);
     text("主菜单", left + 21, 53., 16., back ? ice : white);
     text("Esc", left + 88, 53., 14., muted);
-    const char* tabs[exerciseGroups] = {"地表", "航天", "深空", "桥路", "港区", "长途", "街巷", "近郊",
-                                        "地貌", "城市", "车流", "远征", "火星", "试驾", "感知", "雨天"};
-    const double cell = std::min((edge - left) / exerciseGroups, 86.);
-    for (int j = 0; j < exerciseGroups; j++) {
-        double xx = left + cell * j;
-        bool picked = u.group() == j;
-        bool over = hotspot(xx, 84., cell, 51., practiceGroup + j);
-        if (picked)
-            tile(xx, 128., cell, 3., ice);
-        else if (over)
-            tile(xx, 128., cell, 1.5, white);
-        label(tabs[j], xx + cell * .5, 106., 18., picked ? ice : over ? white : fade(white, .81), .5);
+    constexpr const char* groups[exerciseGroups] = {"地表", "航天", "深空", "桥路", "港区", "长途",
+                                                    "街巷", "近郊", "地貌", "城市", "车流", "远征",
+                                                    "火星", "试驾", "感知", "雨天"};
+    const Symbol section[] = {Symbol::Planet, Symbol::Compass, Symbol::Route, Symbol::Wheel};
+    static_assert(std::size(section) * 4 == exerciseGroups);
+    for (int j = 0; j < exerciseGroups; ++j) {
+        int index = Display::directory[j];
+        double x = left + span - 4 * cell + cell * (j % 4);
+        double y = top + row * (j / 4);
+        bool picked = u.group() == index, over = hotspot(x, y - 19., cell, 38., practiceGroup + index);
+        if (j % 4 == 0)
+            icon(section[j / 4], left + 13., y, 9.7, u.directoryIndex() / 4 == j / 4 ? ice : muted);
+        if (picked || over) {
+            tile(x + 4., y - 17., cell - 8., 34., fade(picked ? ice : white, picked ? .137 : .105));
+            if (picked)
+                tile(x + 14., y + 15.6, cell - 28., 1.9, ice);
+        }
+        label(groups[index], x + cell * .5, y - .65, 17.5, picked ? ice : over ? white : fade(white, .79), .5);
     }
-    for (int j = 0; j < exercisesPerGroup; j++) {
+    const double first = top + 184.;
+    tile(left, first - 42., span, 1., fade(white, .23));
+    for (int j = 0; j < exercisesPerGroup; ++j) {
         int id = u.group() * exercisesPerGroup + j;
-        double y = top + 54. * j;
+        double y = first + 52. * j;
         auto& item = activity(Exercise(id));
-        bool over = hotspot(left, y - 25, 307., 50., practicePick + id);
-        option(left, y, 307., item.name, *item.key ? std::string(item.key) : std::to_string(j + 1),
+        bool over = hotspot(left, y - 25, span, 50., practicePick + id);
+        option(left, y, span, item.name, *item.key ? std::string(item.key) : std::to_string(j + 1),
                u.exercise == id, over && !u.keyFocus);
     }
-    label("A / D    换组        W / S    选择", left + 14., top + 54. * 5. + 7., 14.2, muted);
+    label("A / D   换组       W / S   选择", left + 15., first + 52. * 5. - 1., 14.2, muted);
     auto& info = activity(Exercise(u.exercise));
     double y = height - 62.;
-    label(info.site, left, y - 16, 21., white);
-    label("独立练习    F6 返回", left, y + 16, 14.5, muted);
+    icon(Symbol::Goal, left + 11., y - 15., 9., ice);
+    label(info.site, left + 36., y - 16, 20., white);
+    label("独立练习    F6 返回", left + 36., y + 16, 14.5, muted);
     bool go = hotspot(edge - 160, y - 26, 160, 52, practiceBegin);
     label(info.controls, edge - 191., y - 1., 15.5, white, 1.);
     tile(edge - 160., y - 26., 160., 52., go ? white : ice);

@@ -303,6 +303,16 @@ struct Display {
     int tourChoice = 0;
     double tourFail = -100.;
     bool parkMiss = false;
+    // Stable scene identifiers, independent of how groups are arranged.
+    static constexpr int directory[] = {0, 1, 2, 12, 11, 8, 4, 3, 5, 7, 6, 9, 10, 13, 14, 15};
+    static_assert(std::size(directory) == exerciseGroups);
+    int directoryIndex() const {
+        for (int j = 0; j < exerciseGroups; ++j)
+            if (directory[j] == group())
+                return j;
+        return 0;
+    }
+    void page(int by) { selectGroup(directory[(directoryIndex() + by + exerciseGroups) % exerciseGroups]); }
     int exercise = 0;
     int group() const { return exercise / exercisesPerGroup; }
     int choice() const { return exercise % exercisesPerGroup; }

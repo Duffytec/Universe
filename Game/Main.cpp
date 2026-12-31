@@ -4124,8 +4124,77 @@ struct Controller {
         }
         return *preview;
     }
+    // A preview is paused. Keep the presented pixels until the highlighted
+    // control, viewport or scene changes. No extra game or screenshot.
+    struct Browser {
+        int shown = -1, focus = -1, pending = -1;
+        int width = 0, height = 0;
+        unsigned repaints = 0;
+        double since = 0.;
+        bool ready = false, keys = false;
+    } browser;
+    int previewSky() const {
+        if (!preview)
+            return 0;
+        if (preview->system)
+            return preview->system;
+        return (preview->orbit() || preview->powered() || preview->mode == Mode::Ship) ? preview->destination()
+                                                                                       : 0;
+    }
+    bool browsing() const { return ui.title && ui.practiceOpen && !ui.paused; }
+    void pointAtExercise(int hit) {
+        int id = hit - practicePick;
+        if (id >= 0 && id < exerciseCount)
+            ui.keyFocus = false;
+        else
+            id = -1;
+        if (id == ui.exercise)
+            id = -1;
+        if (browser.pending != id) {
+            browser.pending = id;
+            browser.since = ui.uiTime;
+        }
+    }
+    void settlePractice() {
+        if (browser.pending < 0)
+            return;
+        if (!browsing() || ui.hit() != practicePick + browser.pending)
+            browser.pending = -1;
+        else if (ui.uiTime - browser.since >= .115) {
+            ui.exercise = browser.pending;
+            browser.pending = -1;
+        }
+    }
+    bool unchangedPractice(int w, int h) const {
+        return preview && browser.ready && prepared == ui.exercise && browser.shown == prepared &&
+               browser.width == w && browser.height == h;
+    }
+    bool stillPractice(int w, int h) const {
+        return browsing() && !repaintTour && unchangedPractice(w, h) && !ui.actions.empty() &&
+               browser.keys == ui.keyFocus && browser.focus == ui.hit();
+    }
+    void drawPractice(Render& r, int w, int h) {
+        if (unchangedPractice(w, h)) {
+            r.repeatSurface(*preview, w, h);
+        } else {
+            auto& scene = practiceView();
+            r.draw(scene, w, h, nullptr, true);
+            ++browser.repaints;
+            browser.width = w;
+            browser.height = h;
+            browser.shown = prepared;
+            int dest = previewSky();
+            browser.ready = (!r.stats.tiles || !r.land.loading()) && !r.lunarTiles.job.valid() &&
+                            (r.lunarTiles.level < 0 || r.lunarTiles.bytes.empty()) &&
+                            (dest < 1 || dest > 2 || !r.skies[dest].pending());
+        }
+        browser.keys = ui.keyFocus;
+        browser.focus = ui.hit();
+        repaintTour = false;
+    }
     const Game& practiceView() {
         if (!preview || prepared != ui.exercise) {
+            browser.ready = false;
             preview = std::make_unique<Game>();
             startExercise(*preview, Exercise(ui.exercise), visits, &previewGoal);
             prepared = ui.exercise;
@@ -5058,6 +5127,7 @@ struct Controller {
                 return;
             }
         } else if (ui.title && !ui.paused && ui.practiceOpen) {
+            browser.pending = -1;
             if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_BACKSPACE) {
                 ui.practiceOpen = false;
                 ui.titleItem = 2;
@@ -5073,7 +5143,7 @@ struct Controller {
             }
             if (k == GLFW_KEY_RIGHT || k == GLFW_KEY_D || k == GLFW_KEY_LEFT || k == GLFW_KEY_A ||
                 k == GLFW_KEY_TAB) {
-                ui.selectGroup(ui.group() + (k == GLFW_KEY_LEFT || k == GLFW_KEY_A ? -1 : 1));
+                ui.page(k == GLFW_KEY_LEFT || k == GLFW_KEY_A ? -1 : 1);
                 ui.keyFocus = true;
                 ui.actions.clear();
                 return;
@@ -6520,10 +6590,8 @@ struct Controller {
                     repaintTour = true;
                 if (ui.title && !ui.paused && !ui.roaming) {
                     int hit = ui.hit();
-                    if (ui.practiceOpen && hit >= practicePick && hit < practicePick + exerciseCount) {
-                        ui.exercise = hit - practicePick;
-                        ui.keyFocus = false;
-                    }
+                    if (ui.practiceOpen)
+                        pointAtExercise(hit);
                     auto it = std::find(ui.startKeys.begin(), ui.startKeys.end(), hit);
                     if (it != ui.startKeys.end()) {
                         ui.titleItem = int(it - ui.startKeys.begin());
@@ -6868,6 +6936,7 @@ struct Controller {
                 ctl.key(ui.search ? (y > 0 ? GLFW_KEY_UP : GLFW_KEY_DOWN)
                                   : (y > 0 ? GLFW_KEY_LEFT : GLFW_KEY_RIGHT));
             else if (ui.title && ui.practiceOpen && !ui.paused) {
+                ctl.browser.pending = -1;
                 ui.selectRow(ui.choice() + (y > 0. ? -1 : 1));
                 ui.keyFocus = true;
             } else if (ui.garage.active) {
@@ -7004,7 +7073,8 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             glfwWaitEventsTimeout(.063);
         else if (!app.menu() && app.game.sensing() && r.sensor.frozen(app.game) && !app.ui.stick.enabled)
             glfwWaitEventsTimeout(.06);
-        else if (app.tourOpen() && !app.repaintTour && !app.ui.stick.enabled)
+        else if ((app.tourOpen() || (app.browsing() && app.browser.ready && app.browser.pending < 0)) &&
+                 !app.repaintTour && !app.ui.stick.enabled)
             glfwWaitEventsTimeout(.095);
         else if (app.menu())
             glfwWaitEventsTimeout(((app.ui.paused && app.ui.guide == 7) || app.ui.printer.active ||
@@ -7072,6 +7142,14 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
                 std::cerr << "Could not save preferences\n";
             app.ui.preferencesDirty = false;
         }
+        app.settlePractice();
+        if (app.stillPractice(width, height)) {
+            if (r.sensor.photo.fence || r.sensor.writer.valid())
+                r.sensor.pump();
+            if (r.skies[1].lastUse >= 0. || r.skies[2].lastUse >= 0.)
+                r.retireSkies(app.previewSky(), t);
+            continue;
+        }
         if (app.stillTour(width, height) || app.stillWheel(width, height))
             continue;
         if (!inspecting && (!app.menu() || !app.ui.automatic))
@@ -7084,7 +7162,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         else if (app.tourOpen())
             app.drawTour(r, width, height);
         else if (app.ui.title && app.ui.practiceOpen)
-            r.draw(app.practiceView(), width, height);
+            app.drawPractice(r, width, height);
         else if (app.ui.title) {
             auto opening = shoreView(backdrop, app.ui.menuStill ? 0. : app.ui.uiTime, double(width) / height);
             r.draw(backdrop, width, height, &opening);

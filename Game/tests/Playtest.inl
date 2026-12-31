@@ -323,7 +323,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         } else if (app.tourOpen())
             app.drawTour(r, width, height);
         else if (app.ui.title && app.ui.practiceOpen)
-            r.draw(app.practiceView(), width, height);
+            app.drawPractice(r, width, height);
         else
             r.draw(g, width, height);
         require(r.lunarTiles.offset <= offset + 524288, "lunar per-frame byte limit");
@@ -1052,6 +1052,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     }
     clickAction(GLFW_KEY_TAB);
     require(app.ui.practiceOpen && app.ui.title, "open practice");
+#include "Browser.inl"
     for (int group = 0; group < exerciseGroups; group++) {
         clickAction(practiceGroup + group);
         for (int j = 0; j < exercisesPerGroup; j++) {

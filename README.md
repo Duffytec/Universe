@@ -6,7 +6,7 @@
 
 **Windows** 解压完整目录，双击 `universe.exe`。**Ubuntu** 在解压目录运行 `./universe`。保留同目录的 `data` 和 `shaders`。游戏离线运行。
 
-[快速开始](Game/START.txt) · [全部操作和 60 个练习起点](Game/PLAY.md) · [画面与玩法](docs/OrbitalFoundry.md) · [性能实测](docs/OrbitalFoundry-performance.md) · [数据、模型与许可](Game/data/NOTICE.md)
+[快速开始](Game/START.txt) · [全部操作和 80 个练习起点](Game/PLAY.md) · [画面与玩法](docs/OrbitalFoundry.md) · [性能实测](docs/OrbitalFoundry-performance.md) · [数据、模型与许可](Game/data/NOTICE.md)
 
 ### 第一次试玩
 
