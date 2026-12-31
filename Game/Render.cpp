@@ -2883,6 +2883,18 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
             lightCenter = shadowTarget;
             double expand = g.site() ? 0. : smooth((flat(v.pos, initial) - 237.) / 210.);
             shadowExtent = mix({73., 73., 180.}, {197., 197., 441.}, expand);
+            // A low chase camera needs tyre-scale shadows. At altitude the
+            // same depth buffer can instead cover neighbouring faces of
+            // the range. No second cascade, geometry pass or draw target.
+            if (!g.site() && g.streaming() && g.mode == Mode::Drone && v.pos.y > 1400.) {
+                auto plateau = regionAt(v.pos.x, v.pos.z);
+                if (plateau.roughness > .15 && v.pos.y > plateau.snow - 120.) {
+                    double clearance = v.pos.y - g.floorAt(v.pos);
+                    double span = smooth((clearance - 24.) / 193.) * smooth((plateau.roughness - .15) / .262);
+                    if (span > .001)
+                        shadowExtent = mix(shadowExtent, {1430., 1430., 3250.}, span);
+                }
+            }
             lastShadow = g.proper;
             lastSystem = g.site();
             shade.bind();

@@ -40,7 +40,7 @@ float groundMist(float distanceM,float altitude){
     float scatter=1.-exp(-distanceM*extinction*density);
     return max(scatter,smoothstep(12800.,19200.,distanceM));
 }
-vec3 groundAir(vec3 ray,vec3 key,float day,float warm){
+vec3 skyHaze(vec3 ray,vec3 key,float day,float warm){
     float cosine=max(0.,dot(ray,key));
     float arc=cosine*cosine;
     arc*=arc*cosine;
@@ -50,4 +50,13 @@ vec3 groundAir(vec3 ray,vec3 key,float day,float warm){
     vec3 duskBand=vec3(.892,.401,.185)+vec3(.479,.271,.117)*arc;
     duskBand=mix(duskBand,vec3(.449,.409,.398)+vec3(.253,.172,.139)*arc,fog);
     return mix(clearSky,duskBand,warm*(.72+.24*arc));
+}
+// All rays meeting Earth's geometric horizon use this same shoulder.
+// Apply it once, after blending the sky or before mixing distant fog.
+vec3 shoulder(vec3 c) {
+    vec3 knee=max(c-.834,vec3(0.));
+    return c-knee*knee/(knee+.178);
+}
+vec3 groundAir(vec3 ray,vec3 key,float day,float warm){
+    return shoulder(skyHaze(ray,key,day,warm));
 }

@@ -48,6 +48,7 @@ void main(){
 #ifdef HEIGHTFIELD
     vec2 xz;
     vec4 terrain;
+    vec3 relief=vec3(0.);
     canopyCover=0.;
     paving=vec4(0.,0.,-1.,0.);
     if(streamed!=0){
@@ -62,17 +63,30 @@ void main(){
         float radius=max(delta.x,delta.y)/(16.*patchOrigin.z);
         float start=patchOrigin.z>=64. ? 2.41:2.64;
         float morph=smoothstep(start,patchOrigin.z>=64. ? 3.:3.2,radius);
+        bool peak=world==0 && patchOrigin.z<64. && pass!=2;
+        if(peak && terrain.z>1.)terrain.z=0.;
         bool slopePair=(world==2||world==3)&&patchOrigin.z<64.&&pass!=2;
         if(slopePair)terrain.z=sqrt(max(.000001,1.-dot(terrain.yw,terrain.yw)));
         if(morph>0. && patchOrigin.z<(world==0?512.:64.)){
             ivec2 offset=(ivec2(gridPoint)&ivec2(1))*ivec2(1,-1);
             vec4 a=texelFetch(elevation,coord+offset,0);
             vec4 b=texelFetch(elevation,coord-offset,0);
+            if(peak){
+                // A sparse octahedral slope shares the cover channel.
+                // Decode before interpolation, preserving the untagged
+                // end of a woodland or road crossing.
+                if(a.z>1.){ a.yw=valleyParent(a.z).xz; a.z=0.; }
+                if(b.z>1.){ b.yw=valleyParent(b.z).xz; b.z=0.; }
+            }
             vec4 coarse=(a+b)*.5;
             if(slopePair)coarse.yzw=(valleyParent(a.z)+valleyParent(b.z))*.5;
             terrain=mix(terrain,coarse,morph);
             if(pass!=2&&world==0)
                 paving=mix(paving,(texelFetch(roads,coord+offset,0)+texelFetch(roads,coord-offset,0))*.5,morph);
+        }
+        if(world==0 && pass!=2 && patchOrigin.z<=64.){
+            float edge=min(min(gridPoint.x,gridPoint.y),min(16.-gridPoint.x,16.-gridPoint.y));
+            relief=vec3((vec2(coord)+.5)/vec2(textureSize(elevation,0)),min(1.,edge)*(1.-morph));
         }
         if(world==0 && patchOrigin.z<64.){
             canopyCover=terrain.z;
@@ -129,6 +143,7 @@ void main(){
     paintedSurface=material;
     modelPos=vec3(0.);
 #ifdef HEIGHTFIELD
+    modelPos=relief;
     if(streamed!=0 && world==0 && patchOrigin.z>=64.)
         paintedSurface.a=44.;
 #endif

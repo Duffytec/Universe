@@ -25,11 +25,17 @@ int main(int argc, char** argv) {
     }
     int parentKnots = 0;
     double worstNormal = 0.;
-    for (int site : {2, 3})
+    const V snow = groundPoint({86.925 * pi / 180., 27.989 * pi / 180.});
+    int earthKnots = 0;
+    for (int site : {2, 3, 0})
         for (int step = 2; step <= 32; step *= 2)
             for (int side : {-1, 1}) {
                 Landscape::Tile large, small;
                 large.origin = {-32 * step * side, -32 * step, 2 * step};
+                if (!site) {
+                    large.origin.x += int(std::round(snow.x / (32. * step))) * 32 * step;
+                    large.origin.z += int(std::round(snow.z / (32. * step))) * 32 * step;
+                }
                 auto parent = Landscape::build(large, site);
                 for (int face = 0; face < 4; ++face) {
                     int tx = 8 * (face & 1), tz = 8 * (face >> 1);
@@ -41,7 +47,16 @@ int main(int argc, char** argv) {
                             auto& p = parent[tx + i / 2 + 17 * (tz + j / 2)];
                             TEST(v.y == p.y);
                             int code = int(v.normal.y);
-                            TEST(code > 0 && code < (1 << 24));
+                            if (!site) {
+                                if (code <= 1) {
+                                    TEST(v.normal.y >= -1.f && v.normal.y <= 1.f);
+                                    continue;
+                                }
+                                ++earthKnots;
+                                TEST(v.y >=
+                                     regionAt(small.origin.x + i * step, small.origin.z + j * step).snow);
+                            }
+                            TEST(code > 1 && code < (1 << 24));
                             double dx = ((code % 4096) - 2048) / 2047.;
                             double dz = ((code / 4096) - 2048) / 2047.;
                             auto expected = unit({p.normal.x,
@@ -54,6 +69,8 @@ int main(int argc, char** argv) {
                         }
                 }
             }
+    TEST(earthKnots > 2800);
+    std::cout << earthKnots << " high altitude Earth knots\n";
     TEST(worstNormal < .0015);
     std::cout << parentKnots << " parent slope knots; max error " << worstNormal << "\n";
     // Force an asynchronous ring on one planet and move to the same x,z

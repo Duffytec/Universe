@@ -292,6 +292,71 @@ vec3 silicon(vec3 base,vec3 ref,float edge) {
     vec3 sky=mix(vec3(.059,.102,.137),vec3(.364,.578,.771),smoothstep(-.11,.268,ref.y));
     return color+sky*(.183+.43*edge)+vec3(.272,.4,.593)*exp(-47.*abs(ref.y-.29));
 }
+#ifdef HEIGHTFIELD
+uniform sampler2D elevation;
+vec3 slopeFilter(vec3 n){
+    // Only approach an edge by the available margin. Atlas neighbours
+    // can belong to different places, scales and even different biomes.
+    vec2 d=min(.53,modelPos.z)/vec2(textureSize(elevation,0));
+    vec2 a=modelPos.xy-d,b=modelPos.xy+d;
+    vec2 q=textureLod(elevation,a,0.).yw+textureLod(elevation,b,0.).yw+
+           textureLod(elevation,vec2(a.x,b.y),0.).yw+textureLod(elevation,vec2(b.x,a.y),0.).yw;
+    q*=.25;
+    vec3 r=vec3(q.x,sqrt(max(.001,1.-dot(q,q))),q.y);
+    return normalize(mix(n,r,modelPos.z));
+}
+// A wave texel contains a band-limited height (G) and signed slopes
+// (BA). Wrap integral numbers of times per 4096 metres on both axes,
+// so moving the floating origin never moves a seam in the rock.
+vec3 alpineRock(vec3 p, inout vec3 n, float dist){
+    if(textureSize(shadow,0).x>=2048 && modelPos.z>.001)n=slopeFilter(n);
+    vec2 f=p.xz/4096.;
+    float slope=1.-smoothstep(.55,.978,n.y);
+    vec3 fold=texture(noiseMap,mat2(4.,3.,-3.,4.)*f+p.y*vec2(.00027,-.00034)).gba-.5;
+    vec2 warp=f+vec2(.0042,-.003)*fold.x;
+    vec3 spur=texture(noiseMap,mat2(13.,-7.,7.,13.)*warp+p.y*vec2(-.0007,.0011)).gba-.5;
+    vec2 seam=f*37.+vec2(.035,-.057)*spur.x+vec2(.025,-.012)*fold.x;
+    vec3 x=texture(noiseMap,vec2(seam.x,.0026*p.y+.031*fold.x+.017*spur.x)).gba-.5;
+    vec3 z=texture(noiseMap,vec2(seam.y,.0021*p.y-.021*fold.x+.037*spur.x)).gba-.5;
+    float blend=smoothstep(-.48,.48,abs(n.x)-abs(n.z));
+    float ribs=mix(x.x,z.x,blend);
+    vec2 drape=mat2(56.,-29.,29.,56.)*f+.036*vec2(ribs,spur.x)+p.y*vec2(.004,.003);
+    vec3 debris=texture(noiseMap,drape).gba-.5;
+    vec2 overhang=mat2(12.,-8.,-3.,4.)*f+
+                  vec2(-.001,.0064)*p.y+vec2(.024*ribs,.013*spur.x);
+    vec3 layer=texture(noiseMap,overhang).gba-.5;
+    float fracture=max(0.,1.-abs(spur.x+.23*ribs)*4.4);
+    float age=layer.x+.62*debris.x;
+    float cover=n.y+.162*fold.x+.314*spur.x+.339*ribs+.183*debris.x+.151*age;
+    cover-=fracture*fracture*.062*slope;
+    float snow=smoothstep(.526,.655,cover);
+    vec3 stone=mix(vec3(.143,.143,.164),vec3(.421,.409,.391),
+                   clamp(.403+1.15*age+.736*fold.x,0.,1.));
+    stone*=clamp(1.+1.03*ribs+.69*spur.x+.614*debris.x+.215*layer.z,.53,1.46);
+    vec3 ice=mix(vec3(.608,.732,.851),vec3(.903,.924,.968),
+                 smoothstep(.415,.905,cover));
+    ice*=clamp(.965+.119*fold.x+.083*spur.x+.035*age,.84,1.038);
+    if(textureSize(shadow,0).x>=1024 && dist<980.){
+        vec2 q=mat2(131.,-87.,87.,131.)*f+p.y*vec2(.008,-.003)
+               +.047*vec2(age,ribs);
+        vec3 grit=texture(noiseMap,q).gba-.5;
+        float fine=1.-smoothstep(428.,980.,dist);
+        float scree=grit.x*1.14+.43*grit.y;
+        snow=mix(snow,smoothstep(.494,.654,cover+.191*scree),fine);
+        stone*=clamp(1.+fine*(1.38*scree+.46*grit.z),.431,1.724);
+        ice*=1.+fine*scree*(.081+.162*slope);
+        n=normalize(n+vec3(grit.y,.43*grit.x,grit.z)*(1.-snow*.8)*fine*.778);
+    }
+    vec2 crack=vec2(x.y*(1.-blend),z.y*blend);
+    vec2 large=vec2(.8*fold.y+.6*fold.z,-.6*fold.y+.8*fold.z);
+    vec2 small=vec2(.81*spur.y-.42*spur.z,.42*spur.y+.81*spur.z);
+    vec3 detail=vec3(crack.x,0.,crack.y)*1.4*slope;
+    detail.xz+=large*.84+small*.94;
+    detail+=vec3(debris.y,layer.z,debris.z)*.66;
+    n=normalize(n+detail*mix(.671,.101+.315*slope,snow));
+    return mix(stone,ice,snow);
+}
+#endif
 void main(){
     mat=vec4(paintedSurface.rgb,floor(paintedSurface.a+.5));
     if(mat.w==64. || mat.w==65.) {
@@ -473,6 +538,14 @@ void main(){
         if(cover>.012){
             vec3 canopy=woodedSurface(ground,dist,sun.y);
             field=mix(field,canopy*(1.21+.25*broad.r+.26*grain.r),cover*slope);
+        }
+        if(P.y>climate.x+2. && paving.b>.552){
+            vec3 ridgeN=n;
+            vec3 rock=alpineRock(P,ridgeN,dist);
+            float snowLine=smoothstep(2.,51.,P.y-climate.x)*smoothstep(.552,.782,paving.b);
+            field=mix(field,rock,snowLine);
+            n=normalize(mix(n,ridgeN,snowLine));
+            ndl=max(0.,dot(n,sun));
         }
         float rolloff=smoothstep(1840.,4750.,dist);
         float town=smoothstep(.268,.79,paving.a+.46*broad.y+.61*grain.y)*rolloff;
@@ -701,6 +774,21 @@ void main(){
         }
         spec=kind==4?.14:.055;
         shine=18.;
+#ifdef HEIGHTFIELD
+    // Do not evaluate the forest, farm and lane materials beneath a
+    // continuous snowpack. Preserve the common track, lamp and fog paths.
+    }else if(kind==15 && paving.z<-.51 && P.y>max(19.,climate.x+50.)){
+        base=alpineRock(P,n,dist);
+        if(dist<90.){
+            vec2 t=P.xz+P.y*vec2(.32,.12);
+            vec3 crust=texture(snowMap,t*(524./4096.)).rgb;
+            float weight=(1.-smoothstep(15.,89.,dist))*smoothstep(.54,.81,n.y);
+            base*=1.+weight*.48*(crust.b-.84);
+            n=normalize(n+vec3(crust.r-.5,0.,crust.g-.5)*(.54*weight));
+        }
+        ndl=max(0.,dot(n,sun));ref=reflect(ray,n);
+        spec=.053;
+#endif
     }else if(kind==15){
         vec2 geo=P.xz+geoShift;
 #ifdef HEIGHTFIELD
@@ -885,6 +973,22 @@ void main(){
         base*=.96+(.68-.452*arid)*grain;
         base*=.64+.36*smoothstep(-1.96,-.45,P.y+.36*grain);
         float snow=smoothstep(climate.x-5.,climate.x+45.,P.y+coarse.r*59.+fine.g*13.)*smoothstep(.53,.87,n.y+grain*.39);
+#ifdef HEIGHTFIELD
+        if(P.y>max(3.,climate.x-22.) && road<.999){
+            vec3 ridgeN=n;
+            vec3 rock=alpineRock(P,ridgeN,dist);
+            float f=smoothstep(-12.,46.,P.y-climate.x+6.*coarse.r)*smoothstep(3.,19.,P.y);
+            base=mix(base,rock,f);
+            n=normalize(mix(n,ridgeN,f));
+            snow*=1.-f;
+            if(dist<80.){
+                vec3 crust=texture(snowMap,t*(524./4096.)).rgb;
+                float strength=(1.-smoothstep(22.,80.,dist))*f*smoothstep(.55,.87,n.y);
+                base*=1.+strength*.51*(crust.b-.819);
+                fine.rg+=strength*(crust.rg-.5);
+            }
+        }
+#endif
         if(snow>0.){
             vec4 ice=texture(snowMap,t*(524./4096.));
             base=mix(base,vec3(.833,.912,.992)*(.145+.705*ice.b),snow);

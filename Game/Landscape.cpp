@@ -612,14 +612,22 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
                          region.urban > .21 ? pack(region.urban) : int8_t(-pack(cover))};
                 continue;
             }
-            if (site) {
-                if ((site == 2 || site == 3) && step < 64 && ((i | j) & 1) == 0) {
+            // Above the tree line the leaf channel is available at the
+            // even knots. Reserve values above 1 for the parent normal,
+            // keeping route phase and canopy coverage untouched.
+            const bool peak = !site && step < 64 && !((i | j) & 1) && stripe == 0.f &&
+                              (h > 1150.f || n.y < .946f) && h > 1.6f &&
+                              h >= regionAt(x + i * step, z + j * step).snow;
+            if (site || peak) {
+                if ((site == 2 || site == 3 || peak) && step < 64 && ((i | j) & 1) == 0) {
                     // A matching normal on the parent grid prevents a row
                     // of triangular dark/light seams as the rings collapse.
                     // Reuse all samples except the 36 outer neighbours.
                     auto knotAt = [&](int a, int b) {
                         if (a >= 0 && a <= edge && b >= 0 && b <= edge)
                             return height[(b + 1) * stride + a + 1];
+                        if (!site)
+                            return float(earthKnot(x + a * step, z + b * step, nullptr, true));
                         return float(surfaceHeight(site, x + a * step, z + b * step));
                     };
                     double dx = knotAt(i - 2, j) - knotAt(i + 2, j);

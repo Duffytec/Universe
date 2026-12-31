@@ -27,7 +27,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 2220;
+constexpr int lastScene = 2232;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -232,6 +232,19 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 2221 && n <= 2232) {
+        int angle = n - 2221;
+        g = scene(angle >= 9 ? 925 : 919);
+        g.earth = g.proper = std::fmod(g.earth + 86400. + 3600. * (-7.22 + 4.6 * (angle % 3)), 86400.);
+        if (angle < 9) {
+            g.drone.pos.y += angle < 3 ? 0. : angle < 6 ? 240. : -120.;
+            g.drone.yaw += angle < 3 ? 0. : angle < 6 ? 2.4 : 4.7;
+            g.drone.pitch = angle < 3 ? -.386 : angle < 6 ? -.244 : -.152;
+            g.quad.start(g.drone);
+        } else
+            g.body.pitch = .016;
+        return g;
+    }
     if (n >= 2218 && n <= 2220) {
         g = scene(2204);
         auto& car = g.traffic.fleet.rest.back().car;
