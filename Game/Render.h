@@ -250,8 +250,13 @@ struct Render {
     Landscape land;
     GLuint landAtlas = 0, roadAtlas = 0;
     struct Topography {
-        static constexpr int count = 6;
+        static constexpr int count = 6, coverN = 128;
         struct Page {
+            struct Field {
+                uint8_t x, z, h, kind;
+            };
+            std::vector<Field> cover;
+            void plants(V centre, int dx, int dz);
             V origin{1.e10, 0., 0.};
             std::vector<float> height;
             void fill(V centre, int step, int zone);
@@ -265,7 +270,7 @@ struct Render {
         std::array<Coordinate, count> metadata{};
         std::future<void> worker;
         int pending = -1, site = 0;
-        GLuint layers = 0, dem = 0;
+        GLuint layers = 0, dem = 0, cover = 0;
         double lastUse = 0.;
         void releaseCold(double wall);
         void prepareDEM();

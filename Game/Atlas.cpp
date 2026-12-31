@@ -585,7 +585,8 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
         }
     }
     V station = !g.site() ? initial : g.alpine ? V{} : g.pad();
-    if (g.streaming() && flat(origin, station) > 198. && !valid(pt(station))) {
+    if (g.streaming() && (g.site() || (!u.road.active() && flat(origin, station) < 18000.)) &&
+        flat(origin, station) > 198. && !valid(pt(station))) {
         V towards = unit(V(station.x - origin.x, station.z - origin.z, 0.));
         V c(cx, cy, 0.);
         double reach = std::min((cx - 86.) / std::max(.01, std::abs(towards.x)),
@@ -915,6 +916,20 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
     chart.set("lotGrid", V{});
     if (!g.site() && g.streaming() && (layer == 0 || layer == 1))
         roadChart(origin, span, cx, cy, pane, u, g, morph, globeRadius, gridEast, gridUp, front);
+    if (regionalDetail && !g.site() && span < 1400. && engine->topo.cover) {
+        sample(15, engine->topo.cover);
+        double countryside = 1.;
+        if (!u.road.trail) {
+            // Keep dense settlement silhouettes darker than the terrain.
+            double away = std::max(std::abs(origin.x) - 342., std::abs(origin.z + 32.) - 275.);
+            for (const auto& a : streets.areas) {
+                auto local = a.local(origin);
+                away = std::min(away, std::max(std::abs(local.x) - a.halfX(), std::abs(local.z) - a.halfZ()));
+            }
+            countryside = smooth((away + 16.) / 187.);
+        }
+        chart.set("lotGrid", V{countryside, u.road.trail ? 1. : 0., -1.});
+    }
     if (layer == 3)
         drawStars(g, cat, u, cx, cy, pane);
     glDrawArrays(GL_TRIANGLES, 0, 3);

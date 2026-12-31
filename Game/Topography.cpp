@@ -15,9 +15,10 @@ void Render::Topography::releaseCold(double wall) {
         worker.get();
         pending = -1;
     }
+    glDeleteTextures(1, &cover);
     glDeleteTextures(1, &layers);
     glDeleteTextures(1, &dem);
-    layers = dem = 0;
+    layers = dem = cover = 0;
     for (auto& page : pages)
         page = Page{};
     validAfter = {};
@@ -34,6 +35,41 @@ void Render::Topography::prepareDEM() {
     dem = texture(GL_R8, GL_UNSIGNED_BYTE, GL_RED, w, h, data, true, false);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
+// At walking scale one texel holds the subcell position, height and
+// species of the exact field prop. Only regenerate newly exposed strips.
+void Render::Topography::Page::plants(V centre, int dx, int dz) {
+    constexpr int n = Render::Topography::coverN;
+    static_assert(sizeof(Field) == 4 && n * 2 + 1 == terrainN);
+    static_assert(Prop::Pine == 0 && Prop::Aspen == 1 && Prop::Boulder == 2 && Prop::Shrub == 3);
+    if (cover.empty()) {
+        cover.resize(n * n);
+        dx = n;
+    }
+    int ox = int(std::llround(centre.x / 8.)) - n / 2;
+    int oz = int(std::llround(centre.z / 8.)) - n / 2;
+    int lo = std::max(-dx, 0), hi = std::min(n, n - dx);
+    for (int row = 0; row < n; ++row) {
+        int j = dz < 0 ? n - row - 1 : row, in = j + dz;
+        auto* out = cover.data() + j * n;
+        if (hi > lo && in >= 0 && in < n)
+            std::memmove(out + lo, cover.data() + in * n + lo + dx, (hi - lo) * sizeof(Field));
+        for (int i = 0; i < n; ++i) {
+            if (i >= lo && i < hi && in >= 0 && in < n)
+                continue;
+            int x = ox + i, z = oz + j;
+            auto a = vegetation(x, z);
+            if (a.type == Prop::None) {
+                out[i] = {};
+                continue;
+            }
+            out[i] = {uint8_t(std::lround((a.p.x - x * 8.) * 255. / 8.)),
+                      uint8_t(std::lround((a.p.z - z * 8.) * 255. / 8.)),
+                      uint8_t(std::clamp(std::lround(a.height * 8.), 1L, 255L)),
+                      uint8_t(int(a.type) * 64 + std::lround(a.tone * 63.))};
+        }
+    }
+}
+
 // One page for each 4x change in scale. All levels are anchored on the
 // simulation lattice and the signed heights include the same road cuttings,
 // islands and biome variation that the ground collision system sees.
@@ -65,6 +101,8 @@ void Render::Topography::Page::fill(V centre, int step, int zone) {
             line(i1, n);
         }
     }
+    if (!zone && step == 4)
+        plants(centre, dx / 2, dz / 2);
     origin = centre;
 }
 void Render::Topography::update(V centre, double span, double time, bool synchronous, int zone) {
@@ -98,6 +136,22 @@ void Render::Topography::update(V centre, double span, double time, bool synchro
         auto& page = pages[level];
         glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, level, terrainN, terrainN, 1, GL_RED, GL_FLOAT,
                         page.height.data());
+        if (!level && !zone && !page.cover.empty()) {
+            // Lot coverage uses unit 15 at district scale. The two
+            // layers have disjoint zoom ranges and share one sampler.
+            glActiveTexture(GL_TEXTURE15);
+            if (!cover) {
+                cover = texture(GL_RGBA8, GL_UNSIGNED_BYTE, GL_RGBA, coverN, coverN, page.cover.data(), false,
+                                false);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            } else {
+                glBindTexture(GL_TEXTURE_2D, cover);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, coverN, coverN, GL_RGBA, GL_UNSIGNED_BYTE,
+                                page.cover.data());
+            }
+            glActiveTexture(GL_TEXTURE9);
+        }
         uploaded[level] = page.origin;
         if (!validAfter[level] || !metadata[level].weight || validAfter[level] > time)
             validAfter[level] = std::max(.000001, time);
@@ -157,6 +211,7 @@ void Render::Topography::submit(const Program& program) {
 Render::Topography::~Topography() {
     if (worker.valid())
         worker.wait();
+    glDeleteTextures(1, &cover);
     glDeleteTextures(1, &layers);
     glDeleteTextures(1, &dem);
 }

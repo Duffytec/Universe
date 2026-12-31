@@ -126,6 +126,72 @@ vec3 globeLayer(vec2 p,vec3 field){
     float light=dot(local,normalize(vec3(-.49,.46,.82)));
     return rgb*(.57+.47*max(0.,light))+.117*grid+edge*.38*pow(1.-z,3.3);
 }
+// Close Earth survey. Each 8 m vegetation cell stores one real collider
+// or shrub. Check only the four cells whose crowns can cover the pixel.
+vec3 sitePlan(vec3 ground,vec2 point,vec4 terrain,float span,float metre,float land){
+    vec4 page=landPage[0];
+    vec2 cell=(point+page.xy)*.125;
+    float weight=page.w*(1.-smoothstep(47.,62.,max(abs(cell.x),abs(cell.y))))*land;
+    float t=weight*lotGrid.x*(1.-smoothstep(710.,1395.,span));
+    vec2 field=cell+64.;
+    float level=clamp(log2(max(1.,span/206.)),0.,3.);
+    float interval=exp2(floor(level));
+    vec2 iz=vec2(terrain.x/interval,.5);
+    float lines=mix(hair(iz),hair(iz*.5),fract(level));
+    float thick=mix(hair(iz*.2),hair(iz*.1),fract(level));
+    if(t<.001)return ground;
+    vec2 aligned=cell+mod(floor((walkOrigin-page.xy)*.125+.5),128.);
+    float grain=fb(aligned*(1./128.));
+    float detail=1.-smoothstep(.27,1.08,metre);
+    float ink=textureLod(noiseMap,cell*.0625,clamp(log2(metre*3.),0.,3.)).r;
+    vec3 crownNoise=textureLod(noiseMap,aligned*(3./128.),clamp(log2(metre),0.,3.)).rgb-.5;
+    float breakup=detail*(.34*crownNoise.r+.39*(ink-.5)+.27*crownNoise.b);
+    float snow=smoothstep(biome.x-18.,biome.x+45.,terrain.x);
+    vec3 meadow=mix(vec3(.134,.244,.213),vec3(.361,.292,.203),biome.y);
+    vec3 soil=mix(meadow,vec3(.295,.395,.471),snow);
+    vec3 normal=normalize(terrain.yzw*vec3(4.2,1.,4.2));
+    float light=dot(normal,vec3(-.58,.61,-.54));
+    soil*=.675+.427*light+.42*(grain-.5)+.202*breakup+.14*crownNoise.g;
+    soil+=vec3(.39,.52,.476)*(.099*lines+.113*thick);
+    // Bare steep faces show through the contour wash.
+    float steep=1.-smoothstep(.880,.953,terrain.z);
+    soil=mix(soil,vec3(.367,.31,.265)*(.733+.483*light),steep*.71);
+    vec3 crown=vec3(0.);
+    float top=0.,shadow=0.;
+    ivec2 base=ivec2(floor(field-.5));
+    float aa=.47*metre+.04;
+    for(int j=0;j<4;j++){
+        ivec2 tile=base+ivec2(j&1,j>>1);
+        vec4 desc=texelFetch(lotMap,tile,0);
+        if(desc.z<.001)continue;
+        float h=desc.z*(255./8.);
+        vec2 d=8.*(field-vec2(tile)-desc.xy);
+        float kind=floor(desc.w*255.+.5);
+        float tone=fract(kind/64.);
+        bool rock=kind>=128. && kind<192.;
+        bool scrub=kind>=192.;
+        float rad=rock ? h*.78+.19 : scrub ? .24+h*.59 : clamp(h*(kind<64.?.14:.174),1.03,3.18);
+        vec2 q=d/rad;
+        q.y+=.24*(tone-.5)*q.x;
+        q.x*=.896+.21*fract(3.75*tone);
+        float edge=length(q);
+        float clumps=.39*breakup+.361*crownNoise.r*detail;
+        float silhouette=rock?max(abs(q.x)*.97,max(abs(q.y),.702*abs(q.x+q.y))):edge+clumps;
+        float r=clamp(aa/rad,.035,.9);
+        float contact=length(q-vec2(.46,.53))+.223*breakup;
+        shadow=max(shadow,(1.-smoothstep(.58,1.27+r,contact))*(scrub?.37:.66));
+        float alpha=1.-smoothstep(.89-r,1.+r,silhouette);
+        if(alpha<=top)continue;
+        top=alpha;
+        float edgeLight=clamp(.51-dot(q,vec2(.376,.463))+.85*breakup+.63*clumps-.164*edge,0.,1.);
+        vec3 pigment=rock?mix(vec3(.331,.347,.34),vec3(.522,.525,.472),tone)
+                         :scrub?vec3(.226,.321,.199)
+                         :mix(vec3(.071,.187,.167),vec3(.294,.423,.256),tone*.69+.245*step(64.,kind));
+        crown=pigment*(.481+.991*edgeLight);
+    }
+    vec3 col=mix(soil*(1.-shadow),crown,top);
+    return mix(ground,col,t);
+}
 vec3 streets(vec2 p,out float coverage){
     coverage=1.;
     float localScale=(layer==0||layer==5)?localBlend.y:scale;
@@ -168,6 +234,7 @@ vec3 streets(vec2 p,out float coverage){
             }else col=ice*rim;
             col+=.081*contour;
         }else if(span<18000.){
+        if(lotGrid.z<0. && span<1400.) col=sitePlan(col,delta,t,span,1./localScale,land);
         if(lotGrid.z>0. && span>1700. && span<9950.){
             vec2 grid=(delta-lotGrid.xy)*lotGrid.z;
             float reach=1.-smoothstep(.407,.5,max(abs(grid.x),abs(grid.y)));

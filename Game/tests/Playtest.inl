@@ -2364,11 +2364,35 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(app.ui.layer(g) == 1 && std::abs(lastSpan - localSpan(g)) < .001, "local port map");
     log << "Ground map zoom to " << lastSpan << " m, single frame ratio up to " << highestRatio << "\n";
     {
+        int checks = 0, solids = 0;
+        double miss = 0.;
         int probes = 0;
         for (V p : {V(220., 0., -1980.), V(320., 0., -1856.), V(384., 0., -1920.), V(64., 0., -2048.),
                     V(-1536., 0., 901.), V(-1536., 0., 837.)}) {
             r.topo.update(p, 310., 0., true);
             auto& page = r.topo.pages[0];
+            constexpr int edge = Render::Topography::coverN;
+            auto& cover = page.cover;
+            require(cover.size() == edge * edge && r.topo.cover, "near survey allocation");
+            std::vector<Render::Topography::Page::Field> pixels(cover.size());
+            glBindTexture(GL_TEXTURE_2D, r.topo.cover);
+            glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+            for (int j = 0; j < edge; ++j)
+                for (int i = 0; i < edge; ++i) {
+                    int x = int(page.origin.x / 8) + i - edge / 2, z = int(page.origin.z / 8) + j - edge / 2;
+                    auto a = vegetation(x, z);
+                    auto p = pixels[j * edge + i];
+                    ++checks;
+                    if (a.type == Prop::None) {
+                        require(!p.h, "phantom solid after map drag");
+                        continue;
+                    }
+                    ++solids;
+                    V center{x * 8. + p.x * 8. / 255., a.p.y, z * 8. + p.z * 8. / 255.};
+                    miss = std::max(miss, flat(center, a.p));
+                    require((p.kind >> 6) == a.type && std::abs(p.h * .125 - a.height) <= .063 && miss < .023,
+                            "map solid identity");
+                }
             for (int j = 0; j < terrainN; j += 13)
                 for (int i = 0; i < terrainN; i += 17) {
                     auto q = page.height[j * terrainN + i];
@@ -2379,7 +2403,11 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                 }
         }
         r.topo.releaseCold(glfwGetTime() + 7.);
-        require(!r.topo.dem && !r.topo.layers && r.topo.pages[0].height.empty(),
+        require(solids > 500, "map vegetation sample size");
+        log << "Survey foliage and rocks " << solids << "/" << checks << " texels, max centre error " << miss
+            << " m\n";
+        require(!r.topo.dem && !r.topo.layers && !r.topo.cover && r.topo.pages[0].height.empty() &&
+                    r.topo.pages[0].cover.empty(),
                 "release survey working set when idle");
         paint();
         require(r.topo.dem && r.topo.layers, "resume survey after sleep");
