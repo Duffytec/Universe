@@ -2050,6 +2050,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         };
         if (detailed(k)) {
             match(s.bent, press);
+            if (k == s.axles.body.shape && !changes)
+                changed[changes++] = {s.axles.body.at, vao[k], nullptr, nullptr};
             for (unsigned i = 0; i < s.nearbyCount; ++i)
                 match(s.nearbyDents[i].parts, nearbyPress[i]);
         }
@@ -2158,7 +2160,23 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             if (!d.item)
                 continue;
             glBindVertexArray(d.array);
-            draw(d.item, 1, d.lod ? d.lod->count : meshCount[k], d.lod ? d.lod->offset : 0);
+            if (!d.lod && k == s.axles.body.shape && d.index == s.axles.body.at) {
+                // Dents apply to the body. The bearings and tyres stay
+                // round even if the corresponding wheel arch is crushed.
+                auto& ranges = axleRanges[Scene::AxleRig::index(k)];
+                int first = 0;
+                for (int j = 0; j < Scene::AxleRig::groups; ++j) {
+                    if (j == 1 && d.array != vao[k])
+                        glBindVertexArray(vao[k]);
+                    int n = ranges[j] - first;
+                    if (n > 0) {
+                        draw(j == 0 ? d.item : &s.axles.wheels[j - 1], 1, n, size_t(first) * 2);
+                        stats.fullFaces -= (meshCount[k] - n) / 3;
+                    }
+                    first = ranges[j];
+                }
+            } else
+                draw(d.item, 1, d.lod ? d.lod->count : meshCount[k], d.lod ? d.lod->offset : 0);
         }
         if (twoSided)
             glEnable(GL_CULL_FACE);

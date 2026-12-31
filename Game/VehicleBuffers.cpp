@@ -91,11 +91,12 @@ namespace {
 // Split only the highest LOD into rigid subranges, once at upload. The
 // original draw of the combined index buffer still serves all parked bikes.
 // Components, not single vertex cuts, keep tyres and spokes intact.
-void cycleParts(stockmesh::Reader& d, std::array<int, Scene::CycleRig::Parts>& ranges) {
+void splitRunningGear(stockmesh::Reader& d, Shape shape, std::array<int, Scene::CycleRig::Parts>& ranges) {
+    static_assert(int(Scene::CycleRig::Parts) == Scene::AxleRig::groups);
     using R = Scene::CycleRig;
     const auto count = d.current.count, total = d.current.close;
     struct Island {
-        V lo{2.}, hi{-2.};
+        V lo{1.e5}, hi{-1.e5};
         int parent = 0, group = 0;
     };
     std::vector<Island> islands(count);
@@ -114,7 +115,7 @@ void cycleParts(stockmesh::Reader& d, std::array<int, Scene::CycleRig::Parts>& r
         for (int j = 1; j < 3; ++j)
             islands[root(idx[k + j])].parent = a;
     }
-    const auto& rig = stock(StreetCycle);
+    const auto& rig = stock(shape);
     for (unsigned k = 0; k < count; ++k) {
         int16_t q[3];
         std::memcpy(q, d.vertices.data() + stockmesh::stride * k, sizeof(q));
@@ -125,6 +126,22 @@ void cycleParts(stockmesh::Reader& d, std::array<int, Scene::CycleRig::Parts>& r
     }
     for (auto& r : islands) {
         V a = r.lo, b = r.hi, c = (a + b) * .5;
+        if (shape != StreetCycle) {
+            // Select complete islands using the original GLB hardpoints.
+            // Rear bus wheels are duals, both rotate about the same shaft.
+            if (b.y < a.y)
+                continue;
+            int wheel = (c.x > 0. ? 1 : 0) + (c.z > 0. ? 2 : 0);
+            V hub = Scene::AxleRig::hub(shape, wheel);
+            double width = shape == LowFloorBus && wheel >= 2 ? .344 : .165;
+            auto inside = [](double lo, double hi, double mid, double width) {
+                return lo >= mid - width && hi <= mid + width;
+            };
+            if (inside(a.x, b.x, hub.x, width) && inside(a.z, b.z, hub.z, hub.y + .008) &&
+                inside(a.y, b.y, hub.y, hub.y + .008))
+                r.group = wheel + 1;
+            continue;
+        }
         if (b.y < .711 && std::max(std::abs(a.x), std::abs(b.x)) < .033 &&
             std::abs(std::abs(c.z) - .56) < .268 && std::abs(c.y - .352) < .318)
             r.group = c.z < 0. ? R::Front : R::Rear;
@@ -168,7 +185,9 @@ void Render::loadVehicles(const fs::path& assets) {
         vertexCount[i - firstVehicle] = uint16_t(record.count);
         const auto base = record.close, mid = record.medium, far = record.far;
         if (i == StreetCycle)
-            cycleParts(depot, cycleRanges);
+            splitRunningGear(depot, Shape(i), cycleRanges);
+        else if (int kit = Scene::AxleRig::index(i); kit >= 0)
+            splitRunningGear(depot, Shape(i), axleRanges[kit]);
         glBindVertexArray(vao[i]);
         glBindBuffer(GL_ARRAY_BUFFER, mesh[i]);
         glBufferData(GL_ARRAY_BUFFER, buffer.size(), buffer.data(), GL_STATIC_DRAW);

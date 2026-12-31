@@ -216,6 +216,21 @@ struct Scene {
         std::array<Instance, Parts> part{};
         bool active = false;
     } cycle;
+    // One high-detail vehicle may split its original index buffer around
+    // the four GLB hubs. All other instances use the ordinary single draw.
+    struct AxleRig {
+        static constexpr int groups = 5;
+        static constexpr int index(int shape) { return shape == LowFloorBus ? 0 : shape == FlatTruck ? 1 : -1; }
+        // Converted to the same right/up/back frame as the packed meshes.
+        static V hub(int shape, int wheel) {
+            int side = wheel % 2 ? 1 : -1;
+            if (shape == LowFloorBus)
+                return {side * (wheel < 2 ? 1.05 : .925), .48, wheel < 2 ? -3.3 : 2.7};
+            return {side * .8, .39, wheel < 2 ? -1.73 : 1.47};
+        }
+        CarPart body;
+        std::array<Instance, 4> wheels;
+    } axles;
     struct NearbyDent {
         std::array<CarPart, 2> parts{};
         Bodywork panels;

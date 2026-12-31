@@ -2258,7 +2258,8 @@ void utilityCab(Model m, const Game& g) {
 // the damaged salvage model and its material bill untouched. Both camera
 // and scanner sit on the roof centreline in the same suspension frame.
 void surveyPod(Model rig, const Game* live, double distance) {
-    if (distance > 95.)
+    // Exclude the sensor's own roof rack from its calibrated views.
+    if (distance > 95. || (live && live->sensing() && live->kit.mount))
         return;
     if (live) {
         auto base = rig;
@@ -2278,18 +2279,15 @@ void surveyPod(Model rig, const Game* live, double distance) {
     }
     rig.gem({0., 1.682, .027}, {.779, .085, .705}, rubber);
     rig.gem({0., 1.736, .027}, {.694, .067, .622}, enamel);
-    // Suppress just the scanner's housing when looking out through its aperture.
-    if (!live || !live->sensing() || !live->kit.mount) {
-        rig.rod(Y * 1.762, Y * 1.805, .153, rubber);
-        rig.rod(Y * 1.805, Y * 1.832, .133, alloy);
-        rig.rod(Y * 1.832, Y * 1.953, .129, black, Glass);
-        rig.rod(Y * 1.953, Y * 1.967, .133, blue, Light);
-        rig.rod(Y * 1.967, Y * 1.997, .132, enamel);
-        if (distance < 34.) {
-            double t = live ? std::remainder(live->proper, 1.) * 2. * pi * 10. : .18;
-            rig.box(Y * 1.892 + forward(t) * .129, {.048, .077, .011}, glass, Light, Box, t);
-            rig.box(Y * 1.892 + forward(t) * .135, {.026, .053, .004}, cyan, Light, Box, t);
-        }
+    rig.rod(Y * 1.762, Y * 1.805, .153, rubber);
+    rig.rod(Y * 1.805, Y * 1.832, .133, alloy);
+    rig.rod(Y * 1.832, Y * 1.953, .129, black, Glass);
+    rig.rod(Y * 1.953, Y * 1.967, .133, blue, Light);
+    rig.rod(Y * 1.967, Y * 1.997, .132, enamel);
+    if (distance < 34.) {
+        double t = live ? std::remainder(live->proper, 1.) * 2. * pi * 10. : .18;
+        rig.box(Y * 1.892 + forward(t) * .129, {.048, .077, .011}, glass, Light, Box, t);
+        rig.box(Y * 1.892 + forward(t) * .135, {.026, .053, .004}, cyan, Light, Box, t);
     }
     if (distance > 56.)
         return;
@@ -2684,6 +2682,40 @@ void explorer(Model& root, const Game& g, bool cycling = false) {
         sphere(body, hand, {.149, .192, .157}, pewter);
     }
 }
+void driveAxles(Model frame, Scene::AxleRig& rig, Scene::CarPart slot, const Game& g) {
+    int type = slot.shape;
+    auto& info = stock(Shape(type));
+    // The pickup was fitted to its service bay by the same scale used in
+    // wreck(). Spin in its native coordinates before applying that fit.
+    V extent = type == LowFloorBus ? info.span : g.roadSkin().size();
+    V centre = type == LowFloorBus ? info.centre : Y * (extent.y * .5);
+    auto scale = [&](V d) {
+        return V{d.x * extent.x / info.span.x, d.y * extent.y / info.span.y, d.z * extent.z / info.span.z};
+    };
+    auto base = frame;
+    V f = forward(0., g.roadPitch);
+    V x = X * cos(g.roadBank) + X.Cross(f) * sin(g.roadBank);
+    frame.u = base.axis(x);
+    frame.v = base.axis(x.Cross(f));
+    frame.w = base.axis(-f);
+    rig.body = slot;
+    for (int i = 0; i < 4; ++i) {
+        const auto& tyre = g.motion.tyres[i];
+        V hub = rig.hub(type, i);
+        V pin = scale(hub - info.centre);
+        auto steer = Quaternion::axis(-Y * tyre.steer);
+        auto roll = Quaternion::axis(-X * tyre.spin);
+        auto turn = [&](V v) { return steer.turn(scale(roll.turn(v))); };
+        V at = centre + pin + Y * tyre.compression - turn(hub - info.centre);
+        rig.wheels[i] = {floats(frame.p - frame.list.origin + frame.axis(at)),
+                         floats(frame.axis(turn(X * info.span.x))),
+                         floats(frame.axis(turn(Y * info.span.y))),
+                         floats(frame.axis(turn(Z * info.span.z))),
+                         F(1.f),
+                         -1.f - float(Finish)};
+    }
+}
+
 void rideCycle(Model bike, Scene::CycleRig& rig, const Game& g, bool exterior) {
     using R = Scene::CycleRig;
     V f = forward(0., g.roadPitch + g.motion.pitch * .42);
@@ -4610,6 +4642,7 @@ void Scene::update(const Game& g, bool exterior) {
     blinker = {};
     nearbyCount = 0;
     cycle.active = false;
+    axles.body = {};
     plants.clear();
     // Rebase before converting metres to GPU floats, including at sites
     // on the other side of the Earth.
@@ -4804,6 +4837,8 @@ void Scene::update(const Game& g, bool exterior) {
                 noteDamage(g);
             if (live && !g.cycling() && g.motion.signals.lit())
                 blinker = shell(g.roadSkin())[0];
+            if (live && exterior && (g.roadSkin().bus() || g.roadSkin().body() == MotorSkin::Flatbed))
+                driveAxles(car, axles, shell(g.roadSkin())[0], g);
             // Some one-piece utility meshes have no transparent cabin.
             if (live && g.cycling())
                 rideCycle(car, cycle, g, exterior);
@@ -5040,6 +5075,7 @@ double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& 
     bent = {};
     nearbyCount = 0;
     cycle.active = false;
+    axles.body = {};
     moving.origin = {};
     for (auto& v : moving)
         v.clear();
@@ -5118,6 +5154,7 @@ void Scene::vehicleView(const Game& g) {
         bent = {};
         nearbyCount = 0;
         cycle.active = false;
+        axles.body = {};
         moving.origin = {};
         for (auto& a : moving)
             a.clear();
@@ -5202,6 +5239,7 @@ void Scene::console(const Game& g, int width, int height) {
     bent = {};
     nearbyCount = 0;
     cycle.active = false;
+    axles.body = {};
     moving.origin = {};
     for (auto& a : moving)
         a.clear();

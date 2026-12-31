@@ -24,7 +24,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1813;
+constexpr int lastScene = 1823;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -213,6 +213,37 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1814 && n <= 1823) {
+        startExercise(g, n >= 1822 ? Exercise::AvenueNight : Exercise::AvenueDay);
+        g.setFreeDrive(true);
+        int type = n < 1816 ? MotorSkin::Shuttle : n < 1818 ? MotorSkin::Flatbed : MotorSkin::Inspection;
+        if (auto reason = g.chooseRide(type))
+            throw std::runtime_error(reason);
+        g.thirdPerson = true;
+        g.panSurface = type == MotorSkin::Shuttle ? 2.04 : 2.247;
+        g.tiltSurface = .159;
+        g.distanceFactor = type == MotorSkin::Shuttle ? .846 : .673;
+        g.toastTime = 0.;
+        if (n == 1815 || n == 1817) {
+            g.motion.initialized = true;
+            g.wheelAngle = .377;
+            for (int i = 0; i < 4; ++i) {
+                g.motion.tyres[i].steer = i == 0 ? .343 : i == 1 ? .413 : 0.;
+                g.motion.tyres[i].spin = .91 + i * .15;
+            }
+        }
+        if (n == 1819) {
+            g.thirdPerson = false;
+            g.panSurface = g.tiltSurface = 0.;
+        }
+        if (n >= 1820 && n != 1822) {
+            g.kit.mount = 1;
+            g.kit.mode = n == 1820 ? FieldKit::Sweep : n == 1821 ? FieldKit::Colour : FieldKit::LowLight;
+        }
+        if (n == 1822)
+            g.panSurface = -.627;
+        return g;
+    }
     if (n >= 1796 && n <= 1813) {
         if (n == 1813)
             return g;
