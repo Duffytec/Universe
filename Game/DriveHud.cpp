@@ -295,8 +295,8 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
                              : speed > 240.         ? std::max(320., 80. * std::ceil(speed / 80.))
                                                     : 240.;
     // The in-world cluster is readable in normal forward view.
-    bool onDash = road && !v.exterior && !g.cycling() && std::abs(g.panSurface) < .413 &&
-                  Dashboard::at(g).readable(v, height * scale);
+    bool onDash =
+        road && !v.exterior && std::abs(g.panSurface) < .413 && Dashboard::at(g).readable(v, height * scale);
     if (crawler) {
         // Two signed ribbon gauges. Neutral steering can have near-zero
         // road speed while both belts are moving in opposite directions.

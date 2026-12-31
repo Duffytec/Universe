@@ -181,10 +181,13 @@ V Game::driverEye() const {
              : roadSkin().bus() ? -.397 * box.z
                                 : -.13 * box.z};
     }
-    if (cycling())
-        p = {0., 1.798, -.119};
+    if (cycling()) {
+        // Chest-mounted riding view. Eye and the instrument bracket follow
+        // the same rotation as the frame, independent of fork yaw.
+        p = {0., 1.569, .169 - .039 * smooth(std::abs(velocity) / 11.)};
+    }
     double bank = roadBank + motion.roll;
-    V f = forward(car.yaw, roadPitch + motion.pitch), u = right(car.yaw);
+    V f = forward(car.yaw, roadPitch + motion.pitch * (cycling() ? .42 : 1.)), u = right(car.yaw);
     V side = u * cos(bank) + u.Cross(f) * sin(bank);
     return car.pos + side * p.x + side.Cross(f) * p.y - f * p.z + V(0., motion.heave, 0.);
 }
@@ -284,7 +287,9 @@ Pilot Game::observer() const {
     if (!following() && mode == Mode::Car) {
         return {eye(), wrap(a.yaw + panSurface),
                 std::clamp(a.pitch + tiltSurface + roadPitch * .83 + motion.pitch * .89 -
-                               (roadSeat() && roadSkin().sealed() ? .07 : 0.),
+                               (roadSeat() && cycling()             ? .217
+                                : roadSeat() && roadSkin().sealed() ? .07
+                                                                    : 0.),
                            -1.28, 1.28)};
     }
     if (!following() && mode == Mode::Foot && ski.on)

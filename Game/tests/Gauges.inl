@@ -5,7 +5,7 @@
     auto previousCockpit = std::make_unique<Game>(g);
     int tested = 0, checked = 0, errors = 0, covered = 0, checks = 0;
     const int masks[] = {63, 6, 91, 79, 102, 109, 125, 7, 127, 111};
-    for (int kind = 0; kind < MotorSkin::Bike; ++kind) {
+    for (int kind = 0; kind < MotorSkin::Count; ++kind) {
         g = scene(1891 + kind);
         g.motion.lateral = 0.;
         for (auto point : std::array<std::pair<int, double>, 11>{{{0, 0.},
@@ -19,6 +19,11 @@
                                                                   {206, .057},
                                                                   {8, .28},
                                                                   {6, -.37}}}) {
+            if (g.cycling()) {
+                point.first = std::abs(point.first) % 48;
+                point.second *= 1.45;
+                g.motion.roll = -.47 * point.second;
+            }
             int value = std::abs(point.first);
             g.velocity = point.first / 3.6;
             g.wheelAngle = point.second;
@@ -94,6 +99,13 @@
         }
         g.panSurface = 1.12;
         require(!Dashboard::at(g).readable(View(g, width, height), height), "side glance needs HUD");
+        if (g.cycling() && height >= 700) {
+            for (int i : {1962, 1963}) {
+                g = scene(i);
+                require(Dashboard::at(g).readable(View(g, width, height), height),
+                        "speed on turning handlebars");
+            }
+        }
     }
     log << "Cabin speed " << tested << " panels, " << checked << " digits, " << covered << " behind rim, "
         << checks << " HUD checks, " << errors << " missing\n";

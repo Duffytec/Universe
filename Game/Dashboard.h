@@ -38,12 +38,22 @@ struct Dashboard {
         // compact speed readout in early and keep it through full lock.
         return smooth((std::abs(g.wheelAngle) * ratio - .352) / .369);
     }
+    static Quaternion fork(const Game& g) { return Quaternion::axis(unit({0., 1., .323}) * (-g.wheelAngle)); }
+    static V frontHub() { return {0., .352, -.56}; }
     static Dashboard at(const Game& g) {
-        const V forwardAxis = forward(g.car.yaw, g.roadPitch + g.motion.pitch);
+        const V forwardAxis = forward(g.car.yaw, g.roadPitch + g.motion.pitch * (g.cycling() ? .42 : 1.));
         V axle = right(g.car.yaw);
         const double roll = g.roadBank + g.motion.roll;
         V x = axle * cos(roll) + axle.Cross(forwardAxis) * sin(roll);
         V y = x.Cross(forwardAxis);
+        if (g.cycling()) {
+            auto q = fork(g);
+            auto frame = [&](V p) { return x * p.x + y * p.y - forwardAxis * p.z; };
+            V hub = frontHub();
+            V c = g.car.pos + V{0., g.motion.heave, 0.} + frame(hub + q.turn(V(0., 1.165, -.302) - hub));
+            V r = frame(q.turn({1., 0., 0.})), u = frame(q.turn(unit({0., 1., -.794})));
+            return {c, r, u, r.Cross(u), .178, .058, 0., 0., false};
+        }
         if (g.roadSkin().sealed()) {
             return {
                 g.driverEye() - y * .279 + forwardAxis * .861, x, y, -forwardAxis, .447, .124, 0., 0., false};
@@ -74,12 +84,19 @@ struct Dashboard {
     template <class Camera> bool readable(const Camera& v, double screen) const {
         if (v.exterior || v.z.Dot(normal) > -.51)
             return false;
-        double left, high, right, low;
-        V margin = side * (round ? .394 : .224) * width + up * (round ? .29 : .342) * height;
-        if (!v.project(centre + margin, right, high) || !v.project(centre - margin, left, low))
-            return false;
-        double lines = screen * std::abs(high - low) * .5 * (round ? .55 : .754);
-        return lines >= 14. && std::abs(left) < .90 && std::abs(right) < .90;
+        // Measure both vertical edges in screen pixels. Measuring the
+        // diagonal gives different answers when rolling left versus right.
+        const V dx = side * ((round ? .394 : .224) * width), dy = up * ((round ? .29 : .342) * height);
+        for (V edge : {centre + dx, centre - dx}) {
+            double x0, x1, y0, y1;
+            if (!v.project(edge + dy, x0, y0) || !v.project(edge - dy, x1, y1) ||
+                std::max(std::abs(x0), std::abs(x1)) > .90)
+                return false;
+            double lines = screen * .5 * hypot((x1 - x0) * v.sx / v.sy, y1 - y0);
+            if (lines * (round ? .55 : .754) < 14.)
+                return false;
+        }
+        return true;
     }
 };
 } // namespace tide

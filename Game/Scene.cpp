@@ -2539,9 +2539,9 @@ void part(Model& m, const Piece& p, double distance, double spin, double steerin
 }
 // The suit and its limbs share the production primitives. Articulation is
 // evaluated only for an observable avatar, with no per-frame skinned mesh.
-const V frontHub{0., .352, -.56}, backHub{0., .352, .56}, bottomBracket{0., .284, .101};
+const V frontHub = Dashboard::frontHub(), backHub{0., .352, .56}, bottomBracket{0., .284, .101};
 Quaternion fork(const Game& g) {
-    return Quaternion::axis(unit({0., 1., .323}) * (-g.wheelAngle));
+    return Dashboard::fork(g);
 }
 void explorer(Model& root, const Game& g, bool cycling = false) {
     const auto& s = g.swim;
@@ -2811,6 +2811,48 @@ void driveAxles(Model frame, Scene::AxleRig& rig, Scene::CarPart slot, const Gam
     }
 }
 
+void handlebars(Model bike, const Game& g) {
+    const auto q = fork(g);
+    Model bars = bike;
+    bars.p += bike.axis(frontHub - q.turn(frontHub));
+    bars.u = bike.axis(q.turn(X));
+    bars.v = bike.axis(q.turn(Y));
+    bars.w = bike.axis(q.turn(Z));
+    // Bracket and controls turn about the actual steering axis.
+    bars.rod({0., 1.03, -.324}, {0., 1.155, -.301}, .011, ink);
+    bars.gem({0., 1.122, -.313}, {.073, .035, .041}, pewter);
+    driverCluster(bike, g);
+    const V glove{.147, .162, .186}, weave{.266, .289, .309}, trim{.947, .363, .086};
+    for (int i : {-1, 1}) {
+        double s = i;
+        V centre{.259 * s, 1.114, -.151};
+        V palm = frontHub + q.turn(centre - frontHub);
+        V elbow{.357 * s, 1.273, .133};
+        V wrist = mix(elbow, palm, .793);
+        bike.rod(elbow, wrist, .061, white);
+        bike.rod(mix(elbow, wrist, .64), mix(elbow, wrist, .77), .063, trim);
+        bike.rod(mix(elbow, wrist, .79), mix(elbow, wrist, .832), .063, pewter);
+        bike.rod(mix(elbow, wrist, .844), mix(elbow, wrist, .876), .062, glove);
+        bike.rod(mix(elbow, wrist, .863), palm, .052, glove);
+        bars.gem(centre + Y * .021, {.105, .063, .088}, glove);
+        bars.gem(centre + Y * .052, {.081, .015, .061}, weave);
+        bars.gem(centre + Y * .06, {.034, .003, .006}, trim);
+        for (int j = -1; j <= 1; ++j) {
+            bars.gem(centre + V{.023 * j, .055, -.027}, {.018, .013, .021}, glove);
+            bars.rod(centre + V{.023 * j, .062, -.033}, centre + V{.023 * j, .062, -.025}, .0016, pewter);
+        }
+        bars.rod(centre - X * (s * .056) + Y * .013, centre - X * (s * .058) - Y * .029 - Z * .016, .018,
+                 glove);
+        double lever = g.brakeLights() ? .031 : .069;
+        bars.rod({s * .178, 1.092, -.207}, centre - X * (s * .038) - Y * .01 - Z * lever, .0055, ink);
+        for (int n = 0; n < 4; ++n) {
+            V knuckle = centre + V{(.034 - .022 * n) * s, .029, -.035};
+            V finger = knuckle - V{0., .034, n == 3 ? lever - .027 : .009};
+            bars.rod(knuckle, finger, .011, weave);
+            bars.rod(finger, finger - Y * .025 + Z * .012, .0105, glove);
+        }
+    }
+}
 void rideCycle(Model bike, Scene::CycleRig& rig, const Game& g, bool exterior) {
     using R = Scene::CycleRig;
     V f = forward(0., g.roadPitch + g.motion.pitch * .42);
@@ -2843,6 +2885,8 @@ void rideCycle(Model bike, Scene::CycleRig& rig, const Game& g, bool exterior) {
     bike.gem({0., .699, .792}, {.116, .043, .018}, g.brakeLights() ? red : V(.43, .026, .015), Light);
     if (exterior)
         explorer(bike, g, true);
+    else if (!g.sensing())
+        handlebars(bike, g);
 }
 void droneView(Model& d, double t, const Quad& q, bool live = false) {
     const auto& a = q.spec();

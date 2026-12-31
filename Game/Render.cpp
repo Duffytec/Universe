@@ -446,6 +446,8 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
         x = a;
     }
     double ground = g.sailing() && !exterior ? 41.5 : g.system == 1 ? 41. : 33.;
+    if (!camera && g.roadSeat() && g.cycling() && !exterior && !g.sensing())
+        ground = 42.;
     if (g.mode == Mode::Drone && g.quad.fpv && !exterior)
         ground = 43.;
     double orbit = g.orbit() ? 1. : g.mode == Mode::Ship ? smooth((pos.y - 160.) / 4800.) : 0.;
