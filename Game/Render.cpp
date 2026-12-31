@@ -390,7 +390,8 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
     pos = p.pos;
     // The pilot eye is also the fallback when the camera boom hits a wall.
     // A micro quad's entire tracking boom is shorter than half a metre.
-    exterior = g.following() && length(pos - g.eye()) > (g.mode == Mode::Drone ? .001 : .45);
+    exterior =
+        g.relay.connected || (g.following() && length(pos - g.eye()) > (g.mode == Mode::Drone ? .001 : .45));
     x = right(p.yaw);
     z = forward(p.yaw, p.pitch);
     y = x.Cross(z);

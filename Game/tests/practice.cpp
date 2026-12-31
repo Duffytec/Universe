@@ -539,6 +539,26 @@ int main(int argc, char** argv) {
         case Exercise::MarsDusk:
             check(g.onMars() && g.luna.landed && g.mode==Mode::Foot && g.localLight().y<.15,"Mars dusk");
             break;
+        case Exercise::CourierYard: {
+            auto start = g.body.pos;
+            check(g.atYard() && g.relay.connected && !g.relay.enabled, "local consent");
+            c.move = 1.;
+            move(65);
+            check(g.relay.z >= 2 && flat(start, g.body.pos) < .01, "manual courier");
+            break;
+        }
+        case Exercise::StreetScan:
+            check(g.freeDrive && g.roadSeat() && g.roadSkin().survey(), "inspection lab");
+            break;
+        case Exercise::ValleySurvey:
+            check(g.freeDrive && g.mode == Mode::Drone, "survey lab");
+            break;
+        case Exercise::NightWatch:
+            check(g.freeDrive && g.roadSeat() && g.kit.mode == FieldKit::LowLight, "night lab");
+            break;
+        case Exercise::Woodland:
+            check(g.freeDrive && g.roadSeat() && length(g.car.pos) > 5000., "forest laboratory");
+            break;
         case Exercise::RelayDrive:
             check(g.freeDrive && g.mode == Mode::Foot && g.traffic.available(3), "relay start");
             break;

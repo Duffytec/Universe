@@ -24,7 +24,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1849;
+constexpr int lastScene = 1858;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -213,6 +213,28 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1850 && n <= 1858) {
+        startExercise(g, Exercise(int(Exercise::CourierYard) + std::max(0, n - 1854)));
+        g.toastTime = 0.;
+        auto& a = g.relay;
+        if (n == 1851)
+            a.set(Relay::Route);
+        if (n >= 1852 && n <= 1854) {
+            a.set(Relay::Learn);
+            a.chase = n == 1853;
+            for (int i = 0; i < 1376; ++i)
+                a.step(.25);
+            if (n == 1854)
+                a.set(Relay::Evaluate);
+        }
+        if (n == 1855 || n == 1856)
+            g.kit.trail(98701 + n, n == 1856 ? 3 : 1,
+                        g.mode == Mode::Drone ? g.drone.pos.y - g.body.pos.y : 0.);
+        if (n < 1855)
+            for (int i = 0; i < 139; ++i)
+                g.step({});
+        return g;
+    }
     if (n >= 1845 && n <= 1849) {
         startSurvey(g, n == 1845 ? 0 : n == 1849 ? 5 : 1, true);
         g.freeDrive = true;
@@ -3960,7 +3982,12 @@ struct Controller {
             chosen == int(Exercise::Backstreet) || chosen == int(Exercise::Country))
             ++visits;
         ui.drill.begin(Exercise(chosen), game, ui.road);
-        if (chosen == int(Exercise::BusStop)) {
+        if (chosen == int(Exercise::StreetScan) || chosen == int(Exercise::ValleySurvey)) {
+            const bool drone = chosen == int(Exercise::ValleySurvey);
+            game.kit.trail(++shutters, drone ? 3 : 1, drone ? game.drone.pos.y - game.body.pos.y : 0.);
+        } else if (chosen == int(Exercise::CourierYard)) {
+            game.toastTime = 0.;
+        } else if (chosen == int(Exercise::BusStop)) {
             ui.streetPick = true;
             ui.roadFailed = -100.;
             roadSearch.submit(game.car.pos, forward(game.car.yaw), ui.drill.target, false, true, false, &game,
@@ -4018,6 +4045,16 @@ struct Controller {
                ui.printer.active || ui.title || ui.map || ui.paused || game.factory;
     }
     void loadDesign(const fs::path& file) {
+        if (game.relay.connected || file.extension() == ".relay") {
+            if (!game.relay.connected)
+                game.say("在港区按 Q 接管配送机器人后拖入模型");
+            else if (file.extension() != ".relay")
+                game.say("请拖入 .relay 参数文件");
+            else
+                game.say(game.relay.importWeights(file) ? "已载入策略    I 测试    L 继续训练"
+                                                        : "模型参数无效，已保留当前策略");
+            return;
+        }
         if (ui.garage.active) {
             ui.garage.active = false;
             cursor();
@@ -4074,7 +4111,9 @@ struct Controller {
     }
     bool measuring() const { return !menu() && game.sensing() && game.kit.hold; }
     bool rotated = false;
-    bool pointer() const { return menu() || game.atPanel() || flightPointer() || measuring(); }
+    bool pointer() const {
+        return game.relay.connected || menu() || game.atPanel() || flightPointer() || measuring();
+    }
     void setLever(double amount) {
         if (!flightPointer())
             return;
@@ -4473,7 +4512,113 @@ struct Controller {
             game.say(l.axes.hold ? "SAS    稳定" : "SAS    关闭    松杆保留角速度");
         }
     }
+    void toggleRelay() {
+        auto& a = game.relay;
+        // Different players can sample different first rollouts without
+        // collecting a device ID or sending a seed in an exported update.
+        if (!a.enabled && !a.episodes && a.seed == 5731u)
+            a.seed ^= uint32_t(std::chrono::steady_clock::now().time_since_epoch().count());
+        a.set(a.enabled ? Relay::Manual : Relay::Learn);
+    }
+    void exportRelay() {
+        if (!game.relay.episodes) {
+            game.say("尚无完整训练结果    L 开始训练");
+            return;
+        }
+        auto file =
+            path.parent_path() /
+            ("relay-" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count()) + ".json");
+        game.say(game.relay.write(file) ? "梯度已导出到存档目录" : "导出失败");
+    }
+    bool yardKey(int k) {
+        auto& bot = game.relay;
+        if (!bot.connected) {
+            if (k != GLFW_KEY_Q || menu() || !game.atYard() || game.sensing() || ui.guided || ui.choosing() ||
+                tideJob.waiting())
+                return false;
+            bot.connected = true;
+            bot.chase = false;
+            ui.hidden = false;
+            game.toastTime = 0.;
+            cursor();
+            return true;
+        }
+        if (k >= yardCell && k < yardCell + Relay::cells) {
+            if (!bot.destination(k - yardCell))
+                game.say("请选择空闲格");
+            else
+                game.toastTime = 0.;
+            return true;
+        }
+        switch (k) {
+        case GLFW_KEY_F6:
+        case GLFW_KEY_F11:
+        case GLFW_KEY_F4:
+        case GLFW_KEY_F8:
+        case GLFW_KEY_F2:
+            return false;
+        case GLFW_KEY_F5:
+            store(true);
+            break;
+        case GLFW_KEY_F9:
+            resume();
+            cursor();
+            break;
+        case GLFW_KEY_Q:
+        case GLFW_KEY_ESCAPE:
+            bot.connected = bot.chase = false;
+            bot.queued = -1;
+            if (bot.testing)
+                bot.set(Relay::Manual);
+            if (bot.enabled)
+                game.say("本地训练继续    L 停止    Q 查看");
+            else if (bot.automatic)
+                game.say("自动配送继续    Q 查看");
+            else
+                game.toastTime = 0.;
+            cursor();
+            break;
+        case GLFW_KEY_W:
+        case GLFW_KEY_UP:
+            bot.steer(2);
+            break;
+        case GLFW_KEY_S:
+        case GLFW_KEY_DOWN:
+            bot.steer(3);
+            break;
+        case GLFW_KEY_D:
+        case GLFW_KEY_RIGHT:
+            bot.steer(0);
+            break;
+        case GLFW_KEY_A:
+        case GLFW_KEY_LEFT:
+            bot.steer(1);
+            break;
+        case GLFW_KEY_TAB:
+            bot.chase = !bot.chase;
+            break;
+        case GLFW_KEY_SPACE:
+            bot.set(Relay::Manual);
+            bot.queued = -1;
+            break;
+        case GLFW_KEY_J:
+            bot.set(bot.automatic ? Relay::Manual : Relay::Route);
+            break;
+        case GLFW_KEY_L:
+            toggleRelay();
+            break;
+        case GLFW_KEY_I:
+            bot.set(bot.testing ? Relay::Manual : Relay::Evaluate);
+            break;
+        case GLFW_KEY_F7:
+            exportRelay();
+            break;
+        }
+        return true;
+    }
     void key(int k) {
+        if (!ui.title && (game.relay.connected || k == GLFW_KEY_Q) && yardKey(k))
+            return;
         if (ui.vehicles.active) {
             if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_BACKSPACE || k == GLFW_KEY_1)
                 finishPick(0);
@@ -5963,20 +6108,11 @@ struct Controller {
             game.command(Command::Recall);
             break;
         case GLFW_KEY_L:
-            game.relay.enabled = !game.relay.enabled;
+            toggleRelay();
             game.say(game.relay.enabled ? "港区配送机器人   /   本地训练开启，无上传" : "已关闭本地训练");
             break;
         case GLFW_KEY_F7:
-            if (!game.relay.episodes)
-                game.say("尚无训练结果   /   港区按 L 启动");
-            else
-                game.say(
-                    game.relay.write(
-                        path.parent_path() /
-                        ("relay-" +
-                         std::to_string(std::chrono::system_clock::now().time_since_epoch().count()) + ".json"))
-                        ? "梯度已导出到存档目录"
-                        : "导出失败");
+            exportRelay();
             break;
         case GLFW_KEY_F2:
             ui.hidden = !ui.hidden;
@@ -6478,6 +6614,8 @@ struct Controller {
         glfwSetScrollCallback(win, [](GLFWwindow* w, double, double y) {
             auto& ctl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
             auto& ui = ctl.ui;
+            if (ctl.game.relay.connected)
+                return;
             if (ui.vehicles.active) {
                 if (y)
                     ui.vehicles.cycle(y > 0. ? -1 : 1);

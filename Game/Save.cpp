@@ -24,7 +24,8 @@ bool Game::save(const fs::path& path, bool verify) const {
                                 [](auto& w) { return w.surface < -45. || w.surface > 55.; });
     bool damaged =
         std::any_of(panels.begin(), panels.end(), [](const Bodywork& car) { return car.peak() != 0; });
-    int version = traffic.fleet.customized()         ? 41
+    int version = relay.recorded()                   ? 42
+                  : traffic.fleet.customized()       ? 41
                   : !work.library.empty()            ? 40
                   : (nearMars() || marsSurvey >= 0.) ? 39
                   : !traffic.fleet.marks.empty()     ? 38
@@ -108,6 +109,8 @@ bool Game::save(const fs::path& path, bool verify) const {
     }
     if (version >= 38)
         traffic.fleet.saveMarks(f);
+    if (version >= 42)
+        relay.save(f);
     traffic.save(f);
     f << "MOTORS " << quad.stopped << '\n';
     f << "FIELD ";
@@ -232,7 +235,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 41))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 42))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -481,6 +484,8 @@ bool Game::load(const fs::path& path) {
             if (!valid(a.car.skin.key))
                 return false;
     }
+    if (v >= 42 && !g.relay.load(f))
+        return false;
     if (v >= 23 && !g.traffic.load(f))
         return false;
     if (v >= 24 && (!(f >> tag >> g.quad.stopped) || tag != "MOTORS" || (g.quad.stopped && !g.quad.live)))

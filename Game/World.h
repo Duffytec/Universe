@@ -309,6 +309,10 @@ struct Sea;
 struct Game {
     Game();
     Relay relay;
+    bool atYard() const {
+        return phase == Phase::Ground && mode == Mode::Foot && !site() && !ski.on &&
+               flat(body.pos, {3., 0., -12.}) < 90. && !factory;
+    }
     Workshop work;
     Neighbours nearby;
     Immersion swim;

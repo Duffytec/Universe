@@ -626,10 +626,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
     if (g.relay.enabled && !space && onFoot && (!g.site() || ui.expanded())) {
         int offset = ui.perf ? 34 : -67;
         panel(24, 166 + offset, 276, 59);
-        text(g.site() || g.phase != Phase::Ground || flat(g.active().pos, {3, 0, -12}) >= 55.
-                 ? "本地训练   /   暂离港区"
-                 : "本地训练   /   配送机器人",
-             38, 181 + offset, 15, aqua);
+        text(g.atYard() ? "本地训练    Q 配送机器人" : "配送机器人    本地训练", 38, 181 + offset, 15, aqua);
         text(fmt("成功 %d / %d   L 停止   F7 导出", g.relay.success, g.relay.episodes), 38, 207 + offset, 14,
              faint);
     }
@@ -643,6 +640,110 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
              163 + dy, 14, faint);
     }
 }
+void Hud::drawYard(const Game& g, const Display&) {
+    auto& r = g.relay;
+    const bool policy = r.enabled || r.testing;
+    auto tint = r.testing ? palette::violet : r.enabled ? gold : aqua;
+    double y = height * .5 - 196., l = 26.;
+    auto base = fade(solid, .87);
+    tile(l, y, 205., 392., base);
+    tile(l, y, 205., 2., tint);
+    text("配送区", l + 18., y + 28., 18., white);
+    text("点击选站", l + 187., y + 28., 14., faint, 1.);
+    double step = 42., top = y + 71.;
+    auto cx = [&](double u) { return l + 39.5 + u * step; };
+    auto cy = [&](double v) { return top + (7. - v) * step; };
+    for (int i = 0; i < Relay::cells; ++i) {
+        int a = i % 4, b = i / 4;
+        double x = cx(a), yy = cy(b);
+        if (!Relay::open(a, b)) {
+            for (int k = -1; k <= 1; ++k)
+                line(x - 11. + std::max(k, 0) * 9, yy + 11. + std::min(k, 0) * 9, x + 11. + std::min(k, 0) * 9,
+                     yy - 11. + std::max(k, 0) * 9, 1.7, gold);
+            continue;
+        }
+        bool over = hotspot(x - step * .5, yy - step * .5, step, step, yardCell + i);
+        tile(x - 19., yy - 19., 38., 38., over ? palette::selected : palette::key);
+        if (i == Relay::id(r.tx, r.tz))
+            diamond(x, yy, 11., aqua);
+        else if (!i || i == r.stop)
+            circle(x, yy, 7., faint, 1.6);
+        else
+            dot(x, yy, 1.8, lineColor);
+    }
+    std::array<int, Relay::cells> path;
+    int count = r.path(path);
+    if (!policy) {
+        double x = cx(r.x), yy = cy(r.z);
+        for (int i = 0; i < count; ++i) {
+            double u = cx(path[i] % 4), v = cy(path[i] / 4);
+            line(x, yy, u, v, 2., fade(aqua, .59));
+            x = u;
+            yy = v;
+        }
+    }
+    double u = cx(r.u()), v = cy(r.v());
+    dot(u, v, 8., r.bump > 0. ? palette::alarm : white);
+    line(u, v, u + 14. * sin(r.yaw()), v - 14. * cos(r.yaw()), 2.4, white);
+    tile(l, 24., 216., 62., base);
+    dot(l + 19., 55., 4., tint);
+    auto status = r.enabled ? "本地训练" : r.testing ? "策略测试" : r.automatic ? "自动配送" : "手动配送";
+    text(status, l + 35., 54., 18., white);
+    text(fmt("%c%02d", 'A' + r.tx, r.tz + 1), l + 196., 54., 21., aqua, 1.);
+    double edge = width - 26.;
+    auto action = [&](double a, double b, double w, int code, const char* hot, const char* name, bool active) {
+        bool over = hotspot(a, b, w, 41., code);
+        tile(a, b, w, 41., active ? tint : over ? palette::selected : base);
+        text(hot, a + 14., b + 19.5, 15., active ? solid : faint);
+        text(name, a + w - 14., b + 19.5, 15.5, active ? solid : white, 1.);
+    };
+    action(edge - 103., 24., 103., GLFW_KEY_Q, "Q", "退出", false);
+    double x = edge - 244.;
+    if (policy || r.episodes || r.weights != Relay::Features{}) {
+        double b = y;
+        tile(x, b, 244., 297., base);
+        tile(x, b, 244., 2., tint);
+        text(r.testing ? "测试送达" : "训练送达", x + 17., b + 27., 16., faint);
+        text(fmt("%d / %d", r.testing ? r.passed : r.success, r.testing ? r.trials : r.episodes), edge - 17.,
+             b + 27., 16., white, 1.);
+        for (int i = 0; i < Relay::recent; ++i) {
+            int bit = Relay::recent - i - 1;
+            auto c = bit >= r.episodes ? lineColor : (r.wins >> bit & 1) ? aqua : palette::alarm;
+            tile(x + 18. + i * 6.52, b + 50., 4.35, 11., c);
+        }
+        text("最近 32 轮训练", x + 17., b + 80., 13., faint);
+        text("仅本机", edge - 17., b + 80., 13., aqua, 1.);
+        constexpr const char* desc[] = {"靠近", "受阻", "直行", "折返"};
+        for (int i = 0; i < 4; ++i) {
+            double t = b + 118. + 27. * i;
+            text(desc[i], x + 17., t, 15., white);
+            double a = x + 116., delta = r.weights[i] * 12.;
+            tile(a - 48., t - 1., 96., 2., lineColor);
+            tile(a - 1., t - 6., 2., 12., faint);
+            tile(a + std::min(0., delta), t - 2.5, std::abs(delta), 5., delta >= 0. ? aqua : gold);
+            text(fmt("%+.2f", r.weights[i]), edge - 17., t, 15., white, 1.);
+        }
+        tile(x + 17., b + 223., 210., 1., lineColor);
+        text("拖入 .relay 载入策略", x + 17., b + 243., 13.5, faint);
+        bool over = hotspot(x + 10., b + 255., 224., 41., GLFW_KEY_F7);
+        text("F7   导出上轮梯度", x + 17., b + 274., 15., over ? white : r.episodes ? aqua : faint);
+    }
+    double c = height - 67.;
+    action(l, c, 150., GLFW_KEY_TAB, "Tab", r.chase ? "俯视" : "跟随", false);
+    action(edge - 384., c, 122., GLFW_KEY_J, "J", "自动配送", r.automatic);
+    action(edge - 253., c, 122., GLFW_KEY_L, "L", "本地训练", r.enabled);
+    action(edge - 122., c, 122., GLFW_KEY_I, "I", "策略测试", r.testing);
+    controls("WASD  接管      空格  停车", height - 46.);
+    notification(g, 100.);
+    std::string note = r.bump > 0.     ? "前方受阻"
+                       : r.flash > .24 ? "送达"
+                       : policy        ? fmt("本轮  %d / %d 步", r.steps, Relay::horizon)
+                                       : fmt("已送达  %d    剩余  %d 步", r.delivered, count);
+    double span = measure(note, 15.) + 39.;
+    tile(width * .5 - span * .5, 29., span, 33., base);
+    text(note, width * .5, 45., 15., r.bump > 0. ? gold : white, .5);
+}
+
 void Hud::drawMap(const Game& g, const Catalog& c, const Display& d) {
     if (g.system == 1)
         engine->loadSky(1, true);
@@ -691,6 +792,8 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
         drawTitle(g, ui);
     else if (g.factory)
         drawFabricator(g, ui);
+    else if (g.relay.connected)
+        drawYard(g, ui);
     else if (g.atPanel())
         drawConsole(g, ui);
     else if (ui.livePlot(g)) {

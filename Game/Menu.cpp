@@ -100,8 +100,8 @@ void Hud::drawPractice(const Display& u) {
         line(left, 54., left + 6., 54. + d * 6., 1.85, back ? ice : white);
     text("主菜单", left + 21, 53., 16., back ? ice : white);
     text("Esc", left + 88, 53., 14., muted);
-    const char* tabs[exerciseGroups] = {"地表", "航天", "深空", "桥路", "港区", "长途", "街巷",
-                                        "近郊", "地貌", "城市", "车流", "远征", "火星", "试驾"};
+    const char* tabs[exerciseGroups] = {"地表", "航天", "深空", "桥路", "港区", "长途", "街巷", "近郊",
+                                        "地貌", "城市", "车流", "远征", "火星", "试驾", "感知"};
     const double cell = std::min((edge - left) / exerciseGroups, 86.);
     for (int j = 0; j < exerciseGroups; j++) {
         double xx = left + cell * j;

@@ -276,6 +276,8 @@ void Hud::legend(const Game& g, const Display& ui, double y) {
         s = "Y 等浪    R 回收    T 快进    E 交互    V 无人机    M 地图";
     else if (g.system == 2)
         s = "E 采样    C 勘探车    V 无人机    M 地图    I 打印";
+    else if (g.atYard())
+        s = "E 交互    Q 配送机器人    I 打印    K 采集    C 汽车    V 无人机    M 地图";
     else if (g.mode == Mode::Foot)
         s = g.stage >= 2 ? "E 交互    I 打印    K 采集    C 汽车    V 无人机    P 雪岭    M 地图"
             : g.stage    ? "E 交互    I 打印    K 采集    C 汽车    P 雪岭    M 地图"

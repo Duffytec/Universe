@@ -4947,14 +4947,24 @@ void Scene::update(const Game& g, bool exterior) {
                 wreck(donor, i, length(eye - nodes[i].pos));
             }
         const auto& courier = g.relay;
-        double alpha = smooth(courier.fraction);
-        V p(1.65 + .99 * (courier.px + (courier.x - courier.px) * alpha), 0.,
-            -8. - courier.pz - (courier.z - courier.pz) * alpha);
+        V p{1.65 + .99 * courier.u(), 0., -8. - courier.v()};
         if (length(p - eye) < 99.) {
-            Model bot(moving, p + Y * .042, pi);
-            porter(bot, courier.enabled);
+            Model bot(moving, p + Y * .042, courier.yaw());
+            porter(bot, courier.mode() != Relay::Manual || courier.connected);
+            if (courier.connected && (courier.automatic || courier.mode() == Relay::Manual)) {
+                std::array<int, Relay::cells> path;
+                int count = courier.path(path);
+                V a{1.65 + .99 * courier.x, .066, -8. - courier.z};
+                for (int i = 0; i < count; ++i) {
+                    V b{1.65 + .99 * (path[i] % 4), .066, -8. - path[i] / 4};
+                    V d = b - a;
+                    m.box((a + b) * .5, {.04 + .58 * std::abs(d.x), .012, .04 + .58 * std::abs(d.z)}, pewter,
+                          Light);
+                    a = b;
+                }
+            }
+            m.box({1.65 + .99 * courier.tx, .063, -8. - courier.tz}, {.66, .03, .66}, mint, Light);
         }
-        m.box({1.65 + .99 * courier.tx, .063, -8. - courier.tz}, {.66, .03, .66}, mint, Light);
         for (const auto& v : g.ferries().ships) {
             Model ferry(moving, v.centre);
             ferry.u = v.x;

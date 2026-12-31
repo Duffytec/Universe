@@ -268,6 +268,12 @@ V Game::eye() const {
     return body.pos + V(0, 1.7 + .035 * sin(bob), 0);
 }
 Pilot Game::observer() const {
+    if (relay.connected) {
+        V c = V{1.65 + .99 * relay.u(), .28, -8. - relay.v()};
+        if (relay.chase)
+            return {c + V{.92, 1.22, 1.55}, -.536, -.49};
+        return {{3.135, 6.67, -7.69}, 0., -1.116};
+    }
     const auto& a = active();
     if (!following() && sailing())
         return {eye(), wrap(a.yaw + panSurface), std::clamp(a.pitch * .78 + tiltSurface - .458, -1.23, 1.19)};
@@ -1293,7 +1299,20 @@ void Game::fly(const Control& in, double dt) {
         q = core + unit(q - core) * std::max(4000., length(ship.pos - core));
     ship.pos = q;
 }
-void Game::step(const Control& in, double dt) {
+void Game::step(const Control& sampled, double dt) {
+    const Control idle{};
+    const Control& in = relay.connected ? idle : sampled;
+    if (relay.mode() != Relay::Manual || relay.connected || relay.fraction < 1. || relay.flash > 0. ||
+        relay.bump > 0.) {
+        int held = -1;
+        if (relay.connected && relay.mode() == Relay::Manual)
+            held = sampled.move > .4      ? 2
+                   : sampled.move < -.4   ? 3
+                   : sampled.strafe > .4  ? 0
+                   : sampled.strafe < -.4 ? 1
+                                          : -1;
+        relay.step(dt, held);
+    }
     stepHatch(dt);
     if (!in.wait)
         touchdownHold = false;
@@ -1422,8 +1441,6 @@ void Game::step(const Control& in, double dt) {
         traffic.neighbourhood(dt, earth, active().pos, body.pos, remote, speed, ev.yaw, pace);
         patrol.update(dt, earth, active().pos, body.pos, remote);
     }
-    if (!site() && flat(active().pos, {3, 0, -12}) < 55.)
-        relay.step(dt);
     // City tours can cover hundreds of kilometres. The idle operator at
     // the trailhead stays powered while driving the trial car remotely.
     if (!freeDrive && (!touring || !roadSeat()))

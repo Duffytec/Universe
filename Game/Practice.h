@@ -75,6 +75,11 @@ enum class Exercise {
     TimeTrial,
     CameraRun,
     SpotPark,
+    CourierYard,
+    StreetScan,
+    ValleySurvey,
+    NightWatch,
+    Woodland,
     Count
 };
 constexpr bool avenueDrive(Exercise e) {

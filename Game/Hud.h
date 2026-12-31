@@ -97,7 +97,7 @@ struct Hangar {
 constexpr int bindPad = 7360, alignPad = 7364, cyclePad = 7365, flipPad = 7370, settingPad = 7380,
               endPad = 7388;
 constexpr int workStep = 7280, workDrive = 7290;
-constexpr int practiceGroup = 7500, practicePick = 7520, practiceBegin = 7590;
+constexpr int practiceGroup = 7500, practicePick = 7520, practiceBegin = 7599, yardCell = 7600;
 static_assert(practicePick + exerciseCount <= practiceBegin && practiceGroup + exerciseGroups <= practicePick);
 struct Worktable {
     int selection = -1;
@@ -526,6 +526,7 @@ struct Hud {
                 bool chosen = false);
     bool hotspot(double x, double y, double w, double h, int code);
     void dot(double x, double y, double r, Color color, int steps = 20);
+    void drawYard(const Game&, const Display&);
     void drawTransfer(const Game&, const Display&);
     void lunarMap(const Game&, const Display&);
     void lunarDeck(const Game&, const View&, const Display&);

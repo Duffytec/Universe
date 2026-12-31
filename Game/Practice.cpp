@@ -89,6 +89,11 @@ const Activity& activity(Exercise e) {
         {"港区计时", "环线 · 单圈 562 米", "依次通过路标    绿线计时    J 跟线试跑", ""},
         {"跟车航拍", "港区 · 无人机", "鼠标环绕    滚轮调距    跟拍后按 O 接管", ""},
         {"扫描停靠", "上海 · 环扫点云", "点选路面    J 自动停靠    4 重新扫描", ""},
+        {"港区配送", "昼岸 · 配送机器人", "WASD 驾驶    J 自动配送    L 本地训练    I 测试", ""},
+        {"巡检建图", "上海 · 移动激光雷达", "W 起步    5 切换配色    9 冻结测距    8 保存", ""},
+        {"俯视测绘", "上海 · 无人机", "W 前飞    空格 爬升    9 冻结测距    8 保存", ""},
+        {"夜视巡航", "北京 · 车载相机", "W 起步    6 切换通道    7 切换镜头    8 拍摄", ""},
+        {"雨林探路", "亚马孙 · 林地越野", "M 在地图选点    J 自动驾驶    WASD 手动接管", ""},
     };
     static_assert(sizeof(list) / sizeof(list[0]) == exerciseCount);
     return list[std::clamp(int(e), 0, exerciseCount - 1)];
@@ -1459,6 +1464,34 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
         g.thirdPerson = true;
         g.tiltSurface = -.126;
         g.distanceFactor = 1.04;
+        break;
+    case Exercise::CourierYard:
+        g.setFreeDrive(true);
+        g.body = {{.11, .0, -7.26}, .55, -.41};
+        g.body.pos.y = g.floorAt(g.body.pos);
+        g.relay.connected = true;
+        break;
+    case Exercise::StreetScan:
+        startExercise(g, Exercise::AvenueDay);
+        g.setFreeDrive(true);
+        if (auto message = g.chooseRide(MotorSkin::Inspection))
+            throw std::runtime_error(message);
+        break;
+    case Exercise::ValleySurvey:
+        startExercise(g, Exercise::AvenueFlight);
+        g.setFreeDrive(true);
+        break;
+    case Exercise::NightWatch:
+        startExercise(g, Exercise::AvenueNight);
+        g.setFreeDrive(true);
+        g.kit.mode = FieldKit::LowLight;
+        g.kit.mount = 1;
+        break;
+    case Exercise::Woodland:
+        startSurvey(g, 1, true);
+        g.setFreeDrive(true);
+        if (auto message = g.chooseRide(3, {.73, .372, .095}))
+            throw std::runtime_error(message);
         break;
     case Exercise::SpotPark:
         startExercise(g, Exercise::AvenueDay);
