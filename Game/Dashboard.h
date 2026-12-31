@@ -16,12 +16,27 @@ struct Dashboard {
         static_assert(std::size(slope) == Game::coachCount);
         return unit({0., slope[kind], 1.});
     }
+    struct Display {
+        V p;
+        double width, height;
+    };
+    // The open sports car, crossover, sensor car and closed utility shells
+    // have no interior mirror. This monitor is measured from the eye point.
+    static Display monitor(const Game& g) {
+        if (g.roadSkin().sealed()) {
+            bool narrow = g.roadSkin().plant();
+            return {{narrow ? .401 : .508, narrow || g.roadSkin().bus() ? .249 : .191, -.922}, .331, .091};
+        }
+        if (g.coach == 0)
+            return {{.379, .14, -.694}, .242, .07};
+        return {{.38, .149, -.711}, .269, .074};
+    }
     static double backup(const Game& g) {
         if (g.cycling() || g.roadSkin().sealed() || g.coach < 2)
             return 0.;
         // The spoke crosses the line of sight during a bend. Fade a
         // compact speed readout in early and keep it through full lock.
-        return smooth((std::abs(g.wheelAngle) * ratio - .43) / .43);
+        return smooth((std::abs(g.wheelAngle) * ratio - .352) / .369);
     }
     static Dashboard at(const Game& g) {
         const V forwardAxis = forward(g.car.yaw, g.roadPitch + g.motion.pitch);

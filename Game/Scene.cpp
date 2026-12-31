@@ -2156,6 +2156,33 @@ V wheelReadings(const Game& g) {
     return {g.velocity < -.1 ? -speed : speed, g.brakeLights() ? -std::max(.8, std::abs(load)) : load,
             std::max(d.skid, d.intervention)};
 }
+// Factory shells without a physical mirror use a recessed camera monitor.
+// Its support belongs to the cab and obeys the same suspension movement.
+void monitorMount(Model m, const Game& g) {
+    if (!g.roadSkin().sealed() && g.coach >= 2)
+        return;
+    V back = -forward(g.car.yaw, g.roadPitch + g.motion.pitch), axle = right(g.car.yaw);
+    double bank = g.roadBank + g.motion.roll;
+    m.u = axle * cos(bank) + back.Cross(axle) * sin(bank);
+    m.v = back.Cross(m.u);
+    m.w = back;
+    m.p = g.driverEye();
+    auto a = Dashboard::monitor(g);
+    V body{.072, .088, .104}, edge{.203, .225, .248};
+    V joint = a.p - Z * .034;
+    m.gem(a.p - Z * .019, {a.width + .023, a.height + .022, .035}, body);
+    m.gem(joint, {.068, .048, .038}, edge);
+    if (g.roadSkin().sealed()) {
+        double h = g.roadSkin().bus() ? .641 : g.roadSkin().plant() ? .59 : .405;
+        m.rod(joint, {a.p.x, h, a.p.z + .033}, .022, body, Metal, Box);
+    } else {
+        // Stand on the scuttle, with a telescoping stem and a wide foot.
+        V foot = joint - Z * .129 - Y * (g.coach ? .287 : .27);
+        m.rod(joint, foot, .0075, edge);
+        m.rod(foot + Y * .041, foot - Y * .076, .013, body);
+        m.rod(foot - Y * .035, foot - Y * .048, .039, body);
+    }
+}
 void driverCluster(Model m, const Game& g) {
     auto p = Dashboard::at(g);
     m.p = p.centre;
@@ -4917,8 +4944,12 @@ void Scene::update(const Game& g, bool exterior) {
             else
                 roadVehicle(car, g.roadSkin(), live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0.,
                             false, live, flat(ev.pos, eye));
-            if (live && !exterior && !g.cycling() && !g.roadSkin().sealed())
-                driverCluster(car, g);
+            if (live && !exterior && !g.cycling()) {
+                if (!g.roadSkin().sealed())
+                    driverCluster(car, g);
+                if (!g.sensing())
+                    monitorMount(car, g);
+            }
         }
     }
     if (!system && g.streaming()) {

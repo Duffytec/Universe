@@ -25,7 +25,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1932;
+constexpr int lastScene = 1958;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -214,6 +214,17 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1933 && n <= 1958) {
+        int k = (n - 1933) % MotorSkin::Bike;
+        g = scene(1891 + k);
+        double s = n < 1946 ? -1. : 1.;
+        V p =
+            g.car.pos - forward(g.car.yaw) * (g.roadSkin().size().z * .5 + 6.7) + right(g.car.yaw) * (s * 2.62);
+        auto test = bayMotor(p, g.car.yaw, {0., 1., 0.}, 3);
+        test.skin.finish = {.985, .054, .028};
+        g.traffic.fleet.rest.push_back({test, {}});
+        return g;
+    }
     if (n >= 1919 && n <= 1932) {
         g = scene(1893 + (n - 1919) % 7);
         g.wheelAngle = n < 1926 ? .119 : -.191;

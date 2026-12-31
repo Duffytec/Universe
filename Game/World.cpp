@@ -170,7 +170,7 @@ V Game::driverEye() const {
     // Eye anchors transformed with the same chassis rig as the imported meshes.
     static const V seats[] = {{0., .90, -.45},          {-.378, 1.32, -.11},     {-.4142, 1.1755, .4241},
                               {-.3985, 1.3473, .2058},  {-.4101, 1.4447, .4059}, {-.5116, 1.6767, -.4152},
-                              {-.5268, 1.6738, -.5703}, {-.4142, 1.1864, .6648}, {-.4142, 1.2096, .5383}};
+                              {-.5268, 1.6738, -.3673}, {-.4142, 1.1864, .6648}, {-.4142, 1.2096, .5383}};
     static_assert(std::size(seats) == coachCount);
     auto p = seats[coach];
     if (roadSkin().sealed()) {

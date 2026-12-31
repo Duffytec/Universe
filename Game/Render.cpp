@@ -526,7 +526,7 @@ bool View::visible(V c, double r) const {
         double limit = 2. * atan(hypot(sx, sy)) + asin(saturate(r / std::max(r + .00001, length(v))));
         return limit >= pi || d >= length(v) * cos(limit);
     }
-    if (d < -r)
+    if (d < -r || (rear && d > 315. + r))
         return false;
     return std::abs(v.Dot(x)) <= d * sx + r * nx && std::abs(v.Dot(y)) <= d * sy + r * ny;
 }
@@ -725,6 +725,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     post.submit(path, "screen.vert", "post.frag");
     wetPost.submit(path, "screen.vert", "post.frag", false, false, "WET_GLASS");
     showers.submit(path, "shower.vert", "shower.frag");
+    rear.glass.submit(path, "mirror.vert", "mirror.frag");
     glints.submit(path, "glints.vert", "glints.frag");
     sensor.meter.submit(path, "meter.vert", "depth.frag");
     sensor.scan.submit(path, "screen.vert", "scan.frag");
@@ -945,7 +946,8 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
                        &running,      &terrainShadow,     &terrainProgram, &leaves,      &world,
                        &vehicle,      &press.shader,      &shadow,         &shore,       &post,
                        &mist,         &dome.program,      &sensor.scan,    &sensor.lens, &sensor.cloud,
-                       &sensor.meter, &lightPaths.shader, &wetPost,        &showers,     &glints})
+                       &sensor.meter, &lightPaths.shader, &wetPost,        &showers,     &glints,
+                       &rear.glass})
         link(*p);
     for (auto& shader : background.programs)
         link(shader);
@@ -1816,7 +1818,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         if (pass != 2) {
             if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle) {
                 if (&pr == &vehicle)
-                    pr.set("streetDetail", stats.quality);
+                    pr.set("streetDetail", v.rear ? 0 : stats.quality);
                 else
                     pr.set("rainFilm", float(g.rainZone() ? g.rain.film : 0.),
                            int(!pass && !g.sensing()) ? 1.f : 0.f);
@@ -1832,7 +1834,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                        localMap ? float(townAxis.z) : 0.f);
             }
             if (&pr == &world) {
-                pr.set("streetDetail", stats.quality);
+                pr.set("streetDetail", v.rear ? 0 : stats.quality);
                 pr.set("crossingTime", float(fmod(g.earth, 48.)));
                 for (int i = 0; i < 2; ++i) {
                     glActiveTexture(GL_TEXTURE8 + i);
@@ -1874,7 +1876,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             }
             if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle) {
                 if (&pr == &vehicle)
-                    pr.set("streetDetail", stats.quality);
+                    pr.set("streetDetail", v.rear ? 0 : stats.quality);
                 pr.set("streetLamps", lamps);
                 if (lamps) {
                     glUniform4fv(pr.get("streetCars[0]"), lamps * 2, motors.data());
@@ -1914,7 +1916,11 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     // Screen-space radius. Mirrors and the orthographic sun buffer use
     // their own pixel footprints. Cockpit and inspection keep full geometry.
     const double pixels = pass == 2 ? .5 * shade.w / std::max(.01, shadowExtent.x)
-                                    : .5 * (pass == 1 ? reflection.h : primary.h) / std::max(.01, v.sy);
+                                    : .5 *
+                                          (pass == 1 ? reflection.h
+                                           : v.rear  ? rear.feed.h
+                                                     : primary.h) /
+                                          std::max(.01, v.sy);
     const double scale2 = 4. * pixels * pixels;
     auto detailFor = [&](int k, V p, double radius) -> Detail* {
         if (adaptiveMeshes && k >= Sedan && pass != 3 && (reduced[k][0].count || reduced[k][1].count)) {
@@ -1992,7 +1998,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         staticCity = flat(v.pos, initial) > 718. &&
                      cityDraw.prepare(s.urban.parts.data(), s.urban.parts.size(), s.urban.serial, mesh[Box]);
         StreetSight view;
-        if (!pass && useSight && eyeDepth < .0)
+        if (!pass && !v.rear && useSight && eyeDepth < .0)
             view.prepare(s.urban, v);
         for (auto& block : s.urban.blocks) {
             if (block.shape == Cable && pass != 0)
@@ -2033,7 +2039,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                     if (pass == 2 && length(p - lightCenter) > shadowExtent.x * 1.74 + radius)
                         continue;
                     // Static windows do not need the pixel budget of a flying cockpit.
-                    double scale = pass ? .34 : stats.quality == 2 ? .632 : stats.quality == 1 ? .478 : .287;
+                    double scale = pass || v.rear       ? .34
+                                   : stats.quality == 2 ? .632
+                                   : stats.quality == 1 ? .478
+                                                        : .287;
                     submit(block.shape, obj, p, radius * scale);
                 }
             } else {
@@ -2250,7 +2259,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     if (models)
         world.use();
-    if (!pass)
+    if (!pass && !v.rear)
         mark(GpuMarkers::Solids);
     if (g.streaming() && pass != 3) {
         // In dense woodland, the visible crowns cover most of the floor.
@@ -2259,10 +2268,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             bindPass(pass == 2 ? terrainShadow : terrainProgram);
             drawLand(g, v, pass, lx, ly);
         };
-        const bool canopy = !pass && !g.site() && grove.stands.size() >= 285;
+        const bool canopy = !pass && !v.rear && !g.site() && grove.stands.size() >= 285;
         if (!canopy) {
             groundPass();
-            if (!pass)
+            if (!pass && !v.rear)
                 mark(GpuMarkers::Terrain);
         }
         if (!s.plants.empty() || (!pass && !grove.stands.empty())) {
@@ -2411,7 +2420,8 @@ void Render::drawLand(const Game& g, const View& v, int pass, V lx, V ly) {
             if (pass == 1)
                 p.y = 2. * waterline - p.y;
             if (!v.visible(p, tile.radius) ||
-                length(v.pos - p) > (pass == 1                                    ? 680.
+                length(v.pos - p) > (v.rear                                       ? 330.
+                                     : pass == 1                                  ? 680.
                                      : !g.site() && !g.powered() && !g.entering() ? 21100.
                                                                                   : 2220.) +
                                         tile.radius)
@@ -2800,10 +2810,12 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
             ++stats.calls;
     } else if (background.hemisphere && glfwGetTime() - background.seen > 6.)
         background.release();
+    rear.capture(*this, g, v);
     primary.bind();
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (ground) {
         geometry(g, v, 0);
+        rear.display(*this, v);
         if (queryWater)
             waterfront.issue(v, w, h, blank, shore, stats);
         mark(GpuMarkers::Canopy);

@@ -69,7 +69,7 @@ struct TargetBuffer {
     ~TargetBuffer();
 };
 struct View {
-    bool exterior = false, spherical = false;
+    bool exterior = false, spherical = false, rear = false;
     V pos, x, y, z;
     double sx, sy, nx, ny;
     View(const Game& g, int width, int height, const Pilot* camera = nullptr);
@@ -179,6 +179,24 @@ struct Render {
         void release();
         ~Sensor();
     } sensor;
+    // A small shared image for all the mirrors in the active seat. It has
+    // its own depth buffer; the main camera and instrument feed never
+    // share an attachment or need a pixel readback.
+    struct Rear {
+        Program glass;
+        TargetBuffer feed;
+        struct Pane {
+            V centre, dx, dy;
+            float direction, radius;
+        };
+        std::array<Pane, 3> panes{};
+        int count = 0, model = -1;
+        uint64_t updates = 0;
+        V pos{}, axis{};
+        double time = -1., earth = -1.;
+        void capture(Render&, const Game&, const View&);
+        void display(Render&, const View&) const;
+    } rear;
     Program showers, wetPost, glints;
     bool wetFrame = false;
     Program world, vehicle, shadow, shore, post, terrainProgram, terrainShadow, mist, leaves, jet, rotor, spray,
