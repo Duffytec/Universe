@@ -538,5 +538,6 @@ GLuint texture(GLint internal, GLenum type, GLenum format, int w, int h, const v
 void sample(int slot, GLuint tex);
 void bindRays(GLuint tex);
 void setRayFrame(const Program& program);
+void renderToVertexTexture();
 void checkGL(const char* where);
 } // namespace tide

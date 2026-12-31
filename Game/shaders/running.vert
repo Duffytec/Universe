@@ -18,5 +18,7 @@ void main(){
     radius=lamp.w;
     vec2 quad=vec2((gl_VertexID&1)*2-1, (gl_VertexID>>1)*2-1);
     offset=quad*(5.+4.31*radius);
-    gl_Position=vec4(lamp.xy+offset*pixelSize,0.,1.);
+    // A fully occluded emitter must not rasterize a quad, even on
+    // fixed-point targets using dithering and additive blending.
+    gl_Position=lamp.z-z>=skin+.096 ? vec4(2.,2.,2.,1.) : vec4(lamp.xy+offset*pixelSize,0.,1.);
 }

@@ -18,6 +18,21 @@
 
 #include "RangeDeck.h"
 namespace tide {
+void renderToVertexTexture() {
+    // llvmpipe 26 can fetch last frame's depth in a vertex shader after an
+    // FBO switch. The fragment sampler already observes the new image.
+    // Explicitly order the affected resources only on that software path.
+    static const bool software = [] {
+        const auto* id = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+        return id && std::strstr(id, "llvmpipe");
+    }();
+    if (!software)
+        return;
+    if ((GLEW_VERSION_4_2 || GLEW_ARB_shader_image_load_store) && glMemoryBarrier)
+        glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
+    else if ((GLEW_VERSION_4_5 || GLEW_ARB_texture_barrier) && glTextureBarrier)
+        glTextureBarrier();
+}
 void checkGL(const char* where) {
     auto e = glGetError();
     if (e != GL_NO_ERROR)

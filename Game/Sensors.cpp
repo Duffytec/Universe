@@ -429,6 +429,7 @@ void Render::Sensor::sample(const Game& g, const View& v, const TargetBuffer& sr
                              GL_STREAM_READ);
         }
         glBindVertexArray(blank);
+        renderToVertexTexture();
         meter.use();
         bindSensor(0, src.depth);
         meter.set("depthMap", 0);
@@ -530,6 +531,8 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
             glBindVertexArray(blank);
             glDrawArrays(GL_TRIANGLES, 0, 3);
             ++stats.calls;
+            if (k.lidar())
+                renderToVertexTexture();
             ++frame.captured;
         }
         if (save && frame.complete()) {

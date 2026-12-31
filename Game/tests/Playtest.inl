@@ -132,6 +132,9 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         grid.link();
         grid.use();
         PlanetMaps::assign(grid);
+        // Even with rasterization disabled, Mesa validates all sampler types
+        // at draw time. Match the sky's array binding for Kerr rays.
+        setRayFrame(grid);
         grid.frame("camera", {1, 0, 0}, {0, 1, 0}, {0, 0, -1});
         grid.set("fov", 1.f, 1.f);
         grid.set("eye", V{});
@@ -618,7 +621,9 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             do {
                 paint();
                 app.tideJob.poll(g,glfwGetTime());
-                require(glfwGetTime()<until,"async surge timeout");
+                // Software GL can compile the ocean during paint(). Only
+                // time out a job which is still waiting after the poll.
+                require(!app.tideJob.running() || glfwGetTime()<until,"async surge timeout");
             } while (app.tideJob.running());
         };
         app.key(GLFW_KEY_Y);

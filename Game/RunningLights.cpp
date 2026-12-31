@@ -54,6 +54,7 @@ void Render::runningLights(const Game& g, const View& v, double daylight) {
         if (!used)
             return;
         if (!drawing) {
+            renderToVertexTexture();
             primary.bindColorOnly();
             glBindVertexArray(blank);
             glDepthMask(GL_FALSE);
@@ -159,6 +160,8 @@ void Render::runningLights(const Game& g, const View& v, double daylight) {
         }
     }
     if (rays) {
+        if (!drawing)
+            renderToVertexTexture();
         primary.bindColorOnly();
         glBindVertexArray(blank);
         glDepthMask(GL_FALSE);
