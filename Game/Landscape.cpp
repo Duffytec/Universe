@@ -4,6 +4,7 @@
 #include "Promenade.h"
 #include "World.h"
 #include <chrono>
+#include <climits>
 #include <stdexcept>
 #include <utility>
 #include <thread>
@@ -408,16 +409,51 @@ Prop vegetation(int i, int j) {
     return item;
 }
 bool fieldObstacle(V p, double r) {
-    if (rangeToCity(p.x, p.z) < 36. || developed(p.x, p.z, .62))
+    if (rangeToCity(p.x, p.z) < 36.)
         return false;
+    // Eight-metre vegetation cells are immutable after loading the biome
+    // tables. A fixed per-thread window avoids re-sampling land cover,
+    // elevation and settlements for every tyre, bumper and steering probe.
+    struct Cell {
+        int i = INT_MAX, j = 0;
+        V pos{};
+        double top = 0., radius = 0.;
+    };
+    static constexpr unsigned side = 16;
+    struct Window {
+        std::array<Cell, side * side> cells;
+        bool loaded = false;
+    };
+    thread_local Window window;
+    if (!window.loaded) {
+        int w, h;
+        if (elevationData(w, h)) {
+            for (auto& c : window.cells)
+                c.i = INT_MAX;
+            window.loaded = true;
+        }
+    }
     double pad = r + 1.34;
     for (int j = int(floor((p.z - pad) / 8.)); j <= int(floor((p.z + pad) / 8.)); ++j)
         for (int i = int(floor((p.x - pad) / 8.)); i <= int(floor((p.x + pad) / 8.)); ++i) {
-            Prop q = vegetation(i, j);
-            if (q.type == Prop::None || q.type == Prop::Shrub || p.y + 1.91 < q.p.y || p.y >= q.p.y + q.height)
+            auto& c = window.cells[(unsigned(j) % side) * side + unsigned(i) % side];
+            if (c.i != i || c.j != j) {
+                Prop q = vegetation(i, j);
+                c.i = i;
+                c.j = j;
+                c.radius = q.type == Prop::None || q.type == Prop::Shrub
+                               ? 0.
+                               : q.height * (q.type == Prop::Boulder ? .68 : .025);
+                c.pos = q.p;
+                c.top = q.p.y + q.height;
+            }
+            if (c.radius <= 0. || p.y + 1.91 < c.pos.y || p.y >= c.top)
                 continue;
-            if (flat(p, q.p) < r + q.height * (q.type == Prop::Boulder ? .68 : .025))
-                return true;
+            double x = p.x - c.pos.x, z = p.z - c.pos.z, gap = r + c.radius;
+            // Road cuttings can suppress an obstacle. The exact road test
+            // is needed only when a solid actually intersects the footprint.
+            if (x * x + z * z < gap * gap)
+                return !developed(p.x, p.z, .62);
         }
     return false;
 }

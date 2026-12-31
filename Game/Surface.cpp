@@ -150,18 +150,54 @@ constexpr double meanDepth = 88., pulse = breakerInterval, closestAt = 48.;
 double cycle() {
     return nightPeriod / nightRatio;
 }
+// Repeated chassis and obstacle probes usually fall into the same few
+// triangles. Cache the exact double at each lattice corner, never the
+// interpolated answer. Bridge deck, ground below, and different planets
+// have distinct keys. Each simulation thread uses 16 KiB with no locks.
+struct ContactGrid {
+    struct Entry {
+        uint64_t key;
+        double height;
+    };
+    static constexpr unsigned side = 32;
+    std::array<Entry, side * side> cells{};
+    bool loaded = false;
+    double at(int site, int i, int j, bool bed) {
+        constexpr unsigned mask = (1u << 26) - 1;
+        unsigned kind = 1 + unsigned(site) * 2 + unsigned(bed);
+        uint64_t key = (uint64_t(kind) << 52) | (uint64_t(unsigned(i) & mask) << 26) | (unsigned(j) & mask);
+        auto& old = cells[((unsigned(j) % side) * side + unsigned(i) % side) ^ (kind * 87 % (side * side))];
+        if (old.key == key)
+            return old.height;
+        // The alpine footprint can sample its own lattice recursively.
+        // Commit both fields only after the nested lookup has finished.
+        double h = knot(site, i * spacing, j * spacing, bed);
+        old = {key, h};
+        return h;
+    }
+};
 double sampledHeight(int site, double x, double z, bool bed) {
     if (!site && portDeck(x, z))
         return 0.;
     if (!site && Esplanade::covers(x, z))
         return Esplanade::height(x, z);
-    double a = spacing * floor(x / spacing), b = spacing * floor(z / spacing);
-    double u = (x - a) / spacing, v = (z - b) / spacing;
-    if (u == 0. && v == 0.)
+    if (!(std::abs(x) < 6.e7 && std::abs(z) < 6.e7) || site < 0 || site > 4)
         return knot(site, x, z, bed);
-    double h0 = knot(site, a + spacing, b, bed), h1 = knot(site, a, b + spacing, bed);
-    return u + v <= 1 ? (1. - u - v) * knot(site, a, b, bed) + u * h0 + v * h1
-                      : (u + v - 1) * knot(site, a + spacing, b + spacing, bed) + (1. - v) * h0 + (1. - u) * h1;
+    thread_local ContactGrid cache;
+    if (!cache.loaded) {
+        int w, h;
+        if (elevationData(w, h)) {
+            cache.cells.fill({});
+            cache.loaded = true;
+        }
+    }
+    int i = int(floor(x / spacing)), j = int(floor(z / spacing));
+    double u = (x - i * spacing) / spacing, v = (z - j * spacing) / spacing;
+    if (u == 0. && v == 0.)
+        return cache.at(site, i, j, bed);
+    double h0 = cache.at(site, i + 1, j, bed), h1 = cache.at(site, i, j + 1, bed);
+    return u + v <= 1. ? (1. - u - v) * cache.at(site, i, j, bed) + u * h0 + v * h1
+                       : (u + v - 1.) * cache.at(site, i + 1, j + 1, bed) + (1. - v) * h0 + (1. - u) * h1;
 }
 } // namespace
 double earthFloor(double x, double z) {
