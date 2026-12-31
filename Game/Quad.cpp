@@ -89,17 +89,18 @@ void Quad::select(Mode how, const Pilot& drone) {
 void Game::changeQuad(int delta) {
     if (mode != Mode::Drone || !delta)
         return;
-    // A parked exchange or a fresh hand launch at the operator. Never
-    // change mass, momentum and rotor clearance in the middle of flight.
+    // A campaign exchange requires a safe landing or hand launch. In
+    // free flight the new craft inherits the current pose and velocity.
     const bool parked = quadTouchdown() && quad.stopped && quad.rpm() < 325.;
     const bool launch = !quad.stopped && length(drone.pos - body.pos) < 4.5 && length(quad.velocity) < .52 &&
                         quad.mode == Quad::Height;
-    if (!parked && !launch) {
+    bool flying = freeDrive && !parked && quad.live;
+    if (!parked && !launch && !flying) {
         say("靠近角色悬停或落地停桨后换机");
         return;
     }
     const auto next = Quad::Platform((int(quad.type) + Quad::Count + (delta > 0 ? 1 : -1)) % Quad::Count);
-    V pos = parked ? drone.pos : body.pos + V(0., 3., 0.);
+    V pos = parked || flying ? drone.pos : body.pos + V(0., 3., 0.);
     const auto& a = Quad::fleet[next];
     if (parked)
         pos.y = floorAt(pos) + a.skids;
@@ -108,6 +109,34 @@ void Game::changeQuad(int delta) {
     if (!clearSurface(pos, drone.pos, Mode::Drone) || pos.y < waterAt(pos) + a.skids - .001) {
         quad.type = old;
         say("起飞点空间不足");
+        return;
+    }
+    if (flying) {
+        // Validate the new rotor footprint before committing a larger
+        // airframe. A stationary exchange on a roof still uses the skids.
+        for (int j = 0; j < 4; ++j) {
+            V hub = pos + quad.q.turn(a.hub(j));
+            V leg = pos + quad.q.turn(a.leg(j));
+            if (hub.y < std::max(floorAt(hub), waterAt(hub)) + .01 ||
+                leg.y < std::max(floorAt(leg), waterAt(leg)) - .002 || !clearSurface(hub, pos, Mode::Drone)) {
+                quad.type = old;
+                say("换机空间不足    请拉开距离");
+                return;
+            }
+        }
+        auto& previous = Quad::fleet[old];
+        // Preserve thrust per unit weight, including differential thrust.
+        // Raw shaft speed differs by more than 2x between these motors.
+        double ratio = a.weight / previous.weight;
+        for (double& rpm : quad.speed)
+            rpm = a.motor(std::min(a.peak, previous.thrust(rpm) * ratio));
+        ratio *= previous.peak / a.peak;
+        quad.collective = saturate(quad.collective * ratio);
+        quad.requested = saturate(quad.requested * ratio);
+        quad.previous = quad.omega;
+        quad.integral = quad.filtered = {};
+        quad.boost = {};
+        say(a.name);
         return;
     }
     drone.pos = pos;

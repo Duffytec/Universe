@@ -4470,7 +4470,7 @@ struct Controller {
                 if (fromTour && chosen == int(Exercise::Backstreet)) {
                     tourView();
                     game = std::move(*preview);
-                    game.freeDrive = true;
+                    game.setFreeDrive(true);
                     invalidateView();
                     if (ui.journey.plan.active()) {
                         // Transfer the original polyline. It can be replaced or cancelled
@@ -4492,7 +4492,7 @@ struct Controller {
                     if (k == GLFW_KEY_E) {
                         equipTrial(game);
                         game.returned = game.sampled = true;
-                        game.freeDrive = true;
+                        game.setFreeDrive(true);
                         game.say(ui.hasExploration ? "自由探索    F9 恢复自由存档    F6 返回"
                                                    : "自由探索    F 接管车辆    V 无人机    F5 保存");
                     } else
@@ -5338,7 +5338,8 @@ struct Controller {
         case GLFW_KEY_RIGHT_BRACKET:
         case GLFW_KEY_LEFT_BRACKET:
             if (game.mode == Mode::Drone) {
-                ui.scout.release();
+                if (!game.freeDrive)
+                    ui.scout.release();
                 game.changeQuad(k == GLFW_KEY_RIGHT_BRACKET ? 1 : -1);
             } else if (game.roadSeat())
                 game.changeCoach(k == GLFW_KEY_RIGHT_BRACKET ? 1 : -1);

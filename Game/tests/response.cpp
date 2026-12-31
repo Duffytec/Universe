@@ -13,6 +13,117 @@ void check(bool condition, const char* error) {
         std::exit(1);
     }
 }
+void mobile() {
+    Game g;
+    startExercise(g, Exercise::AvenueDay);
+    g.setFreeDrive(true);
+    auto origin = g.body.pos;
+    Control gas;
+    gas.move = 1.;
+    gas.direct = true;
+    for (int j = 0; j < 480; ++j)
+        g.step(gas);
+    check(g.velocity > 4.8 && flat(g.car.pos, origin) > 21. && flat(g.body.pos, g.car.pos) < .01,
+          "travel with the vehicle");
+    for (int j = 0; j < Game::coachCount; ++j) {
+        auto before = g.car;
+        auto type = g.coach;
+        auto forward = g.velocity, side = g.motion.lateral;
+        g.changeCoach(1);
+        check(g.coach == (type + 1) % Game::coachCount && before.pos == g.car.pos && before.yaw == g.car.yaw &&
+                  g.velocity == forward && g.motion.lateral == side,
+              "rolling shell exchange");
+        g.step(gas);
+    }
+    auto arrival = g.car.pos;
+    g.command(Command::Drone);
+    check(g.mode == Mode::Drone && flat(g.body.pos, arrival) < 8. && !g.traffic.fleet.aboard &&
+              length(g.drone.pos - arrival) < 9.,
+          "local launch");
+    g.command(Command::Drone);
+    g.command(Command::Car);
+    check(g.traffic.fleet.aboard, "reboard");
+    g.command(Command::Car);
+    check(g.mode == Mode::Foot && flat(g.body.pos, arrival) < 8., "exit at destination");
+    // On an older remote-drive save the operator can still be a world away.
+    g = Game{};
+    g.setFreeDrive(true);
+    g.command(Command::Car);
+    g.body.pos.x += 67891.;
+    g.traffic.fleet.aboard = false;
+    g.command(Command::Drone);
+    check(flat(g.drone.pos, g.car.pos) < 8., "resume old drive");
+    g = Game{};
+    auto van = g.traffic.vehicle(3);
+    check(g.takeWheel({van}), "board traffic");
+    g.setFreeDrive(true);
+    g.panels[g.coach].dent[2] = 70;
+    auto old = g.coach;
+    for (int j = 0; j < Game::coachCount; ++j) {
+        g.changeCoach(1);
+        check(g.coach == (old + j + 1) % Game::coachCount && g.roadSkin().key == van.skin.key &&
+                  g.panels[g.coach].dent[2] == 70 && !g.traffic.available(3),
+              "stable driving identity");
+    }
+    g.repairCoach();
+    check(!g.panels[g.coach].peak(), "rolling repair");
+    auto path = std::filesystem::temp_directory_path() / "universe-flex-seat.tmp";
+    g.changeCoach(1);
+    Game read;
+    check(g.save(path, true) && read.load(path) && read.roadSkin().key == van.skin.key &&
+              read.coach == g.coach && read.traffic.fleet.aboard,
+          "new shell resume");
+    std::filesystem::remove(path);
+    // Test every directed pair during level flight and a turn. Do not
+    // rescale linear velocity or copy rotor speeds between different frames.
+    double delta = 0., rotor = 0.;
+    int switches = 0;
+    for (int from = 0; from < Quad::Count; ++from)
+        for (int dir : {-1, 1})
+            for (int bank : {0, 1}) {
+                Game a;
+                a.setFreeDrive(true);
+                a.command(Command::Drone);
+                a.drone.pos = {14., 97., 1.};
+                auto& q = a.quad;
+                q.type = Quad::Platform(from);
+                q.start(a.drone);
+                Control input;
+                input.direct = true;
+                input.move = .61;
+                for (int j = 0; j < 360; ++j) {
+                    input.strafe = (bank && j > 281) ? .53 : 0.;
+                    input.turn = (bank && j > 311) ? .17 : 0.;
+                    a.step(input);
+                }
+                auto previous = q;
+                auto at = a.drone;
+                a.changeQuad(dir);
+                check(int(q.type) == (from + Quad::Count + dir) % Quad::Count && at.pos == a.drone.pos &&
+                          at.yaw == a.drone.yaw && q.velocity == previous.velocity && q.q.v == previous.q.v &&
+                          q.q.w == previous.q.w && q.omega == previous.omega,
+                      "midair continuity");
+                for (int j = 0; j < 4; ++j) {
+                    double pred = previous.spec().thrust(previous.speed[j]) / previous.spec().weight;
+                    double actual = q.spec().thrust(q.speed[j]) / q.spec().weight;
+                    rotor = std::max(rotor, std::abs(actual - std::min(pred, q.spec().peak / q.spec().weight)));
+                }
+                for (int j = 0; j < 480; ++j) {
+                    a.step(j < 24 ? input : Control{});
+                    delta = std::max(delta, std::abs(at.pos.y - a.drone.pos.y));
+                    check(q.top().y > .53 && length(q.omega) < 8. && q.impact == 0., "stable after transfer");
+                }
+                check(length(q.velocity) < 1.2 && a.save(path, true) && read.load(path) &&
+                          read.quad.type == q.type,
+                      "resume in flight");
+                ++switches;
+            }
+    std::filesystem::remove(path);
+    std::cout << "Rolling variants and local exit, " << switches
+              << " midflight changes, largest rotor weight-ratio error " << rotor << ", height drift " << delta
+              << " m\n";
+    check(rotor < 1.e-7 && delta < 2., "airframe mismatch");
+}
 struct Result {
     double launch = 0., time = 0., jerk = 0., release = 0., steer = 0., top = 0., brake = 0.;
 };
@@ -161,6 +272,7 @@ void skid() {
 int main(int argc, char** argv) {
     loadRelief(argc > 1 ? argv[1] : "Game/data");
     loadLunarStates(argc > 1 ? argv[1] : "Game/data");
+    mobile();
     for (bool snow : {false, true})
         for (auto kind : {Command::Drone, Command::Car}) {
             Game g;

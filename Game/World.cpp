@@ -191,7 +191,8 @@ V Game::driverEye() const {
 void Game::repairCoach() {
     if (!roadSeat() || phase != Phase::Ground)
         return;
-    if (std::abs(velocity) > .25 || std::abs(motion.lateral) > .25 || std::abs(vertical) > .25) {
+    if (!freeDrive &&
+        (std::abs(velocity) > .25 || std::abs(motion.lateral) > .25 || std::abs(vertical) > .25)) {
         say("请先停车");
         return;
     }
@@ -205,15 +206,27 @@ void Game::repairCoach() {
 void Game::changeCoach(int delta) {
     if (!roadSeat() || phase != Phase::Ground)
         return;
-    if (std::abs(velocity) > .25 || std::abs(motion.lateral) > .25 || std::abs(vertical) > .25) {
+    if (!freeDrive &&
+        (std::abs(velocity) > .25 || std::abs(motion.lateral) > .25 || std::abs(vertical) > .25)) {
         say("请先停车");
         return;
     }
-    if (traffic.fleet.current.key.source != MotorSource::Personal) {
+    // All ordinary road variants share wheel anchors and a collision
+    // footprint. Keep the selected agent and its progress along the lane.
+    // Converted machinery, buses and bikes use their own contact geometry.
+    auto key = traffic.fleet.current.key;
+    if (key.source != MotorSource::Personal &&
+        (!freeDrive || !(key.traffic() || key.source == MotorSource::Bay))) {
         say("F 切换路上车辆    C 下车");
         return;
     }
-    coach = (coach + delta + coachCount) % coachCount;
+    int next = (coach + delta + coachCount) % coachCount;
+    if (key.source != MotorSource::Personal) {
+        // One damaged body for one claimed agent. Changing its model
+        // must not steal the panel history of the player's original car.
+        std::swap(panels[coach], panels[next]);
+    }
+    coach = next;
     traffic.fleet.current.model = coach;
     say(coachName());
 }
@@ -595,6 +608,12 @@ void Game::setFreeDrive(bool enabled) {
     freeDrive = enabled;
     if (enabled) {
         charge = droneCharge = 100.;
+        if (roadSeat() && !site()) {
+            traffic.fleet.aboard = true;
+            body = car;
+            swim = {};
+            vertical = 0.;
+        }
         if (auto* pod = work.find(work.skipper))
             pod->drive.energy = 1.;
     } else if (phase == Phase::Ground && !system && !onMoon()) {
@@ -602,8 +621,7 @@ void Game::setFreeDrive(bool enabled) {
         // disconnect at the ski station as well as on the main world map.
         if (mode == Mode::Drone && stage < 2)
             command(Command::Drone);
-        if (roadSeat() && stage < 1 && traffic.fleet.current.key.source == MotorSource::Personal &&
-            !traffic.fleet.aboard)
+        if (roadSeat() && stage < 1 && traffic.fleet.current.key.source == MotorSource::Personal)
             command(Command::Car);
     }
 }
@@ -897,8 +915,13 @@ void Game::command(Command c) {
                 return;
             }
         }
-        const bool dismount = traffic.fleet.aboard;
+        // Free exploration follows the vehicle even for a tour or an
+        // older remote-drive save. Starting the drone should not put the
+        // player back in the town where the drive began.
+        const bool dismount = traffic.fleet.aboard || (freeDrive && roadSeat());
         if (mode == Mode::Car) {
+            if (dismount)
+                traffic.fleet.aboard = true;
             leaveVehicle();
             auto* piece = work.pilot ? work.find(work.pilot) : nullptr;
             V& coast = piece ? piece->v : streetSpeed;
@@ -919,6 +942,12 @@ void Game::command(Command c) {
         ski = {};
         mode = wantCar ? Mode::Car : Mode::Drone;
         if (wantCar) {
+            if (freeDrive && !site() && !rover) {
+                traffic.fleet.aboard = true;
+                body = car;
+                swim = {};
+                vertical = 0.;
+            }
             V& coast = rover ? work.find(rover->id)->v : streetSpeed;
             const auto yaw = rover ? rover->yaw : car.yaw;
             velocity = coast.Dot(forward(yaw));
