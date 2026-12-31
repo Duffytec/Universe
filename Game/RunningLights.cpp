@@ -185,4 +185,106 @@ void Render::runningLights(const Game& g, const View& v, double daylight) {
         glDepthMask(GL_TRUE);
     }
 }
+
+// Reuse the already resolved camera depth. Each instance shades only the
+// projected footprint. Work per road pixel no longer grows linearly with
+// the number of occupied bays in the surrounding district.
+void Render::tyreShadows(const Scene& scene, const View& v) {
+    constexpr int slots = 48;
+    float data[slots][16];
+    int count = 0;
+    bool touched = false;
+    const double cutoff = stats.quality == 2 ? 97. : stats.quality == 1 ? 76. : 55.;
+    const double fadeFrom = .68 * cutoff;
+    auto submit = [&] {
+        if (!count)
+            return;
+        if (!touched) {
+            primary.bindColorOnly();
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_CULL_FACE);
+            glEnable(GL_BLEND);
+            // Preserve the wet-road and moving-body classification in A.
+            glBlendFuncSeparate(GL_ZERO, GL_SRC_COLOR, GL_ZERO, GL_ONE);
+            sample(0, primary.depth);
+            glBindVertexArray(blank);
+            chassisAO.use();
+            chassisAO.set("roadDepth", 0);
+            chassisAO.set("slope", float(v.sx), float(v.sy));
+            touched = true;
+        }
+        glUniform4fv(chassisAO.get("car[0]"), count * 4, data[0]);
+        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
+        ++stats.calls;
+        count = 0;
+    };
+    auto stamp = [&](const StreetMotor& a) {
+        V d = a.pos - v.pos;
+        const double distance2 = d.Dot(d);
+        if (distance2 >= cutoff * cutoff)
+            return;
+        const auto& skin = a.skin;
+        const bool bus = skin.bus(), cycle = skin.bicycle(), tracks = skin.plant();
+        if (!v.visible(a.pos, bus ? 7.25 : cycle ? 1.4 : 4.1))
+            return;
+        auto gear = Game::roadGear(skin);
+        V box = skin.size();
+        V side = unit(a.up.Cross(-forward(a.yaw)));
+        V travel = a.up.Cross(side);
+        // Road handling uses idealised axles. The mesh in the salvage yard
+        // includes an open door in its bounding box. Centre the contact
+        // patch on the actual tyres, including the asymmetric service rigs.
+        if (bus) {
+            V front = Scene::AxleRig::hub(LowFloorBus, 1), rear = Scene::AxleRig::hub(LowFloorBus, 3);
+            d -= travel * ((front.z + rear.z) * .5);
+            gear.halfTrack = .5 * (front.x + rear.x);
+            gear.halfBase = .5 * (rear.z - front.z);
+            gear.radius = front.y;
+        } else if (tracks) {
+            d += travel * .092;
+        } else if (!skin.survey() && skin.body() == MotorSkin::Inspection) {
+            d += side * .22 + travel * .11;
+            gear.halfTrack = .532;
+            gear.halfBase = 1.318;
+            gear.radius = .309;
+            box.x = 1.42;
+            box.z = 4.24;
+        } else if (skin.body() == MotorSkin::Flatbed) {
+            d += travel * .11;
+            gear.halfTrack = .716;
+            gear.halfBase = 1.354;
+            gear.radius = .355;
+        }
+        auto* row = data[count++];
+        auto store = [&](V p, double k) {
+            *row++ = float(p.Dot(v.x));
+            *row++ = float(p.Dot(v.y));
+            *row++ = float(p.Dot(v.z));
+            *row++ = float(k);
+        };
+        store(d, smooth((cutoff - sqrt(distance2)) / (cutoff - fadeFrom)));
+        store(side, box.x * .5);
+        store(travel, box.z * .5);
+        *row++ = float(gear.halfTrack);
+        *row++ = float(gear.halfBase);
+        *row++ = float(gear.radius);
+        *row = tracks ? 2.f : cycle ? 1.f : 0.f;
+        if (count == slots)
+            submit();
+    };
+    for (const auto& a : scene.contactCars)
+        stamp(a);
+    const auto& bays = scene.urban.bays;
+    for (size_t i = 0; i < bays.size(); ++i)
+        if (!scene.stalls.empty[i])
+            stamp(bays[i]);
+    submit();
+    if (touched) {
+        glDisable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glEnable(GL_DEPTH_TEST);
+        sample(0, 0);
+        primary.bind();
+    }
+}
 } // namespace tide

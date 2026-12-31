@@ -207,7 +207,8 @@ struct Render {
         void capture(Render&, const Game&, const View&);
         void display(Render&, const View&) const;
     } rear;
-    Program showers, wetPost, glints;
+    Program showers, wetPost, glints, chassisAO;
+    void tyreShadows(const Scene&, const View&);
     bool wetFrame = false;
     Program world, vehicle, shadow, shore, post, terrainProgram, terrainShadow, mist, leaves, jet, rotor, spray,
         running;

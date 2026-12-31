@@ -211,6 +211,8 @@ struct Scene {
     double staticRadius = 0., staticReach = 0.;
     std::vector<Bounds> bounds;
     Lists moving;
+    // Near mobile bodies only. Parked contacts reuse the visible bay list.
+    std::vector<StreetMotor> contactCars;
     // References only the player's body and glazing. Other moving
     // instances, including identical cars, still batch against stock meshes.
     struct CarPart {
@@ -263,11 +265,6 @@ struct Scene {
         std::vector<Occluder> walls;
         std::vector<Plant> canopy;
         std::vector<F> lights;
-        struct Parked {
-            V pos;
-            double yaw;
-        };
-        std::vector<Parked> parking;
         std::vector<StreetMotor> bays;
         std::vector<V> roofDocks;
         std::array<float, 8> yard{};

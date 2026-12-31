@@ -741,6 +741,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     wetPost.submit(path, "screen.vert", "post.frag", false, false, "WET_GLASS");
     showers.submit(path, "shower.vert", "shower.frag");
     rear.glass.submit(path, "mirror.vert", "mirror.frag");
+    chassisAO.submit(path, "contact.vert", "contact.frag");
     glints.submit(path, "glints.vert", "glints.frag");
     sensor.meter.submit(path, "meter.vert", "depth.frag");
     sensor.scan.submit(path, "screen.vert", "scan.frag");
@@ -963,7 +964,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
                        &vehicle,      &press.shader,      &shadow,         &shore,       &post,
                        &mist,         &dome.program,      &sensor.scan,    &sensor.lens, &sensor.cloud,
                        &sensor.meter, &lightPaths.shader, &wetPost,        &showers,     &glints,
-                       &rear.glass,   &sensor.guard})
+                       &rear.glass,   &sensor.guard,      &chassisAO})
         link(*p);
     for (auto& shader : background.programs)
         link(shader);
@@ -1594,7 +1595,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         p[7] = float(cos(yaw) / depth);
     };
     if (pass < 2 && g.phase == Phase::Ground) {
-        if ((!g.site() || g.alpine) && !g.work.stripped) {
+        if ((!g.site() || g.alpine) && !g.work.stripped && (pass || v.rear || g.site() || !g.streaming())) {
             const auto& car = g.work.pilot ? g.roadCar : g.car;
             const V box = g.roadSkin().size();
             if (g.roadSkin().bicycle()) {
@@ -1634,36 +1635,6 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             if (part.site == g.site() && part.root() && part.radius() > .16)
                 stamp(part.p - V(0., .5 * part.size.y, 0.), part.yaw, .62 * part.size.x + .09,
                       .62 * part.size.z + .09, .65);
-        }
-        if (!pass && !g.site() && g.streaming() && !s.urban.parking.empty()) {
-            // Keep just the nearest visible bays. The decal is evaluated
-            // on the actual terrain, including across banks and driveways.
-            struct Candidate {
-                double distance;
-                const Scene::Urban::Parked* car;
-            };
-            std::array<Candidate, 6> nearBays{};
-            const int limit = std::min(8 - footprints, stats.quality == 2 ? 6 : stats.quality == 1 ? 4 : 2);
-            int used = 0;
-            for (const auto& bay : s.urban.parking) {
-                if (g.traffic.fleet.moved(bay.pos))
-                    continue;
-                double d = (bay.pos - v.pos).GetSquaredLength();
-                if (d > 42. * 42. || (used == limit && d >= nearBays[limit - 1].distance) ||
-                    !v.visible(bay.pos, 3.3))
-                    continue;
-                int slot = std::min(used, limit - 1);
-                while (slot > 0 && nearBays[slot - 1].distance > d) {
-                    nearBays[slot] = nearBays[slot - 1];
-                    --slot;
-                }
-                nearBays[slot] = {d, &bay};
-                used = std::min(limit, used + 1);
-            }
-            for (int i = 0; i < used; ++i) {
-                auto& car = *nearBays[i].car;
-                stamp(car.pos, car.yaw, 1.33, 2.79, -.794);
-            }
         }
     }
     // One six-float lamp pair per nearby vehicle, packed into two vec4s.
@@ -2873,6 +2844,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     if (ground) {
         geometry(g, v, 0);
         rear.display(*this, v);
+        if (g.phase == Phase::Ground && !g.site() && g.streaming())
+            tyreShadows(scenes[0], v);
         if (queryWater)
             waterfront.issue(v, w, h, blank, shore, stats);
         mark(GpuMarkers::Canopy);

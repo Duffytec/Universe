@@ -1302,6 +1302,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
 #include "Passing.inl"
 #include "Wipers.inl"
 #include "Proximity.inl"
+#include "Contact.inl"
                 auto& u = app.ui;
                 press(GLFW_KEY_M);
                 press(GLFW_KEY_SLASH);

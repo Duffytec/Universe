@@ -2444,10 +2444,8 @@ void roadVehicle(Model frame, MotorSkin skin, const Game* live, double spin, dou
     else
         wreck(frame, skin.donor(), distance, runningMaterial(live, brake, lamps));
 }
-void parkedCar(Scene::Urban& cache, Model item, const Fixture& f, double d) {
+void parkedCar(Scene::Urban& cache, Model item, const Fixture& f) {
     cache.bays.push_back(bayMotor(item.p, azimuth(-item.w), item.v, f.variant));
-    if (d < 106.)
-        cache.parking.push_back({item.p, azimuth(-item.w)});
 }
 void streetItems(Scene::Urban& cache, Lists& draft, const Town& t, const Block& plan, int i, int j, V eye,
                  int quality) {
@@ -2464,7 +2462,7 @@ void streetItems(Scene::Urban& cache, Lists& draft, const Town& t, const Block& 
             continue;
         Model item(draft, f.pos, t.yaw + f.quarter * pi * .5);
         if (f.kind == K::Car) {
-            parkedCar(cache, item, f, d);
+            parkedCar(cache, item, f);
         } else {
             if (f.kind == K::Cycle)
                 cache.bays.push_back(cycleMotor(item.p, azimuth(-item.w)));
@@ -3749,7 +3747,6 @@ struct CityBuilder {
         cache.blocks.clear();
         cache.canopy.clear();
         cache.lights.clear();
-        cache.parking.clear();
         cache.bays.clear();
         if (flat(eye, initial) < 696.)
             Esplanade::visit([&](const Esplanade::Part& a) {
@@ -4517,7 +4514,7 @@ struct CityBuilder {
                                     car.u = unit(up.Cross(car.w));
                                     car.v = up;
                                     car.w = car.u.Cross(up);
-                                    parkedCar(cache, car, f, length(eye - f.pos));
+                                    parkedCar(cache, car, f);
                                 }
                             }
                             if (close && plan.furniture(lot.id, f)) {
@@ -4847,6 +4844,7 @@ void Scene::noteNearby(MotorSkin skin, const Bodywork& damage, double distance) 
     nearbyDents[index] = {shell(skin), damage, distance};
 }
 void Scene::update(const Game& g, bool exterior) {
+    contactCars.clear();
     bent = {};
     blinker = {};
     nearbyCount = 0;
@@ -5035,6 +5033,14 @@ void Scene::update(const Game& g, bool exterior) {
         if (flat(ev.pos, eye) < 360.) {
             Model car(moving, ev.pos, ev.yaw);
             bool live = g.mode == Mode::Car && !g.work.pilot;
+            if (!g.site() && (!live || exterior)) {
+                V up = Y;
+                if (live) {
+                    V x = right(ev.yaw), f = forward(ev.yaw, g.roadPitch);
+                    up = (x * std::cos(g.roadBank) + x.Cross(f) * std::sin(g.roadBank)).Cross(f);
+                }
+                contactCars.push_back({g.roadSkin(), ev.pos, ev.yaw, up});
+            }
             if (!live && g.alpine) {
                 V f = -car.w;
                 double rise = (g.floorAt(ev.pos + f * 1.38) - g.floorAt(ev.pos - f * 1.38)) / 2.76;
@@ -5078,6 +5084,8 @@ void Scene::update(const Game& g, bool exterior) {
             auto& a = stored.car;
             double d = length(a.pos - eye);
             noteNearby(a.skin, stored.damage, d);
+            if (d < 128.)
+                contactCars.push_back(a);
             if (d < 376.)
                 roadVehicle(Model(moving, a.pos, a.yaw), a.skin, nullptr, stored.spin, 0., false, false, d);
         }
@@ -5089,6 +5097,8 @@ void Scene::update(const Game& g, bool exterior) {
             double d = length(a.pos - eye);
             if (d > (k < Traffic::count ? 318. : 378.))
                 continue;
+            if (d < 128.)
+                contactCars.push_back(a);
             Model agent(moving, a.pos, a.yaw);
             agent.v = a.up;
             agent.w = agent.u.Cross(a.up);
@@ -5123,6 +5133,8 @@ void Scene::update(const Game& g, bool exterior) {
             }
         for (int i = 0; i < int(nodes.size()); i++)
             if (!(g.taken >> i & 1)) {
+                if (motorDonor(i) && length(eye - nodes[i].pos) < 128.)
+                    contactCars.push_back(salvageMotor(i));
                 Model donor(moving, nodes[i].pos + Y * nodes[i].base, nodes[i].yaw);
                 wreck(donor, i, length(eye - nodes[i].pos));
             }

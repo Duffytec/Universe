@@ -39,7 +39,7 @@ void verify(const Scene& s) {
     auto& b = reference.urban;
     require(b.blocks.size() == a.blocks.size() && a.parts.size() == b.parts.size() &&
                 a.canopy.size() == b.canopy.size() && a.lights.size() == b.lights.size() &&
-                a.parking.size() == b.parking.size() && a.roofDocks == b.roofDocks &&
+                a.bays.size() == b.bays.size() && a.roofDocks == b.roofDocks &&
                 a.pages.size() == b.pages.size() && a.district.p == b.district.p,
             "different set");
     ++views;
@@ -95,10 +95,12 @@ void verify(const Scene& s) {
         l.base = r.base;
         require(!std::memcmp(&l, &r, sizeof(l)), "different foliage");
     }
-    for (size_t k = 0; k < a.parking.size(); ++k) {
-        auto& x = a.parking[k];
-        auto& y = b.parking[k];
-        require(x.pos == y.pos && x.yaw == y.yaw && length(x.pos - a.centre) < 106.01, "parked contact drift");
+    for (size_t k = 0; k < a.bays.size(); ++k) {
+        auto& x = a.bays[k];
+        auto& y = b.bays[k];
+        require(x.pos == y.pos && x.yaw == y.yaw && x.up == y.up && x.skin.key == y.skin.key &&
+                    x.skin.body() == y.skin.body(),
+                "parked contact drift");
     }
     for (size_t k = 0; k < a.lights.size(); ++k)
         check(a.lights[k], b.lights[k]);
@@ -118,7 +120,9 @@ void saveRecovery(V rail, V deck) {
     Scene street;
     visit(street, {33987.63, 5.984, -46248.797}, 1, false);
     int cars = 0;
-    for (auto& parked : street.urban.parking) {
+    for (auto& parked : street.urban.bays) {
+        if (!parked.skin.key.bay() || length(parked.pos - street.urban.centre) > 106.)
+            continue;
         V p = parked.pos;
         if (!inNewStreetFixture(p, 0.))
             continue;
