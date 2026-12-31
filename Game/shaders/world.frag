@@ -65,6 +65,13 @@ uniform vec2 climate,geoShift,habitat;
 uniform vec3 eye,sun;
 #include "lamps.glsl"
 uniform int pass,world,ascending,homePort;
+#ifdef EARTH_VIEW
+// Main camera on streamed Earth. Other bodies, ascent and reflections
+// use the general path. The vertex stage still consumes these uniforms.
+#define world 0
+#define pass 0
+#define ascending 0
+#endif
 uniform vec2 rainFilm; // retained film, use spare alpha in opaque main pass
 #include "gantry.glsl"
 uniform float clearance,draft;
@@ -358,7 +365,12 @@ vec3 alpineRock(vec3 p, inout vec3 n, float dist){
 }
 #endif
 void main(){
+#if defined(EARTH_VIEW) && defined(HEIGHTFIELD)
+    // drawLand submits soil (15). The remote cover (44) returns below.
+    mat=vec4(paintedSurface.rgb,15.);
+#else
     mat=vec4(paintedSurface.rgb,floor(paintedSurface.a+.5));
+#endif
     if(mat.w==64. || mat.w==65.) {
         // Moulded end collars and recessed filling plug. The narrow
         // reflective ring on a fixed buoy is readable without a HUD.
@@ -525,7 +537,7 @@ void main(){
     }
 #endif
 #ifdef HEIGHTFIELD
-    if(kind==44){
+    if(paintedSurface.w>43.5){
         // Only a filtered cover colour and urban fraction remain in the
         // remote rings. No local material arrays, lamp loops or shadows.
         vec2 ground=P.xz;
@@ -788,7 +800,6 @@ void main(){
         }
         ndl=max(0.,dot(n,sun));ref=reflect(ray,n);
         spec=.053;
-#endif
     }else if(kind==15){
         vec2 geo=P.xz+geoShift;
 #ifdef HEIGHTFIELD
@@ -1290,6 +1301,7 @@ void main(){
         n=normalize(n+vec3(fine.r,0.,fine.g)*(.41-.21*road)*close);
         ndl=max(0.,dot(n,sun));ref=reflect(ray,n);
         spec=.043+.08*road;
+#endif
     }else if(kind==12){
         vec2 uv=P.xz+P.y*.13;
         vec3 s=texture(noiseMap,uv*.092).rgb;
@@ -1676,6 +1688,7 @@ void main(){
         for(int i=0;i<poleCount;++i){
             vec3 gap=streetPoles[i]-P;
             float sq=dot(gap,gap);
+            if (sq>=513.||gap.y<=-.1)continue;
             float focus=max(.0,dot(n,gap))*inversesqrt(sq+.01);
             pool+=vec3(1.,.802,.619)*(focus*smoothstep(-.1,4.,gap.y)/(1.+.0194*sq))*(1.-smoothstep(236.,513.,sq));
         }

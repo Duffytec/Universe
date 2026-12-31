@@ -213,6 +213,14 @@ struct Render {
     bool wetFrame = false;
     Program world, vehicle, shadow, shore, post, terrainProgram, terrainShadow, mist, leaves, jet, rotor, spray,
         running;
+    bool specializeEarth = true;
+    Program earthSolids, earthLand;
+    bool earthView(const Game& g, int pass) const {
+        return specializeEarth && pass == 0 && !g.site() && g.streaming() && !g.powered() && !g.entering();
+    }
+    const Program& groundShader(const Game& g, int pass) const {
+        return pass == 2 ? terrainShadow : earthView(g, pass) ? earthLand : terrainProgram;
+    }
     void runningLights(const Game&, const View&, double daylight);
     // Mutually exclusive skies share textures and uniform binding, but each
     // executable needs only the radiance paths visible in this view.
@@ -348,7 +356,7 @@ struct Render {
         std::vector<Range> ranges;
         bool prepare(const Instance*, size_t count, uint64_t serial, GLuint mesh);
         void submit(int first, int count, int vertices);
-        void dispatch(Render&, int pass);
+        void dispatch(Render&, int pass, const Program& surface);
         ~DistrictDraw();
     } cityDraw, quayDraw;
     GLuint neighbourhood = 0;

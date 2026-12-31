@@ -8132,7 +8132,7 @@ int main(int argc, char** argv) {
     bool beamTest = false, sparse = true;
     bool shots = false, bench = false, clean = false, selftest = false, noSwap = false, fullMeshes = false,
          fullMirrors = false, unpackMaps = false, directStreets = false, unpackSurfaces = false,
-         syncStreets = false, fullStreets = false;
+         syncStreets = false, fullStreets = false, generalSurfaces = false;
     int width = 1366, height = 768, frames = 360, quality = 2, firstShot = 0, lastShot = 92;
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -8176,6 +8176,8 @@ int main(int argc, char** argv) {
             syncStreets = true;
         if (arg == "--direct-streets")
             directStreets = true;
+        if (arg == "--general-surfaces")
+            generalSurfaces = true;
         if (arg == "--unpack-surfaces")
             unpackSurfaces = true;
         if (arg == "--unpack-maps")
@@ -8299,6 +8301,7 @@ int main(int argc, char** argv) {
             hud.chart.submit(base / "shaders", "screen.vert", "atlas.frag");
             startup(1);
             cat.read(base / "data");
+            r.specializeEarth = !generalSurfaces;
             r.useDxt5 = !unpackSurfaces && GLEW_EXT_texture_compression_s3tc;
             r.useDxt1 = !unpackSurfaces && (r.useDxt5 || GLEW_EXT_texture_compression_dxt1);
             log << "Ground, walls and vehicle skins " << (r.useDxt1 ? "BC1" : "expanded RGB") << ", plants "

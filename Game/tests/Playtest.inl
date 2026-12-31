@@ -2365,7 +2365,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         glDepthMask(GL_TRUE);
         glClear(GL_DEPTH_BUFFER_BIT);
         glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-        r.terrainProgram.use();
+        r.groundShader(g, 0).use();
         r.drawLand(g, view, 0, {}, {});
         glReadPixels(0, row, target.w, 1, GL_DEPTH_COMPONENT, GL_FLOAT, pixels.data());
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);

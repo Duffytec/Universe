@@ -731,6 +731,12 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     running.submit(path, "running.vert", "running.frag");
     spray.submit(path, "spray.vert", "spray.frag");
     rotor.submit(path, "rotor.vert", "rotor.frag");
+    // The added links only narrow the fragment program. Geometry,
+    // textures, shadow shaders and material parameters stay shared.
+    if (specializeEarth) {
+        earthSolids.submit(path, "world.vert", "world.frag", false, false, "EARTH_VIEW");
+        earthLand.submit(path, "world.vert", "world.frag", true, false, "EARTH_VIEW");
+    }
     world.submit(path, "world.vert", "world.frag");
     vehicle.submit(path, "world.vert", "vehicle.frag");
     press.shader.submit(path, "press.vert", "depth.frag");
@@ -966,57 +972,51 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
                        &sensor.meter, &lightPaths.shader, &wetPost,        &showers,     &glints,
                        &rear.glass,   &sensor.guard,      &chassisAO})
         link(*p);
+    if (specializeEarth) {
+        link(earthSolids);
+        link(earthLand);
+    }
     for (auto& shader : background.programs)
         link(shader);
     background.waits = glfwGetTime() - queueStart;
-    for (Program* p : {&terrainProgram, &terrainShadow}) {
-        p->use();
-        p->set("elevation", 2);
-        p->set("spacing", float(spacing));
-    }
-    terrainProgram.use();
-    for (auto* pr : {&terrainProgram, &world, &vehicle}) {
+    for (auto* pr : {&world, &terrainProgram, &vehicle, &earthSolids, &earthLand}) {
+        if (!pr->id)
+            continue;
         pr->use();
         pr->set("sunBlocks", 5);
+        pr->set("shadow", 1);
+        pr->set("noiseMap", 0);
+        pr->set("skyline", 6);
+        if (pr == &vehicle) {
+            pr->set("skin", 7);
+            continue;
+        }
+        pr->set("snowMap", 3);
+        pr->set("trackField", 15);
+        pr->set("streetGlow", 10);
+        pr->set("soilColor", 13);
+        pr->set("soilSlope", 14);
+        if (pr == &terrainProgram || pr == &earthLand) {
+            pr->set("elevation", 2);
+            pr->set("spacing", float(spacing));
+            pr->set("horizonLeaves", 4);
+            pr->set("roads", 8);
+            pr->set("pavingMap", 11);
+            pr->set("rootMap", 9);
+        } else {
+            pr->set("wallColor", 8);
+            pr->set("wallGlass", 9);
+        }
     }
-    terrainProgram.use();
-    terrainProgram.set("shadow", 1);
+    terrainShadow.use();
+    terrainShadow.set("elevation", 2);
+    terrainShadow.set("spacing", float(spacing));
     leaves.use();
     leaves.set("shadow", 1);
     leaves.set("noiseMap", 0);
     leaves.set("leaf", 4);
     leaves.set("crown", 5);
     glUniform4fv(leaves.get("bounds[0]"), 63, grove.rects.data());
-    terrainProgram.use();
-    terrainProgram.set("noiseMap", 0);
-    terrainProgram.set("horizonLeaves", 4);
-    terrainProgram.set("roads", 8);
-    terrainProgram.set("skyline", 6);
-    world.use();
-    world.set("shadow", 1);
-    world.set("noiseMap", 0);
-    world.use();
-    world.set("snowMap", 3);
-    world.set("trackField", 15);
-    world.set("skyline", 6);
-    world.set("wallColor", 8);
-    world.set("wallGlass", 9);
-    vehicle.use();
-    vehicle.set("shadow", 1);
-    vehicle.set("skin", 7);
-    vehicle.set("noiseMap", 0);
-    vehicle.set("skyline", 6);
-    terrainProgram.use();
-    terrainProgram.set("snowMap", 3);
-    terrainProgram.set("trackField", 15);
-    terrainProgram.set("pavingMap", 11);
-    terrainProgram.set("rootMap", 9);
-    for (auto* p : {&world, &terrainProgram}) {
-        p->use();
-        p->set("streetGlow", 10);
-        p->set("soilColor", 13);
-        p->set("soilSlope", 14);
-    }
     auto configure = [](Program& backdrop) {
         backdrop.use();
         backdrop.set("noiseMap", 0);
@@ -1538,7 +1538,7 @@ void Render::DistrictDraw::submit(int start, int size, int vertices) {
         ranges.push_back({unsigned(vertices), count, 0, first});
     submitted += count;
 }
-void Render::DistrictDraw::dispatch(Render& render, int pass) {
+void Render::DistrictDraw::dispatch(Render& render, int pass, const Program& surface) {
     if (!submitted)
         return;
     glBindVertexArray(array);
@@ -1556,7 +1556,7 @@ void Render::DistrictDraw::dispatch(Render& render, int pass) {
         glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
         draw();
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        render.world.use();
+        surface.use();
     }
     draw();
     glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
@@ -1573,6 +1573,9 @@ Render::DistrictDraw::~DistrictDraw() {
 
 void Render::geometry(const Game& g, const View& v, int pass) {
     const auto& s = scenes[g.site()];
+    const bool earth = earthView(g, pass);
+    const Program& surfaceProgram = earth ? earthSolids : world;
+    const Program& terrainMaterial = earth ? earthLand : terrainProgram;
     V shift = s.moving.origin;
     bool localMap = !g.site() && g.streaming() && s.urban.district.exists() && neighbourhood;
     bool streets = !g.site() && g.streaming() && streetScale > 0. && !s.urban.pages.empty();
@@ -1804,11 +1807,11 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     }
     auto bindPass = [&](const Program& pr) {
         pr.use();
-        if (pass == 0 && (&pr == &terrainProgram || (&pr == &world && g.snowField.rubber)))
+        if (pass == 0 && (&pr == &terrainMaterial || (&pr == &surfaceProgram && g.snowField.rubber)))
             syncSnow(g.snowField, shift, pr);
-        else if (&pr == &world)
+        else if (&pr == &surfaceProgram)
             pr.set("hasTracks", 0);
-        if (pass == 1 && &pr == &terrainProgram)
+        if (pass == 1 && &pr == &terrainMaterial)
             pr.set("hasTracks", 0);
         pr.frame("lightFrame", lx, ly, -light);
         pr.set("lightCenter", lightCenter - shift);
@@ -1892,7 +1895,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         if (pass == 2 && &pr == &terrainShadow)
             pr.set("world", g.site());
         if (pass != 2) {
-            if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle) {
+            if (&pr == &surfaceProgram || &pr == &terrainMaterial || &pr == &vehicle) {
                 if (&pr == &vehicle)
                     pr.set("streetDetail", v.rear ? 0 : stats.quality);
                 else
@@ -1909,7 +1912,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 pr.set("skylineAxis", localMap ? float(townAxis.x) : 1.f / 1024.f,
                        localMap ? float(townAxis.z) : 0.f);
             }
-            if (&pr == &world) {
+            if (&pr == &surfaceProgram) {
                 pr.set("streetDetail", v.rear ? 0 : stats.quality);
                 pr.set("crossingTime", float(fmod(g.earth, 48.)));
                 for (int i = 0; i < 2; ++i) {
@@ -1919,7 +1922,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 glActiveTexture(GL_TEXTURE0);
             }
             pr.set("sun", light);
-            if ((&pr == &world || &pr == &vehicle) && pass < 2) {
+            if ((&pr == &surfaceProgram || &pr == &vehicle) && pass < 2) {
                 V p = g.powered() ? g.launch.port().deck - shift : V{};
                 float on = g.powered() ? float((1. - smooth((light.y + .091) / .276)) *
                                                (1. - smooth((g.launch.altitude() - .04) / .04)))
@@ -1931,11 +1934,11 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                     }
                 glUniform4f(pr.get("padLight"), float(p.x), float(p.y), float(p.z), on);
             }
-            if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle || &pr == &leaves) {
+            if (&pr == &surfaceProgram || &pr == &terrainMaterial || &pr == &vehicle || &pr == &leaves) {
                 pr.atmosphere(weather);
                 pr.set("homePort", int(!g.site() && std::abs(shift.x) < 1. && std::abs(shift.z) < 1.));
             }
-            if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle) {
+            if (&pr == &surfaceProgram || &pr == &terrainMaterial || &pr == &vehicle) {
                 static const std::array<float, 8> dark{};
                 auto& spot = !g.site() && g.streaming() && pass < 2 && light.y < .178 ? s.urban.yard : dark;
                 glUniform4fv(pr.get("yardLight[0]"), 2, spot.data());
@@ -1950,7 +1953,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 if (numPoles)
                     glUniform3fv(pr.get("streetPoles[0]"), numPoles, &lights[0].x);
             }
-            if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle) {
+            if (&pr == &surfaceProgram || &pr == &terrainMaterial || &pr == &vehicle) {
                 if (&pr == &vehicle)
                     pr.set("streetDetail", v.rear ? 0 : stats.quality);
                 pr.set("streetLamps", lamps);
@@ -1977,7 +1980,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             pr.set("clearance", float(g.entering() ? g.descent.clearance : v.pos.y));
         }
     };
-    bindPass(pass == 2 ? shadow : world);
+    bindPass(pass == 2 ? shadow : surfaceProgram);
     if (pass != 2) {
         sample(0, tex[0]);
         sample(1, shade.tex);
@@ -2135,12 +2138,12 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     if (staticCity && cityDraw.submitted) {
         if (pass < 2 && cityDraw.submitted >= 176)
             bindPass(shadow);
-        cityDraw.dispatch(*this, pass);
+        cityDraw.dispatch(*this, pass, surfaceProgram);
     }
     if (port && quayDraw.submitted) {
         if (pass < 2 && quayDraw.submitted >= 176)
             bindPass(shadow);
-        quayDraw.dispatch(*this, pass);
+        quayDraw.dispatch(*this, pass, surfaceProgram);
     }
     bool models = false, glass = false;
     const bool classify = !pass && g.kit.path && g.sensing();
@@ -2263,7 +2266,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
                 glDrawArraysInstanced(GL_TRIANGLES, 0, n, GLsizei(count));
                 glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-                world.use();
+                surfaceProgram.use();
                 ++stats.calls;
             }
             if (k >= Sedan) {
@@ -2342,14 +2345,14 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     if (movingAlpha)
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     if (models)
-        world.use();
+        surfaceProgram.use();
     if (!pass && !v.rear)
         mark(GpuMarkers::Solids);
     if (g.streaming() && pass != 3) {
         // In dense woodland, the visible crowns cover most of the floor.
         // Let their opaque texels reject hidden terrain before shading it.
         auto groundPass = [&] {
-            bindPass(pass == 2 ? terrainShadow : terrainProgram);
+            bindPass(pass == 2 ? terrainShadow : terrainMaterial);
             drawLand(g, v, pass, lx, ly);
         };
         const bool canopy = !pass && !v.rear && !g.site() && grove.stands.size() >= 285;
@@ -2394,8 +2397,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         if (!pass)
             stats.terrainPatches = count;
         if (count) {
-            bindPass(pass == 2 ? terrainShadow : terrainProgram);
-            (pass == 2 ? terrainShadow : terrainProgram).set("streamed", 0);
+            bindPass(pass == 2 ? terrainShadow : terrainMaterial);
+            (pass == 2 ? terrainShadow : terrainMaterial).set("streamed", 0);
             sample(2, elevation[0]);
             glBindVertexArray(landVao);
             glVertexAttrib4f(6, .62f, .34f, .206f, float(Dust));
@@ -2519,7 +2522,7 @@ void Render::drawLand(const Game& g, const View& v, int pass, V lx, V ly) {
         stats.terrainPatches = count;
     if (count == 0)
         return;
-    auto& pr = pass == 2 ? terrainShadow : terrainProgram;
+    auto& pr = groundShader(g, pass);
     pr.set("streamed", 1);
     V relative = land.anchor - scenes[g.site()].moving.origin;
     pr.set("terrainCentre", float(relative.x), float(relative.z));
