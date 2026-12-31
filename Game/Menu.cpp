@@ -362,7 +362,8 @@ void Hud::drawTitle(const Game& g, const Display& u) {
                             "退出"};
     const char* keys[] = {"Enter", "E", "Tab", "R", "F10", "F1", "Q"};
     const char* hints[] = {"从昼岸港醒来，收集材料，组装飞船。",
-                           "直接试用载具与制造设备。",
+                           u.hasExploration ? "进入后按 F9 恢复自由探索进度。"
+                                            : "直接试用载具和制造设备，F5 单独保存。",
                            "从驾驶、装配、发射或着陆开始。",
                            "搜索城市，选择街区和出发方式。",
                            "从近地轨道飞往土星，可随时接管。",
@@ -485,9 +486,13 @@ void Hud::drawPause(const Display& u, const Game& game) {
     tile(x + 334., 0., width - x - 334., height, fade(night, .68));
     shadeEdge(x + 334., 0., 102., height, fade(night, .3), clear);
     icon(u.title ? Symbol::Settings : Symbol::Pause, x + 17., y + 24., 13.5, ice);
-    text(u.title ? "设置" : u.trial ? "练习暂停" : "暂停", x + 45., y + 23., 27., white);
+    text(u.title       ? "设置"
+         : u.exploring ? "自由探索"
+         : u.trial     ? "练习暂停"
+                       : "暂停",
+         x + 45., y + 23., 27., white);
     if (u.trial)
-        text("不写入存档", x + 292., y + 26., 14., amber, 1.);
+        text(u.exploring ? "独立存档" : "不写入存档", x + 292., y + 26., 14., amber, 1.);
     const auto middle = [&](int i) { return y + 81. + i * 43. + (i > 0 ? 13. : 0.) + (i > 7 ? 27. : 0.); };
     const double span = 301.;
     auto row = [&](double cy, const char* name, const char* keyName, bool hot) {
@@ -546,10 +551,15 @@ void Hud::drawPause(const Display& u, const Game& game) {
     if (!u.title && !u.trial)
         command(8, GLFW_KEY_HOME, "保存并返回主菜单", "Home");
     else
-        command(8, GLFW_KEY_F6, u.trial ? "退出练习" : "轨道试飞", "F6");
+        command(8, GLFW_KEY_F6, u.exploring ? "返回" : u.trial ? "退出练习" : "轨道试飞", "F6");
     if (!u.trial)
         command(9, GLFW_KEY_N, "新游戏", "N");
-    command(u.trial ? 9 : 10, GLFW_KEY_Q, u.title || u.trial ? "退出游戏" : "保存并退出", "Q");
+    if (u.exploring) {
+        button(x + 5., middle(9) - 18., 143., 36., "F5    保存", GLFW_KEY_F5);
+        if (u.hasExploration)
+            button(x + 155., middle(9) - 18., 143., 36., "F9    读档", GLFW_KEY_F9);
+    }
+    command(u.trial && !u.exploring ? 9 : 10, GLFW_KEY_Q, u.title || u.trial ? "退出游戏" : "保存并退出", "Q");
     constexpr const char* groups[] = {"探索", "载具", "制造", "发射", "轨道", "深空", "月面", "摇杆"};
     tile(l, y + 53., w, 1., rule);
     for (int j = 0; j < 8; ++j) {

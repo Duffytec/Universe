@@ -791,7 +791,8 @@ struct Game {
     void driveGround(Pilot&, const Control&, double wet, double power, double dt);
     bool following() const { return thirdPerson && phase == Phase::Ground; }
     Pilot observer() const;
-    bool save(const std::filesystem::path& path) const;
+    bool save(const std::filesystem::path& path, bool verify = false) const;
+    void setFreeDrive(bool enabled);
     bool load(const std::filesystem::path& path);
 };
 bool hitSphere(V a, V b, V center, double r, double& t);

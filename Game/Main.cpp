@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1692;
+constexpr int lastScene = 1693;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -211,6 +211,8 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n == 1693)
+        return scene(1564);
     if (n >= 1687 && n <= 1692) {
         if (n == 1691)
             startExercise(g, Exercise::Drive);
@@ -3743,12 +3745,45 @@ struct Controller {
             ui.preferencesDirty = true;
         stickKeys(dt);
     }
+    fs::path explorationSlot() const {
+        auto separate = path;
+        separate.replace_extension(".explore.sav");
+        return separate;
+    }
+    void clearDrive() {
+        roadSearch.cancel();
+        ui.driver.release();
+        ui.scout.release();
+        ui.streetPick = false;
+        ui.road = {};
+        inherited = {};
+        sourceMotor = {};
+        focusMotor = {};
+        ui.roadFailed = -100.;
+        ui.actions.clear();
+    }
     void store(bool manual) {
         if (ui.title)
             return;
+        if (suspended && ui.exploring) {
+            if (!manual)
+                return;
+            auto file = explorationSlot();
+            std::error_code ec;
+            if ((fs::exists(file, ec) && !std::make_unique<Game>()->load(file)) || ec) {
+                game.say("自由存档无法读取，已保留原文件");
+                return;
+            }
+            if (game.save(file, true)) {
+                ui.hasExploration = true;
+                game.say("已保存自由探索    F9 读取");
+            } else
+                game.say("自由探索保存失败，已保留上一份记录");
+            return;
+        }
         if (suspended) {
             if (manual)
-                game.say("试飞不写入存档   /   F6 返回");
+                game.say("练习不写入存档   /   F6 返回");
             return;
         }
         if (readOnly) {
@@ -3756,7 +3791,7 @@ struct Controller {
                 game.say("现有记录异常，已保留原文件");
             return;
         }
-        if (!game.save(path)) {
+        if (!game.save(path, manual)) {
             game.say("无法写入存档");
             return;
         }
@@ -3764,6 +3799,22 @@ struct Controller {
             game.say("已保存");
     }
     void resume() {
+        if (suspended && ui.exploring) {
+            auto file = explorationSlot();
+            std::error_code ec;
+            if (!fs::exists(file, ec))
+                game.say("未找到自由存档    F5 保存");
+            else if (!game.load(file))
+                game.say("无法读取自由存档，已保留当前进度");
+            else {
+                ui.hasExploration = true;
+                game.touring = true;
+                clearDrive();
+                game.say("已恢复自由探索    F6 返回");
+                cursor();
+            }
+            return;
+        }
         if (suspended) {
             game.say("F6 退出试飞后再读档");
             return;
@@ -3774,11 +3825,7 @@ struct Controller {
                 game.say("记录无法读取，已暂停自动保存");
             } else {
                 readOnly = false;
-                roadSearch.cancel();
-                ui.driver.release();
-                ui.scout.release();
-                ui.streetPick = false;
-                ui.road = {};
+                clearDrive();
             }
         } else
             game.say("尚无存档");
@@ -4101,6 +4148,8 @@ struct Controller {
                 fromTitle = ui.title;
                 fromPractice = fromTitle && ui.practiceOpen;
                 fromTour = fromTitle && ui.roaming;
+                ui.exploring = (fromTitle && k == GLFW_KEY_E && chosen < 0) ||
+                               (fromTour && chosen == int(Exercise::Backstreet));
                 ui.title = ui.practiceOpen = ui.lunarPractice = ui.roaming = false;
                 suspendedRoad = std::move(ui.road);
                 ui.streetPick = false;
@@ -4138,7 +4187,8 @@ struct Controller {
                         equipTrial(game);
                         game.returned = game.sampled = true;
                         game.freeDrive = true;
-                        game.say("自由探索    F 接管车辆    C 召回驾驶位    V 无人机    F6 返回");
+                        game.say(ui.hasExploration ? "自由探索    F9 恢复自由存档    F6 返回"
+                                                   : "自由探索    F 接管车辆    V 无人机    F5 保存");
                     } else
                         startExercise(game, Exercise::Orbit);
                     if (k == GLFW_KEY_F10) {
@@ -4153,6 +4203,10 @@ struct Controller {
                 ui.road = std::move(suspendedRoad);
                 game = std::move(*suspended);
                 suspended.reset();
+                ui.exploring = false;
+                inherited = {};
+                sourceMotor = {};
+                focusMotor = {};
                 ui.title = fromTitle;
                 ui.practiceOpen = fromPractice;
                 ui.roaming = fromTour;
@@ -4556,23 +4610,24 @@ struct Controller {
                 return;
             }
             if (k == GLFW_KEY_G && !ui.title) {
-                game.freeDrive = !game.freeDrive;
-                if (game.freeDrive) {
-                    game.charge = game.droneCharge = 100.;
-                    if (auto* pod = game.work.find(game.work.skipper))
-                        pod->drive.energy = 1.;
-                } else if (game.phase == Phase::Ground && !game.site()) {
-                    if (game.mode == Mode::Drone && game.stage < 2)
-                        game.command(Command::Drone);
-                    if (game.roadSeat() && game.stage < 1 &&
-                        game.traffic.fleet.current.key.source == MotorSource::Personal &&
-                        !game.traffic.fleet.aboard)
-                        game.command(Command::Car);
-                }
+                auto seat = game.mode;
+                game.setFreeDrive(!game.freeDrive);
+                if (seat != game.mode)
+                    clearDrive();
+                return;
+            }
+            if (ui.exploring && (k == GLFW_KEY_F5 || k == GLFW_KEY_F9)) {
+                ui.paused = false;
+                ui.actions.clear();
+                if (k == GLFW_KEY_F5)
+                    store(true);
+                else
+                    resume();
+                cursor();
                 return;
             }
             if (k == GLFW_KEY_HOME && !ui.title && !suspended) {
-                if (readOnly || !game.save(path)) {
+                if (readOnly || !game.save(path, true)) {
                     ui.paused = false;
                     game.say("保存失败，已保留当前航程");
                 } else {
@@ -5657,6 +5712,8 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         app.game.say("已导入第二版进度   /   旧档单独保留");
     else if (fs::exists(folder / "voyage.sav") && app.game.load(folder / "voyage.sav"))
         app.game.say("已导入初版进度   /   旧档单独保留");
+    std::error_code ec;
+    app.ui.hasExploration = fs::exists(app.explorationSlot(), ec);
     app.ui.hasSave = !app.readOnly && (fs::exists(app.path) || app.game.proper > 0.);
     app.ui.title = true;
     const fs::path options = folder / "options-v3.ini";
@@ -6505,7 +6562,13 @@ int main(int argc, char** argv) {
                         ui.deck.bank = 1;
                     if (i == 265)
                         ui.deck.bank = 2;
-                    ui.paused = i == 10 || (i >= 376 && i <= 382);
+                    ui.paused = i == 10 || (i >= 376 && i <= 382) || i == 1693;
+                    ui.exploring = ui.hasExploration = i == 1693;
+                    if (i == 1693) {
+                        ui.trial = true;
+                        ui.title = false;
+                        g.freeDrive = true;
+                    }
                     if (i >= 376 && i <= 382) {
                         ui.guide = std::min(5, i - 376);
                         ui.reset = i == 382;

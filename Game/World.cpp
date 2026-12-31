@@ -591,6 +591,22 @@ void Game::dock() {
         : system    ? "夜海   /   地球时钟正在走快"
                     : "昼岸   /   已返回太阳系");
 }
+void Game::setFreeDrive(bool enabled) {
+    freeDrive = enabled;
+    if (enabled) {
+        charge = droneCharge = 100.;
+        if (auto* pod = work.find(work.skipper))
+            pod->drive.energy = 1.;
+    } else if (phase == Phase::Ground && !system && !onMoon()) {
+        // A personal vehicle borrowed before the first craft unlock must
+        // disconnect at the ski station as well as on the main world map.
+        if (mode == Mode::Drone && stage < 2)
+            command(Command::Drone);
+        if (roadSeat() && stage < 1 && traffic.fleet.current.key.source == MotorSource::Personal &&
+            !traffic.fleet.aboard)
+            command(Command::Car);
+    }
+}
 void Game::command(Command c) {
     if (sailing() && c != Command::Recall) {
         if (c == Command::Use)

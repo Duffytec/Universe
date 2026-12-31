@@ -3078,7 +3078,29 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(app.ui.title && app.ui.hasSave && !app.ui.paused && restored.load(app.path) && restored.trips == 4,
             "dock at main menu with intact save");
     clickAction(GLFW_KEY_E);
-    require(app.ui.trial && !app.ui.title && g.earth != clockBefore, "free exploration from existing game");
+    require(app.ui.trial && app.ui.exploring && !app.ui.title && g.earth != clockBefore, "free exploration from existing game");
+    auto exploration=app.explorationSlot();
+    require(exploration!=app.path&&!fs::exists(exploration),"unique exploration slot");
+    require(g.takeWheel({g.traffic.vehicle(2)}),"transfer before exploration save");
+    auto key=g.traffic.fleet.current.key;
+    advance(19);
+    double at=g.earth;
+    press(GLFW_KEY_ESCAPE);
+    clickAction(GLFW_KEY_F5);
+    require(!app.ui.paused && app.ui.hasExploration && fs::exists(exploration),"manual exploration checkpoint");
+    press(GLFW_KEY_C);
+    advance(6);
+    app.store(false);
+    press(GLFW_KEY_F6);
+    require(!app.ui.exploring && app.ui.title,"leave free world");
+    clickAction(GLFW_KEY_E);
+    press(GLFW_KEY_ESCAPE);
+    clickAction(GLFW_KEY_F9);
+    require(!app.ui.paused && g.mode==Mode::Car && g.traffic.fleet.aboard && g.freeDrive &&
+            g.traffic.fleet.current.key==key && g.earth==at, "reopen exact free vehicle");
+    require(restored.load(app.path)&&restored.earth==clockBefore&&restored.trips==4,"free mode changed voyage");
+    fs::remove(exploration);
+    log<<"Exploration slot, ride, manual resume and survival isolation OK\n";
     press(GLFW_KEY_F6);
     clickAction(GLFW_KEY_ENTER);
     require(!app.ui.trial && !app.ui.title && g.earth == clockBefore && g.trips == 4,

@@ -9,7 +9,7 @@
 #endif
 namespace tide {
 namespace fs = std::filesystem;
-bool Game::save(const fs::path& path) const {
+bool Game::save(const fs::path& path, bool verify) const {
     auto tmp = path;
     tmp += ".tmp";
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
@@ -143,6 +143,13 @@ bool Game::save(const fs::path& path) const {
     f.close();
     if (!f)
         return false;
+    // Explicit checkpoints may contain new kinds of vehicle or printed
+    // assembly. Validate the staged file before replacing the last good one.
+    if (verify && !std::make_unique<Game>()->load(tmp)) {
+        std::error_code ec;
+        fs::remove(tmp, ec);
+        return false;
+    }
 #ifdef _WIN32
     return MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else

@@ -92,6 +92,25 @@ double quad(bool direct) {
 int main(int argc, char** argv) {
     loadRelief(argc > 1 ? argv[1] : "Game/data");
     loadLunarStates(argc > 1 ? argv[1] : "Game/data");
+    for (bool snow : {false, true})
+        for (auto kind : {Command::Drone, Command::Car}) {
+            Game g;
+            if (snow)
+                g.enterPeaks();
+            g.setFreeDrive(true);
+            g.command(kind);
+            check(g.mode != Mode::Foot, "free seat before unlock");
+            auto file = std::filesystem::temp_directory_path() / "universe-early-gear.tmp";
+            check(g.save(file, true), "early free travel checkpoint");
+            g.setFreeDrive(false);
+            check(g.mode == Mode::Foot, "return borrowed vehicle at station");
+            check(g.save(file, true), "resume normal play");
+            Game broken = g;
+            broken.stage = 20;
+            check(!broken.save(file, true) && broken.load(file) && broken.stage == 0 && !broken.freeDrive,
+                  "invalid save replaced good checkpoint");
+            std::filesystem::remove(file);
+        }
     auto comfort = measure(false), drive = measure(true);
     check(drive.launch > comfort.launch * 1.6 && drive.steer > comfort.steer * 1.78 &&
               drive.time < comfort.time * .76,
