@@ -13,6 +13,7 @@ void Render::Topography::releaseCold(double wall) {
         if (worker.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             return;
         worker.get();
+        obsolete.store(false, std::memory_order_relaxed);
         pending = -1;
     }
     glDeleteTextures(1, &cover);
@@ -37,7 +38,7 @@ void Render::Topography::prepareDEM() {
 }
 // At walking scale one texel holds the subcell position, height and
 // species of the exact field prop. Only regenerate newly exposed strips.
-void Render::Topography::Page::plants(V centre, int dx, int dz) {
+void Render::Topography::Page::plants(V centre, int dx, int dz, const std::atomic_bool* stop) {
     constexpr int n = Render::Topography::coverN;
     static_assert(sizeof(Field) == 4 && n * 2 + 1 == terrainN);
     static_assert(Prop::Pine == 0 && Prop::Aspen == 1 && Prop::Boulder == 2 && Prop::Shrub == 3);
@@ -49,6 +50,8 @@ void Render::Topography::Page::plants(V centre, int dx, int dz) {
     int oz = int(std::llround(centre.z / 8.)) - n / 2;
     int lo = std::max(-dx, 0), hi = std::min(n, n - dx);
     for (int row = 0; row < n; ++row) {
+        if (stop && stop->load(std::memory_order_relaxed))
+            return;
         int j = dz < 0 ? n - row - 1 : row, in = j + dz;
         auto* out = cover.data() + j * n;
         if (hi > lo && in >= 0 && in < n)
@@ -73,13 +76,15 @@ void Render::Topography::Page::plants(V centre, int dx, int dz) {
 // One page for each 4x change in scale. All levels are anchored on the
 // simulation lattice and the signed heights include the same road cuttings,
 // islands and biome variation that the ground collision system sees.
-void Render::Topography::Page::fill(V centre, int step, int zone) {
+void Render::Topography::Page::fill(V centre, int step, int zone, const std::atomic_bool* stop) {
     constexpr int n = terrainN;
     height.resize(n * n);
     int dx = int(std::clamp((centre.x - origin.x) / step, -double(n), double(n)));
     int dz = int(std::clamp((centre.z - origin.z) / step, -double(n), double(n)));
     int i0 = std::max(-dx, 0), i1 = std::min(n, n - dx);
     for (int row = 0; row < n; row++) {
+        if (stop && stop->load(std::memory_order_relaxed))
+            return;
         int j = dz < 0 ? n - row - 1 : row;
         int in = j + dz;
         float* out = height.data() + j * n;
@@ -102,18 +107,21 @@ void Render::Topography::Page::fill(V centre, int step, int zone) {
         }
     }
     if (!zone && step == 4)
-        plants(centre, dx / 2, dz / 2);
+        plants(centre, dx / 2, dz / 2, stop);
     origin = centre;
 }
 void Render::Topography::update(V centre, double span, double time, bool synchronous, int zone) {
     if (zone != site) {
         // Coordinates on different planets can be numerically identical.
         // Reuse texture storage but never reuse a sample from another site.
-        if (worker.valid())
-            worker.get();
-        pending = -1;
-        for (auto& page : pages)
-            page.origin = {1.e10, 0., 0.};
+        // One writer owns pages[pending] until the future is ready. Drop
+        // the GPU mapping now, cancel at a row boundary, then invalidate
+        // that page after get(). This also handles Earth -> rock -> Earth.
+        if (pending >= 0)
+            obsolete.store(true, std::memory_order_relaxed);
+        for (int i = 0; i < count; ++i)
+            if (i != pending)
+                pages[i].origin = {1.e10, 0., 0.};
         validAfter = {};
         uploaded = {};
         metadata = {};
@@ -159,7 +167,10 @@ void Render::Topography::update(V centre, double span, double time, bool synchro
     if (pending >= 0 &&
         (synchronous || worker.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
         worker.get();
-        upload(pending);
+        if (obsolete.exchange(false, std::memory_order_relaxed))
+            pages[pending].origin = {1.e10, 0., 0.};
+        else
+            upload(pending);
         pending = -1;
     }
     double target = std::clamp(log2(std::max(1., span / (zone ? 120. : 240.))) * .5, 0., double(count - 1));
@@ -198,8 +209,9 @@ void Render::Topography::update(V centre, double span, double time, bool synchro
     }
     if (best >= 0) {
         pending = best;
-        worker = std::async(std::launch::async,
-                            [this, best, next, pitch, zone] { pages[best].fill(next, pitch(best), zone); });
+        worker = std::async(std::launch::async, [this, best, next, pitch, zone] {
+            pages[best].fill(next, pitch(best), zone, &obsolete);
+        });
     }
 }
 void Render::Topography::submit(const Program& program) {
@@ -209,8 +221,10 @@ void Render::Topography::submit(const Program& program) {
     glBindTexture(GL_TEXTURE_2D_ARRAY, layers);
 }
 Render::Topography::~Topography() {
-    if (worker.valid())
+    if (worker.valid()) {
+        obsolete.store(true, std::memory_order_relaxed);
         worker.wait();
+    }
     glDeleteTextures(1, &cover);
     glDeleteTextures(1, &layers);
     glDeleteTextures(1, &dem);

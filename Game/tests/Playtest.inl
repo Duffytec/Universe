@@ -2462,6 +2462,34 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         require(r.topo.dem && r.topo.layers, "resume survey after sleep");
         log << "Elevation cache " << probes << " overlap probes and release OK\n";
     }
+    {
+        // Hold one Earth job open while the camera switches worlds twice.
+        // The window thread must return before this job is signalled.
+        Render::Topography map;
+        std::promise<void> resume;
+        constexpr int layer = 0;
+        map.pages[layer].origin = {};
+        map.pages[layer].height.assign(terrainN * terrainN, -7777.f);
+        map.pending = layer;
+        map.worker = std::async(std::launch::async,
+                                [start = resume.get_future()] { start.wait_for(std::chrono::seconds(2)); });
+        map.update({}, 18000., 1., false, 2);
+        map.update({}, 18000., 2., false, 0);
+        bool waiting = map.pending == layer && map.obsolete.load() && map.worker.valid() &&
+                       map.worker.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+        resume.set_value();
+        require(waiting, "switching planets must not wait for old map pages");
+        map.worker.wait();
+        map.update({}, 18000., 3., false, 0);
+        require(!map.obsolete && map.validAfter[layer] == 0. && map.pages[layer].origin.x > 1.e9,
+                "cancelled map tile cannot be reused or uploaded");
+        map.update({}, 120., 4., true, 2);
+        auto& page = map.pages[layer];
+        require(map.pending == -1 && map.validAfter[layer] && map.site == 2 &&
+                    page.height[(terrainN * terrainN) / 2] == float(surfaceHeight(2, 0., 0.)),
+                "first zoom uses active planet");
+        log << "Map switches skip unfinished work and reject stale tiles after a return OK\n";
+    }
     press(GLFW_KEY_2);
     require(app.ui.map && g.route == 1, "route must wait for space");
     {

@@ -9,6 +9,7 @@
 #include "Scene.h"
 #include "StreetAtlas.h"
 #include "Landscape.h"
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <future>
@@ -296,10 +297,10 @@ struct Render {
                 uint8_t x, z, h, kind;
             };
             std::vector<Field> cover;
-            void plants(V centre, int dx, int dz);
+            void plants(V centre, int dx, int dz, const std::atomic_bool* stop);
             V origin{1.e10, 0., 0.};
             std::vector<float> height;
-            void fill(V centre, int step, int zone);
+            void fill(V centre, int step, int zone, const std::atomic_bool* stop = nullptr);
         };
         std::array<Page, count> pages;
         std::array<V, count> uploaded{};
@@ -309,6 +310,7 @@ struct Render {
         };
         std::array<Coordinate, count> metadata{};
         std::future<void> worker;
+        std::atomic_bool obsolete{false};
         int pending = -1, site = 0;
         GLuint layers = 0, dem = 0, cover = 0;
         double lastUse = 0.;
