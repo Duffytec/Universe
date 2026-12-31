@@ -4248,8 +4248,7 @@ struct Controller {
         return ui.title && ui.menuStill ? 1 : 0;
     }
     static bool completedFrame(const Render& r, int dest) {
-        return (!r.stats.tiles || !r.land.loading()) && !r.lunarTiles.job.valid() &&
-               (r.lunarTiles.level < 0 || r.lunarTiles.bytes.empty()) &&
+        return (!r.stats.tiles || !r.land.loading()) && !r.lunarTiles.stream &&
                (!r.moonMesh.height || r.moonMesh.ready()) && (dest < 1 || dest > 2 || !r.skies[dest].pending());
     }
     bool reuseMenu(int width, int height) const {

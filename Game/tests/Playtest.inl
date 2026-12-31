@@ -2756,7 +2756,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                 "lunar parking");
         log << "lunar residency level " << r.lunarTiles.level << " uploaded bytes " << r.lunarTiles.offset
             << "\n";
-        require(r.lunarTiles.level < 0 && r.lunarTiles.bytes.empty() && r.lunarTiles.handle,
+        require(r.lunarTiles.level < 0 && r.lunarTiles.offset == LunarLight::full && r.lunarTiles.handle,
                 "lunar stream did not reach full detail");
         press(GLFW_KEY_O);
         clickAction(GLFW_KEY_6);

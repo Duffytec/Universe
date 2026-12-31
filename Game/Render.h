@@ -1,5 +1,6 @@
 #pragma once
 #include "Optics.h"
+#include "LunarLight.h"
 #include "ScanTrail.h"
 #include "Weather.h"
 #define GLFW_INCLUDE_NONE
@@ -310,11 +311,10 @@ struct Render {
     struct MoonTiles {
         fs::path path;
         GLuint handle = 0;
-        int level = 12, strip = 0, layer = 0;
+        int level = 12;
         bool fallback = false;
         size_t offset = 0;
-        std::future<std::vector<uint8_t>> job;
-        std::vector<uint8_t> bytes;
+        std::unique_ptr<LunarLight> stream;
         bool update(bool visible, bool wait = false);
     } lunarTiles;
     GLuint skins = 0;

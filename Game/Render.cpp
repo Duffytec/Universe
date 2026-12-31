@@ -1058,79 +1058,80 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
 bool Render::MoonTiles::update(bool visible, bool wait) {
     if (fallback)
         return false;
-    constexpr size_t total = 16777272;
-    if (!visible) {
-        if (job.valid()) {
-            if (job.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-                return false;
-            (void)job.get();
-        }
-        if (handle) {
+    auto release = [&] {
+        if (handle)
             glDeleteTextures(1, &handle);
-            handle = 0;
-            level = 12;
-            layer = strip = 0;
-            offset = 0;
-            std::vector<uint8_t>().swap(bytes);
+        handle = 0;
+        level = 12;
+        offset = 0;
+    };
+    // Drop the GPU allocation immediately, but let an in-flight strip
+    // finish in the background. Never join a running producer in play.
+    if (!visible || (stream && stream->cancelled())) {
+        release();
+        if (stream) {
+            stream->cancel();
+            if (!wait && !stream->exhausted())
+                return false;
+            stream.reset();
         }
-        return false;
+        if (!visible)
+            return false;
     }
-    if (level < 0)
+    if (level < 0) {
+        if (stream && (wait || stream->exhausted()))
+            stream.reset();
         return true;
-    if (bytes.empty()) {
-        if (!job.valid())
-            job = std::async(std::launch::async, [filename = path] {
-                std::vector<uint8_t> data(total);
-                std::ifstream in(filename, std::ios::binary);
-                if (!in.read(reinterpret_cast<char*>(data.data()), data.size()) || in.peek() != EOF)
-                    data.clear();
-                return data;
-            });
-        if (!wait && job.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-            return false;
-        bytes = job.get();
-        if (bytes.empty()) {
-            fallback = true;
-            return false;
-        }
-        glGenTextures(1, &handle);
-        glActiveTexture(GL_TEXTURE15);
-        glBindTexture(GL_TEXTURE_2D_ARRAY, handle);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, 12);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
-    glActiveTexture(GL_TEXTURE15);
-    glBindTexture(GL_TEXTURE_2D_ARRAY, handle);
-    size_t budget = wait ? total : 524288;
-    while (level >= 0) {
-        int w = 4096 >> level, h = std::max(1, 2048 >> level);
-        int pitch = (w + 3) / 4 * 8, rows = std::min(128, h - strip);
-        size_t n = size_t(pitch) * ((rows + 3) / 4);
-        if (budget < n)
+    if (!stream)
+        stream = std::make_unique<LunarLight>(path, lolaBlocks());
+    do {
+        auto packet = stream->poll(wait);
+        if (!packet) {
+            if (stream->exhausted()) {
+                // A truncated file cannot leave a partially defined texture
+                // in use on a later visit.
+                stream.reset();
+                release();
+                fallback = true;
+                return false;
+            }
             break;
-        if (strip == 0 && layer == 0)
-            glCompressedTexImage3D(GL_TEXTURE_2D_ARRAY, level, GL_COMPRESSED_RED_RGTC1, w, h, 3, 0,
-                                   pitch * ((h + 3) / 4) * 3, nullptr);
-        glCompressedTexSubImage3D(GL_TEXTURE_2D_ARRAY, level, 0, strip, layer, w, rows, 1,
-                                  GL_COMPRESSED_RED_RGTC1, GLsizei(n), bytes.data() + offset);
-        offset += n;
-        budget -= n;
-        strip += rows;
-        if (strip == h) {
-            strip = 0;
-            if (++layer == 3) {
-                layer = 0;
-                glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_BASE_LEVEL, level);
-                --level;
+        }
+        glActiveTexture(GL_TEXTURE15);
+        constexpr GLenum target = GL_TEXTURE_2D_ARRAY;
+        if (!handle) {
+            glGenTextures(1, &handle);
+            glBindTexture(target, handle);
+            glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, 12);
+            glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_REPEAT);
+            glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        } else
+            glBindTexture(target, handle);
+        for (int i = 0; i < packet->count; ++i) {
+            auto& s = packet->spans[i];
+            const int pitch = (s.w + 3) / 4 * 8;
+            if (!s.y && !s.layer)
+                glCompressedTexImage3D(target, s.level, GL_COMPRESSED_RED_RGTC1, s.w, s.h, 3, 0,
+                                       pitch * ((s.h + 3) / 4) * 3, nullptr);
+            glCompressedTexSubImage3D(target, s.level, 0, s.y, s.layer, s.w, s.rows, 1, GL_COMPRESSED_RED_RGTC1,
+                                      GLsizei(s.size), packet->pixels.data() + s.offset);
+            offset += s.size;
+            if (s.y + s.rows == s.h && s.layer == 2) {
+                glTexParameteri(target, GL_TEXTURE_BASE_LEVEL, s.level);
+                level = s.level - 1;
             }
         }
-    }
-    if (level < 0)
-        std::vector<uint8_t>().swap(bytes);
-    glActiveTexture(GL_TEXTURE0);
+        glActiveTexture(GL_TEXTURE0);
+        stream->consume();
+        if (level < 0) {
+            if (wait || stream->exhausted())
+                stream.reset();
+            break;
+        }
+    } while (wait);
     return level < 7;
 }
 void Render::GpuMarkers::enable() {
