@@ -139,7 +139,9 @@
     press(GLFW_KEY_3);
     require(g.kit.path && g.kit.mount == 3 && chain.count == 1, "drone defaults to nadir");
     press(GLFW_KEY_4);
-    require(g.kit.panorama && !chain.count && !g.kit.path, "strip to ring");
+    require(g.kit.rotary && chain.rotary && chain.count == 1 && g.kit.mount == 1, "drone to rotary");
+    press(GLFW_KEY_4);
+    require(g.kit.panorama && !chain.count && !g.kit.path, "live ring to still");
     press(GLFW_KEY_ESCAPE);
     g = std::move(*state);
     app.ui = std::move(*ui);

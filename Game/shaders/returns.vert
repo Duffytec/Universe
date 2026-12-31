@@ -5,7 +5,7 @@ uniform vec2 source,slope,tangent;
 uniform float density,time,groundDrop;
 uniform mat3 view;
 uniform vec3 eye;
-uniform int mode,rows,probe,latest,natural;
+uniform int mode,rows,probe,latest,natural,liveMask;
 uniform mat4 toBase[12];
 out vec3 signal;
 void main(){
@@ -21,7 +21,7 @@ void main(){
     bool ephemeral=(raw.x&32768u)!=0u;
     vec3 point;
     if(history){
-        if(ephemeral&&face!=latest)return;
+        if(ephemeral&&(liveMask & (1<<face))==0)return;
         vec3 ray=vec3(vec2(raw.x&32767u,raw.y)+.5,1.);
         point=(toBase[face]*vec4(ray*(float(raw.z)/256.),1.)).xyz;
     }else{

@@ -723,6 +723,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     }
 #include "Field.inl"
 #include "MovingScan.inl"
+#include "Spinning.inl"
 #include "Quick.inl"
 #include "Overland.inl"
     {

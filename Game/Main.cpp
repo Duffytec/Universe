@@ -27,7 +27,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 2155;
+constexpr int lastScene = 2164;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -320,6 +320,22 @@ Game scene(int n) {
             g.panSurface = .328;
         if (i == 7)
             g.tiltSurface = -.362;
+        return g;
+    }
+    if (n >= 2156 && n <= 2164) {
+        static constexpr int rigs[] = {1831, 1832, 1833, 1834, 1835, 1836, 1837, 1831, 1832};
+        g = scene(rigs[n - 2156]);
+        g.kit.spin(82000 + n);
+        if (g.mode == Mode::Drone) {
+            g.kit.distance = 157.;
+            g.kit.tilt = 1.17;
+        }
+        if (n == 2158) {
+            g.kit.tilt = .37;
+            g.kit.yaw = 1.81;
+        }
+        if (n >= 2163)
+            g.rain.set(Rain::Shower, true);
         return g;
     }
     if (n >= 2078 && n < 2156) {
@@ -6006,7 +6022,13 @@ struct Controller {
                 return;
             }
             if (k == GLFW_KEY_4) {
-                if (kit.panorama)
+                if (kit.path && !kit.rotary) {
+                    kit.spin(++shutters);
+                    if (game.mode == Mode::Drone || game.airborneCamera()) {
+                        V p = game.drone.pos;
+                        kit.distance = std::clamp((p.y - game.floorAt(p)) * 3., 46., 380.);
+                    }
+                } else if (kit.panorama)
                     kit.live();
                 else
                     kit.survey(++shutters);
@@ -6031,7 +6053,10 @@ struct Controller {
                 if (k == GLFW_KEY_7) {
                     kit.live();
                     kit.bumper = false;
-                    kit.mount = (kit.mount + 1) % 4;
+                    if (kit.rotary)
+                        kit.trail(++shutters, 1);
+                    else
+                        kit.mount = (kit.mount + 1) % 4;
                     cursor();
                     return;
                 }
@@ -6908,7 +6933,10 @@ struct Controller {
                 cameraPilot.alongside(game, cmd, frame);
                 if (launching && game.airborneCamera() && game.kit.path) {
                     V p = game.drone.pos;
-                    game.kit.trail(++shutters, 3, p.y - game.floorAt(p));
+                    if (game.kit.rotary)
+                        game.kit.spin(++shutters);
+                    else
+                        game.kit.trail(++shutters, 3, p.y - game.floorAt(p));
                 }
             } else
                 game.step(cmd);
@@ -7522,7 +7550,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         const auto presses = r.press.generations;
         const bool driveAvenue = (n >= 1564 && n <= 1566) || (n >= 1643 && n <= 1647) || n == 1655 ||
                                  (n >= 1831 && n <= 1833) || n == 1838 || (n >= 1867 && n <= 1870) ||
-                                 n == 1875 || n == 1876;
+                                 n == 1875 || n == 1876 || (n >= 2156 && n <= 2158) || n == 2163 || n == 2164;
         if (driveAvenue) {
             ui.road = planRoad(g.car.pos, forward(g.car.yaw), {}, true);
             if (!ui.road.active() || !ui.driver.engage(g, ui.road))
@@ -7578,7 +7606,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             } else if (driveAvenue) {
                 for (int j = 0; j < 2; ++j)
                     g.step(ui.driver.update(g, ui.road));
-            } else if (n == 1834 || n == 1835) {
+            } else if (n == 1834 || n == 1835 || n == 2159 || n == 2160) {
                 Control fly;
                 fly.move = 1.;
                 fly.direct = true;
@@ -9056,6 +9084,21 @@ int main(int argc, char** argv) {
                     if (g.kit.panorama)
                         for (int step = 0; step < 4 && !r.sensor.frozen(g); ++step)
                             r.draw(g, width, height);
+                    if (i >= 2156 && i <= 2164) {
+                        Control cmd;
+                        cmd.move = 1.;
+                        cmd.direct = true;
+                        for (int j = 0; j < 312; ++j)
+                            g.step(cmd);
+                        for (int j = 0; j < 20; ++j) {
+                            r.draw(g, width, height);
+                            for (int a = 0; a < 2; ++a)
+                                g.step(cmd);
+                        }
+                        g.toastTime = 0.;
+                        if (i == 2158)
+                            g.kit.hold = true;
+                    }
                     if (i >= 1831 && i <= 1837) {
                         Control cmd;
                         cmd.move = 1.;

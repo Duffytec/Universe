@@ -4,7 +4,7 @@
 in vec2 uv;
 layout(location=0) out uvec4 sample4;
 uniform sampler2D image,depthMap;
-uniform vec2 slope,vehicle;
+uniform vec2 slope,vehicle,sideAxis;
 uniform int panorama,trail;
 uniform float rowPitch;
 
@@ -22,6 +22,13 @@ void main() {
     }
     float ca=cos(angle.x);
     vec2 p=vec2(sin(angle.x),tan(angle.y))/(ca*slope);
+    if(panorama==3) {
+        // Aerial head. One radial row per elevation, with a non-repeating
+        // azimuth offset to prevent spokes in the assembled ground scan.
+        float a=6.283185307*(uv.x+gl_FragCoord.y*.001937+float(trail)*.01533);
+        float radius=tan(max(.0,angle.y+.5235987756));
+        p=vec2(cos(a),sin(a))*radius/slope;
+    }
     sample4=uvec4(0u);
     if(any(greaterThanEqual(abs(p),vec2(1.)))) return;
     ivec2 size=textureSize(depthMap,0);
@@ -34,9 +41,11 @@ void main() {
         float d2=z*z*(1.+dot(xy,xy));
         if(d2>248.*248.)return;
         vec4 rgba=texelFetch(image,at,0);
-        if(trail!=0&&vehicle.x>0.&&rgba.a<.5&&abs(xy.x*z)<vehicle.x){
+        float crossCar=(panorama==2?dot(sideAxis,vec2(xy.x,1.)):xy.x)*z;
+        if(trail!=0&&vehicle.x>0.&&rgba.a<.5&&abs(crossCar)<vehicle.x){
             float rise=z*dot(rayHeight,vec3(screen,1.));
-            if(d2-rise*rise-xy.x*xy.x*z*z<vehicle.y*vehicle.y){
+            if(d2-rise*rise-crossCar*crossCar<vehicle.y*vehicle.y){
+                if(panorama==2)return; // a rotating beam cannot change azimuth
                 // Don't scan through the bonnet. Spend a self-hit on a
                 // different visible pixel, at most once per beam.
                 if(pass>0)return;

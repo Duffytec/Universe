@@ -182,6 +182,11 @@ bool Render::Sensor::Shot::write(std::vector<uint16_t> pixels) const {
         vectorTo(txt, "forward", f.forward);
         txt << "# local_world_m = origin_m + right*x + up*y - forward*z\n";
         if (trail.count) {
+            if (trail.rotary)
+                txt << "rotation_quadrants 4\nrotation_hz " << trail.hertz() << "\nvertical_deg -30 30\n"
+                    << "angular_steps " << f.beams * 4 << "\n";
+            if (trail.rotary && trail.sectors == 5)
+                txt << "nadir_cone_deg 60\n";
             txt << "strip " << trail.count << "\ncurrent " << trail.head
                 << "\n# Sequential blocks in cloud.ply follow station number, not time."
                    "\n# station id count proper_s mount width height sx sy ox oy oz right.xyz up.xyz "
@@ -459,6 +464,7 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
         disarm();
     const bool save = k.capture && k.capture != sequence;
     if (k.lidar() || save) {
+        const int faces = (g.airborneCamera() || g.mode == Mode::Drone) ? 5 : 4;
         int beams = stats.quality == 2 ? 640 : stats.quality ? 512 : 384;
         int rings = stats.quality == 2 ? 128 : stats.quality ? 96 : 64;
         if (!held && !replay) {
@@ -475,13 +481,14 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
                 rings = ScanTrail::rings(stats.quality);
             }
             if (!points || frame.beams != beams || frame.panorama != k.panorama || trail.session != k.path ||
-                (k.path && frame.site != g.site())) {
+                (k.path && frame.site != g.site()) || (k.rotary && trail.sectors != faces)) {
                 release();
                 glGenFramebuffers(1, &fb);
                 glGenTextures(1, &points);
                 bindSensor(2, points);
                 glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16UI, beams,
-                             rings * (k.path       ? ScanTrail::capacity(stats.quality)
+                             rings * (k.rotary     ? ScanTrail::ringSlots(stats.quality, faces)
+                                      : k.path     ? ScanTrail::capacity(stats.quality)
                                       : k.panorama ? 4
                                                    : 1),
                              0, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, nullptr);
@@ -501,7 +508,11 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
                          k.panorama, 0};
             if (k.path) {
                 ScanTrail::Pose pose{v.pos, v.x, v.y, v.z, v.sx, v.sy, g.proper, src.w, src.h, k.mount};
-                trail.sample(k.path, stats.quality, pose, (g.airborneCamera() ? g.drone.yaw : g.active().yaw));
+                if (k.rotary)
+                    trail.expose(k.path, stats.quality, pose, faces);
+                else
+                    trail.sample(k.path, stats.quality, pose,
+                                 (g.airborneCamera() ? g.drone.yaw : g.active().yaw));
                 frame.right = trail.base.x;
                 frame.up = trail.base.y;
                 frame.forward = trail.base.z;
@@ -515,10 +526,14 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
             scan.set("depthMap", 1);
             optics(scan, g, v);
             scan.set("slope", float(v.sx), float(v.sy));
-            scan.set("panorama", int(k.panorama != 0));
+            scan.set("panorama", k.rotary ? (v.z.y < -.99 ? 3 : 2) : int(k.panorama != 0));
             scan.set("trail", k.path ? trail.head + 1 : 0);
             if (k.path) {
-                scan.set("rowPitch", float(2. * atan(v.sy) / rings));
+                scan.set("rowPitch", float((k.rotary ? pi / 3. : 2. * atan(v.sy)) / rings));
+                if (k.rotary) {
+                    const auto side = right(g.car.yaw);
+                    scan.set("sideAxis", float(side.Dot(v.x)), float(side.Dot(v.z)));
+                }
                 V footprint{};
                 if (g.mode == Mode::Car && !g.airborneCamera() && (k.mount == 1 || k.mount == 2)) {
                     footprint =
@@ -535,14 +550,15 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
                 renderToVertexTexture();
             ++frame.captured;
         }
-        if (save && frame.complete()) {
+        if (save && complete()) {
             sequence = k.capture;
             exportFrame(src, held || k.panorama || k.path);
         }
     } else if (points)
         release();
     auto& info = stats.sensor;
-    info.beams = frame.beams * frame.views();
+    info.beams = frame.beams * (trail.rotary ? 4 : frame.views());
+    info.rotationHz = trail.hertz();
     info.panels = frame.captured;
     info.rings = frame.rings;
     info.keyframes = trail.count;
@@ -578,6 +594,25 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
             double y = rel.Dot(up) / (std::max(.18, z) * sy);
             return V{(x + 1.) * .5, (1. - y) * .5, z};
         };
+        if (trail.rotary && !g.airborneCamera() && g.mode == Mode::Car && !g.cycling() && !g.work.pilot) {
+            // Homogeneous frame for a HUD-only chassis outline. It never
+            // enters the depth buffer, a measurement or the PLY.
+            auto axes = [&](V rel) {
+                auto local = trail.base.axes(rel);
+                return V{local.Dot(right) / sx, -local.Dot(up) / sy, local.Dot(ahead)};
+            };
+            auto h = (g.roadSeat() ? g.roadSkin().size() : stock(g.luna.landed ? Sev : Prospector).span) * .5;
+            V f = forward(g.car.yaw, g.roadPitch + g.motion.pitch);
+            V x = tide::right(g.car.yaw);
+            double roll = g.roadBank + g.motion.roll;
+            x = x * std::cos(roll) + x.Cross(f) * std::sin(roll);
+            V p = g.car.pos + V(0., g.motion.heave, 0.) - trail.base.centre;
+            auto& shell = info.body;
+            shell[0] = axes(p) - V{pos.Dot(right) / sx, -pos.Dot(up) / sy, pos.Dot(ahead)};
+            shell[1] = axes(x * h.x);
+            shell[2] = axes(x.Cross(f) * (2. * h.y));
+            shell[3] = axes(f * h.z);
+        }
         for (int i = 0; i < trail.count; ++i)
             info.route[i] = project(trail.samples[trail.source(i)].centre);
         info.route[trail.count] =
@@ -609,6 +644,7 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
         cloud.set("probe", 0);
         cloud.set("latest", trail.count ? trail.head : -1);
         if (trail.count) {
+            cloud.set("liveMask", trail.liveMask());
             std::array<float, ScanTrail::slots * 16> transforms;
             for (int i = 0; i < trail.count; ++i)
                 trail.samples[i].matrix(trail.base, transforms.data() + i * 16);
@@ -628,7 +664,7 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
         }
         glDrawArrays(GL_POINTS, 0, frame.beams * frame.rings * views());
         ++stats.calls;
-        if (orbit && k.hold && frame.complete()) {
+        if (orbit && k.hold && complete()) {
             measure(k, stats, w, h);
             info.marks = pinned;
             info.missed = missed > glfwGetTime();

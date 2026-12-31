@@ -11,7 +11,7 @@ struct FieldKit {
     double zoom = 1., yaw = -.41, tilt = .34, distance = 17.;
     bool hold = false;
     uint64_t capture = 0, panorama = 0, click = 0, path = 0;
-    bool trueColour = false, bumper = false;
+    bool trueColour = false, bumper = false, rotary = false;
     void park() {
         *this = {};
         mode = Colour;
@@ -36,6 +36,14 @@ struct FieldKit {
         path = id;
         centreTrail(altitude);
     }
+    void spin(uint64_t id) {
+        const bool rgb = trueColour;
+        trail(id, 1);
+        rotary = true;
+        trueColour = rgb;
+        tilt = .824;
+        distance = 33.;
+    }
     void survey(uint64_t id) {
         *this = {};
         mode = Cloud;
@@ -58,6 +66,7 @@ struct FieldKit {
     void close() { *this = {}; }
     void cycle(bool scan) {
         path = 0;
+        rotary = false;
         trueColour = false;
         if (scan)
             bumper = false;

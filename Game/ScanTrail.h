@@ -48,11 +48,73 @@ struct ScanTrail {
     static constexpr int beams(int quality) { return quality == 2 ? 320 : quality ? 256 : 192; }
     static constexpr int rings(int quality) { return quality == 2 ? 64 : quality ? 48 : 32; }
     int source(int n) const { return (head + n + 1) % count; }
-    bool retain(int index, unsigned pixel) const { return index == head || !(pixel & transient); }
+    // A spinning head reuses the regular visibility pass. One quadrant
+    // per acquisition. Drones add a fifth look straight down. The first
+    // bearing stays fixed in world coordinates while the vehicle corners.
+    bool rotary = false;
+    int sectors = 4;
+    double nextExposure = 0.;
+    static int ringSlots(int quality, int faces) { return capacity(quality) / faces * faces; }
+    static double interval(int quality) { return 1. / (quality == 2 ? 80. : quality ? 60. : 40.); }
+    static int raster(int quality) { return beams(quality) * 2; }
+    bool linked(uint64_t id, int quality, V centre, double time, int faces = 4) const {
+        return rotary && sectors == faces && session == id && count && base.width == raster(quality) &&
+               time >= base.time && time - base.time <= .45 &&
+               (centre - base.centre).GetSquaredLength() < 16. * 16.;
+    }
+    double bearing(double yaw) const {
+        return !count ? yaw : azimuth(base.z) + ((head + 1) % sectors) * (.5 * pi);
+    }
+    void expose(uint64_t id, int quality, const Pose& camera, int faces = 4) {
+        const int limit = ringSlots(quality, faces);
+        const double period = interval(quality);
+        if (!linked(id, quality, camera.centre, camera.time, faces)) {
+            sectors = faces;
+            count = 1;
+            head = 0;
+            session = id;
+            base = camera;
+            rotary = true;
+            nextExposure = camera.time + period;
+        } else {
+            count = std::min(count + 1, limit);
+            head = (head + 1) % limit;
+            // Bounded work after a stall. Never invent missing samples or
+            // accumulate a backlog of unrendered sectors.
+            nextExposure = (nextExposure <= camera.time && nextExposure > camera.time - period ? nextExposure
+                                                                                               : camera.time) +
+                           period;
+        }
+        samples[head] = camera;
+        base.centre = camera.centre;
+        base.time = camera.time;
+    }
+    double hertz() const {
+        if (!rotary || count < sectors)
+            return 0.;
+        const double elapsed = base.time - samples[source(0)].time;
+        return elapsed > .00001 ? (count - 1) / (elapsed * sectors) : 0.;
+    }
+    bool current(int i) const {
+        if (!rotary)
+            return i == head;
+        // A moving object belongs only to the latest sweep. High time
+        // acceleration must not leave stale traffic in the other sectors.
+        return (head + count - i) % count < sectors && base.time - samples[i].time <= .19;
+    }
+    int liveMask() const {
+        int mask = 0;
+        for (int i = 0; i < count; ++i)
+            if (current(i))
+                mask |= 1 << i;
+        return mask;
+    }
+    bool retain(int index, unsigned pixel) const { return current(index) || !(pixel & transient); }
     void sample(uint64_t id, int quality, const Pose& camera, double yaw) {
         const auto& last = samples[head];
-        if (session != id || !count || camera.time < last.time || camera.time > last.time + 3. ||
+        if (rotary || session != id || !count || camera.time < last.time || camera.time > last.time + 3. ||
             length(camera.centre - last.centre) > 48.) {
+            rotary = false;
             count = 1;
             head = 0;
             session = id;

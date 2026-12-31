@@ -32,16 +32,27 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
     if (!parking || std::abs(k.zoom - 1.) > .01)
         haze(width - 88, 44, 204, 89, .72);
     dot(left + 3., 45., 3.4, accent);
-    label(k.path ? "移动测绘" : k.panorama ? "环扫点云" : channels[k.mode], left + 17., 44., 18., white);
-    if (k.panorama)
-        label(format("%d°", info.panels * 90), left + 110., 45., 15., accent);
+    label(k.rotary     ? "连续环扫"
+          : k.path     ? "移动测绘"
+          : k.panorama ? "环扫点云"
+                       : channels[k.mode],
+          left + 17., 44., 18., white);
+    if (k.panorama || k.rotary)
+        label(format("%d°", k.rotary ? std::min(4, info.keyframes) * 90 : info.panels * 90), left + 110., 45.,
+              15., accent);
     else
         label(parking                              ? "倒车"
               : k.hold                             ? "已定格"
               : g.airborneCamera() && k.mount == 0 ? (g.flyingCamera() ? "手飞" : "跟拍")
                                                    : mounts[k.mount],
               left + 110., 45., 14., accent);
-    if (k.path) {
+    if (k.rotary) {
+        if (k.hold || info.rotationHz <= 0.)
+            label(k.hold ? "已定格" : "扫描中", width - left, 42., 17., white, 1.);
+        else
+            label(format("%.1f Hz", info.rotationHz), width - left, 42., 18., white, 1.);
+        label(format("%d  x  %d", info.beams, info.rings), width - left, 65., 13., accent, 1.);
+    } else if (k.path) {
         label(format("%.1f m", info.travel), width - left, 42., 18., white, 1.);
         label(format("%d  帧", info.keyframes), width - left, 65., 13., accent, 1.);
     } else if (points) {
@@ -119,7 +130,58 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
         auto inside = [&](V p) {
             return p.z > .18 && p.x > 22. && p.x < width - 60. && p.y > 82. && p.y < height - 92.;
         };
+        // Outline the driver's own footprint in the blind cone. The
+        // transparent sides distinguish this reference from a return.
+        auto outline = [&]() {
+            auto& box = info.body;
+            if (box[0].z <= .18 || k.hold)
+                return false;
+            auto at = [&](double lateral, double along, double lift) {
+                auto p = box[0] + box[1] * lateral + box[3] * along + box[2] * lift;
+                return V{width * (1. + p.x / std::max(.18, p.z)) * .5,
+                         height * (1. + p.y / std::max(.18, p.z)) * .5, p.z};
+            };
+            V centre = at(0., 0., .48);
+            if (!inside(centre))
+                return false;
+            V hull[8], cap[8];
+            // Keep the long, straight profile of a bus or van.
+            const bool tall = g.roadSeat() && (g.roadSkin().bus() || g.coach == 5 || g.coach == 6);
+            for (int i = 0; i < 8; ++i) {
+                constexpr double x[] = {-.78, .78, 1., 1., .84, -.84, -1., -1.};
+                constexpr double z[] = {1., 1., .87, -.876, -1., -1., -.876, .87};
+                hull[i] = at(x[i], z[i], .16);
+                cap[i] = at(x[i] * (tall ? .91 : .784), z[i] * (tall ? .86 : .493) - .061, 1.);
+                if (!inside(hull[i]) || !inside(cap[i]))
+                    return false;
+            }
+            auto draw = [&](V a, V b, double thickness, Color c) { line(a.x, a.y, b.x, b.y, thickness, c); };
+            auto vertex = [&](V p, Color c) { this->points.emplace_back(p.x, p.y, -1.f, 0.f, c); };
+            auto roof = at(0., -.061, 1.);
+            for (int i = 0; i < 8; ++i) {
+                int j = (i + 1) & 7;
+                for (auto p : {hull[i], hull[j], centre})
+                    vertex(p, fade(night, .73));
+                for (auto p : {cap[i], cap[j], roof})
+                    vertex(p, fade(ice, .29));
+            }
+            for (int i = 0; i < 8; ++i) {
+                int j = (i + 1) & 7;
+                draw(hull[i], hull[j], 3.4, fade(night, .86));
+                draw(hull[i], hull[j], i == 0 ? 2.3 : 1.33, i == 0 ? white : i == 4 ? amber : ice);
+                draw(cap[i], cap[j], 1., fade(white, .81));
+                if (i == 1 || i == 2 || i == 5 || i == 6)
+                    draw(cap[i], hull[i], 1., fade(ice, .82));
+            }
+            double mark = tall ? .5 : .311;
+            for (double side : {-1., 1.})
+                draw(at(.45 * side, -.16, 1.), at(0., mark, 1.), 2., white);
+            return true;
+        };
+        bool chassis = outline();
         for (int i = 0; i < info.keyframes; ++i) {
+            if (chassis)
+                break;
             V a = project(i);
             if (!inside(a))
                 continue;
@@ -242,9 +304,11 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
                                                : "深度");
     if (!k.panorama)
         x = cloud ? hint(x, "9", k.hold ? "继续" : "定格") : hint(x, "7", parking ? "返回" : "机位");
-    if (k.path)
-        x = hint(x, "7", "机位");
-    else if (points) {
+    if (k.path) {
+        x = hint(x, "4", k.rotary ? "定格环扫" : "连续环扫");
+        if (width > 1060)
+            x = hint(x, "7", k.rotary ? "测绘" : "机位");
+    } else if (points) {
         x = hint(x, "4", k.panorama ? "实时" : "环扫");
         if (!k.panorama && !k.hold)
             x = hint(x, "3", "测绘");

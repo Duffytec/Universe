@@ -2600,11 +2600,18 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     sensor.pump();
     stats.sensor = Reading{};
     stats.lightSources = 0;
+    const bool spin = instruments && g.kit.rotary;
+    const bool aligned = spin && sensor.frame.site == g.site() &&
+                         sensor.trail.linked(g.kit.path, stats.quality, v.pos, g.proper,
+                                             (g.airborneCamera() || g.mode == Mode::Drone) ? 5 : 4);
+    const bool between = aligned && !g.kit.hold && g.proper + 1.e-8 < sensor.trail.nextExposure;
     if (!instruments) {
         if (sensor.points)
             sensor.release();
-    } else if (sensor.frozen(g)) {
-        // Inspection is paused. Rotate the stored samples alone, leaving
+    } else if (between || sensor.frozen(g)) {
+        // Between exposures and when paused, reuse the stored returns.
+        // Export also reads this exact sweep without advancing the head.
+        // Rotate the stored samples alone, leaving
         // terrain generation, physics, city uploads and lighting idle.
         stats.calls = stats.visible = stats.total = stats.terrainPatches = stats.selectedFaces =
             stats.fullFaces = 0;
@@ -2613,10 +2620,31 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
         glDisable(GL_BLEND);
-        sensor.draw(g, v, primary, stats, width, height, blank, false);
+        sensor.draw(g, v, primary, stats, width, height, blank, between);
         return;
     }
     int w = std::max(1, int(width * stats.scale)), h = std::max(1, int(height * stats.scale));
+    if (spin) {
+        // Render just the current sector instead of a full-size colour
+        // view. Keep a fixed angular grid across screen and window resizes.
+        w = h = ScanTrail::raster(stats.quality);
+        const double yaw = (g.airborneCamera() ? g.drone.yaw : g.active().yaw);
+        const double az = aligned ? sensor.trail.bearing(yaw) : yaw;
+        v.x = right(az);
+        v.z = forward(az);
+        v.y = {0., 1., 0.};
+        v.sx = v.sy = 1.;
+        v.nx = v.ny = std::sqrt(2.);
+        if (aligned && (sensor.trail.head + 1) % sensor.trail.sectors == 4) {
+            // A real downward exposure covers the 60-degree cone between
+            // the bottom of the four side sweeps and the aerial nadir.
+            v.x = sensor.trail.base.x;
+            v.y = sensor.trail.base.z;
+            v.z = {0., -1., 0.};
+            v.sx = v.sy = std::sqrt(3.);
+            v.nx = v.ny = 2.;
+        }
+    }
     if (instruments && g.kit.panorama) {
         // Acquire one quadrant per normal frame, all at the same world time.
         // A resize mid-sweep restarts it to keep the four calibrations identical.
@@ -3464,7 +3492,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, width, height);
     mark(GpuMarkers::Overlay);
-    if (!instruments || !g.kit.panorama)
+    if (!instruments || (!g.kit.panorama && !spin))
         sensor.sample(g, v, primary, stats, instruments, blank);
     if (instruments) {
         sensor.draw(g, v, primary, stats, width, height, blank, false);

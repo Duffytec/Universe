@@ -81,9 +81,10 @@ struct Reading {
     uint64_t picked = 0;
     V point{};
     int beams = 0, rings = 0, panels = 0;
-    double metres = -1., travel = 0.;
+    double metres = -1., travel = 0., rotationHz = 0.;
     int keyframes = 0;
     std::array<V, ScanTrail::slots + 1> route{};
+    std::array<V, 4> body{};
     V pins[2]{};
     int marks = 0;
     bool missed = false;
@@ -173,10 +174,11 @@ struct Render {
         void sample(const Game&, const View&, const TargetBuffer&, Stats&, bool, GLuint);
         void draw(const Game&, const View&, const TargetBuffer&, Stats&, int w, int h, GLuint blank,
                   bool replay);
+        bool complete() const { return frame.complete() && (!trail.rotary || trail.count >= trail.sectors); }
         bool frozen(const Game& g) const {
             return g.kit.mode == FieldKit::Cloud && g.kit.hold && points && frame.panorama == g.kit.panorama &&
                    trail.session == g.kit.path && frame.site == g.site() && frame.proper == g.proper &&
-                   frame.complete();
+                   complete();
         }
         void exportFrame(const TargetBuffer&, bool);
         void pump(bool finish = false);

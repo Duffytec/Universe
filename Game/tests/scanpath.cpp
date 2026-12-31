@@ -70,6 +70,48 @@ int main() {
         require(path.count == 1, "new survey");
         path.sample(101, quality, view(o + V{6., 0., 2.}, 1., .15, 47.), 0.);
         require(path.count == 1, "exposure gap");
+        // Sector positions are exact quarter turns even as the host turns.
+        // Exercise both sides of the refresh cap with irregular frame times.
+        int limit = ScanTrail::ringSlots(quality, 4);
+        require(limit <= ScanTrail::slots && limit % 4 == 0, "full turns");
+        for (int fps : {23, 60, 144, 301}) {
+            ScanTrail ring;
+            double dt = 1. / fps;
+            int exposed = 0;
+            constexpr double first = .67;
+            for (int frame = 0; frame < fps * 10; ++frame) {
+                double now = frame * dt;
+                V centre = o + V(8. * now, 0., 5. * std::sin(now * 3.));
+                if (ring.linked(74, quality, centre, now) && now + 1.e-8 < ring.nextExposure)
+                    continue;
+                auto p = view(centre, ring.bearing(first + now * .9), 0., now, ScanTrail::raster(quality));
+                require(p.z.Dot(forward(first + (exposed & 3) * pi * .5)) > 1. - 1.e-10, "rotating seam");
+                ring.expose(74, quality, p);
+                ++exposed;
+                require(ring.count == std::min(exposed, limit) && ring.rotary, "ring occupancy");
+                for (int j = 0; j < ring.count; ++j) {
+                    int slot = ring.source(j);
+                    bool newest = j + 4 >= ring.count;
+                    require(ring.retain(slot, 0u) && ring.retain(slot, ScanTrail::transient) == newest,
+                            "turn age");
+                    require(bool(ring.liveMask() & (1 << slot)) == newest, "GPU turn mask");
+                }
+            }
+            double goal = 10. * std::min(double(fps), 1. / ScanTrail::interval(quality));
+            require(std::abs(exposed - goal) < 1.5 && ring.hertz() > 5., "exposure budget");
+            auto p = ring.base;
+            p.time += .3;
+            ring.expose(74, quality, p);
+            require(ring.liveMask() == (1 << ring.head), "do not ghost in fast time");
+            p.centre.x += 32.;
+            ring.expose(74, quality, p);
+            require(ring.count == 1 && ring.head == 0, "teleport coherence");
+            p.time += .89;
+            ring.expose(74, quality, p);
+            require(ring.count == 1, "sector gap");
+            ring.sample(75, quality, p, 0.);
+            require(!ring.rotary && ring.count == 1, "return to strip");
+        }
     }
     std::cout << stations << " beams, origin at 17,147 km, worst " << worst << " m\n";
 }

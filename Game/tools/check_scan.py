@@ -9,6 +9,34 @@ from pathlib import Path
 import struct
 
 
+def check_turn(details, blocks, frame):
+    # Validate the capture order independently of the game. Slots are
+    # reused in-place, so the most recent one need not be the last block.
+    sectors = 5 if "nadir_cone_deg" in details else 4
+    n = len(blocks)
+    if int(details["rotation_quadrants"][0]) != 4 or n < sectors:
+        raise ValueError("Incomplete scan turn")
+    newest = int(details["current"][0])
+    times = [float(blocks[(newest + 1 + i) % n][2]) for i in range(n)]
+    if any(not math.isfinite(t) for t in times) or times != sorted(times):
+        raise ValueError("Out-of-order rotating head samples")
+    span = times[-1] - times[0]
+    hz = (n - 1)/(span * sectors) if span > .00001 else 0.
+    if not math.isclose(float(details["rotation_hz"][0]), hz, abs_tol=.002):
+        raise ValueError("Rate and timestamps disagree")
+    right, up, front = frame
+    left, down, back = [tuple(-v for v in a) for a in frame]
+    expected = [(right, up, front), (back, up, right),
+                (left, up, back), (front, up, left), (right, front, down)]
+    for slot, row in enumerate(blocks):
+        angles = expected[slot % sectors]
+        for pivot, axis in zip((11, 14, 17), angles):
+            actual = list(map(float, row[pivot:pivot+3]))
+            if not math.dist(actual, axis) < .00001:
+                raise ValueError(f"Wrong sensor axis in rotating sector {slot}")
+    print(f"{sectors} exposures per turn, {hz:.2f} Hz, pose and time order verified")
+
+
 def check_trail(lines, details, points, frame):
     # A moving scan may include walls now behind the instrument. Reproject
     # each block in its own calibrated station, never in the last view.
@@ -16,6 +44,8 @@ def check_trail(lines, details, points, frame):
     n = int(details["strip"][0])
     if len(blocks) != n or not 1 <= n <= 12 or not 0 <= int(details["current"][0]) < n:
         raise ValueError("Bad station table")
+    if "rotation_quadrants" in details:
+        check_turn(details, blocks, frame)
     origin = tuple(map(float, details["origin_m"]))
     worst = offset = checked = 0
     for station, row in enumerate(blocks):
