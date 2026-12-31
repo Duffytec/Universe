@@ -364,7 +364,11 @@ struct Render {
     bool useBptc = true, useDxt1 = false, useDxt5 = false;
     GLuint packedMap(const fs::path&, int, int, int, bool, int layers = 1);
     void loadWalls(const fs::path&);
-    void design(int index, const Game&);
+    size_t design(int index, const Game&, size_t groups);
+    GLuint repeats[maxBlueprints]{};
+    bool reflected[maxBlueprints]{};
+    size_t patternCapacity[maxBlueprints]{};
+    unsigned designUploads = 0, patternUploads = 0;
     struct BenchMarks {
         V mass{}, buoyancy{};
     };

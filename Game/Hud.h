@@ -27,7 +27,7 @@ constexpr int plotTime = 1300, plotSlider = 1301, plotMinus = 1320, plotPlus = 1
               plotAxis = 1350, plotAim = 1360;
 constexpr int designChoice = 4000, nearChoice = 4100, feedChoice = 4500, fitChoice = 4600;
 struct Printer {
-    bool active = false, library = false;
+    bool active = false, library = false, reveal = false;
     int subject = 0, stage = 0;
     double spin = -.62, tilt = .43, magnify = 1.;
     std::string report;

@@ -100,6 +100,13 @@ static_assert(sizeof(PackedVertex) == 12);
 struct Geometry {
     std::vector<PackedVertex> vertices;
     std::vector<uint16_t> indices;
+    // Two optional screen-space levels share the same immutable vertices.
+    std::array<std::vector<uint16_t>, 2> detail;
+    // Centred translations in the same signed coordinates as PackedVertex.
+    using Offset = std::array<int16_t, 4>;
+    std::vector<Offset> pattern;
+    size_t copies() const { return std::max<size_t>(1, pattern.size()); }
+    static constexpr size_t maxCopies = 1024, drawBudget = 196608;
 };
 constexpr int maxBlueprints = 8, maxObjects = 256, maxFacets = 16000;
 constexpr uint32_t maxSourceFacets = 2000000;

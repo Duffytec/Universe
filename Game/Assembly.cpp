@@ -28,6 +28,8 @@ const char* Game::prepare(const Order& a, Piece& p, std::vector<Piece>* draft) c
     bool moving = p.id != 0;
     if (phase != Phase::Ground || mode != Mode::Foot)
         return "请切换到步行";
+    if (onRock())
+        return "着陆器未配备打印机";
     if (!moving && (work.pieces.size() >= maxObjects || work.next >= 1000000000))
         return "先回收闲置部件";
     if (moving) {

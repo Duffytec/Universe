@@ -1986,18 +1986,40 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(g.work.pieces.empty() && std::abs(g.work.store.mass() - stock) < 1.e-6, "reclaim assembly");
     press(GLFW_KEY_I);
     clickAction(GLFW_KEY_B);
-    auto deadline = glfwGetTime() + 8.;
-    while (app.inputDesign.busy() && glfwGetTime() < deadline) {
-        app.pollDesign();
-        paint();
-    }
+    auto settleDesign = [&]() {
+        auto deadline = glfwGetTime() + 8.;
+        while (app.inputDesign.busy() && glfwGetTime() < deadline) {
+            app.pollDesign();
+            paint();
+        }
+        require(!app.inputDesign.busy(), "CAD worker returned");
+    };
+    clickAction(GLFW_KEY_BACKSPACE);
+    settleDesign();
+    require(g.work.library.empty() && app.ui.printer.report == "已取消导入", "cancel unpublished design");
+    clickAction(GLFW_KEY_B);
+    settleDesign();
     require(!app.inputDesign.busy() && g.work.library.size() == 1 && app.ui.printer.order.product == Custom,
             "real OBJ import");
+#include "Patterns.inl"
+    paint();
+    require(!r.meshCount[FirstDesign + 1] && !r.patternCapacity[1], "cold CAD buffer released");
     press(GLFW_KEY_RIGHT_BRACKET);
     clickAction(GLFW_KEY_ENTER);
     require(g.work.pieces.size() == 1 && g.work.pieces[0].kg > 2.1, "scaled print");
     press(GLFW_KEY_X);
     require(g.work.pieces.empty() && std::abs(g.work.store.mass() - stock) < 1.e-6, "reclaim print");
+    press(GLFW_KEY_I);
+    clickAction(GLFW_KEY_B);
+    press(GLFW_KEY_ESCAPE);
+    require(!app.menu() && app.inputDesign.busy() && app.wheel(GLFW_KEY_LEFT_ALT, true),
+            "CAD import allows quick actions in background");
+    app.endWheel(false);
+    press(GLFW_KEY_I);
+    clickAction(designChoice + Collector);
+    settleDesign();
+    require(g.work.library.size() == 1 && app.ui.printer.order.product == Collector,
+            "background import keeps user's selection and does not duplicate");
     press(GLFW_KEY_F6);
     require(app.ui.title && !fs::exists(app.path) && g.work.pieces.empty() && g.work.library.empty(),
             "trial isolated");

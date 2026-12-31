@@ -8,7 +8,6 @@
 #include <stdexcept>
 #include <cstring>
 #include <cctype>
-#include <map>
 #include <random>
 
 namespace tide {
@@ -295,58 +294,6 @@ struct Mesh {
         ensure(volume >= 1.e-7 && volume <= size.x * size.y * size.z * 1000.001,
                "体积无效   /   请检查闭合方向");
     }
-    std::shared_ptr<Geometry> packed(std::atomic<bool>& stop) const {
-        auto mesh = std::make_shared<Geometry>();
-        std::map<std::array<int, 6>, uint16_t> shared;
-        // Geometry budget is independent of billing. In successive passes
-        // coarsen the fixed-point grid and discard collapsed triangles only.
-        for (int grid : {65534, 256, 172, 112, 84, 62, 48, 33, 26, 20, 16, 12, 8, 5}) {
-            ensure(!stop, "已取消导入");
-            auto& v = mesh->vertices;
-            auto& idx = mesh->indices;
-            v.clear();
-            idx.clear();
-            shared.clear();
-            for (size_t face = 0; face < triangles.size(); face += 3) {
-                if ((face & 16383) == 0)
-                    ensure(!stop, cancelled);
-                V q[3];
-                for (int j = 0; j < 3; ++j) {
-                    V r = normalized(points[triangles[face + j]]);
-                    for (int k = 0; k < 3; ++k)
-                        q[j][k] = round((round(r[k] * grid) / grid - .5) * 65534.);
-                }
-                auto normal = (q[1] - q[0]).Cross(q[2] - q[0]) * orientation;
-                if (normal.Dot(normal) < .5)
-                    continue;
-                auto sn = unit(normal) * 127.;
-                for (int j : {0, 1, 2}) {
-                    int a = orientation < 0. ? 2 - j : j;
-                    std::array<int, 6> key;
-                    for (int k = 0; k < 3; ++k) {
-                        key[k] = int(q[a][k]);
-                        key[k + 3] = int(lround(sn[k]));
-                    }
-                    auto entry = shared.emplace(key, uint16_t(v.size()));
-                    if (entry.second) {
-                        PackedVertex pv;
-                        for (int k = 0; k < 3; ++k) {
-                            pv.p[k] = int16_t(key[k]);
-                            pv.n[k] = int8_t(key[k + 3]);
-                            pv.rgb[k] = 255;
-                        }
-                        v.push_back(pv);
-                    }
-                    idx.push_back(entry.first->second);
-                }
-                if (idx.size() > 3 * maxFacets)
-                    break;
-            }
-            if (idx.size() >= 12 && idx.size() <= 3 * maxFacets)
-                return mesh;
-        }
-        throw std::runtime_error("无法在显示预算内保留外形   /   请先简化网格");
-    }
 };
 struct Temporary {
     File dir, file;
@@ -399,7 +346,8 @@ Conversion Importer::read(const File& file, const File& assets) {
         design.litres = model.volume;
         design.size = model.size;
         design.faces = model.original;
-        design.mesh = model.packed(stop);
+        design.mesh = designLevels(std::move(model.points), std::move(model.triangles), model.min, model.size,
+                                   model.orientation < 0., stop);
         ensure(design.valid(), invalid);
         r.design = std::move(design);
     } catch (const std::runtime_error& e) {

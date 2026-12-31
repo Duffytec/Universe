@@ -111,6 +111,16 @@ int main(int argc, char** argv) {
     std::cout << "Reduction: " << big.design.faces << " -> " << big.design.mesh->indices.size() / 3
               << " triangles, " << value << " L, " << big.seconds << " s\n";
     TEST(std::abs(value - 1000.) < 1.e-6 && big.design.mesh->indices.size() <= 3 * maxFacets);
+    TEST(importer.start(fixtures / "Saddle.obj", base));
+    importer.task.wait();
+    importer.stop = true;
+    Conversion result;
+    TEST(importer.poll(result) && !result.design.valid() && result.error == "已取消导入");
+    g.luna.landed = true;
+    for (bool mars : {false, true}) {
+        g.luna.mars = mars;
+        TEST(!g.print(Order{}));
+    }
     fs::remove(obj);
     fs::remove(tmp);
     return 0;

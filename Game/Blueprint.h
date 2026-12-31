@@ -3,6 +3,8 @@
 #include <atomic>
 #include <future>
 namespace tide {
+std::shared_ptr<Geometry> designLevels(std::vector<F> points, std::vector<uint32_t> corners, V lower, V size,
+                                       bool flip, const std::atomic<bool>& cancel);
 struct Conversion {
     Blueprint design;
     std::string error;

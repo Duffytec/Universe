@@ -3855,6 +3855,10 @@ struct Controller {
                 key(GLFW_KEY_ESCAPE);
             key(GLFW_KEY_F12);
         }
+        if (game.onRock()) {
+            game.say("着陆器未配备打印机");
+            return;
+        }
         if (game.mode != Mode::Foot || game.phase != Phase::Ground || ui.map || game.factory) {
             game.say("步行时按 I 打开打印机");
             return;
@@ -3867,6 +3871,7 @@ struct Controller {
         }
         if (inputDesign.start(file, assets)) {
             ui.printer.stage = 1;
+            ui.printer.reveal = true;
             ui.printer.report.clear();
         } else
             ui.printer.report = "已有模型在后台转换";
@@ -3883,7 +3888,7 @@ struct Controller {
                 else
                     d.report = result.error;
                 if (!d.active)
-                    game.say(d.report.c_str());
+                    game.say(d.report.empty() ? "蓝图已就绪    /    I 打开打印机" : d.report.c_str());
             }
         }
     }
@@ -4186,7 +4191,7 @@ struct Controller {
                 endWheel(true);
             return true;
         }
-        if (!held || ui.guided || pointer() || !game.fieldView() || tideJob.waiting() || inputDesign.busy())
+        if (!held || ui.guided || pointer() || !game.fieldView() || tideJob.waiting())
             return false;
         a.start(game, ui, focusMotor);
         wheelSource = trigger;
@@ -4378,8 +4383,9 @@ struct Controller {
             toggleFullscreen();
             return;
         }
-        if (inputDesign.busy() && (k == GLFW_KEY_F6 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 ||
-                                   k == GLFW_KEY_F9 || k == GLFW_KEY_N)) {
+        if (inputDesign.busy() &&
+            (k == GLFW_KEY_F6 || k == GLFW_KEY_F10 || k == GLFW_KEY_F12 || k == GLFW_KEY_F9 ||
+             (k == GLFW_KEY_N && ui.paused) || (k == GLFW_KEY_BACKSPACE && ui.printer.active))) {
             inputDesign.stop = true;
             game.say("正在结束导入");
             return;
@@ -6873,6 +6879,7 @@ struct StartupClosed {};
 int main(int argc, char** argv) {
     bool directDemo = false, recordFlight = false, timings = false, passes = false;
     int onlyScene = -1;
+    std::string testDesign;
     std::vector<int> captureList;
     bool instrumentShot = false;
     bool shots = false, bench = false, clean = false, selftest = false, noSwap = false, fullMeshes = false,
@@ -6901,6 +6908,8 @@ int main(int argc, char** argv) {
             recordFlight = true;
         if (arg == "--capture")
             shots = true;
+        if (arg == "--design-preview" && i + 1 < argc)
+            testDesign = argv[++i];
         if (arg == "--shots" && i + 1 < argc) {
             shots = true;
             char* cur = argv[++i];
@@ -7259,7 +7268,10 @@ int main(int argc, char** argv) {
                             p.select(g, Rover);
                         if (i == 109 || i == 123) {
                             Importer importer;
-                            auto result = importer.read(base / "data" / "designs" / "Saddle.obj", base);
+                            auto result =
+                                importer.read(testDesign.empty() ? base / "data" / "designs" / "Saddle.obj"
+                                                                 : fs::u8path(testDesign),
+                                              base);
                             if (!result.design.valid())
                                 throw std::runtime_error("Test design import");
                             p.imported(g, std::move(result.design));

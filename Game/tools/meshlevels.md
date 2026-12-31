@@ -10,7 +10,7 @@ Run from the repository root, using an empty working directory for the generated
 blender -b --factory-startup -Y -t 3 --python-exit-code 1 --python Game/tools/build_models.py -- studio
 ```
 
-For the optimised build, compile the offline tool against [meshoptimizer v1.3](https://github.com/zeux/meshoptimizer/releases/tag/v1.3), commit `9e1f07b159d3cb777f1c67ed31fc11fd117986f4`. Its MIT-licensed code runs only at build time.
+For the optimised build, compile the offline tool against [meshoptimizer v1.3](https://github.com/zeux/meshoptimizer/releases/tag/v1.3), commit `9e1f07b159d3cb777f1c67ed31fc11fd117986f4`. The vehicle LOD generator runs only at build time. For player designs the game also includes the MIT-licensed simplifier and mesh codecs from that release (see `Game/vendor/meshoptimizer`). Import workers keep volume and dimensions separate from the display mesh. Repeated components are verified against a prototype before sharing a vertex buffer. Three index lists share its vertex data, and mirrored copies use a sign mask and a small translation record. This path is local, cancellable and independent of the built-in vehicle pack.
 
 ```sh
 git clone -b v1.3 --depth 1 https://github.com/zeux/meshoptimizer.git

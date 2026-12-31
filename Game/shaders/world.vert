@@ -23,6 +23,7 @@ layout(location=3) in vec3 ax;
 layout(location=4) in vec3 ay;
 layout(location=5) in vec3 az;
 layout(location=7) in vec3 painted;
+layout(location=10) in vec4 copyOffset;
 // Linked out for the ordinary world and shadow shaders.
 layout(location=8) in vec2 rawUV;
 layout(location=9) in vec4 surface;
@@ -91,7 +92,14 @@ void main(){
     P=vec3(xz.x,terrain.x,xz.y);
 #else
     mat3 basis=mat3(ax,ay,az);
-    P=center+basis*(material.w<0.?local*.5:local);
+    vec3 corner=local,axisNormal=normal;
+    if(copyOffset.w>1.5){
+        ivec3 bits=ivec3(int(copyOffset.w))&ivec3(2,4,8);
+        vec3 signMask=mix(vec3(1.),vec3(-1.),greaterThan(bits,ivec3(0)));
+        corner*=signMask;
+        axisNormal*=signMask;
+    }
+    P=center+basis*(material.w<0.?(corner+copyOffset.xyz*(1./32767.))*.5:local);
     if(material.w==59.) {
         // Camera-facing conductor. The sag and supports are fixed in the
         // world; only the subpixel ribbon rotates about its tangent.
@@ -115,7 +123,7 @@ void main(){
 #ifdef HEIGHTFIELD
     N=normalize(terrain.yzw);
 #else
-    N=normalize(basis*(normal/vec3(dot(ax,ax),dot(ay,ay),dot(az,az))));
+    N=normalize(basis*(axisNormal/vec3(dot(ax,ax),dot(ay,ay),dot(az,az))));
     if(material.w==45. && abs(normal.y)>.5) N=normalize(cross(az,ax))*sign(normal.y);
 #endif
     paintedSurface=material;

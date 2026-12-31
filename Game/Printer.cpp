@@ -145,15 +145,18 @@ void Printer::imported(Game& g, Blueprint d) {
         report = "蓝图库已满   /   删除闲置蓝图";
         return;
     }
+    if (active && (subject || !reveal)) {
+        report = "蓝图已加入本地图库";
+        return;
+    }
     select(g, index);
     double size = length(g.work.recipe(order).size);
     if (size < .015 || size > 12.)
         order.scale = std::clamp(.65 / size, .00001, 10000.);
-    auto& b = g.work.library[index - Custom];
-    report = str("已验证    %u 面    /    显示 %u 面", b.faces, unsigned(b.mesh->indices.size() / 3));
 }
 void Printer::action(Game& g, int k) {
     report.clear();
+    reveal = false;
     dirty = true;
     if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_I || k == GLFW_KEY_E) {
         active = false;
@@ -411,7 +414,10 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
              height - 87, 15, teal);
         text("I    返回驾驶", 25, height - 48, 15, soft);
     } else {
-        button(18, height - 108, 210, 38, "B     导入示例安装座", GLFW_KEY_B);
+        if (b.stage)
+            button(18, height - 108, 210, 38, "退格键    取消导入", GLFW_KEY_BACKSPACE);
+        else
+            button(18, height - 108, 210, 38, "B     导入示例安装座", GLFW_KEY_B);
         button(18, height - 60, 210, 38, drawing ? "Tab    附近实物" : "Tab    返回蓝图", GLFW_KEY_TAB,
                !drawing);
     }
@@ -468,12 +474,20 @@ void Hud::drawPrinter(const Game& g, const Display& ui) {
         if (b.subject > 0 && b.conflict && b.report.empty())
             text(b.conflict, left + 22, base - 74, 15, gold);
     }
-    if (!b.report.empty() || b.stage) {
+    bool drawingInfo = drawing && a.product >= Custom && b.report.empty() && !b.stage && b.magnify <= 1.;
+    if (!b.report.empty() || b.stage || drawingInfo) {
         const char* labels[] = {"", "读取本地设计", "转换实体", "检查封闭性", "生成显示网格"};
-        auto msg = b.stage ? std::string(labels[std::clamp(b.stage, 0, 4)]) + " ..." : b.report;
+        auto msg =
+            b.stage ? std::string(labels[std::clamp(b.stage, 0, 4)]) + "    /    Esc  后台继续" : b.report;
+        if (drawingInfo) {
+            const auto& item = w.library.at(a.product - Custom);
+            auto copies = unsigned(item.mesh->copies()), faces = unsigned(item.mesh->indices.size() / 3);
+            msg = copies > 1 ? str("源网格 %u 面    /    %u 组 × %u 面", item.faces, copies, faces)
+                             : str("源网格 %u 面    /    近景 %u 面", item.faces, faces);
+        }
         double x = left + 19, y = base - 74;
         tile(x, y - 17, measure(msg, 14) + 23, 34, tint(rail, .96));
-        text(msg, x + 11, y, 14, gold);
+        text(msg, x + 11, y, 14, drawingInfo ? teal : gold);
     }
 
     tile(left + 22, base, span - 44, 1, low);

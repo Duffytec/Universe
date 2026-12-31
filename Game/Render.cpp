@@ -78,6 +78,9 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
     } else if (std::string(vs) == "press.vert") {
         const char* variables[] = {"pressed", "coating"};
         glTransformFeedbackVaryings(id, 2, variables, GL_INTERLEAVED_ATTRIBS);
+    } else if (probeWater && std::string(vs) == "world.vert") {
+        const char* variables[] = {"P", "N"};
+        glTransformFeedbackVaryings(id, 2, variables, GL_INTERLEAVED_ATTRIBS);
     } else if (probeWater && std::string(vs) == "regolith.vert") {
         const char* variables[] = {"pos"};
         glTransformFeedbackVaryings(id, 1, variables, GL_INTERLEAVED_ATTRIBS);
@@ -530,8 +533,23 @@ void Render::installMesh(int k, const Geometry& data) {
     for (auto id : {0, 1, 7})
         glEnableVertexAttribArray(id);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, faces[k]);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, data.indices.size() * sizeof(uint16_t), data.indices.data(),
-                 GL_STATIC_DRAW);
+    size_t total = data.indices.size() + data.detail[0].size() + data.detail[1].size();
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, total * 2,
+                 total == data.indices.size() ? data.indices.data() : nullptr, GL_STATIC_DRAW);
+    if (k >= FirstDesign) {
+        size_t pos = data.indices.size() * 2;
+        if (total > data.indices.size())
+            glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, pos, data.indices.data());
+        for (int i = 0; i < 2; ++i) {
+            const auto& elements = data.detail[i];
+            auto& level = reduced[k][i];
+            level.offset = pos;
+            level.count = int(elements.size());
+            if (level.count)
+                glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, pos, elements.size() * 2, elements.data());
+            pos += 2 * elements.size();
+        }
+    }
     meshCount[k] = int(data.indices.size());
 }
 void Render::surfaceMaterials(const fs::path& assets) {
@@ -612,13 +630,46 @@ void Render::loadFleet(const fs::path& assets) {
     if (f.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Unexpected trailing geometry");
 }
-void Render::design(int k, const Game& g) {
-    int n = k - FirstDesign;
-    auto& d = g.work.library.at(n);
-    if (cached[n].lock() != d.mesh) {
-        installMesh(k, *d.mesh);
-        cached[n] = d.mesh;
+size_t Render::design(int k, const Game& g, size_t groups) {
+    const int slot = k - FirstDesign;
+    const auto& item = g.work.library.at(slot).mesh;
+    const auto& pattern = item->pattern;
+    const auto copies = item->copies();
+    if (cached[slot].lock() != item) {
+        installMesh(k, *item);
+        ++designUploads;
+        cached[slot] = item;
+        patternCapacity[slot] = 0;
+        reflected[slot] = std::any_of(pattern.begin(), pattern.end(), [](const auto& offset) {
+            int id = offset[3] / 2;
+            return id == 1 || id == 2 || id == 4 || id == 7;
+        });
+        for (int j = 2; j <= 6; ++j)
+            glVertexAttribDivisor(j, GLuint(copies));
+        if (pattern.empty()) {
+            glDisableVertexAttribArray(10);
+            glBindBuffer(GL_ARRAY_BUFFER, repeats[slot]);
+            glBufferData(GL_ARRAY_BUFFER, 0, nullptr, GL_STATIC_DRAW);
+        }
     }
+    if (!pattern.empty() && patternCapacity[slot] < groups) {
+        // ax..material advance once per assembly. A single static offset
+        // stream repeats for its sub-parts. Grow only on increased visibility.
+        std::vector<Geometry::Offset> offsets;
+        offsets.reserve(groups * copies);
+        for (size_t j = 0; j < groups; ++j)
+            offsets.insert(offsets.end(), pattern.begin(), pattern.end());
+        glBindVertexArray(vao[k]);
+        glBindBuffer(GL_ARRAY_BUFFER, repeats[slot]);
+        glBufferData(GL_ARRAY_BUFFER, offsets.size() * sizeof(Geometry::Offset), offsets.data(),
+                     GL_STATIC_DRAW);
+        glVertexAttribPointer(10, 4, GL_SHORT, GL_FALSE, sizeof(Geometry::Offset), nullptr);
+        glVertexAttribDivisor(10, 1);
+        glEnableVertexAttribArray(10);
+        patternCapacity[slot] = groups;
+        ++patternUploads;
+    }
+    return copies;
 }
 void Render::init(const fs::path& assets, const Catalog& catalog, const std::function<void(int)>& progress) {
     fs::path path = assets / "shaders";
@@ -671,6 +722,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         glGenBuffers(Count, mesh);
         glGenBuffers(Count, faces);
         glGenBuffers(Count, instances);
+        glGenBuffers(maxBlueprints, repeats);
         glGenVertexArrays(Count, vao);
         for (int i = 0; i < Count; i++) {
             batch[i].reserve(i < Sedan ? 2048 : 24);
@@ -1071,6 +1123,24 @@ Render::GpuMarkers::~GpuMarkers() {
             glDeleteQueries(Steps, s.id);
 }
 void Render::begin() {
+    // A blueprinted mesh may be shared across games suspended for a
+    // trial. Release buffers once the last library drops its reference.
+    for (int i = 0; i < maxBlueprints; ++i) {
+        int k = FirstDesign + i;
+        if (!meshCount[k] || !cached[i].expired())
+            continue;
+        glBindVertexArray(vao[k]);
+        for (GLuint buffer : {mesh[k], faces[k], repeats[i]}) {
+            glBindBuffer(GL_ARRAY_BUFFER, buffer);
+            glBufferData(GL_ARRAY_BUFFER, 0, nullptr, GL_STATIC_DRAW);
+        }
+        glDisableVertexAttribArray(10);
+        glBindVertexArray(blank);
+        patternCapacity[i] = meshCount[k] = 0;
+        for (auto& lod : reduced[k])
+            lod.count = 0;
+        cached[i].reset();
+    }
     cityDraw.represented = cityDraw.uploaded = 0;
     quayDraw.represented = quayDraw.uploaded = 0;
     if (topo.dem || topo.layers)
@@ -1977,6 +2047,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 match(s.nearbyDents[i].parts, nearbyPress[i]);
         }
         bool dented = false;
+        size_t copies = 1;
+        bool needDesign = k >= FirstDesign;
         for (auto& obj : s.moving[k]) {
             V c = V(obj.center.x, obj.center.y, obj.center.z) + shift;
             if (pass == 1)
@@ -1986,6 +2058,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 continue;
             if (pass == 2 && length(c - lightCenter) > shadowExtent.x * 1.78)
                 continue;
+            if (needDesign) {
+                copies = design(k, g, s.moving[k].size());
+                needDesign = false;
+            }
             bool special = false;
             for (int i = 0; i < changes; ++i) {
                 auto& d = changed[i];
@@ -1997,13 +2073,12 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 }
             }
             if (!special)
-                submit(k, obj, c, radius);
+                submit(k, obj, c,
+                       copies > 1 ? radius / std::min(8., std::sqrt(double(copies)) * .65 + 1.) : radius);
         }
         const bool rider = k == StreetCycle && s.cycle.active;
         if (!dented && !rider && b.empty() && reduced[k][0].objects.empty() && reduced[k][1].objects.empty())
             continue;
-        if (k >= FirstDesign)
-            design(k, g);
         if (pass != 2 && detailed(k)) {
             if (!models) {
                 bindPass(vehicle);
@@ -2021,7 +2096,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         }
         // The CC0 corrugated storage walls are authored as two-sided
         // panels. Keep back-face rejection on the other opaque meshes.
-        bool twoSided = k == DockStack && !b.empty();
+        bool twoSided = (k == DockStack && !b.empty()) || (copies > 1 && reflected[k - FirstDesign]);
         if (twoSided)
             glDisable(GL_CULL_FACE);
         glBindVertexArray(vao[k]);
@@ -2044,9 +2119,9 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             }
             if (k >= Sedan) {
                 glDrawElementsInstanced(GL_TRIANGLES, n, GL_UNSIGNED_SHORT, reinterpret_cast<void*>(offset),
-                                        GLsizei(count));
-                stats.selectedFaces += int(count) * (n / 3);
-                stats.fullFaces += int(count) * (meshCount[k] / 3);
+                                        GLsizei(count * copies));
+                stats.selectedFaces += int(count * copies) * (n / 3);
+                stats.fullFaces += int(count * copies) * (meshCount[k] / 3);
             } else
                 glDrawArraysInstanced(GL_TRIANGLES, 0, n, GLsizei(count));
             if (!pass)
@@ -2069,6 +2144,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             draw(level.objects.data(), level.objects.size(), level.count, level.offset);
             level.objects.clear();
         }
+        if (copies > 1)
+            glVertexAttrib3f(10, 0, 0, 0);
         for (int i = 0; i < changes; ++i) {
             const auto& d = changed[i];
             if (!d.item)
@@ -3268,17 +3345,23 @@ Render::BenchMarks Render::displayPart(const Game& g, int id, Order order, const
                 glass = true;
             }
         }
-        if (k >= FirstDesign)
-            design(k, g);
+        size_t copies = k >= FirstDesign ? design(k, g, list.size()) : 1;
+        const bool twoSided = copies > 1 && reflected[k - FirstDesign];
+        if (twoSided)
+            glDisable(GL_CULL_FACE);
         int shell = stage.bent[0].shape == k ? 0 : stage.bent[1].shape == k ? 1 : -1;
         glBindVertexArray(shell < 0 ? vao[k] : press.array[shell]);
         glBindBuffer(GL_ARRAY_BUFFER, instances[k]);
         glBufferData(GL_ARRAY_BUFFER, list.size() * sizeof(Instance), list.data(), GL_STREAM_DRAW);
         if (k >= Sedan)
             glDrawElementsInstanced(GL_TRIANGLES, meshCount[k], GL_UNSIGNED_SHORT, nullptr,
-                                    GLsizei(list.size()));
+                                    GLsizei(list.size() * copies));
         else
             glDrawArraysInstanced(GL_TRIANGLES, 0, meshCount[k], GLsizei(list.size()));
+        if (copies > 1)
+            glVertexAttrib3f(10, 0, 0, 0);
+        if (twoSided)
+            glEnable(GL_CULL_FACE);
         ++stats.calls;
     }
     glDisable(GL_DEPTH_TEST);
@@ -3325,6 +3408,7 @@ Render::~Render() {
     glDeleteBuffers(Count, mesh);
     glDeleteBuffers(Count, faces);
     glDeleteBuffers(Count, instances);
+    glDeleteBuffers(maxBlueprints, repeats);
     glDeleteVertexArrays(Count, vao);
     glDeleteVertexArrays(1, &blank);
     glDeleteQueries(8, queries);

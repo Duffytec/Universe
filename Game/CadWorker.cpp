@@ -197,6 +197,10 @@ bool Importer::poll(Conversion& result) {
     } catch (...) {
         result.error = "导入失败";
     }
+    if (stop) {
+        result.design = {};
+        result.error = "已取消导入";
+    }
     stage = 0;
     return true;
 }

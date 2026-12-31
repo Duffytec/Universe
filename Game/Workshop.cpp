@@ -1,4 +1,5 @@
 #include "Workshop.h"
+#include "vendor/meshoptimizer/meshoptimizer.h"
 #include "Landscape.h"
 #include <istream>
 #include <cstring>
@@ -204,9 +205,33 @@ bool Blueprint::valid() const {
             return false;
     if (!(litres >= 1.e-7 && litres <= size.x * size.y * size.z * 1000.001))
         return false;
-    for (auto i : mesh->indices)
-        if (i >= mesh->vertices.size())
+    if (mesh->pattern.size() > Geometry::maxCopies || mesh->pattern.size() == 1 ||
+        mesh->indices.size() * mesh->copies() > Geometry::drawBudget * 3)
+        return false;
+    if (!mesh->pattern.empty()) {
+        for (auto& p : mesh->pattern)
+            if (p[3] < 0 || p[3] > 14 || (p[3] & 1))
+                return false;
+        for (int k = 0; k < 3; k++) {
+            int low = 0, high = 0;
+            for (auto& v : mesh->vertices) {
+                low = std::min(low, int(v.p[k]));
+                high = std::max(high, int(v.p[k]));
+            }
+            for (auto& offset : mesh->pattern) {
+                const bool flip = offset[3] & (2 << k);
+                if ((flip ? -high : low) + offset[k] < -32769 || (flip ? -low : high) + offset[k] > 32769)
+                    return false;
+            }
+        }
+    }
+    for (auto* range : {&mesh->indices, &mesh->detail[0], &mesh->detail[1]}) {
+        if (range->size() > mesh->indices.size() || range->size() % 3)
             return false;
+        for (auto i : *range)
+            if (i >= mesh->vertices.size())
+                return false;
+    }
     return true;
 }
 int Workshop::addDesign(Blueprint d) {
@@ -215,8 +240,8 @@ int Workshop::addDesign(Blueprint d) {
     for (int k = 0; k < int(library.size()); ++k) {
         auto& b = library[k];
         if (b.name == d.name && b.faces == d.faces && b.litres == d.litres &&
-            length(b.size - d.size) < 1.e-10 && b.mesh->indices == d.mesh->indices &&
-            b.mesh->vertices.size() == d.mesh->vertices.size() &&
+            length(b.size - d.size) < 1.e-10 && b.mesh->pattern == d.mesh->pattern &&
+            b.mesh->indices == d.mesh->indices && b.mesh->vertices.size() == d.mesh->vertices.size() &&
             std::memcmp(b.mesh->vertices.data(), d.mesh->vertices.data(),
                         d.mesh->vertices.size() * sizeof(PackedVertex)) == 0)
             return Custom + k;
@@ -306,11 +331,75 @@ void Workshop::migrate(int metal, int cells, int stage) {
         store.add(components(1., 2.));
 }
 
+namespace {
+using Buffer = std::vector<unsigned char>;
+// Store transmitted vertex order exactly. The arbitrary index-sequence codec
+// keeps triangle order even when a save is loaded and the design is reimported.
+void writeGeometry(std::ostream& f, const Geometry& mesh) {
+    size_t nv = mesh.vertices.size(), ni = mesh.indices.size();
+    auto& mid = mesh.detail[0];
+    auto& far = mesh.detail[1];
+    Buffer vertices(meshopt_encodeVertexBufferBound(nv, sizeof(PackedVertex)));
+    size_t vb = meshopt_encodeVertexBuffer(vertices.data(), vertices.size(), mesh.vertices.data(), nv,
+                                           sizeof(PackedVertex));
+    std::vector<unsigned> indices;
+    indices.reserve(ni + mid.size() + far.size());
+    for (auto* r : {&mesh.indices, &mid, &far})
+        indices.insert(indices.end(), r->begin(), r->end());
+    Buffer encoded(meshopt_encodeIndexSequenceBound(indices.size(), nv));
+    size_t ib = meshopt_encodeIndexSequence(encoded.data(), encoded.size(), indices.data(), indices.size());
+    if (!vb || !ib) {
+        f.setstate(std::ios::failbit);
+        return;
+    }
+    f << ' ' << mid.size() << ' ' << far.size() << ' ' << vb << ' ' << ib << ' ' << mesh.pattern.size() << '\n';
+    if (!mesh.pattern.empty())
+        f.write(reinterpret_cast<const char*>(mesh.pattern.data()),
+                sizeof(Geometry::Offset) * mesh.pattern.size());
+    f.write(reinterpret_cast<const char*>(vertices.data()), vb);
+    f.write(reinterpret_cast<const char*>(encoded.data()), ib);
+}
+bool readGeometry(std::istream& f, Geometry& mesh, size_t nv, size_t ni, bool modern) {
+    if (nv < 4 || ni < 12 || ni % 3 || nv > 3 * maxFacets || ni > 3 * maxFacets)
+        return false;
+    mesh.vertices.resize(nv);
+    mesh.indices.resize(ni);
+    if (!modern) {
+        return f.get() == '\n' &&
+               f.read(reinterpret_cast<char*>(mesh.vertices.data()), nv * sizeof(PackedVertex)) &&
+               f.read(reinterpret_cast<char*>(mesh.indices.data()), ni * sizeof(uint16_t));
+    }
+    size_t a, b, vb, ib, copies;
+    if (!(f >> a >> b >> vb >> ib >> copies) || copies > Geometry::maxCopies || f.get() != '\n' || a > ni ||
+        b > ni || a % 3 || b % 3 || !vb || !ib ||
+        vb > meshopt_encodeVertexBufferBound(nv, sizeof(PackedVertex)) ||
+        ib > meshopt_encodeIndexSequenceBound(ni + a + b, nv))
+        return false;
+    mesh.pattern.resize(copies);
+    if (copies && !f.read(reinterpret_cast<char*>(mesh.pattern.data()), sizeof(Geometry::Offset) * copies))
+        return false;
+    Buffer bytes(std::max(vb, ib));
+    if (!f.read(reinterpret_cast<char*>(bytes.data()), vb) ||
+        meshopt_decodeVertexBuffer(mesh.vertices.data(), nv, sizeof(PackedVertex), bytes.data(), vb))
+        return false;
+    std::vector<unsigned> indices(ni + a + b);
+    if (!f.read(reinterpret_cast<char*>(bytes.data()), ib) ||
+        meshopt_decodeIndexSequence(indices.data(), indices.size(), sizeof(unsigned), bytes.data(), ib) ||
+        *std::max_element(indices.begin(), indices.end()) >= nv)
+        return false;
+    auto it = indices.begin();
+    mesh.indices.assign(it, it + ni);
+    mesh.detail[0].assign(it + ni, it + ni + a);
+    mesh.detail[1].assign(it + ni + a, indices.end());
+    return true;
+}
+} // namespace
 // Binary only for bounded packed vertex/index blocks, never native object or
 // pointer representations. A complete save is portable with no OBJ path dependency.
 void Workshop::save(std::ostream& f) const {
-    f << "REFINERY3 " << next << " " << pilot << " " << skipper << " " << stripped << " " << turbo << " "
-      << library.size() << " " << pieces.size() << " " << mined.size() << "\n";
+    f << (library.empty() ? "REFINERY3 " : "REFINERY4 ") << next << " " << pilot << " " << skipper << " "
+      << stripped << " " << turbo << " " << library.size() << " " << pieces.size() << " " << mined.size()
+      << "\n";
     for (auto x : store.kg)
         f << x << ' ';
     f << '\n';
@@ -320,10 +409,8 @@ void Workshop::save(std::ostream& f) const {
     for (auto& d : library) {
         auto& mesh = *d.mesh;
         f << std::quoted(d.name) << ' ' << d.litres << ' ' << d.faces << " " << d.size.x << " " << d.size.y
-          << " " << d.size.z << " " << mesh.vertices.size() << " " << mesh.indices.size() << '\n';
-        f.write(reinterpret_cast<const char*>(mesh.vertices.data()),
-                mesh.vertices.size() * sizeof(PackedVertex));
-        f.write(reinterpret_cast<const char*>(mesh.indices.data()), mesh.indices.size() * sizeof(uint16_t));
+          << " " << d.size.z << " " << mesh.vertices.size() << " " << mesh.indices.size();
+        writeGeometry(f, mesh);
         f << '\n';
     }
     for (auto& p : pieces) {
@@ -344,9 +431,10 @@ bool Workshop::load(std::istream& f) {
     std::string s;
     size_t n, m, b;
     skipper = 0;
-    if (!(f >> s >> next >> pilot) || (s == "REFINERY3" && !(f >> skipper)) ||
-        !(f >> stripped >> turbo >> n >> m >> b) || (s != "REFINERY" && s != "REFINERY2" && s != "REFINERY3") ||
-        next < 1 || next > 1000000000 || n > maxBlueprints || m > maxObjects || b > 65536)
+    if (!(f >> s >> next >> pilot) || ((s == "REFINERY3" || s == "REFINERY4") && !(f >> skipper)) ||
+        !(f >> stripped >> turbo >> n >> m >> b) ||
+        (s != "REFINERY" && s != "REFINERY2" && s != "REFINERY3" && s != "REFINERY4") || next < 1 ||
+        next > 1000000000 || n > maxBlueprints || m > maxObjects || b > 65536)
         return false;
     for (auto& k : store.kg)
         if (!(f >> k) || !(k >= 0 && k < 1.e10))
@@ -360,15 +448,10 @@ bool Workshop::load(std::istream& f) {
     for (size_t i = 0; i < n; ++i) {
         Blueprint d;
         size_t nv, ni;
-        if (!(f >> std::quoted(d.name) >> d.litres >> d.faces >> d.size.x >> d.size.y >> d.size.z >> nv >>
-              ni) ||
-            nv > maxFacets * 3 || ni > maxFacets * 3 || f.get() != '\n')
+        if (!(f >> std::quoted(d.name) >> d.litres >> d.faces >> d.size.x >> d.size.y >> d.size.z >> nv >> ni))
             return false;
         auto mesh = std::make_shared<Geometry>();
-        mesh->vertices.resize(nv);
-        mesh->indices.resize(ni);
-        if (!f.read(reinterpret_cast<char*>(mesh->vertices.data()), nv * sizeof(PackedVertex)) ||
-            !f.read(reinterpret_cast<char*>(mesh->indices.data()), ni * sizeof(uint16_t)))
+        if (!readGeometry(f, *mesh, nv, ni, s == "REFINERY4"))
             return false;
         d.mesh = mesh;
         if (!d.valid())
@@ -388,7 +471,7 @@ bool Workshop::load(std::istream& f) {
               std::abs(p.yaw) <= 2 * pi && std::abs(p.bank) <= pi && std::abs(p.pitch) <= pi))
             return false;
         // Before the first waterjet, blueprint 0 occupied this index.
-        if (s != "REFINERY3" && a.product >= JetPod) {
+        if (s != "REFINERY3" && s != "REFINERY4" && a.product >= JetPod) {
             if (++a.product >= count())
                 return false;
         }

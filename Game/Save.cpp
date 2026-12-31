@@ -24,12 +24,13 @@ bool Game::save(const fs::path& path, bool verify) const {
                                 [](auto& w) { return w.surface < -45. || w.surface > 55.; });
     bool damaged =
         std::any_of(panels.begin(), panels.end(), [](const Bodywork& car) { return car.peak() != 0; });
-    int version = (nearMars() || marsSurvey >= 0.) ? 39
-                  : !traffic.fleet.marks.empty()   ? 38
-                  : extended                       ? 37
-                  : damaged                        ? 36
-                  : launch.rangeId                 ? 35
-                                                   : 34;
+    int version = !work.library.empty()              ? 40
+                  : (nearMars() || marsSurvey >= 0.) ? 39
+                  : !traffic.fleet.marks.empty()     ? 38
+                  : extended                         ? 37
+                  : damaged                          ? 36
+                  : launch.rangeId                   ? 35
+                                                     : 34;
     f << std::setprecision(17) << "FARTIDE " << version << "\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
@@ -230,7 +231,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 39))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 40))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))

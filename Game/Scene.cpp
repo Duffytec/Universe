@@ -2429,7 +2429,7 @@ void part(Model& m, const Piece& p, double distance, double spin, double steerin
         m.box({}, size, color);
     else if (id >= Custom)
         m.box({}, size, color, Metal,
-              distance > std::min(190., 60. * length(size)) ? Box : designShape(id - Custom));
+              distance > std::min(530., 280. * length(size)) ? Box : designShape(id - Custom));
 }
 // The suit and its limbs share the production primitives. Articulation is
 // evaluated only for an observable avatar, with no per-frame skinned mesh.

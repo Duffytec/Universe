@@ -6,6 +6,7 @@
 #include <thread>
 #include <fstream>
 #include <cstring>
+#include <sstream>
 
 using namespace tide;
 namespace fs = std::filesystem;
@@ -25,6 +26,82 @@ struct Example {
         fs::remove(name, ec);
     }
 };
+void arrayTest(const File& root) {
+    // A shallow plate of alternating mirrored tapered posts. Deliberately
+    // retriangulate coplanar faces on odd rows, keeping the shell unchanged.
+    Example obj(".obj");
+    auto make = [&](bool change) {
+        std::ofstream out(obj.name);
+        for (int k = 0; k < 144; ++k) {
+            bool reverse = k & 1;
+            int i = k * 8 + 1;
+            for (int j = 0; j < 8; ++j) {
+                int x = (j & 1) ? 40 : 0;
+                if ((j & 2) && (j & 1))
+                    x = change && k == 63 ? 26 : 30;
+                if (reverse)
+                    x = 40 - x;
+                out << "v " << (x + 55 * (k % 12)) * .001 << " " << ((j & 2) ? .032 : 0.) << " "
+                    << (.055 * (k / 12) + (j & 4 ? .042 : 0.)) << "\n";
+            }
+            auto quad = [&](int a, int b, int c, int d) {
+                if (reverse)
+                    std::swap(b, d);
+                if (k % 3 == 1) {
+                    int t = a;
+                    a = b;
+                    b = c;
+                    c = d;
+                    d = t;
+                }
+                out << "f " << a + i << " " << b + i << " " << c + i << " " << d + i << "\n";
+            };
+            quad(0, 4, 6, 2);
+            quad(1, 3, 7, 5);
+            quad(0, 1, 5, 4);
+            quad(2, 6, 7, 3);
+            quad(0, 2, 3, 1);
+            quad(4, 5, 7, 6);
+        }
+        out.close();
+        Importer worker;
+        return worker.read(obj.name, root).design;
+    };
+    auto a = make(false);
+    check(a.valid() && a.mesh->copies() == 144 && a.mesh->indices.size() == 36, "coplanar repeated geometry");
+    check(std::abs(a.litres - (144 * .035 * .032 * .042 * 1000.)) < .00002, "assembly source volume");
+    check(std::count_if(a.mesh->pattern.begin(), a.mesh->pattern.end(), [](auto q) { return q[3] != 0; }) == 72,
+          "mirrored instances");
+    auto b = make(true);
+    check(b.valid() && b.mesh->pattern.empty() && b.mesh->indices.size() == 144 * 36, "mismatched taper");
+    Game g;
+    check(g.work.addDesign(a) == Custom, "array library");
+    Example path(".sav");
+    Game h;
+    check(g.save(path.name) && h.load(path.name) && h.work.library.at(0).mesh->pattern == a.mesh->pattern,
+          "save transforms");
+    std::stringstream packet;
+    g.work.save(packet);
+    auto stream = packet.str();
+    stream.resize(stream.size() - 9);
+    std::istringstream damaged(stream);
+    Workshop reject;
+    check(!reject.load(damaged), "truncated geometry");
+    // Exercise the pre-v40 raw-geometry loader without writing an old save.
+    std::stringstream raw;
+    raw << "REFINERY3 1 0 0 0 0 1 0 0\n";
+    for (int i = 0; i < Elements; ++i)
+        raw << "0 ";
+    raw << "\n\"plate\" " << b.litres << " " << b.faces << " " << b.size.x << " " << b.size.y << " " << b.size.z
+        << " " << b.mesh->vertices.size() << " " << b.mesh->indices.size() << "\n";
+    raw.write(reinterpret_cast<const char*>(b.mesh->vertices.data()),
+              b.mesh->vertices.size() * sizeof(PackedVertex));
+    raw.write(reinterpret_cast<const char*>(b.mesh->indices.data()), b.mesh->indices.size() * 2);
+    raw << '\n';
+    Workshop legacy;
+    check(legacy.load(raw) && legacy.library[0].mesh->indices == b.mesh->indices, "legacy mesh");
+    std::cout << "144 parts, 72 mirrors, changed taper and prior mesh format checked\n";
+}
 double ring(File file, int m, int n, bool flip = false) {
     uint32_t count = 2 * m * n;
     std::ofstream f(file, std::ios::binary);
@@ -67,6 +144,7 @@ int main(int argc, char** argv) {
     Game g;
     Importer input;
     File root = File(argv[1]).parent_path();
+    arrayTest(root);
     check(input.start(path.name, root), "start");
     input.stop = true;
     Conversion c;
@@ -103,6 +181,10 @@ int main(int argc, char** argv) {
     Example save(".sav");
     Game clone;
     check(g.save(save.name) && clone.load(save.name) && clone.work.library.size() == 1, "save");
+    check(!mesh.detail[0].empty() && !mesh.detail[1].empty() && mesh.detail[1].size() < mesh.detail[0].size() &&
+              mesh.detail[0].size() < mesh.indices.size() &&
+              clone.work.library.at(0).mesh->detail == mesh.detail,
+          "level persistence");
     check(clone.work.addDesign(d) == Custom && clone.work.library.size() == 1, "one library item");
     check(clone.dismantle(1) && std::abs(clone.work.store.mass() - mass) < 1.e-7, "reclaim");
     std::cout << "Source " << fs::file_size(path.name) << " B, save " << fs::file_size(save.name) << " B\n";
