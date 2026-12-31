@@ -1982,6 +1982,12 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     };
     bindPass(pass == 2 ? shadow : surfaceProgram);
     if (pass != 2) {
+        if (pass < 2) {
+            // Sky and chart views leave the night lights/cloud array on unit 14.
+            // Restore normals for ground views and mirrors, not the cockpit.
+            glActiveTexture(GL_TEXTURE14);
+            glBindTexture(GL_TEXTURE_2D_ARRAY, soil[1]);
+        }
         sample(0, tex[0]);
         sample(1, shade.tex);
         sample(3, snow);

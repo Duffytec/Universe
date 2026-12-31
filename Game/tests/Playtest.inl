@@ -410,6 +410,32 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         press(GLFW_KEY_E);
     };
     {
+        // A frozen shore must be identical with a fresh surface array and
+        // with the Earth cloud/light array left behind by the previous sky.
+        Game coast = scene(7);
+        auto opening = shoreView(coast, 0., double(width) / height);
+        const int strip = std::max(1, height / 6);
+        std::vector<unsigned char> first(size_t(width) * strip * 4), second(first.size());
+        auto shore = [&](std::vector<unsigned char>& pixels) {
+            r.begin();
+            r.draw(coast, width, height, &opening);
+            r.finish();
+            glReadPixels(0, 0, width, strip, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+            ++frames;
+        };
+        glActiveTexture(GL_TEXTURE14);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, r.soil[1]);
+        glActiveTexture(GL_TEXTURE0);
+        shore(first);
+        shore(second);
+        int worst = 0;
+        for (size_t i = 0; i < first.size(); ++i)
+            worst = std::max(worst, std::abs(int(first[i]) - int(second[i])));
+        log << "Shore after sky pass, worst channel delta " << worst << "\n";
+        require(worst <= 1, "ground material changed after a sky pass");
+        checkGL("shore material");
+    }
+    {
         // The result must not depend on which side of the building the
         // camera is looking at, including the non-indirect GL 3.3 path.
         Game street;
