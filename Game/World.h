@@ -139,6 +139,7 @@ struct Control {
     // a calibrated force instead, irrespective of the driver's preference.
     bool direct = false;
     bool lowRange = false;
+    bool handbrake = false;
     int indicator = 0;
     bool bodyAxes = false; // pilot/joystick axes rotate with the rocket
 };
@@ -780,10 +781,14 @@ struct Game {
         return gearFor(luna.landed, work.pilot != 0);
     }
     struct Tyre {
+        double rub = 0.;
         double surface = 0., spin = 0., steer = 0., compression = 0., normal = 0., slip = 0.;
     };
     struct RoadMotion {
         Indicators signals;
+        // Transient hand controls. Neither a held key nor old tyre marks
+        // should reappear when a saved session resumes.
+        bool handbrake = false, drifting = false, paved = false;
         std::array<Tyre, 6> tyres{};
         bool initialized = false, assist = true, pedalBrake = false;
         double intervention = 0., sliding = 0., skid = 0., shock = 0.;

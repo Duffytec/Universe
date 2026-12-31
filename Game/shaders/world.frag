@@ -54,6 +54,7 @@ uniform sampler2DShadow shadow;
 uniform sampler2D noiseMap,snowMap;
 uniform sampler2D trackField;
 uniform int hasTracks;
+uniform float trackHeight;
 uniform vec2 trackOffset,trackCenter;
 uniform sampler2DArray soilColor,soilSlope;
 uniform float seaLevel;
@@ -1255,7 +1256,17 @@ void main(){
     }
     // Signed near-field displacement. A negative sample lifts a powder
     // ridge. Reconstruct the cross-section and cavity shading per fragment.
-    if(hasTracks!=0 && (kind==15 || kind==12 || kind==7)){
+    if(hasTracks==2 && world==0 && n.y>.64 && (kind==15||kind==12||kind==4||kind==5||kind==19||kind==45||kind==6||kind==37||kind==48||kind==35||kind==61||kind==62)){
+        vec2 q=P.xz-trackCenter;
+        float dd=dot(q,q);
+        if(dd<462.25 && abs(P.y-trackHeight)<4.){
+            vec2 uv=(P.xz+trackOffset)*(1./48.);
+            float rubber=textureLod(trackField,uv,0.).r*(1.-smoothstep(285.,462.25,dd));
+            base*=1.-rubber*.648;
+            spec+=.019*rubber;
+        }
+    }
+    if(hasTracks==1 && (kind==15 || kind==12 || kind==7)){
         vec2 q=P.xz-trackCenter;
         float dd=dot(q,q);
         if(dd<462.25){

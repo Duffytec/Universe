@@ -17,8 +17,9 @@ bool Game::save(const fs::path& path, bool verify) const {
         return false;
     // Older slots stay readable by the previous release until a transfer
     // or an extended drivetrain state actually needs new data.
-    bool extended = std::abs(motion.drive) > 12. || freeDrive || traffic.fleet.aboard || traffic.withdrawn ||
-                    !traffic.fleet.rest.empty() || traffic.fleet.current.key.source != MotorSource::Personal ||
+    bool extended = std::abs(motion.drive) > 12. || std::abs(motion.lateral) > 48. || freeDrive ||
+                    traffic.fleet.aboard || traffic.withdrawn || !traffic.fleet.rest.empty() ||
+                    traffic.fleet.current.key.source != MotorSource::Personal ||
                     std::any_of(motion.tyres.begin(), motion.tyres.end(),
                                 [](auto& w) { return w.surface < -45. || w.surface > 55.; });
     bool damaged =
@@ -377,7 +378,7 @@ bool Game::load(const fs::path& path) {
         if (!(f >> tag >> d.drive >> d.lateral >> d.accel >> d.jerk >> d.heave >> d.heaveRate >> d.pitch >>
               d.pitchRate >> d.roll >> d.rollRate >> d.tireSlip) ||
             tag != "WHEELS" ||
-            !(std::abs(d.drive) <= (v >= 37 ? 65. : 12.) && std::abs(d.lateral) <= 48. &&
+            !(std::abs(d.drive) <= (v >= 37 ? 65. : 12.) && std::abs(d.lateral) <= (v >= 37 ? 200. : 48.) &&
               std::abs(d.accel) <= (v >= 21 ? 1100. : 22.) && std::abs(d.jerk) <= 15000. &&
               std::abs(d.heave) < .4 && std::abs(d.heaveRate) < 8. && std::abs(d.pitch) < .5 &&
               std::abs(d.pitchRate) < 8. && std::abs(d.roll) < (v >= 37 ? 1.1 : .5) &&

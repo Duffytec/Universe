@@ -889,6 +889,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     world.set("noiseMap", 0);
     world.use();
     world.set("snowMap", 3);
+    world.set("trackField", 15);
     world.set("skyline", 6);
     world.set("wallColor", 8);
     world.set("wallGlass", 9);
@@ -1607,8 +1608,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     }
     auto bindPass = [&](const Program& pr) {
         pr.use();
-        if (pass == 0 && &pr == &terrainProgram)
-            syncSnow(g.snowField, shift, terrainProgram);
+        if (pass == 0 && (&pr == &terrainProgram || (&pr == &world && g.snowField.rubber)))
+            syncSnow(g.snowField, shift, pr);
+        else if (&pr == &world)
+            pr.set("hasTracks", 0);
         if (pass == 1 && &pr == &terrainProgram)
             pr.set("hasTracks", 0);
         pr.frame("lightFrame", lx, ly, -light);
@@ -2134,12 +2137,15 @@ void Render::geometry(const Game& g, const View& v, int pass) {
 void Render::syncSnow(const SnowField& field, V shift, const Program& surface) {
     using S = SnowField;
     bool active = !field.pages.empty() && field.marks;
-    surface.set("hasTracks", int(active));
+    surface.set("hasTracks", active ? (field.rubber ? 2 : 1) : 0);
+    if (active && field.rubber)
+        surface.set("trackHeight", float(field.elevation - shift.y));
     if (!active) {
         if (trackField && field.pages.empty()) {
             glDeleteTextures(1, &trackField);
             trackField = 0;
             trackTiles.fill(0);
+            trackRevision = 0;
         }
         return;
     }
@@ -2151,14 +2157,17 @@ void Render::syncSnow(const SnowField& field, V shift, const Program& surface) {
     }
     glBindTexture(GL_TEXTURE_2D, trackField);
     static constexpr int8_t empty[S::side * S::side] = {};
-    for (int i = 0; i < int(field.pages.size()); i++) {
-        auto& t = field.pages[i];
-        if (t.version == trackTiles[i])
-            continue;
-        glTexSubImage2D(GL_TEXTURE_2D, 0, (i % S::width) * S::side, (i / S::width) * S::side, S::side, S::side,
-                        GL_RED, GL_BYTE, t.version ? t.cell.data() : empty);
-        trackTiles[i] = t.version;
-        ++snowTransfers;
+    if (!field.revision || trackRevision != field.revision) {
+        trackRevision = field.revision;
+        for (int i = 0; i < int(field.pages.size()); i++) {
+            auto& t = field.pages[i];
+            if (t.version == trackTiles[i])
+                continue;
+            glTexSubImage2D(GL_TEXTURE_2D, 0, (i % S::width) * S::side, (i / S::width) * S::side, S::side,
+                            S::side, GL_RED, GL_BYTE, t.version ? t.cell.data() : empty);
+            trackTiles[i] = t.version;
+            ++snowTransfers;
+        }
     }
     V d = field.anchor() - shift;
     surface.set("trackCenter", float(d.x), float(d.z));

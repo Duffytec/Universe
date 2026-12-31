@@ -6,7 +6,7 @@ namespace tide {
 struct SnowField {
     static constexpr int pitch = 32, side = 64, width = 24, span = width * 2, dim = width * side;
     static constexpr double maxCut = .109;
-    enum Contact { Sole, Blade, Tread };
+    enum Contact { Sole, Blade, Tread, Rubber };
     struct Tile {
         int x = 0, z = 0;
         uint64_t version = 0;
@@ -17,7 +17,9 @@ struct SnowField {
     uint64_t marks = 0;
     double distance = 0.;
     int foot = 1;
-    bool connected = false;
+    bool connected = false, rubber = false;
+    double lastTrace = 0., elevation = 0.;
+    uint64_t revision = 0;
     V prev;
     double angle = 0.;
     V anchor() const { return V(double(tx * 2 + 1), 0., double(tz * 2 + 1)); }

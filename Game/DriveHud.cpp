@@ -287,7 +287,7 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
     const bool road = ui.roadMode(g) && !truck;
     if (road)
         roadInset(g, ui);
-    double speed = std::abs(g.velocity) * 3.6;
+    double speed = std::hypot(g.velocity, d.lateral) * 3.6;
     bool rest = speed < .8 && !ui.driver.moving();
     const double fullScale = (truck || g.cycling()) ? std::max(60., 30. * std::ceil(speed / 30.))
                              : speed > 240.         ? std::max(320., 80. * std::ceil(speed / 80.))
@@ -334,7 +334,10 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
     else if (!road && g.charge < 17.)
         ribbon(Symbol::Bolt, "生命维持", fmt("%.0f%%", g.charge), edge, 54, alarm, true);
     const double top = height - 214.;
-    if (d.intervention > .005 || !d.assist || wear) {
+    if (d.handbrake) {
+        haze(width - 116., top, 114., 51.);
+        label("后轮制动", width - 116., top, 15., amber, .5);
+    } else if (d.intervention > .005 || !d.assist || wear) {
         std::string a = d.intervention > .005 ? "防滑介入" : !d.assist ? "辅助关闭" : "";
         if (wear)
             a += std::string(a.empty() ? "" : "    ") + (rest ? "退格  修复车身" : "车身受损");

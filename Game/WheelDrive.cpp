@@ -24,12 +24,30 @@ Patch tyre(Game::RoadMotion& d, Game::Tyre& w, double command, double mu, double
     const double scale = std::max(2.6, std::abs(along));
     if (!d.initialized)
         w.surface = along;
+    w.rub = 0.;
     double prev = w.surface;
     double slip = (prev - along) / scale;
     double angle = atan2(cross, scale);
     double available = mu * w.normal * (1. - .218 * smooth((std::abs(slip) - .11) * 3.7));
     double fy = 0., fx = 0.;
     const double impulse = dt / massEq;
+    if (d.handbrake && alongX < 0.) {
+        // Both rear contact patches slide. Resolve kinetic friction
+        // opposite the velocity at the patch, including chassis spin.
+        // The front axle remains steerable and can still apply power.
+        double speed = std::sqrt(uf * uf + vf * vf);
+        double factor = -.72 * mu * w.normal / std::max(speed, .32);
+        double x = uf * factor, y = vf * factor;
+        w.surface = 0.;
+        w.slip = -along / scale;
+        if (w.normal > 1.) {
+            w.rub = smooth((speed - 1.) * .29);
+            d.skid = std::max(d.skid, w.rub);
+            d.tireSlip = std::max(d.tireSlip, std::abs(angle));
+            d.sliding = std::max(d.sliding, std::abs(w.slip));
+        }
+        return {x, y, y * alongX - x * sideX};
+    }
     if (brake) {
         // Clamp brake torque at zero angular speed. A locked wheel can
         // still skid along the road, but the brake cannot propel it.
@@ -75,6 +93,7 @@ Patch tyre(Game::RoadMotion& d, Game::Tyre& w, double command, double mu, double
     if (available > .05) {
         d.sliding = std::max(d.sliding, std::abs(w.slip));
         double scrub = std::max(std::abs(cross), std::abs(w.surface - along) - .08 * std::abs(along));
+        w.rub = smooth((scrub - 1.75) * .206) * smooth((std::abs(angle) + std::abs(w.slip) - .159) * 5.37);
         d.skid = std::max(d.skid, smooth((scrub - .39) * .38));
     }
     double x = fx * c - fy * s, y = fy * c + fx * s;
@@ -88,6 +107,8 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     const auto spec = roadSkin().drive();
     const bool direct = in.direct;
     const bool bike = cycling();
+    const bool unrestricted = direct && !d.assist && !rover && !bike;
+    d.handbrake = in.handbrake && !rover && !bike;
     const bool heavy = !rover && spec.kg > 3600.;
     double base = 2. * gear.halfBase, radius = gear.radius;
     double a = base * .478, b = base - a;
@@ -106,6 +127,14 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
                     : direct ? .623
                              : .56) /
                    (1. + velocity * velocity * (direct ? .00347 : .0041));
+    if (unrestricted)
+        steer = steering * .623;
+    else if (direct && d.drifting && steering * d.lateral > 0.) {
+        // The high-speed rack assist is useful on straight roads but
+        // cannot prevent a driver from catching a slide with opposite lock.
+        double slide = smooth((std::abs(d.lateral) - 1.8) / 4.4);
+        steer += (.588 * steering - steer) * slide;
+    }
     double rack = (direct ? (heavy ? 2.34 : 3.34) : 1.43) * dt;
     wheelAngle += std::clamp(steer - wheelAngle, -rack, rack);
     if (!rover && !bike)
@@ -139,6 +168,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     roadBank += (bank - roadBank) * follow;
     bool tarmac = !site() && (roadSample(p).paved() ||
                               (p.x >= -6.9 && p.x < 129. && p.z > -114. && p.z < 88.) || hardstanding(p));
+    d.paved = tarmac && wet < .15;
     bool snow = alpine || (!site() && !tarmac && y > regionAt(p.x, p.z).snow);
     double mu = tarmac ? .966 : snow ? (rover ? .44 : .33) : rover ? .818 : .643;
     // Creeper reduction and snow chains. Engagement fades with wheel
@@ -155,7 +185,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     bool changing = u * in.move < -.039 && (lowGear == 0. || speed > .69);
     double brake = in.jump ? 1. : saturate(in.brake);
     bool braking = brake > 0. || changing;
-    d.pedalBrake = braking;
+    d.pedalBrake = braking || d.handbrake;
     bool coast = std::abs(in.move) < .001 && !braking;
     // Fixed reduction drive: torque-limited below base speed, then
     // power-limited; pedal input is a torque request, never a velocity.
@@ -254,6 +284,11 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     double moment = sum.moment;
     double grip = mu * gravity * contact;
     double yawLimit = std::min(2.25, grip / std::max(.001, speed));
+    bool sliding =
+        !rover && !bike && (std::abs(v) > std::max(1.4, .17 * speed) || std::abs(r) > yawLimit + .062);
+    d.drifting = (d.handbrake || unrestricted || sliding) && u * u + v * v > 4.;
+    if (d.drifting)
+        yawLimit = 3.68;
     double rate = std::clamp(r + dt * moment / inertia, -yawLimit, yawLimit);
     double slipSpeed = std::clamp(v + dt * (ay - u * r), -32., 32.);
     // Near parking pace the no-slip constraint is better conditioned
@@ -264,8 +299,19 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     d.lateral = ((1. - low) * u * (rover ? (b - base * .5) : b) * k + low * slipSpeed) * exp(-dt * wet * 2.);
     double measured = std::clamp(accel + r * v, -21., 21.);
     velocity = (u + measured * dt) * exp(-dt * wet * 1.21);
-    if ((braking || coast) && (velocity * u < 0. || speed < (braking ? .05 : .055)) &&
-        std::abs(tan(grade)) < mu * contact && (brake <= 0. || std::abs(sin(grade)) * gravity < brake * 9.64)) {
+    if (d.drifting) {
+        // A physical grip limit constrains tyre force, not the car's
+        // angular momentum. Rotate the inertial velocity into the new
+        // body axes exactly to avoid injecting energy in a long slide.
+        double angle = dt * turnRate, c = cos(angle), s = sin(angle);
+        double nextU = u + dt * accel;
+        double nextV = v + dt * (ay - .00113 * v * std::abs(v));
+        velocity = (nextU * c + nextV * s) * exp(-dt * wet * 1.21);
+        d.lateral = (nextV * c - nextU * s) * exp(-dt * wet * 2.);
+    }
+    if (!d.drifting && (braking || coast || d.handbrake) &&
+        (velocity * u < 0. || speed < (braking ? .05 : .055)) && std::abs(tan(grade)) < mu * contact &&
+        (brake <= 0. || std::abs(sin(grade)) * gravity < brake * 9.64)) {
         velocity = 0.;
         d.lateral = 0.;
         turnRate = 0.;
@@ -342,7 +388,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
                 d.shock = std::max(d.shock, saturate((std::hypot(dv, sideStep) - 1.25) / 12.));
             }
             velocity = velocityNow.Dot(dir);
-            d.lateral = std::clamp(velocityNow.Dot(side), -29., 29.);
+            d.lateral = velocityNow.Dot(side);
             d.heaveRate = std::clamp(d.heaveRate + .027 * impact, -1.4, 1.4);
             d.skid = std::max(d.skid, saturate(impact * .137));
             ++water.contacts;

@@ -469,6 +469,35 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         auto ui=std::make_unique<Display>(app.ui);
         app.ui.title=app.ui.paused=false;
         {
+            g=scene(1722);
+            auto manual=app.sampleInput([](int key){return key==GLFW_KEY_LEFT_CONTROL?1.:0.;},0.);
+            require(manual.handbrake && !manual.jump && RoadPilot::takeover(manual),"independent handbrake key");
+            require(g.snowField.rubber && g.snowField.resident()>5,"physical slip marks");
+            std::vector<unsigned char> stamped(size_t(width)*height*4), clean(stamped.size());
+            auto view=[&](auto& pixels){
+                r.begin();
+                r.draw(g,width,height,nullptr,true);
+                r.finish();
+                glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+                ++frames;
+            };
+            view(stamped);
+            auto used=r.snowTransfers;
+            view(stamped);
+            require(r.snowTransfers==used,"idle marks should reuse the atlas");
+            g.snowField.clear();
+            view(clean);
+            size_t dark=0, light=0;
+            for(size_t j=0;j<stamped.size();j+=4) {
+                int delta=int(clean[j+1])-int(stamped[j+1]);
+                dark+=delta>4;
+                light+=delta< -4;
+            }
+            log<<"Pavement tyre traces "<<dark<<" darker pixels, "<<light<<" brighter, zero idle uploads\n";
+            require(dark>stamped.size()/4200 && light<dark/5,"road surface hides tyre marks");
+            checkGL("rubber field");
+        }
+        {
             g=scene(1566);
             press(GLFW_KEY_COMMA);
             require(g.motion.signals.side()==-1 && g.motion.signals.lit(),"left stalk");

@@ -41,6 +41,7 @@ void SnowField::follow(V p, int planet) {
     }
     if (tx == cx && tz == cz)
         return;
+    revision = version();
     tx = cx;
     tz = cz;
     // Trim before reusing a slot. Even a round trip over the same ground
@@ -50,7 +51,7 @@ void SnowField::follow(V p, int planet) {
             page = {};
 }
 double SnowField::cut(V p) const {
-    if (pages.empty())
+    if (rubber || pages.empty())
         return 0.;
     int x = int(floor(.5 * p.x)), z = int(floor(.5 * p.z));
     auto& t = pages[slot(x, z)];
@@ -66,7 +67,11 @@ void SnowField::stamp(V p, double yaw, Contact type, double depth, double sweep)
     double fx = sin(yaw), fz = -cos(yaw);
     double w = type == Sole ? .092 : type == Blade ? .067 : .146;
     double l = type == Sole ? .17 : type == Blade ? .084 : .127;
-    l += .5 * std::clamp(sweep, 0., .43);
+    if (type == Rubber) {
+        l = .088;
+        w = .129;
+    }
+    l += .5 * std::clamp(sweep, 0., type == Rubber ? .98 : .43);
     double rx = fabs(fx) * l + fabs(fz) * w + .06, rz = fabs(fz) * l + fabs(fx) * w + .06;
     double pressure = std::clamp(depth, .15, 1.) * (type == Sole ? 92. : type == Blade ? 76. : 124.);
     for (int z = int(floor((p.z - rz) * .5)); z <= int(floor((p.z + rz) * .5)); ++z)
@@ -108,11 +113,14 @@ void SnowField::stamp(V p, double yaw, Contact type, double depth, double sweep)
                             pattern = b > .045 && b < .067
                                           ? .61
                                           : .91 + .09 * cos(63. * (p.x * fx + p.z * fz + a - b * .6));
+                        if (type == Rubber)
+                            pattern =
+                                (b > .039 && b < .065 ? .69 : 1.) * (.914 + .086 * cos(173.1 * dx + 71.7 * dz));
                         if (type == Blade)
                             pattern = .86 + .14 * smooth(b / .047);
                         int d = int(pressure * smooth(-dist / .046) * pattern + .5);
                         next = std::max(old, d);
-                    } else if (old <= 0) {
+                    } else if (old <= 0 && type != Rubber) {
                         // Displaced powder piles up at the edges. The next pass
                         // can compact it, but overlapping stamps cannot fill a rut.
                         double rim = std::max(0., 1. - fabs(dist - .022) / .033);
@@ -124,7 +132,7 @@ void SnowField::stamp(V p, double yaw, Contact type, double depth, double sweep)
                     }
                 }
             if (changed)
-                t.version = version();
+                t.version = revision = version();
         }
     ++marks;
 }
@@ -240,6 +248,53 @@ void Game::stepSki(const Control& in, double dt, double floor) {
 void Game::snowStep(V start, V startCar, double dt) {
     auto& field = snowField;
     const auto& a = active();
+    // Rubber transfer and powder impressions share the same 48 m cache.
+    // The road layer stays completely dormant without a loaded tyre
+    // sliding against hard ground. No new scene geometry or decal list.
+    const bool road = !site() && phase == Phase::Ground && mode == Mode::Car && !work.pilot && !cycling() &&
+                      motion.paved && motion.initialized && motion.skid > .03;
+    if (field.rubber || road) {
+        if (phase != Phase::Ground || site() || powder(a.pos)) {
+            if (field.rubber)
+                field.clear();
+        } else {
+            double travel = flat(car.pos, startCar);
+            bool moving = road && travel > .001 && travel < 1.15;
+            bool trace = false;
+            if (moving) {
+                const double yaw = car.yaw - .5 * turnRate * dt;
+                const V mid = (startCar + car.pos) * .5;
+                const V dir = forward(yaw), side = right(yaw);
+                for (int i = 0; i < 4; ++i) {
+                    const auto& tyre = motion.tyres[i];
+                    if (tyre.normal < 1. || tyre.rub < .11)
+                        continue;
+                    if (!trace) {
+                        if (!field.rubber)
+                            field.clear();
+                        field.follow(a.pos, site());
+                        field.rubber = true;
+                        field.lastTrace = proper;
+                        field.elevation = car.pos.y;
+                        trace = true;
+                    }
+                    V hub = runningGear().hub(i);
+                    V contact = mid + side * hub.x - dir * hub.z;
+                    V sweep = car.pos - startCar - (dir * hub.x + side * hub.z) * (turnRate * dt);
+                    double pressure = std::min(1., .51 + .35 * tyre.normal / 3600.) * tyre.rub;
+                    field.stamp(contact, azimuth(sweep), Field::Rubber, pressure, length(sweep));
+                }
+            }
+            if (field.rubber && !trace) {
+                uint64_t before = field.revision;
+                field.follow(a.pos, site());
+                if (proper - field.lastTrace > 68. || (before != field.revision && !field.resident()))
+                    field.clear();
+            }
+            if (trace || field.rubber)
+                return;
+        }
+    }
     if (field.pages.empty() &&
         (phase != Phase::Ground || (mode != Mode::Car && mode != Mode::Foot) || !powder(a.pos)))
         return;

@@ -23,7 +23,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1718;
+constexpr int lastScene = 1724;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -212,6 +212,23 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1719 && n <= 1724) {
+        g = scene(n == 1723 ? 1566 : 1564);
+        g.velocity = 21.;
+        for (int i = 0; i < (n == 1719 ? 53 : n == 1720 ? 93 : 139); ++i) {
+            Control c;
+            c.direct = true;
+            c.strafe = i < 42 ? .94 : i < 80 && n != 1722 ? -1. : 0.;
+            c.handbrake = i >= 14 && i < 42;
+            g.step(c);
+        }
+        g.tiltSurface = n == 1719 ? -.12 : -.45;
+        g.panSurface = n == 1720 ? -.86 : n == 1722 ? .69 : -.13;
+        g.distanceFactor = n == 1719 ? 1.04 : 1.73;
+        if (n == 1724)
+            g.snowField.clear();
+        return g;
+    }
     if (n >= 1705 && n <= 1718) {
         int k = n - 1705;
         g = scene(k < 4 ? 1566 : k < 6 ? 1579 : 1638 + (k - 6) / 2);
@@ -5677,6 +5694,7 @@ struct Controller {
         input.roll = down(GLFW_KEY_E) - down(GLFW_KEY_Q);
         input.rcs = down(GLFW_KEY_LEFT_ALT);
         input.sprint = down(GLFW_KEY_LEFT_SHIFT);
+        input.handbrake = game.roadSeat() && !game.cycling() && down(GLFW_KEY_LEFT_CONTROL);
         input.lowRange = game.mode == Mode::Car && down(GLFW_KEY_RIGHT_SHIFT);
         input.wait = down(GLFW_KEY_T);
         input.jump = down(GLFW_KEY_SPACE);

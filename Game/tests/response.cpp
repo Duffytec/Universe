@@ -88,6 +88,75 @@ double quad(bool direct) {
     std::cout << "quad 3 s " << v << " m/s\n";
     return v;
 }
+struct Slide {
+    double side = 0., peak = 0., gain = 0., rack = 0., exit = 0.;
+};
+Slide slide(bool assist, bool rear, bool catchSlide, int direction = 1) {
+    Game g;
+    g.stage = 1;
+    g.command(Command::Car);
+    g.freeDrive = true;
+    auto start = g.car;
+    g.motion.assist = assist;
+    g.velocity = 21.;
+    Slide result;
+    double speed = g.velocity;
+    for (int i = 0; i < 540; i++) {
+        g.car.pos = start.pos;
+        Control c;
+        c.direct = true;
+        c.strafe = direction * (i < 50 ? .94 : (i < 86 && catchSlide ? -1. : 0.));
+        c.handbrake = rear && i >= 14 && i < 50;
+        g.driveGround(g.car, c, 0., 1., tick);
+        if (i == 43) {
+            result.rack = std::abs(g.wheelAngle);
+            if (rear)
+                check(g.motion.tyres[2].surface == 0. && g.motion.tyres[3].surface == 0. &&
+                          g.motion.tyres[0].surface > 12. && g.motion.tyres[1].surface > 12.,
+                      "independent rear axle");
+        }
+        double now = std::hypot(g.velocity, g.motion.lateral);
+        result.side = std::max(result.side, std::abs(g.motion.lateral));
+        result.peak = std::max(result.peak, std::abs(g.turnRate));
+        result.gain += std::max(0., now - speed);
+        speed = now;
+    }
+    result.exit = g.velocity;
+    std::cout << "75.6 km/h, assist " << assist << " rear " << rear << " opposite lock " << catchSlide
+              << " side " << result.side << " yaw " << result.peak << " rack " << result.rack << " exit "
+              << result.exit << " gain " << result.gain << "\n";
+    check(result.gain < .015 && std::abs(g.motion.lateral) < .1 && std::abs(g.turnRate) < .08,
+          "energy on flat, free rolling or recovery");
+    return result;
+}
+void skid() {
+    auto normal = slide(true, false, false), raw = slide(false, false, false), loose = slide(true, true, false);
+    auto recover = slide(true, true, true), left = slide(true, true, true, -1);
+    check(raw.rack > normal.rack * 1.7 && raw.peak > normal.peak * 1.3, "steering stop still active");
+    check(loose.side > normal.side * 4. && recover.exit > 11.5 && loose.exit < recover.exit * .5,
+          "handbrake and catch");
+    check(std::abs(left.side - recover.side) < .46 && std::abs(left.exit - recover.exit) < .75,
+          "asymmetric slide");
+    Game g;
+    startExercise(g, Exercise::AvenueDay);
+    g.velocity = 21.;
+    for (int i = 0; i < 145; ++i) {
+        Control c;
+        c.direct = true;
+        c.strafe = i < 42 ? .94 : i < 80 ? -1. : 0.;
+        c.handbrake = i >= 14 && i < 42;
+        g.step(c);
+        if (i == 13)
+            check(!g.snowField.rubber, "unloaded rolling marks");
+    }
+    auto& f = g.snowField;
+    std::cout << "Street rubber " << f.marks << " stamps on " << f.resident() << " pages\n";
+    check(f.rubber && f.resident() > 3 && f.cut(g.car.pos) == 0., "paved marks should not deform ground");
+    g.motion = {};
+    g.car.pos += V(135., 0., 0.);
+    g.snowStep(g.body.pos, g.car.pos, tick);
+    check(f.pages.empty(), "distant tyre stamps");
+}
 } // namespace
 int main(int argc, char** argv) {
     loadRelief(argc > 1 ? argv[1] : "Game/data");
@@ -130,6 +199,7 @@ int main(int argc, char** argv) {
         lamp.advance(.0, 3., 0, tick);
         check(!lamp.side(), "manual takeover cleared planned turn");
     }
+    skid();
     auto comfort = measure(false), drive = measure(true);
     check(drive.launch > comfort.launch * 1.6 && drive.steer > comfort.steer * 1.78 &&
               drive.time < comfort.time * .76,

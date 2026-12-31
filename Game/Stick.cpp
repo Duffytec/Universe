@@ -221,6 +221,7 @@ void Stick::mix(Control& c, const Game& g) const {
         if (device.mapped) {
             set(c.move, (down(B) ? -1. : 1.) * trigger(true));
             c.brake = trigger(false);
+            c.handbrake |= g.roadSeat() && !g.cycling() && down(RB);
             c.jump |= down(A);
             c.sprint |= down(LB);
         } else

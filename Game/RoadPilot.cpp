@@ -86,7 +86,7 @@ const char* RoadPilot::status() const {
     }
 }
 bool RoadPilot::takeover(const Control& c) {
-    return c.jump || c.brake > .002 || std::abs(c.move) > .022 || std::abs(c.strafe) > .022 ||
+    return c.jump || c.handbrake || c.brake > .002 || std::abs(c.move) > .022 || std::abs(c.strafe) > .022 ||
            std::abs(c.turn) > .022;
 }
 bool RoadPilot::engage(const Game& g, const RoadPlan& route) {

@@ -203,6 +203,7 @@ struct Render {
     GLuint rippleField = 0, trackField = 0;
     std::array<uint64_t, SnowField::width * SnowField::width> trackTiles{};
     uint64_t snowTransfers = 0;
+    uint64_t trackRevision = 0;
     void syncSnow(const SnowField& field, V shift, const Program& surface);
     uint64_t rippleUpdate = 0;
     double rippleTime = -1.;
