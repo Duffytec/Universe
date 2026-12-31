@@ -26,7 +26,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1993;
+constexpr int lastScene = 1999;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -231,6 +231,20 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1994 && n <= 1999) {
+        g = scene(n == 1994   ? 1987
+                  : n == 1995 ? 1988
+                  : n == 1996 ? 1984
+                  : n == 1997 ? 1986
+                  : n == 1998 ? 1983
+                              : 1988);
+        g.velocity = n == 1996 ? 18.8 : n == 1997 ? 0. : 4.;
+        if (n == 1997)
+            g.earth = std::floor(g.earth / 48.) * 48. + 31.;
+        if (n == 1999)
+            g.kit.mode = FieldKit::Colour;
+        return g;
+    }
     if (n >= 1983 && n <= 1993) {
         g = scene(n == 1985 || n == 1986 ? 1566 : n == 1991 ? 1893 : 1564);
         g.thirdPerson = n != 1984 && n != 1986 && n != 1988 && n != 1990 && n != 1991;
@@ -3799,6 +3813,8 @@ struct Controller {
                 game.say("正在起飞    画面切换后按 V 手飞");
                 return;
             }
+            if (ui.driver.pacing())
+                ui.driver.release();
             game.wing = Game::Wing::Free;
             game.drone.pitch = std::clamp(game.quad.lensTilt, -1.51, 1.32);
             game.quad.heading = game.drone.yaw;
@@ -3992,6 +4008,8 @@ struct Controller {
     }
     void toggleDriver(bool onMap) {
         auto& d = ui.driver;
+        if (d.pacing())
+            d.release();
         if (d.engaged() || d.queued) {
             d.release();
             game.say("手动驾驶    J 恢复");
@@ -6440,6 +6458,22 @@ struct Controller {
             } else
                 game.command(Command::Drone);
             break;
+        case GLFW_KEY_MINUS:
+        case GLFW_KEY_EQUAL:
+            if (game.roadSeat() && !game.site() && game.phase == Phase::Ground && !game.flyingCamera()) {
+                auto& d = ui.driver;
+                bool have = d.pacing();
+                if ((!have && d.engaged()) || d.queued)
+                    game.say("J 切回手动后可设定巡航速度");
+                else if (!d.adjustPace(game, k == GLFW_KEY_EQUAL ? 1 : -1))
+                    game.say("前进行驶时开启定速巡航");
+                else if (!d.pacing())
+                    game.say("已解除定速");
+                else if (!have)
+                    game.say("自己转向     - / + 调速     刹车解除     J 自动驾驶");
+                break;
+            }
+            break;
         case GLFW_KEY_O:
             if (game.canTransfer())
                 transfer();
@@ -6879,12 +6913,13 @@ struct Controller {
         } else if (driver.engaged()) {
             // Keep every tyre contact and sensor tick at 120 Hz. Stop
             // fast-forward the instant the driver hands back control.
-            int steps = in.wait && driver.moving() && !RoadPilot::takeover(in) ? 6 : 1;
+            int steps = in.wait && driver.moving() && (!RoadPilot::takeover(in) || driver.pacing()) ? 6 : 1;
             for (int j = 0; j < steps; ++j) {
                 bool moving = driver.moving();
+                bool paced = driver.pacing();
                 auto action = driver.update(game, ui.road, in);
                 if (!driver.engaged())
-                    game.say("已接管    J 恢复自动驾驶");
+                    game.say(paced ? "已解除定速" : "已接管    J 恢复自动驾驶");
                 else if (moving && !driver.moving())
                     game.say(driver.status());
                 driveTick(action);
@@ -6950,9 +6985,12 @@ struct Controller {
             auto& app = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
             if (action == GLFW_RELEASE)
                 app.releaseKey(k, glfwGetTime());
-            if (action == GLFW_PRESS || (action == GLFW_REPEAT && app.ui.printer.active &&
-                                         (k == GLFW_KEY_W || k == GLFW_KEY_S || k == GLFW_KEY_A ||
-                                          k == GLFW_KEY_D || k == GLFW_KEY_EQUAL || k == GLFW_KEY_MINUS)))
+            bool adjust = action == GLFW_REPEAT && (k == GLFW_KEY_MINUS || k == GLFW_KEY_EQUAL) &&
+                          app.ui.driver.pacing() && !app.menu() && !app.ui.choosing() && !app.game.kit.hold;
+            if (action == GLFW_PRESS || adjust ||
+                (action == GLFW_REPEAT && app.ui.printer.active &&
+                 (k == GLFW_KEY_W || k == GLFW_KEY_S || k == GLFW_KEY_A || k == GLFW_KEY_D ||
+                  k == GLFW_KEY_EQUAL || k == GLFW_KEY_MINUS)))
                 app.key(k);
         });
         glfwSetCursorPosCallback(win, [](GLFWwindow* w, double x, double y) {
@@ -8807,6 +8845,16 @@ int main(int argc, char** argv) {
                         ui.exercise = int(Exercise::RainDrive) + (i - 1879) % 5;
                         ui.title = ui.practiceOpen = i >= 1884 && i <= 1888;
                         ui.trial = !ui.title;
+                    }
+                    if (i >= 1994 && i <= 1999) {
+                        if (!ui.driver.adjustPace(g, 1))
+                            throw std::runtime_error("Pace not engaged");
+                        ui.driver.setKph = i == 1997 ? 90 : 45;
+                        Control c;
+                        c.move = i == 1996;
+                        ui.driver.update(g, ui.road, c);
+                        if (i == 1998)
+                            ui.road = projectedTrip(g, 1983);
                     }
                     if (i >= 1983 && i <= 1993) {
                         ui.road = projectedTrip(g, i);

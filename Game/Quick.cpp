@@ -5,7 +5,7 @@ void QuickWheel::start(const Game& g, const Display& ui, MotorTarget motor) {
     active = dirty = true;
     focus = motor;
     bool air = g.mode == Mode::Drone, foot = g.mode == Mode::Foot;
-    bool autoPilot = ui.driver.engaged() || ui.driver.queued || ui.scout.current(g);
+    bool autoPilot = (ui.driver.engaged() && !ui.driver.pacing()) || ui.driver.queued || ui.scout.current(g);
     const Option chart{GLFW_KEY_M, "地图", "查看位置和路线"};
     const Option camera{GLFW_KEY_TAB, g.thirdPerson ? "驾驶视角" : "跟随视角", "切换内外视角"};
     const Option aircraft{GLFW_KEY_V, air ? "收机" : "无人机", air ? "回到操作员" : "切换空中视角"};

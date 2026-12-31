@@ -98,6 +98,14 @@ V RoadPilot::along(const RoadPlan& route, double s, V& axis) {
     return p + normal(axis) * lane;
 }
 const char* RoadPilot::status() const {
+    if (pacing()) {
+        if (overriding)
+            return "油门接管";
+        if (state == Following)
+            return "定速跟车";
+        if (state == Cruise)
+            return "定速巡航";
+    }
     switch (state) {
     case Cruise:
         return trail ? "地形巡航" : "自动驾驶";
@@ -205,7 +213,7 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
         limit = std::clamp(13. - pitch * 25. - bank * 16., 3., g.roadSkin().plant() ? 7.4 : 13.);
     }
     obstacle = Cruise;
-    caution = 60.;
+    caution = pacing() ? 110. : 60.;
     auto restrict = [&](double mps, State why) {
         if (mps < caution) {
             caution = std::max(0., mps);
@@ -214,7 +222,7 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
     };
     if (city.exists() && state != Manoeuvre) {
         auto q = city.local(pos);
-        auto d = tangent(route, cue.progress, 2.1);
+        auto d = pacing() ? f : tangent(route, cue.progress, 2.1);
         bool alongX = std::abs(d.Dot(city.u)) > .944;
         if (alongX || std::abs(d.Dot(city.v)) > .944) {
             double clock = std::fmod(g.earth + (alongX ? 24. : 0.), 48.);
@@ -228,16 +236,26 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
                     V line = city.local(cue.closest);
                     int j = alongX ? city.zBlock(line.z) : city.xBlock(line.x);
                     int m = alongX ? city.nz : city.nx;
-                    if (j >= -m && j < m &&
-                        std::abs((alongX ? city.zStreet(j + 1) - line.z : city.xStreet(j + 1) - line.x)) < 3.)
-                        ++j;
+                    if (j >= -m && j < m) {
+                        // The route uses a centreline. A manually steered
+                        // vehicle can be twelve metres either side of it.
+                        auto drift = [&](int n) {
+                            return std::abs(alongX ? city.zStreet(n) - line.z : city.xStreet(n) - line.x);
+                        };
+                        if (drift(j + 1) < (pacing() ? drift(j) : 3.))
+                            ++j;
+                    }
                     int a = alongX ? k : j, b = alongX ? j : k;
                     if ((a && b) || !city.occupied(a, b) || !city.occupied(a - 1, b - 1))
                         continue;
                     auto point = city.point(city.xStreet(a), city.zStreet(b));
-                    if (flat(point, route.sample(progress + gap)) > 4.6)
+                    if (pacing() ? std::abs(alongX ? city.zStreet(j) - line.z : city.xStreet(j) - line.x) >
+                                       (alongX || a ? 4.6 : city.intersection(k) + 1.)
+                                 : flat(point, route.sample(progress + gap)) > 4.6)
                         continue;
                     double left = gap - 11.93 - city.stopExtension(a, b, alongX);
+                    if (pacing())
+                        left -= std::max(0., .5 * g.roadSkin().size().z - 2.31);
                     if (left < -2.9 || (clock < 23. && left < .45 * speed + speed * speed / 7.6))
                         continue;
                     restrict(std::min(stopSpeed(left - speed * .38), std::max(0., left * 1.19)), Lights);
@@ -268,10 +286,11 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
     V hull = g.roadSeat() ? g.roadSkin().size() : V{};
     double nose = std::max(0., hull.z * .5 - 2.314);
     double sideGap = std::max(0., hull.x * .5 - 1.025);
+    const double range = pacing() ? std::clamp(speed * speed * .25 + 17., 101., 248.) : 101.;
     auto traffic = [&](V p, V v, double half, double width, bool other) {
         V delta = p - pos;
         double x = delta.Dot(r), z = delta.Dot(f);
-        if (z < -.42 || z > 101. || std::abs(x) > 42. || std::abs(delta.y) > 3.5 + .055 * z)
+        if (z < -.42 || z > range || std::abs(x) > 42. || std::abs(delta.y) > 3.5 + .055 * z)
             return;
         double vz = v.Dot(f), vx = v.Dot(r);
         double t = std::clamp((z - 3. - nose) / std::max(3., speed), .05, 3.4);
@@ -281,14 +300,27 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
                 restrict(0., Crossing);
         }
         if (std::abs(x) < 1.13 + width + sideGap && z > 0. && (z < 9.5 + nose || std::abs(vx) < 3.1)) {
-            double gap = z - (half + 2.55 + nose);
+            double gap = z - half - (pacing() ? .5 * hull.z : 2.55 + nose);
             double cruise = std::max(0., vz);
             // Combine a time headway with the speed that still permits
             // coming to rest behind a braking lead car.
             double follow = cruise + .91 * (gap - 2.15 - .98 * speed);
             double bound = stopSpeed(gap - 1.55 - .255 * speed, .91 * cruise, 3.05);
-            if (gap < 3. || vz >= -.72)
+            if (gap < 3. || vz >= -.72) {
+                if (pacing()) {
+                    // Slightly larger time headway on wet roads and while
+                    // the human driver is choosing the lane.
+                    follow = cruise + .77 * (gap - 2.48 - (1.37 + .48 * g.rain.film) * speed);
+                    bound = stopSpeed(gap - 2.1 - .29 * speed, .93 * cruise, 3.05 - .74 * g.rain.film);
+                    // Settle at rest instead of chasing the last centimetres
+                    // of a time gap and repeatedly pulsing the throttle.
+                    if (cruise < .22 && gap < 4.18)
+                        follow = 0.;
+                    if (std::min(follow, bound) < caution && other)
+                        leadGap = std::max(.01, gap);
+                }
                 restrict(std::min(bound, follow), other ? Following : Crossing);
+            }
         }
         if (std::abs(vx) > 1.1 && std::abs(vz) < std::abs(vx) * 1.63 && z > 1.8) {
             double crossing = -x / vx;
@@ -310,7 +342,7 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
             continue;
         auto b = flow.pose(i);
         auto delta = b.pos - pos;
-        if (delta.GetSquaredLength() > 104. * 104.)
+        if (delta.GetSquaredLength() > (range + 3.) * (range + 3.))
             continue;
         V face = forward(b.yaw);
         double z = delta.Dot(f), x = delta.Dot(r), dv = flow.speed(i);
@@ -373,7 +405,11 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
                          Crossing);
         }
         double c = std::abs(face.Dot(f)), s = std::abs(face.Dot(r));
-        traffic(b.pos, face * flow.speed(i), 2.26 * c + 1.02 * s, 1.019 * c + 2.26 * s, true);
+        if (pacing()) {
+            const V size = flow.vehicle(i).skin.size();
+            traffic(b.pos, face * dv, .5 * (size.z * c + size.x * s), .5 * (size.x * c + size.z * s), true);
+        } else
+            traffic(b.pos, face * dv, 2.26 * c + 1.02 * s, 1.019 * c + 2.26 * s, true);
     }
     if (!g.traffic.fleet.aboard)
         traffic(g.body.pos, {}, .31, .31, false);
@@ -536,7 +572,94 @@ void RoadPilot::threePoint(const Game& g, const RoadPlan&, double dt) {
     if (backing)
         target = -target;
 }
+bool RoadPilot::adjustPace(const Game& g, int steps) {
+    if (!g.roadSeat() || g.phase != Phase::Ground || g.site() || g.velocity < -.24 || g.flyingCamera() ||
+        (g.sensing() && g.kit.hold) ||
+        (g.motion.drifting &&
+         (g.motion.handbrake || std::abs(g.motion.lateral) > 1.78 || std::abs(g.turnRate) > .94)))
+        return false;
+    if (!pacing()) {
+        // The first press captures road speed. The player keeps the wheel,
+        // even if a route pilot was previously following a destination.
+        release();
+        setKph = std::clamp(int(std::round(g.velocity * 3.6)), 10, 360);
+        paceVehicle = g.roadSkin().key;
+        paceBody = g.roadSkin().body();
+        target = setKph / 3.6;
+    } else {
+        setKph = std::clamp(setKph + 5 * steps, 0, 360);
+        if (!setKph) {
+            release();
+            return true;
+        }
+    }
+    state = Cruise;
+    senseIn = 0.;
+    return true;
+}
+Control RoadPilot::matchPace(const Game& g, Control cmd, double dt) {
+    // Do not touch steering, look, indicator or the driver's brake input.
+    // Releasing the accelerator resumes the set speed. Braking, skidding
+    // or leaving the driver's seat releases the controller completely.
+    if (cmd.jump || cmd.handbrake || cmd.brake > .002 || cmd.move < -.022 || g.velocity < -.68 ||
+        !g.roadSeat() || g.phase != Phase::Ground || g.site() || g.flyingCamera() ||
+        g.roadSkin().key != paceVehicle || g.roadSkin().body() != paceBody ||
+        (g.motion.drifting &&
+         (g.motion.handbrake || std::abs(g.motion.lateral) > 1.78 || std::abs(g.turnRate) > .94)) ||
+        g.motion.shock > .3) {
+        release();
+        return cmd;
+    }
+    overriding = cmd.move > .022;
+    if (overriding) {
+        senseIn = 0.;
+        integral = 0.;
+        return cmd;
+    }
+    double v = std::max(0., g.velocity);
+    senseIn -= dt;
+    if (senseIn <= 0.) {
+        // The same local vehicles, crossings and traffic signals as full
+        // route following. Do not borrow the selected itinerary's steering.
+        RoadCue here;
+        here.closest = g.car.pos;
+        static const RoadPlan straight;
+        leadGap = 0.;
+        observe(g, straight, here);
+        senseIn += 1. / 20.;
+        state = caution < setKph / 3.6 ? obstacle : Cruise;
+        target = std::min(setKph / 3.6, caution);
+    }
+    if (target <= .06) {
+        integral = 0.;
+        cmd.move = 0.;
+        double pressure = (.57 + 1.48 * v + 9.81 * std::abs(std::sin(g.roadPitch))) / 9.64;
+        cmd.brake = v < .008 ? std::max(.47, saturate(pressure)) : saturate(pressure);
+        return cmd;
+    }
+    // Invert the very same torque, power and pedal curves used by the
+    // tyres. Feed forward slope, rolling resistance and quadratic drag.
+    // Integral action only corrects small steady errors, never saturates
+    // during a long climb, a stopped queue or a driver's pass.
+    auto spec = g.roadSkin().drive();
+    double error = target - v;
+    integral =
+        state == Cruise && std::abs(error) < 1.3 ? std::clamp(integral + .71 * dt * error, -.38, .38) : 0.;
+    double load = 9.81 * std::sin(g.roadPitch) + (g.motion.paved ? .123 : .249) + spec.aero / spec.kg * v * v;
+    const double accel = std::clamp(load + 1.53 * error + integral, -8.2, 2.45);
+    cmd.move = 0.;
+    if (accel < -.027)
+        cmd.brake = std::min(1., -accel / 9.64);
+    else if (accel > .015) {
+        double motor = std::min(spec.wheelTorque / g.runningGear().radius, 1000. * spec.kW / std::max(1., v));
+        double power = cmd.sprint ? (cmd.direct ? 1.43 : 1.) : (cmd.direct ? .917 : .579);
+        cmd.move = saturate(accel * spec.kg / (motor * power));
+    }
+    return cmd;
+}
 Control RoadPilot::update(const Game& g, const RoadPlan& route, Control manual, double dt) {
+    if (pacing())
+        return matchPace(g, manual, dt);
     if (!engaged())
         return manual;
     if (takeover(manual) || g.mode != Mode::Car || g.site() || !route.active() || g.phase != Phase::Ground) {

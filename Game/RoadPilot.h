@@ -18,12 +18,22 @@ struct RoadPilot {
     static bool takeover(const Control& c);
     bool engaged() const { return state != Manual; }
     bool moving() const { return engaged() && state != Arrived && state != Blocked; }
+    // Pace assistance keeps speed and headway, never steers.
+    bool pacing() const { return setKph > 0; }
+    bool adjustPace(const Game&, int steps);
+    int setKph = 0;
+    bool overriding = false;
+    double leadGap = 0.;
     bool engage(const Game&, const RoadPlan&);
     void release() { *this = {}; }
     const char* status() const;
     Control update(const Game&, const RoadPlan&, Control manual = {}, double dt = tick);
 
   private:
+    int paceBody = -1;
+    MotorID paceVehicle;
+    double integral = 0.;
+    Control matchPace(const Game&, Control, double dt);
     State obstacle = Cruise;
     Town city;
     V at{1.e9, 1.e9, 1.e9}, origin{}, across{}, turnEnd{};

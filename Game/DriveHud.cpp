@@ -471,6 +471,12 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
                                      : fmt("距离 %.0f m", nav.distance);
         ribbon(Symbol::Bearing, nav.status(), where, edge, 54,
                nav.state == ScoutPilot::Obstacle || nav.offset > 2. ? amber : ice, true);
+    } else if (road && ui.driver.pacing()) {
+        auto& pilot = ui.driver;
+        auto caption = pilot.state == RoadPilot::Following && !pilot.overriding && pilot.leadGap > 0.
+                           ? fmt("设定 %d km/h     %.1f m", pilot.setKph, pilot.leadGap)
+                           : fmt("设定    %d km/h", pilot.setKph);
+        ribbon(Symbol::Bearing, pilot.status(), caption, edge, 54, pilot.overriding ? amber : ice, true);
     } else if (road && ui.driver.engaged()) {
         auto status = ui.driver.state;
         bool take = status == RoadPilot::Blocked;

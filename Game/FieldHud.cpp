@@ -213,6 +213,7 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
                        : g.sailing()         ? length(g.helmPod()->v)
                                              : std::hypot(g.velocity, g.motion.lateral);
         label(k.hold                ? "已暂停"
+              : ui.driver.pacing()  ? format("手动转向    定速 %d", ui.driver.setKph)
               : g.flyingCamera()    ? (autoDrive ? "手飞    汽车自动" : "手飞    汽车制动")
               : g.airborneCamera()  ? (autoDrive ? "跟拍    汽车自动" : "跟拍    手动驾车")
               : ui.scout.tracking() ? "跟车航拍   J   接管"

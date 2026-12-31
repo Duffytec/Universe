@@ -432,9 +432,17 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
         velocity = (nextU * c + nextV * s) * exp(-dt * wet * 1.21);
         d.lateral = (nextV * c - nextU * s) * exp(-dt * wet * 2.);
     }
-    if (!pivot && !d.drifting && (braking || coast || d.handbrake) &&
-        (velocity * u < 0. || speed < (braking ? .05 : .055)) && std::abs(tan(grade)) < mu * contact &&
-        (brake <= 0. || std::abs(sin(grade)) * gravity < brake * 9.64)) {
+    // At walking pace tyre slip alone no longer describes the stiction
+    // of the brake. Settle the last few centimetres with a finite impulse,
+    // not a one-tick snap from 5 cm/s (an artificial 6 m/s² at 120 Hz).
+    bool holding = !pivot && !d.drifting && (braking || coast || d.handbrake) &&
+                   std::abs(tan(grade)) < mu * contact &&
+                   (brake <= 0. || std::abs(sin(grade)) * gravity < brake * 9.64);
+    if (holding && speed < (braking ? .05 : .055) && velocity * u > 0.) {
+        double stop = std::clamp(std::abs(d.accel), braking ? .52 : .29, 3.7);
+        velocity = std::copysign(std::min(std::abs(velocity), std::max(0., speed - dt * stop)), u);
+    }
+    if (holding && (velocity * u <= 0. || speed < .0009)) {
         velocity = 0.;
         d.lateral = 0.;
         turnRate = 0.;
