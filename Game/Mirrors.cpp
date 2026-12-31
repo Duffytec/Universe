@@ -1,5 +1,6 @@
 #include "Render.h"
 #include "Dashboard.h"
+#include "RearLens.h"
 
 namespace tide {
 namespace {
@@ -80,7 +81,7 @@ void Render::Rear::capture(Render& r, const Game& g, const View& v) {
     ++updates;
     View view = v;
     view.rear = true;
-    view.pos = base + back * (box.z * .5 + .15) + up * (std::clamp(box.y * .86, 1.17, 2.08));
+    view.pos = base + back * (RearLens::envelope(type).z + .15) + up * (std::clamp(box.y * .86, 1.17, 2.08));
     view.x = -side;
     view.z = unit(back - up * .131);
     view.y = view.x.Cross(view.z);

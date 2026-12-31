@@ -160,7 +160,10 @@ struct Render {
         std::future<bool> writer;
         uint64_t sequence = 0;
         double lastProbe = -1., range = -1., noticeTill = 0.;
-        int previous = 0;
+        int previous = 0, probeCount = 1;
+        MotorID probeVehicle{};
+        V probeEye{}, probeHeading{};
+        double probeTime = -1., probeZoom = 0.;
         double expected = 0., padding = 0.;
         MotorID probing{}, tested{};
         Reading::Export result = Reading::Idle;

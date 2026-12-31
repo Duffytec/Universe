@@ -1,5 +1,6 @@
 #include "Scene.h"
 #include "Dashboard.h"
+#include "RearLens.h"
 #include "Forecourt.h"
 #include "RoofPlant.h"
 #include "Streetfront.h"
@@ -4744,6 +4745,19 @@ void Scene::landingShadow(const Game& g) {
             a.p += a.axis(g.rack.deck + p.offset);
             part(a, p, 1., 0.);
         }
+}
+V RearLens::envelope(MotorSkin skin) {
+    // Include both the collision box and the visible coachwork. Some of
+    // the shared chassis carry considerably longer estate-car shells.
+    V box = skin.size();
+    box.z *= .5;
+    if (!skin.sealed() || skin.bus()) {
+        auto& raw = stock(skin.bus() ? LowFloorBus : coaches[skin.model].body);
+        box.z = std::max(box.z, raw.centre.z + raw.span.z * .5);
+        box.x = std::max(box.x, raw.span.x);
+        box.y = std::max(box.y, raw.centre.y + raw.span.y * .5);
+    }
+    return box;
 }
 std::array<Scene::CarPart, 2> Scene::shell(MotorSkin skin) const {
     std::array<CarPart, 2> parts{};

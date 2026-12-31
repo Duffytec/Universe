@@ -40,6 +40,8 @@ void QuickWheel::start(const Game& g, const Display& ui, MotorTarget motor) {
             slot[2] = {GLFW_KEY_F, g.quad.fpv ? "侦察镜头" : "固定广角", "切换飞行镜头"};
         slot[3] = {GLFW_KEY_Z, "飞行模式", Quad::label(Quad::Mode((int(g.quad.mode) + 1) % 3))};
     } else if (g.mode == Mode::Car) {
+        if (g.roadSeat() && !g.cycling() && !g.airborneCamera() && g.velocity < -.1)
+            slot[6] = {GLFW_KEY_7, "倒车影像", "后视与转向引导"};
         slot[7] = g.onRock() ? Option{GLFW_KEY_B, "工作灯", g.moonBeacon ? "关闭车灯" : "开启车灯"}
                              : Option{GLFW_KEY_G, ui.comfort ? "直接响应" : "舒适响应", "切换驾驶响应"};
     } else if (g.alpine) {
@@ -53,7 +55,8 @@ void QuickWheel::start(const Game& g, const Display& ui, MotorTarget motor) {
         auto& k = g.kit;
         slot[0] = {GLFW_KEY_0, "关闭仪器", "恢复正常视野"};
         slot[1] = {GLFW_KEY_8, "采集", "保存到本地"};
-        slot[2] = {GLFW_KEY_7, "机位", "切换观察位置"};
+        slot[2] = k.bumper ? Option{GLFW_KEY_7, "收起影像", "返回驾驶视野"}
+                           : Option{GLFW_KEY_7, "机位", "切换观察位置"};
         slot[3] = foot ? camera : steering;
         slot[5] = {GLFW_KEY_5,
                    k.mode == FieldKit::Sweep   ? "三维点云"

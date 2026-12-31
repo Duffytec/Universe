@@ -1,5 +1,6 @@
 #include "ArtInput.h"
 #include "Render.h"
+#include "RearLens.h"
 #include "BlockTexture.h"
 #include "NightStreets.h"
 #include "StreetSight.h"
@@ -50,7 +51,7 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
               "swash.glsl",     "ocean.glsl",        "air.glsl",    "throat.glsl",      "lola.glsl",
               "altimeter.glsl", "survey.glsl",       "facade.glsl", "lettering.glsl",   "avenue.glsl",
               "skyline.glsl",   "lamps.glsl",        "depth.glsl",  "measurement.glsl", "horizon.glsl",
-              "gantry.glsl",    "rain.glsl"}) {
+              "gantry.glsl",    "rain.glsl",         "parking.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -466,7 +467,15 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
         sy /= g.magnification;
     if (!camera && g.sensing()) {
         sy /= g.kit.zoom;
-        if (g.kit.mount) {
+        if (RearLens::live(g)) {
+            const RearLens unit(g);
+            pos = unit.pos;
+            x = -unit.rightAxis;
+            z = unit.back * cos(RearLens::pitch) - unit.up * sin(RearLens::pitch);
+            y = x.Cross(z);
+            sy = 1.08 / g.kit.zoom;
+            exterior = true;
+        } else if (g.kit.mount) {
             // Stabilized roof, rear and downward lenses share the actual
             // view and visibility pass. No hidden second camera render.
             const auto& a = g.airborneCamera() ? g.drone : g.active();

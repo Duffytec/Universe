@@ -674,7 +674,7 @@ void Hud::drawPause(const Display& u, const Game& game) {
          : group == 0
              ? "4   环扫    5   实时点云    6   相机、微光和深度     7   机位     8   采集     9   定格点云"
          : group == 1
-             ? "G   行驶时切换响应，暂停时切换自由驾驶      4   环扫    5   雷达    6   相机    7   机位"
+             ? "G   行驶时切换响应，暂停时切换自由驾驶      4   环扫    5   雷达    6   相机    7   倒车 / 机位"
          : group == 2 ? "BLEND 需要本机 Blender，STEP 需要 FreeCAD。"
                       : "Tab   或   左右方向键    切换操作页",
          l + 5, y + 552, 14, muted);

@@ -1,4 +1,5 @@
 #include "Palette.h"
+#include "RearLens.h"
 #include <cstdio>
 
 namespace tide {
@@ -12,6 +13,7 @@ template <typename... Args> std::string format(const char* pattern, Args... args
 } // namespace
 void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats& stats) {
     const auto& k = g.kit;
+    const bool parking = RearLens::live(g);
     const auto& info = stats.sensor;
     const bool cloud = k.mode == FieldKit::Cloud, points = k.lidar(), depth = k.mode == FieldKit::Depth;
     constexpr const char* channels[]{"", "激光扫描", "三维点云", "光学相机", "微光相机", "深度相机"};
@@ -27,13 +29,15 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
             line(x, y, x, y - j * 13., 1.3, fade(white, .83));
         }
     haze(81, 38, 217, 87, .77);
-    haze(width - 88, 44, 204, 89, .72);
+    if (!parking || std::abs(k.zoom - 1.) > .01)
+        haze(width - 88, 44, 204, 89, .72);
     dot(left + 3., 45., 3.4, accent);
     label(k.path ? "移动测绘" : k.panorama ? "环扫点云" : channels[k.mode], left + 17., 44., 18., white);
     if (k.panorama)
         label(format("%d°", info.panels * 90), left + 110., 45., 15., accent);
     else
-        label(k.hold                               ? "已定格"
+        label(parking                              ? "倒车"
+              : k.hold                             ? "已定格"
               : g.airborneCamera() && k.mount == 0 ? (g.flyingCamera() ? "手飞" : "跟拍")
                                                    : mounts[k.mount],
               left + 110., 45., 14., accent);
@@ -43,11 +47,27 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
     } else if (points) {
         label(format("%d  x  %d", info.beams, info.rings), width - left, 42., 17., white, 1.);
         label("248 m", width - left, 65., 13., muted, 1.);
-    } else {
+    } else if (!parking || std::abs(k.zoom - 1.) > .01) {
         label(format("%.1fx", k.zoom), width - left, 42., 21., white, 1.);
         label(format("水平视角  %.1f°", atan(v.sx) * 360. / pi), width - left, 68., 13., accent, 1.);
     }
-    if (!cloud) {
+    if (parking) {
+        if (info.metres > 0.) {
+            auto text = format("%.2f m", info.metres);
+            auto color = info.metres < 1. ? alarm : info.metres < 2.5 ? amber : white;
+            haze(cx, 57., 284., 132., .89);
+            icon(Symbol::Risk, cx - 63., 51., 10., color);
+            label(text, cx - 37., 50., 24., color);
+        }
+        const double leftMark = cx - 112.;
+        haze(cx, bottom, 382., 91., .66);
+        for (int i = 0; i < 4; ++i) {
+            double x = leftMark + 64. * i;
+            auto c = i == 0 ? alarm : i == 1 ? amber : ice;
+            line(x, bottom, x + 13., bottom, 2.8, c);
+            label(i == 0 ? "0.5" : i == 1 ? "1" : i == 2 ? "2" : "4 m", x + 20., bottom - .5, 14., white);
+        }
+    } else if (!cloud) {
         // Compass rotates with the lens rather than with the chassis.
         double head = azimuth(v.z) * 180. / pi;
         for (int i = int(std::floor(head / 5.)) - 7; i <= int(std::floor(head / 5.)) + 7; ++i) {
@@ -220,7 +240,7 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
                   : k.mode == FieldKit::Colour ? "微光"
                                                : "深度");
     if (!k.panorama)
-        x = cloud ? hint(x, "9", k.hold ? "继续" : "定格") : hint(x, "7", "机位");
+        x = cloud ? hint(x, "9", k.hold ? "继续" : "定格") : hint(x, "7", parking ? "返回" : "机位");
     if (k.path)
         x = hint(x, "7", "机位");
     else if (points) {
@@ -229,12 +249,13 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
             x = hint(x, "3", "测绘");
     }
     x = hint(x, "8", "采集");
-    label(k.hold   ? "点选测距    拖动旋转    右键清除"
-          : k.path ? "滚轮缩放    3  返回"
-          : cloud  ? "鼠标旋转    滚轮缩放"
-                   : "滚轮变焦    Esc 返回",
+    label(k.hold    ? "点选测距    拖动旋转    右键清除"
+          : k.path  ? "滚轮缩放    3  返回"
+          : parking ? "滚轮变焦"
+          : cloud   ? "鼠标旋转    滚轮缩放"
+                    : "滚轮变焦    Esc 返回",
           x, bottom, 13.5, muted);
-    if (!cloud && !autoDrive && stats.vehicle && g.canTransfer() && g.toastTime <= 0. &&
+    if (!parking && !cloud && !autoDrive && stats.vehicle && g.canTransfer() && g.toastTime <= 0. &&
         info.status == Reading::Idle) {
         auto& a = stats.vehicle;
         auto hint =

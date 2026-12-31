@@ -11,7 +11,13 @@ struct FieldKit {
     double zoom = 1., yaw = -.41, tilt = .34, distance = 17.;
     bool hold = false;
     uint64_t capture = 0, panorama = 0, click = 0, path = 0;
-    bool trueColour = false;
+    bool trueColour = false, bumper = false;
+    void park() {
+        *this = {};
+        mode = Colour;
+        mount = 2;
+        bumper = true;
+    }
     double pointerX = -1., pointerY = -1.;
     void sample(uint64_t id, double x = -1., double y = -1.) {
         click = id;
@@ -53,6 +59,8 @@ struct FieldKit {
     void cycle(bool scan) {
         path = 0;
         trueColour = false;
+        if (scan)
+            bumper = false;
         if (scan)
             mode = mode == Cloud ? Off : mode == Sweep ? Cloud : Sweep;
         else

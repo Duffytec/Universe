@@ -1,4 +1,5 @@
 #include "Render.h"
+#include "RearLens.h"
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -13,6 +14,15 @@ void bindSensor(int slot, GLuint tex) {
     glBindTexture(GL_TEXTURE_2D, tex);
 }
 void optics(const Program& pr, const Game& g, const View& v) {
+    if (RearLens::live(g)) {
+        RearLens camera(g);
+        glUniform4f(pr.get("parking"), float(camera.height), float(camera.halfWidth), float(camera.bend),
+                    float(camera.overhang));
+        glUniform4f(pr.get("mounting"), float(sin(RearLens::pitch)), float(cos(RearLens::pitch)),
+                    float(camera.clearance), float(RearLens::offset));
+        pr.set("tangent", float(v.sx), float(v.sy));
+    } else
+        glUniform4f(pr.get("parking"), 0.f, 0.f, 0.f, 0.f);
     pr.set("lunarProjection", int(g.onRock()));
     pr.set("rayHeight", V{v.x.y * v.sx, v.y.y * v.sy, v.z.y});
     pr.set("seaDrop", float(g.site() == 0 ? v.pos.y + 2. : g.site() == 1 ? v.pos.y - g.ocean().height : -1.));
@@ -199,19 +209,22 @@ bool Render::Sensor::Shot::write(std::vector<uint16_t> pixels) const {
 }
 void Render::Sensor::pump(bool finish) {
     // Consume last frame's ranges before submitting any new geometry. On
-    // GL 4.4 the mapping stays valid for the lifetime of the 8 byte buffer.
+    // GL 4.4 the mapping stays valid for the lifetime of the probe buffer.
     // The GL 3.3 path also reads only after the fence has completed.
     if (probe.ready() > 0) {
-        float z[2] = {};
+        float z[2 * RearLens::probes];
+        const size_t bytes = 2 * sizeof(float) * probeCount;
         if (probe.mapped)
-            std::memcpy(z, probe.mapped, sizeof(z));
+            std::memcpy(z, probe.mapped, bytes);
         else {
             glBindBuffer(GL_COPY_READ_BUFFER, probe.buffer);
-            glGetBufferSubData(GL_COPY_READ_BUFFER, 0, sizeof(z), z);
+            glGetBufferSubData(GL_COPY_READ_BUFFER, 0, bytes, z);
             glBindBuffer(GL_COPY_READ_BUFFER, 0);
         }
         tested = probing;
         occluded = z[1] + padding < expected;
+        for (int i = 1; i < probeCount; ++i)
+            z[0] = std::min(z[0], z[2 * i]);
         range = z[0] > .0 && z[0] <= 248. ? z[0] : -1.;
     }
     using namespace std::chrono;
@@ -358,8 +371,9 @@ void Render::Sensor::sample(const Game& g, const View& v, const TargetBuffer& sr
     if (stats.vehicle && !v.project(stats.vehicle.unit.centre(), x, y) && stats.vehicle.distance > 5.6)
         stats.vehicle = {};
     const bool checkCar = stats.vehicle && stats.vehicle.distance > 5.6;
-    int slot = active ? int(g.kit.mode) + 8 * g.kit.mount : 0;
-    // The 8-byte result is produced by ordered GPU commands. If the
+    bool parking = active && RearLens::live(g);
+    int slot = active ? int(g.kit.mode) + 8 * g.kit.mount + (parking ? 64 : 0) : 0;
+    // The small result is produced by ordered GPU commands. If the
     // player changes targets, abandon just the old completion token.
     // The same buffer may receive the new sample immediately; the CPU
     // reads neither result until the newest command has completed.
@@ -371,7 +385,11 @@ void Render::Sensor::sample(const Game& g, const View& v, const TargetBuffer& sr
         tested = probing = {};
         lastProbe = -1.;
     };
-    if (previous != slot) {
+    // Never retain a return across boarding, viewpoint jumps or zoom.
+    bool shifted = parking && (probeVehicle != g.traffic.fleet.current.key || g.kit.zoom != probeZoom ||
+                               g.proper < probeTime || g.proper - probeTime > .31 ||
+                               (v.pos - probeEye).GetSquaredLength() > 1. || probeHeading.Dot(v.z) < .98);
+    if (previous != slot || shifted) {
         range = -1.;
         previous = slot;
         discard();
@@ -383,8 +401,15 @@ void Render::Sensor::sample(const Game& g, const View& v, const TargetBuffer& sr
     if (checkCar && probe.fence && probing != id)
         discard();
     double now = glfwGetTime();
-    if (!probe.fence && (now - lastProbe > .086 || (checkCar && id != tested))) {
+    if (!probe.fence && (now - lastProbe > (parking ? .048 : .086) || (checkCar && id != tested))) {
         probing = checkCar ? id : MotorID{};
+        if (parking) {
+            probeVehicle = g.traffic.fleet.current.key;
+            probeEye = v.pos;
+            probeHeading = v.z;
+            probeTime = g.proper;
+            probeZoom = g.kit.zoom;
+        }
         if (checkCar) {
             const auto& a = stats.vehicle.unit;
             expected = (a.centre() - v.pos).Dot(v.z);
@@ -395,11 +420,13 @@ void Render::Sensor::sample(const Game& g, const View& v, const TargetBuffer& sr
             glBindBuffer(GL_TRANSFORM_FEEDBACK_BUFFER, probe.buffer);
             if (GLEW_ARB_buffer_storage || GLEW_VERSION_4_4) {
                 constexpr GLbitfield flags = GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
-                glBufferStorage(GL_TRANSFORM_FEEDBACK_BUFFER, 2 * sizeof(float), nullptr, flags);
-                probe.mapped = static_cast<const float*>(
-                    glMapBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 2 * sizeof(float), flags));
+                glBufferStorage(GL_TRANSFORM_FEEDBACK_BUFFER, 2 * RearLens::probes * sizeof(float), nullptr,
+                                flags);
+                probe.mapped = static_cast<const float*>(glMapBufferRange(
+                    GL_TRANSFORM_FEEDBACK_BUFFER, 0, 2 * RearLens::probes * sizeof(float), flags));
             } else
-                glBufferData(GL_TRANSFORM_FEEDBACK_BUFFER, 2 * sizeof(float), nullptr, GL_STREAM_READ);
+                glBufferData(GL_TRANSFORM_FEEDBACK_BUFFER, 2 * RearLens::probes * sizeof(float), nullptr,
+                             GL_STREAM_READ);
         }
         glBindVertexArray(blank);
         meter.use();
@@ -410,7 +437,8 @@ void Render::Sensor::sample(const Game& g, const View& v, const TargetBuffer& sr
         glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, probe.buffer);
         glEnable(GL_RASTERIZER_DISCARD);
         glBeginTransformFeedback(GL_POINTS);
-        glDrawArrays(GL_POINTS, 0, 1);
+        probeCount = parking ? RearLens::probes : 1;
+        glDrawArrays(GL_POINTS, 0, probeCount);
         glEndTransformFeedback();
         glDisable(GL_RASTERIZER_DISCARD);
         glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);

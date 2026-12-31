@@ -1,5 +1,6 @@
 #include "Hud.h"
 #include "Dashboard.h"
+#include "RearLens.h"
 #include "Kerr.h"
 #include "RoadRequest.h"
 #include "ShoreRequest.h"
@@ -25,7 +26,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1966;
+constexpr int lastScene = 1982;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -214,6 +215,34 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1967 && n <= 1982) {
+        int i = n - 1967;
+        g = scene(i == 9    ? 1903
+                  : i == 10 ? 1901
+                  : i == 11 ? 1902
+                  : i == 12 ? 1891
+                  : i == 13 ? 1892
+                  : i == 14 ? 1897
+                            : 1893);
+        g.kit.park();
+        g.velocity = -1.75;
+        g.wheelAngle = i == 1 ? .394 : i == 2 ? -.394 : i == 9 || i == 11 ? .473 : 0.;
+        if (i == 6 || i == 7)
+            g.earth = scene(1566).earth;
+        if (i == 7)
+            g.kit.mode = FieldKit::LowLight;
+        if (i == 8)
+            g.kit.mode = FieldKit::Depth;
+        if ((i >= 3 && i <= 8) || i == 15) {
+            double gap = i == 4 ? .66 : i == 5 ? 4.16 : i == 15 ? .293 : 1.69;
+            V p = g.car.pos - forward(g.car.yaw) * (RearLens(g).length + gap + 2.384) +
+                  right(g.car.yaw) * (i == 4 ? -.79 : .322);
+            auto test = bayMotor(p, g.car.yaw, {0., 1., 0.}, 3);
+            test.skin.finish = {.685, .831, .789};
+            g.traffic.fleet.rest.push_back({test, {}});
+        }
+        return g;
+    }
     if (n >= 1959 && n <= 1966) {
         int i = n - 1959;
         g = scene(i == 5 ? 1918 : 1904);
@@ -5856,6 +5885,16 @@ struct Controller {
         }
         if (game.fieldView() && !ui.guided) {
             auto& kit = game.kit;
+            if (k == GLFW_KEY_7 && game.roadSeat() && !game.cycling() && !game.airborneCamera() &&
+                (!game.sensing() || kit.bumper)) {
+                if (kit.bumper)
+                    kit.close();
+                else
+                    kit.park();
+                cursor();
+                focusMotor = {};
+                return;
+            }
             if (k == GLFW_KEY_3 && (game.sensing() || (!(game.alpine && game.mode == Mode::Foot) &&
                                                        !(ui.lunarPractice && game.onRock())))) {
                 if (kit.path)
@@ -5901,6 +5940,7 @@ struct Controller {
                 }
                 if (k == GLFW_KEY_7) {
                     kit.live();
+                    kit.bumper = false;
                     kit.mount = (kit.mount + 1) % 4;
                     cursor();
                     return;
@@ -7136,7 +7176,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         if (!app.ui.choosing())
             app.pollStick(t, dt);
         auto in = app.input();
-        if (!app.game.fieldView())
+        if (!app.game.fieldView() || (app.game.kit.bumper && !RearLens::live(app.game)))
             app.game.kit.close();
         const bool inspecting = app.ui.choosing() || (app.game.sensing() && app.game.kit.hold);
         if (!app.menu() && !inspecting) {
@@ -8911,7 +8951,17 @@ int main(int argc, char** argv) {
                             r.draw(g, width, height);
                         }
                     }
+                    if (RearLens::live(g))
+                        r.sensor.previous = -1;
                     r.draw(g, width, height, home ? &opening : nullptr);
+                    if (RearLens::live(g)) {
+                        // Each still is a different world, not consecutive
+                        // frames. Only --shots waits for its own reading.
+                        glFinish();
+                        r.sensor.pump();
+                        r.stats.sensor.metres = r.sensor.range;
+                        log << "Backing " << i << " range " << r.stats.sensor.metres << " m\n";
+                    }
                     if (i >= 1796 && i <= 1813) {
                         ui.title = false;
                         ui.garage.begin(g);
