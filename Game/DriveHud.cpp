@@ -292,11 +292,15 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
     const double fullScale = (truck || g.cycling()) ? std::max(60., 30. * std::ceil(speed / 30.))
                              : speed > 240.         ? std::max(320., 80. * std::ceil(speed / 80.))
                                                     : 240.;
-    speedDial(speed, fullScale, d.drive * (g.velocity < -.1 ? -1. : 1.),
-              g.velocity < -.1  ? 'R'
-              : g.velocity > .1 ? 'D'
-                                : 'P',
-              g.brakeLights());
+    // The in-world cluster is readable in normal forward view.
+    bool onDash = road && !v.exterior && g.roadSkin().special() && std::abs(g.tiltSurface) < .152 &&
+                  std::abs(g.panSurface) < .27;
+    if (!onDash || ui.expanded())
+        speedDial(speed, fullScale, d.drive * (g.velocity < -.1 ? -1. : 1.),
+                  g.velocity < -.1  ? 'R'
+                  : g.velocity > .1 ? 'D'
+                                    : 'P',
+                  g.brakeLights());
     auto wear = g.roadSeat() && g.panels[g.coach].peak();
     const double edge = width - 35.;
     if (ui.scout.current(g)) {

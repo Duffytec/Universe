@@ -118,6 +118,43 @@ flat in vec3 faceData;
 #endif
 uniform vec3 cabinLight,dial,ram;
 uniform float eclipse;
+// The utility cab cluster is geometry in the vehicle, also visible in
+// the camera feed. Glyphs are evaluated only on this one small panel.
+float numeral(vec2 p,int digit,float aa) {
+    int codes[10]=int[10](63,6,91,79,102,109,125,7,127,111);
+    int bits=codes[clamp(digit,0,9)];
+    vec2 q=abs(p);
+    int bar=q.y<.248?64:(p.y>0.?1:8);
+    int upright=p.x>0.?(p.y>0.?2:4):(p.y>0.?32:16);
+    float a=max(q.x-.216,min(q.y,abs(q.y-.5))-.047);
+    float b=max(abs(q.y-.25)-.196,abs(q.x-.246)-.047);
+    float d=min((bits&bar)==0?1.:a,(bits&upright)==0?1.:b);
+    return 1.-smoothstep(-aa,aa,d);
+}
+vec3 speedDisplay(vec3 data){
+    vec2 p=modelPos.xy*vec2(3.38,1.);
+    vec3 c=vec3(.005,.016,.026)+.011*p.y;
+    float aa=clamp(fwidth(p.x)*.54,.006,.09);
+    vec3 ice=vec3(.093,.881,.81), amber=vec3(.97,.337,.068);
+    int speed=int(clamp(floor(data.x+.5),0.,999.));
+    int columns=speed>=100?3:speed>=10?2:1;
+    float x=p.x-.399*float(columns-1);
+    for(int i=0;i<columns;++i){
+        c+=vec3(.794,.912,1.)*numeral(vec2(x,p.y-.04),speed%10,aa);
+        speed/=10;x+=.798;
+    }
+    float t=clamp(abs(data.y)*.135,0.,1.);
+    float side=abs(p.x);
+    if(side>1.44 && side<3.08 && abs(p.y)<.574) {
+        float tick=step(.24,fract((p.y+.585)*8.));
+        float level=p.x<0.?clamp(data.x/200.,0.,1.):t;
+        float bars=step(side,2.22+p.y*.46)*tick;
+        c+=(p.x>0.&&data.z<0.?amber:ice)*bars*(.115+.79*step(p.y,level*1.16-.58));
+        c+=ice*.37*(1.-smoothstep(.015,.06,abs(side-2.974)));
+    }
+    c+=(data.z<0.?amber:ice)*.48*step(side,.49)*step(abs(p.y+.747),.026);
+    return c;
+}
 vec3 panelColor(){
     vec2 q=modelPos.xy;
     // Aspect compensation for a physical panel in cockpit coordinates.
@@ -191,6 +228,10 @@ vec3 silicon(vec3 base,vec3 ref,float edge) {
 }
 void main(){
     mat=vec4(paintedSurface.rgb,floor(paintedSurface.a+.5));
+    if(mat.w==63.) {
+        pixel=vec4(speedDisplay(mat.rgb),1.);
+        return;
+    }
     if(pass==4){
         vec3 n=normalize(N),view=normalize(eye-P);
         vec3 rim=normalize(vec3(.63,.77,-.81));
@@ -267,6 +308,17 @@ void main(){
     float day=terra?smoothstep(-.151,.207,sun.y):1.;
     float warm=terra?smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y)):0.;
     vec3 light=vec3(0);
+#ifndef HEIGHTFIELD
+    if(kind==64) {
+        // Soft interior fill from the windshield and roof lining.
+        float viewSky=clamp(.61+.38*n.y+.17*abs(n.x),.21,1.);
+        vec3 fill=mix(vec3(.072,.111,.142),vec3(.65,.742,.831),day)*viewSky;
+        vec3 surf=base*(fill+vec3(1.,.878,.74)*ndl*vis*.53);
+        surf+=vec3(.34,.48,.58)*(.037+.091*day)*fres;
+        pixel=vec4(surf,1.);
+        return;
+    }
+#endif
 #ifdef HEIGHTFIELD
     if(kind==44){
         // Only a filtered cover colour and urban fraction remain in the

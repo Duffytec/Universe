@@ -121,7 +121,7 @@ void main(){
     channel=surface.xw;
     finish=surface.yz/255.;
     trim=painted;
-    if(material.w==14.)modelPos=local*2.;
+    if(material.w==14.||material.w==63.)modelPos=local*2.;
     if(material.w==60.||material.w==61.)modelPos=local*vec3(length(ax),1.,length(az));
     if(floor(material.w+.5)==62.){
         faceData=vec3(.5*length(ax),.5*length(az),floor(fract(material.w)*32.+.5));

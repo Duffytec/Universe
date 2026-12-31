@@ -58,7 +58,8 @@ enum Material {
     Feeder = 59,
     HalfCourt = 60,
     ServiceDeck = 61,
-    AvenuePaint = 62
+    AvenuePaint = 62,
+    SpeedCluster = 63
 };
 enum Shape {
     Box,

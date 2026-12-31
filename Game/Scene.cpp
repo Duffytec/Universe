@@ -2141,6 +2141,116 @@ void courierEV(Model frame, const Game* g, double advance, double angle, V shade
         }
     }
 }
+// Utility and bus exteriors are sealed one-piece models. Draw the cab
+// from the driver's physical position, in the same pitch, roll and yaw
+// frame. A single cab exists only in first person. The rim uses the
+// imported mesh, and the cluster takes real speed, torque and brake input.
+void utilityCab(Model m, const Game& g) {
+    MotorSkin skin = g.roadSkin();
+    bool bus = skin.key.source == MotorSource::Terminal,
+         plant = skin.key.source == MotorSource::Salvage && skin.key.id == 7;
+    bool truck = plant || bus;
+    V f = forward(g.car.yaw, g.roadPitch + g.motion.pitch);
+    V side = right(g.car.yaw);
+    double roll = g.roadBank + g.motion.roll;
+    m.u = side * cos(roll) + side.Cross(f) * sin(roll);
+    m.v = m.u.Cross(f);
+    m.w = -f;
+    m.p = g.driverEye();
+    size_t firstBox = m.list[Box].size(), firstCurve = m.list[Bevel].size(), firstTube = m.list[Tube].size();
+    V dash{.221, .245, .26}, rubber{.109, .123, .136}, edge{.365, .393, .417};
+    V trim = plant ? V{.886, .485, .089} : bus ? V{.16, .44, .508} : V{.431, .476, .497};
+    const double wide = plant ? .626 : bus ? 1.233 : .928;
+    const double centre = plant ? 0. : skin.size().x * .22;
+    const double glassZ = bus ? 1.223 : plant ? 1.08 : 1.068;
+    const double top = bus ? .639 : plant ? .58 : .398;
+    const double inset = truck ? .031 : .118;
+    const double sill = truck ? -.53 : -.381;
+    // Split header with seal, roof and side windows. Leave clear sight
+    // through the windscreen, including to the ground near the front axle.
+    m.box({centre, top + .062, .082}, {2. * wide, .126, 2. * glassZ + .56}, rubber);
+    m.gem({centre, top - .007, -glassZ + .116}, {2. * wide, .10, .169}, dash);
+    m.box({centre, top - .057, -glassZ + .065}, {2. * wide, .012, .024}, rubber);
+    m.gem({-.017, top - .071, -glassZ + .195}, {.653, .098, .071}, rubber);
+    m.gem({centre, -1.32, .03}, {2. * wide, .185, 3.22}, rubber);
+    m.box({centre, -.461, 1.224}, {2. * wide, 2., .141}, dash);
+    for (double s : {-1., 1.}) {
+        double x = centre + wide * s;
+        V foot(x, sill, -glassZ), head(x - inset * s, top, -glassZ + (truck ? .092 : .317));
+        m.rod(foot, head, truck ? .053 : .063, rubber, Metal, Box);
+        m.rod(foot + Z * .034, head + Z * .034, .034, edge, Metal, Box);
+        m.rod({x, sill, -glassZ}, {x, sill, 1.102}, .055, rubber, Metal, Box);
+        m.rod({x, sill, .338}, {x - inset * s, top, .349}, .076, dash, Metal, Box);
+        m.box({x, sill - .429, 0.}, {.147, .83, 2. * glassZ}, dash);
+        m.box({x - .08 * s, sill - .067, 0.}, {.019, .034, 1.836}, trim);
+        m.gem({x - .094 * s, sill - .199, -.164}, {.144, .082, .465}, rubber);
+        if (truck) {
+            auto mount = foot + Z * .152 - X * (s * .063);
+            m.rod(mount, mount + Y * .447, .019, plant ? amber : edge);
+            m.rod(mount + Y * .447, mount + Y * .457 - Z * .127, .019, edge);
+        }
+    }
+    // Hood lip and wipers are below the driver's horizon.
+    m.gem({centre, sill - .216, -glassZ + .249}, {wide * 2., .493, .653}, rubber);
+    m.gem({centre, sill + .026, -glassZ + .046}, {wide * 2., .074, .34}, dash);
+    m.box({centre, sill + .065, -glassZ + .08}, {wide * 2., .012, .019}, ink);
+    if (!truck) {
+        m.gem({centre, sill - .084, -glassZ - .419}, {1.86, .191, 1.018}, V(.439, .496, .53));
+    }
+    for (double s : {-1., 1.}) {
+        V anchor(centre + wide * (s * .427 - .207), sill + .064, -glassZ - .025);
+        V joint = anchor + V(.307, .055, -.042);
+        m.rod(anchor, joint, .013, ink, Metal, Box);
+        m.rod(joint - X * .233, joint + X * .301 + Y * .024, .011, black, Metal, Box);
+    }
+    m.gem({centre, -.592, -.929}, {wide * 2., .392, .504}, dash);
+    m.gem({centre, -.427, -.962}, {wide * 2., .102, .457}, rubber);
+    m.box({centre, -.401, -.731}, {wide * 2., .019, .026}, trim);
+    m.gem({0., -.337, -.964}, {.553, .271, .152}, ink);
+    m.gem({0., -.279, -.887}, {.5, .164, .029}, rubber);
+    m.box({0., -.279, -.861}, {.447, .124, .011},
+          {std::abs(g.velocity) * 3.6, g.motion.drive,
+           g.brakeLights()     ? -1.
+           : g.velocity < -.16 ? .5
+                               : 1.},
+          SpeedCluster);
+    m.gem({0., -.2, -.916}, {.504, .023, .19}, rubber);
+    for (int k : {-1, 1}) {
+        V p(k * .384, -.337, -.817);
+        m.gem(p, {.145, .092, .142}, ink);
+        for (int n = 0; n < 4; ++n)
+            m.box(p + V{0., n * .013 - .019, .072}, {.115, .004, .014}, edge);
+        m.rod({k * .069, -.406, -.616}, {k * .235, -.359, -.575}, .012, rubber);
+        m.gem({k * .238, -.363, -.575}, {.076, .035, .046}, ink);
+    }
+    if (bus || plant) {
+        V console(.416, -.478, -.551);
+        m.gem(console, {.275, .22, .32}, rubber);
+        for (int i = 0; i < 5; ++i) {
+            m.gem(console + V{-.1 + .05 * i, .113, .069}, {.038, .022, .059}, dash);
+            m.box(console + V{-.1 + .05 * i, .126, .069}, {.022, .003, .013}, i == 3 ? amber : cyan, Light);
+        }
+        if (plant) {
+            m.rod(console + Y * .111, console + V{.027, .285, .044}, .012, edge);
+            m.gem(console + V{.028, .286, .044}, {.048, .114, .067}, ink);
+        }
+    }
+    Shape rim = plant ? CargoVanHand : bus ? MinibusHand : ScoutHand;
+    auto& part = stock(rim);
+    V hub(0., truck ? -.43 : -.437, truck ? -.477 : -.454);
+    V axle = unit(V{0., truck ? .90 : .45, 1.});
+    auto q = Quaternion::axis(axle * (-g.wheelAngle * 12.7));
+    m.rod(hub - axle * .252, hub, .077, ink);
+    m.put(hub, q.turn(X) * part.span.x, q.turn(Y) * part.span.y, q.turn(Z) * part.span.z, V(1.), Finish, rim);
+    auto interior = [&](Shape k, size_t begin) {
+        for (size_t i = begin; i < m.list[k].size(); ++i)
+            if (m.list[k][i].mat == float(Metal))
+                m.list[k][i].mat = 64.f;
+    };
+    interior(Box, firstBox);
+    interior(Bevel, firstCurve);
+    interior(Tube, firstTube);
+}
 // The same skin is used by a parked instance, a moving agent, the car in
 // front of the camera and its inspection mesh. No model swap on transfer.
 void roadVehicle(Model frame, MotorSkin skin, const Game* live, double spin, double steer, bool brake,
@@ -4512,7 +4622,9 @@ void Scene::update(const Game& g, bool exterior) {
             // Some one-piece utility meshes have no transparent cabin.
             if (live && g.cycling())
                 rideCycle(car, cycle, g, exterior);
-            else if (!live || exterior || !g.roadSkin().special())
+            else if (live && !exterior && g.roadSkin().special())
+                utilityCab(car, g);
+            else
                 roadVehicle(car, g.roadSkin(), live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0.,
                             false, true, flat(ev.pos, eye));
         }

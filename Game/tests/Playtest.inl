@@ -494,6 +494,16 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         paint();
         require(g.mode==Mode::Foot && !r.scenes[0].cycle.active,"dismount cycle");
         checkGL("cycle rig");
+        for (int cab = 1668; cab < 1672; ++cab) {
+            g=scene(cab);
+            g.velocity=18.;
+            paint();
+            auto& list=r.scenes[0].moving[Box];
+            require(std::any_of(list.begin(),list.end(),[](const Instance& a) {
+                return a.mat==SpeedCluster && std::abs(a.color.x-64.8f)<.001f;
+            }),"missing utility speed cluster");
+        }
+        checkGL("cab instruments");
         log<<"Rideable street cycles: merge from rack, override, dismount OK\n";
         g=std::move(*original);
         app.ui=std::move(*ui);
