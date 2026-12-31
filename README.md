@@ -2,18 +2,27 @@
 
 人类消失后，昼岸港的列车还在发车。开车穿过夜里的城市，去码头拆回一台旧电机。它能变成无人机上的一块支架，也能随你飞过土星，在黑洞旁边的海滩上等一场浪。
 
-![从夜海岸边看黑洞](docs/orbital-foundry/horizon.jpg)
+![雨夜驾驶与前方扫描](docs/roam/night.jpg)
 
 **Windows** 解压完整目录，双击 `universe.exe`。**Ubuntu** 在解压目录运行 `./universe`。保留同目录的 `data` 和 `shaders`。游戏离线运行。
 
-[快速开始](Game/START.txt) · [全部操作和 80 个练习起点](Game/PLAY.md) · [画面与玩法](docs/OrbitalFoundry.md) · [性能实测](docs/OrbitalFoundry-performance.md) · [数据、模型与许可](Game/data/NOTICE.md)
+[快速开始](Game/START.txt) · [全部操作和 80 个练习起点](Game/PLAY.md) · [上路、换车与三维测绘](docs/Exploration.md) · [性能实测](docs/Exploration-performance.md) · [已验证范围](docs/Resume.md) · [数据、模型与许可](Game/data/NOTICE.md)
+
+### 先开一辆路上遇到的车
+
+主菜单按 **E**。看到想开的车，按 **1** 定格选中它，**F** 自己开，**J** 自动开。驾驶时按 **G** 选直接响应。觉得转向太慢，可以按 **2 → T** 调高一两挡。**M** 在地图定目的地，**J** 让车自己上路，随时踩刹车或转向接管。按住右键可用轮盘操作。
+
+| 从车流里选一辆 | 原地调校 | 移动中的三维扫描 |
+|---|---|---|
+| ![选车](docs/roam/handoff.jpg) | ![车库](docs/roam/garage.jpg) | ![移动测绘](docs/roam/sweep.jpg) |
+
+**9** 在左下角看前方障碍。**3 → 4** 开始边走边扫，**8** 导出点云。在游戏外用浏览器打开源码中的 [scan.html](Game/tools/scan.html)，拖入一次采集的文件，可以旋转测距、回放或和相机照片对照。
 
 ### 第一次试玩
 
 | 想做什么 | 从主菜单出发 |
 |---|---|
-| 自己选车 | 主菜单 **E** 自由探索。**1** 点选可见车辆，**F** 接管，**J** 自动出发。**2** 打开车库，**T** 调动力和转向 |
-| 在路上扫描 | **9** 看前方障碍。**3 → 4** 边开边环扫，**6** 切换相机，**8** 保存当前采集 |
+| 空中跟拍车流 | **E** 出发，开车时 **Y** 放飞伴飞机，**J** 让车自动驾驶，**V** 手飞无人机。瞄准另一辆车按 **O** 接管 |
 | 开车穿过八车道 | **Tab → 车流 → 1** 进上海，**3** 看北京夜景。**W** 起步，**Tab** 进驾驶位。**M** 选目的地，**J** 自动驾驶。转向、踩油门或刹车接管 |
 | 去一座熟悉的城市 | **R → /** 搜索地名，**Enter** 预览。**1 / 2 / 3** 选步行、汽车、无人机。按 **Tab** 规划城际路线 |
 | 试试自己的零件 | **F12** 进入打印与装配。按 **B** 看示例，也可拖入可信的封闭模型。游戏按体积和所选材料扣除元素 |
@@ -26,13 +35,10 @@
 
 **F6** 离开试玩，回到之前的进度。**Esc** 查看操作和设置。按住 **右 Alt** 查看仪表详情，**Esc → H** 固定详细模式。**F2** 隐藏界面，**F3** 查看性能。不同构建可能共用第三版存档，切回旧版前请先看[存档说明](Game/PLAY.md#存档与性能)。
 
-| 上海的街区与公园 | 夜间车流 |
+| 雪山与道路 | 进入另一颗星球 |
 |---|---|
-| ![上海街区](docs/orbital-foundry/ramps.jpg) | ![北京夜间驾驶](docs/orbital-foundry/traffic.jpg) |
-| **海上发射台** | **上升段** |
-| ![火箭仪表与分级](docs/orbital-foundry/launch.jpg) | ![进入大气稀薄区域](docs/orbital-foundry/ascent.jpg) |
-| **比邻星 b 的晨昏线** | **赤原上的勘探车** |
-| ![低空飞行](docs/orbital-foundry/twilight.jpg) | ![太阳能勘探车](docs/orbital-foundry/rover.jpg) |
+| ![山脊岩壁和积雪](docs/roam/earth.jpg) | ![从轨道俯瞰火星](docs/roam/mars.jpg) |
+| ![手动发射](docs/roam/rocket.jpg) | ![在夜海观察黑洞](docs/roam/shore.jpg) |
 
 ### 自行构建
 
@@ -43,7 +49,7 @@
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build --target universe -j 4
-cmake --install build --prefix dist/universe --component Universe
+cmake --install build --prefix dist/local/universe --component Universe
 ```
 
 运行测试前先构建测试程序。图形检查需要已登录的图形桌面，使用临时进度，在当前目录写入 `run.log`。Windows 请给下方游戏文件名加上 `.exe`。
@@ -52,7 +58,7 @@ cmake --install build --prefix dist/universe --component Universe
 cmake --build build -j 4
 cd build
 ctest --output-on-failure -j 4
-../dist/universe/universe --verify --width 1280 --height 720
+../dist/local/universe/universe --verify --width 1280 --height 720
 ```
 
 ### 世界与数据
@@ -61,7 +67,7 @@ ctest --output-on-failure -j 4
 
 行星贴图改编自 [Solar System Scope / INOVE](https://www.solarsystemscope.com/textures/)，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。星表改编自 [David Nash 的 HYG](https://github.com/astronexus/HYG-Database)，遵循 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。其余数据和模型的来源、改动与许可逐项列在[资源说明](Game/data/NOTICE.md)。
 
-早期版本可查阅[地月航行与潮汐](docs/DeepTide.md)、[第二版性能记录](docs/DeepTide-performance.md)、[第一版设计](docs/FarTide.md)和[第一版性能记录](docs/Performance.md)。
+早期版本可查阅[上版画面](docs/OrbitalFoundry.md)、[上版性能记录](docs/OrbitalFoundry-performance.md)、[地月航行与潮汐](docs/DeepTide.md)、[第二版性能记录](docs/DeepTide-performance.md)、[第一版设计](docs/FarTide.md)和[第一版性能记录](docs/Performance.md)。
 
 ## 原版行星浏览器
 
