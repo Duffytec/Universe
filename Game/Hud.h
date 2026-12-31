@@ -106,7 +106,27 @@ struct Worktable {
     void select(int i);
     void action(Game&, int key);
 };
+struct Display;
+// Built once from the current seat on press. A gesture refers to that
+// exact vehicle, even if the GPU finishes a new reticle query meanwhile.
+struct QuickWheel {
+    struct Option {
+        int key = 0;
+        const char* caption = "";
+        const char* explanation = "";
+    };
+    std::array<Option, 8> choices{};
+    MotorTarget focus;
+    bool active = false, dirty = false;
+    int index = -1, width = 0, height = 0;
+    double x = 0., y = 0.;
+    void start(const Game&, const Display&, MotorTarget);
+    void shift(double dx, double dy);
+    void select(int choice);
+    void close() { *this = {}; }
+};
 struct Display {
+    QuickWheel wheelMenu;
     RoadPlan road;
     RoadPilot driver;
     ScoutPilot scout;
@@ -550,6 +570,7 @@ struct Hud {
     void flush();
     void render(const Game& g, const Catalog& stars, const Display& ui, const Stats& stats, int w, int h);
     void drawMap(const Game& g, const Catalog& stars, const Display& ui);
+    void drawWheel(const Game&, const Display&);
     void drawField(const Game&, const View&, const Display&, const Stats&);
     void drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats);
     void plinth(double left, double right, double shelf);

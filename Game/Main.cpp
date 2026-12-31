@@ -23,7 +23,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1739;
+constexpr int lastScene = 1748;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -212,6 +212,10 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1740 && n <= 1748) {
+        const int poses[] = {1635, 1564, 1730, 1652, 1657, 1643, 1661, 1566, 1659};
+        return scene(poses[n - 1740]);
+    }
     if (n >= 1730 && n <= 1739) {
         if (n < 1735)
             g = scene(1635);
@@ -3320,6 +3324,8 @@ struct Controller {
     uint64_t fixedReturn = 0;
     V waypoint;
     void readView(Render& r) {
+        if (ui.wheelMenu.active)
+            return;
         auto& measured = r.stats.sensor;
         if (menu() || !measured.picked) {
             focusMotor = menu() ? MotorTarget{} : r.stats.vehicle;
@@ -4089,7 +4095,57 @@ struct Controller {
         cursor();
     }
     double holdSince = -1.;
+    bool wheel(int trigger, bool held) {
+        auto& a = ui.wheelMenu;
+        if (a.active) {
+            if (!held && trigger == wheelSource)
+                endWheel(true);
+            return true;
+        }
+        if (!held || ui.guided || pointer() || !game.fieldView() || tideJob.waiting() || inputDesign.busy())
+            return false;
+        a.start(game, ui, focusMotor);
+        wheelSource = trigger;
+        glfwGetCursorPos(win, &lastX, &lastY);
+        first = false;
+        return true;
+    }
+    int wheelSource = -1;
+    void endWheel(bool commit) {
+        auto& a = ui.wheelMenu;
+        int choice = commit && a.index >= 0 ? a.choices[a.index].key : 0;
+        focusMotor = a.focus;
+        a.close();
+        wheelSource = -1;
+        first = true;
+        if (!choice)
+            return;
+        // Number 4 also selects a hull in the wave exercise. The dial
+        // explicitly names a survey, so use the instrument in this case.
+        if (choice == GLFW_KEY_4 && !game.sensing() && ui.trial && runningExercise == int(Exercise::Swell)) {
+            game.kit.survey(++shutters);
+            cursor();
+            focusMotor = {};
+        } else
+            key(choice);
+    }
+    bool stillWheel(int width, int height) const {
+        const auto& a = ui.wheelMenu;
+        return a.active && !a.dirty && width == a.width && height == a.height;
+    }
+    void drawWheelScene(Render& r, int width, int height) {
+        auto& a = ui.wheelMenu;
+        if (width == a.width && height == a.height)
+            r.repeatSurface(game, width, height);
+        else
+            r.draw(game, width, height);
+        a.width = width;
+        a.height = height;
+        a.dirty = false;
+    }
     void releaseKey(int k, double now) {
+        if (k == GLFW_KEY_LEFT_ALT && wheel(k, false))
+            return;
         if (k != GLFW_KEY_T || holdSince < 0.)
             return;
         bool toggle = now - holdSince < .23;
@@ -4101,6 +4157,22 @@ struct Controller {
         }
     }
     void key(int k) {
+        if (k == GLFW_KEY_LEFT_ALT && wheel(k, true))
+            return;
+        if (ui.wheelMenu.active) {
+            auto& a = ui.wheelMenu;
+            if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_BACKSPACE)
+                endWheel(false);
+            else if (k == GLFW_KEY_ENTER)
+                endWheel(true);
+            else if (k == GLFW_KEY_LEFT || k == GLFW_KEY_RIGHT || k == GLFW_KEY_UP || k == GLFW_KEY_DOWN) {
+                if (a.index < 0)
+                    a.select(k == GLFW_KEY_UP ? 0 : k == GLFW_KEY_RIGHT ? 2 : k == GLFW_KEY_DOWN ? 4 : 6);
+                else
+                    a.select(a.index + ((k == GLFW_KEY_RIGHT || k == GLFW_KEY_DOWN) ? 1 : -1));
+            }
+            return;
+        }
         if (tideJob.waiting()) {
             if (k == GLFW_KEY_ESCAPE) {
                 tideJob.cancel();
@@ -5636,6 +5708,13 @@ struct Controller {
         }
     }
     void mouse(double x, double y) {
+        if (ui.wheelMenu.active) {
+            double scale = .1 * ui.sensitivity;
+            ui.wheelMenu.shift((x - lastX) * scale, (y - lastY) * scale);
+            lastX = x;
+            lastY = y;
+            return;
+        }
         if (pointer()) {
             int w, h;
             glfwGetWindowSize(win, &w, &h);
@@ -5768,6 +5847,8 @@ struct Controller {
         first = false;
     }
     void advance(const Control& in) {
+        if (ui.wheelMenu.active)
+            return;
         if (tideJob.waiting())
             return;
         if (!in.wait)
@@ -5888,6 +5969,14 @@ struct Controller {
             static_cast<Controller*>(glfwGetWindowUserPointer(w))->mouse(x, y);
         });
         glfwSetMouseButtonCallback(win, [](GLFWwindow* w, int key, int action, int) {
+            auto& wheelControl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
+            if (key == GLFW_MOUSE_BUTTON_RIGHT && wheelControl.wheel(key, action == GLFW_PRESS))
+                return;
+            if (wheelControl.ui.wheelMenu.active) {
+                if (key == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS)
+                    wheelControl.endWheel(true);
+                return;
+            }
             if (key == GLFW_MOUSE_BUTTON_RIGHT) {
                 auto& app = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
                 if (app.measuring()) {
@@ -5912,6 +6001,8 @@ struct Controller {
         });
         glfwSetDropCallback(win, [](GLFWwindow* w, int count, const char** names) {
             auto& c = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
+            if (c.ui.wheelMenu.active)
+                c.endWheel(false);
             if (count == 1)
                 c.loadDesign(fs::u8path(names[0]));
             else
@@ -5923,6 +6014,12 @@ struct Controller {
         glfwSetScrollCallback(win, [](GLFWwindow* w, double, double y) {
             auto& ctl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
             auto& ui = ctl.ui;
+            if (ui.wheelMenu.active) {
+                auto& a = ui.wheelMenu;
+                if (y != 0.)
+                    a.select(a.index < 0 ? 0 : a.index + (y > 0. ? -1 : 1));
+                return;
+            }
             if (!ctl.menu() && ctl.game.sensing()) {
                 ctl.game.kit.magnify(y);
                 return;
@@ -5986,6 +6083,8 @@ struct Controller {
             if (ctl.tourOpen())
                 ctl.ui.drag = false;
             if (!focused) {
+                if (ctl.ui.wheelMenu.active)
+                    ctl.endWheel(false);
                 ctl.store(false);
                 if (!ctl.menu()) {
                     if (ctl.game.lookDown)
@@ -6061,7 +6160,10 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             last = glfwGetTime();
             continue;
         }
-        if (!app.menu() && app.game.sensing() && r.sensor.frozen(app.game) && !app.ui.stick.enabled)
+        const bool choosing = app.ui.wheelMenu.active;
+        if (choosing)
+            glfwWaitEventsTimeout(.063);
+        else if (!app.menu() && app.game.sensing() && r.sensor.frozen(app.game) && !app.ui.stick.enabled)
             glfwWaitEventsTimeout(.06);
         else if (app.tourOpen() && !app.repaintTour && !app.ui.stick.enabled)
             glfwWaitEventsTimeout(.095);
@@ -6074,7 +6176,8 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         else
             glfwPollEvents();
         app.pollDesign();
-        app.pollRoad();
+        if (!app.ui.wheelMenu.active)
+            app.pollRoad();
         app.tideJob.poll(app.game, glfwGetTime());
         int width, height;
         glfwGetFramebufferSize(w, &width, &height);
@@ -6082,11 +6185,14 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         last = t;
         if (width < 1 || height < 1)
             continue;
-        app.pollStick(t, dt);
+        if (choosing)
+            dt = 0.;
+        if (!app.ui.wheelMenu.active)
+            app.pollStick(t, dt);
         auto in = app.input();
         if (!app.game.fieldView())
             app.game.kit.close();
-        const bool inspecting = app.game.sensing() && app.game.kit.hold;
+        const bool inspecting = app.ui.wheelMenu.active || (app.game.sensing() && app.game.kit.hold);
         if (!app.menu() && !inspecting) {
             acc += dt;
             while (acc >= tick) {
@@ -6126,14 +6232,16 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
                 std::cerr << "Could not save preferences\n";
             app.ui.preferencesDirty = false;
         }
-        if (app.stillTour(width, height))
+        if (app.stillTour(width, height) || app.stillWheel(width, height))
             continue;
         if (!inspecting && (!app.menu() || !app.ui.automatic))
             scale.update(r.stats, app.ui);
         r.begin();
         if (r.sensor.photo.fence || r.sensor.writer.valid())
             r.sensor.pump();
-        if (app.tourOpen())
+        if (app.ui.wheelMenu.active)
+            app.drawWheelScene(r, width, height);
+        else if (app.tourOpen())
             app.drawTour(r, width, height);
         else if (app.ui.title && app.ui.practiceOpen)
             r.draw(app.practiceView(), width, height);
@@ -7607,6 +7715,14 @@ int main(int argc, char** argv) {
                     if (isStreetMap(i))
                         streetMapView(ui, g, i);
                     tourScene(ui, g, i);
+                    if (i >= 1740 && i <= 1748) {
+                        ui.title = false;
+                        ui.trial = true;
+                        View view(g, width, height);
+                        ui.wheelMenu.start(g, ui, g.aimVehicle({}, view.pos, view.z));
+                        if (i != 1747)
+                            ui.wheelMenu.select((i - 1740 + 2) % 8);
+                    }
                     if (i >= 1730 && i <= 1739) {
                         ui.title = false;
                         ui.trial = true;

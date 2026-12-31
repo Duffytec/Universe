@@ -162,7 +162,7 @@ struct Render {
         bool occluded = false;
         void sample(const Game&, const View&, const TargetBuffer&, Stats&, bool, GLuint);
         void draw(const Game&, const View&, const TargetBuffer&, Stats&, int w, int h, GLuint blank,
-                  bool still);
+                  bool replay);
         bool frozen(const Game& g) const {
             return g.kit.mode == FieldKit::Cloud && g.kit.hold && points && frame.panorama == g.kit.panorama &&
                    frame.site == g.site() && frame.proper == g.proper && frame.complete();
@@ -467,6 +467,7 @@ struct Render {
     void init(const fs::path& assets, const Catalog& catalog, const std::function<void(int)>& progress);
     void begin();
     void finish();
+    void repeatSurface(const Game&, int w, int h);
     void draw(const Game& g, int width, int height, const Pilot* camera = nullptr, bool still = false);
     void geometry(const Game& g, const View& v, int pass);
     ~Render();

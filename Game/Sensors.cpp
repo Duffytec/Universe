@@ -388,7 +388,7 @@ void Render::Sensor::sample(const Game& g, const View& v, const TargetBuffer& sr
     stats.sensor.metres = range;
 }
 void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src, Stats& stats, int w, int h,
-                          GLuint blank, bool /*still*/) {
+                          GLuint blank, bool replay) {
     const auto& k = g.kit;
     const bool held = frozen(g);
     if (!k.hold && (click || tile))
@@ -397,7 +397,7 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
     if (k.lidar() || save) {
         int beams = stats.quality == 2 ? 640 : stats.quality ? 512 : 384;
         int rings = stats.quality == 2 ? 128 : stats.quality ? 96 : 64;
-        if (!held) {
+        if (!held && !replay) {
             if (k.panorama) {
                 // Bound a full parked survey to 2 MiB on the high preset.
                 beams = stats.quality == 2 ? 512 : stats.quality ? 384 : 256;

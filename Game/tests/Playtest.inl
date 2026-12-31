@@ -301,7 +301,9 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     auto paint = [&]() {
         r.begin();
         auto offset = r.lunarTiles.offset;
-        if (app.tourOpen())
+        if (app.ui.wheelMenu.active)
+            app.drawWheelScene(r, width, height);
+        else if (app.tourOpen())
             app.drawTour(r, width, height);
         else if (app.ui.title && app.ui.practiceOpen)
             r.draw(app.practiceView(), width, height);
@@ -687,6 +689,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         log<<"Transfer from rendered street and terminal, manual override and local exit OK\n";
     }
 #include "Field.inl"
+#include "Quick.inl"
     {
         auto previous=std::make_unique<Game>(g);
         auto before=std::make_unique<Display>(app.ui);

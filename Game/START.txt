@@ -2,6 +2,7 @@ universe
 
 Windows 双击 universe.exe，Linux 在本目录运行 ./universe。
 请先解压整个目录，保留 data 和 shaders。游玩无需联网。
+在地表按住鼠标右键或左 Alt 打开操作轮盘，移动鼠标或滚轮选择，松开确认。移回中心或 Esc 取消。
 按住右 Alt 临时查看详细仪表和操作提示。Esc → H 切换动态与详细模式，F2 隐藏界面。
 下面的练习都不会改动生存存档。
 

@@ -655,8 +655,8 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
     ui.roadPins.clear();
     if (ui.title && ui.roaming && ui.hidden && !ui.paused && !ui.search)
         return;
-    if (ui.hidden && !ui.livePlot(g) && !ui.hangar.active && !ui.curve.active && !g.atPanel() &&
-        !ui.printer.active && !ui.title && !ui.paused && !ui.map && !g.factory)
+    if (ui.hidden && !ui.wheelMenu.active && !ui.livePlot(g) && !ui.hangar.active && !ui.curve.active &&
+        !g.atPanel() && !ui.printer.active && !ui.title && !ui.paused && !ui.map && !g.factory)
         return;
     scale = std::min(h / 720., w / 1160.);
     width = w / scale;
@@ -664,7 +664,9 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
     ui.canvasX = width;
     ui.canvasY = height;
     points.clear();
-    if (ui.hangar.active)
+    if (ui.wheelMenu.active)
+        drawWheel(g, ui);
+    else if (ui.hangar.active)
         drawHangar(g, ui);
     else if (ui.curve.active)
         drawCurve(g, ui);

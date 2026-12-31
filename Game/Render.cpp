@@ -2366,7 +2366,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
         glDisable(GL_BLEND);
-        sensor.draw(g, v, primary, stats, width, height, blank, still);
+        sensor.draw(g, v, primary, stats, width, height, blank, false);
         return;
     }
     int w = std::max(1, int(width * stats.scale)), h = std::max(1, int(height * stats.scale));
@@ -3148,7 +3148,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     if (!instruments || !g.kit.panorama)
         sensor.sample(g, v, primary, stats, instruments, blank);
     if (instruments) {
-        sensor.draw(g, v, primary, stats, width, height, blank, still);
+        sensor.draw(g, v, primary, stats, width, height, blank, false);
         mark(GpuMarkers::Post);
         return;
     }
@@ -3166,6 +3166,27 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     glDrawArrays(GL_TRIANGLES, 0, 3);
     stats.calls += 2;
     mark(GpuMarkers::Post);
+}
+void Render::repeatSurface(const Game& g, int width, int height) {
+    // Wheel interaction freezes the simulation. Keep the original depth,
+    // colour and post uniforms on the GPU. No second snapshot allocation.
+    stats.calls = stats.visible = stats.total = stats.terrainPatches = stats.selectedFaces = stats.fullFaces =
+        stats.uploaded = stats.lightSources = 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, width, height);
+    glBindVertexArray(blank);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    if (g.sensing()) {
+        sensor.draw(g, View(g, width, height), primary, stats, width, height, blank, true);
+        return;
+    }
+    post.use();
+    sample(0, primary.tex);
+    sample(1, primary.depth);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    ++stats.calls;
 }
 Render::BenchMarks Render::displayPart(const Game& g, int id, Order order, const std::vector<Piece>& assembly,
                                        double angle, double tilt, double magnify, int x, int y, int w, int h,
