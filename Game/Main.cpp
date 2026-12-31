@@ -27,7 +27,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 2164;
+constexpr int lastScene = 2180;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -232,6 +232,18 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 2165 && n <= 2180) {
+        constexpr int drives[] = {1564, 1566, 1867, 1868, 1987, 1988, 1983, 1984,
+                                  1893, 1899, 1903, 1935, 1836, 1837, 1987, 1987};
+        g = scene(drives[n - 2165]);
+        g.kit.close();
+        if (n == 2179 || n == 2180)
+            g.wheelAngle = (n == 2179 ? .238 : -.234);
+        if (n == 2178)
+            g.thirdPerson = true;
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 2000 && n <= 2012) {
         const int kind = n - 2000;
         g = scene(1891 + kind);
@@ -5991,6 +6003,11 @@ struct Controller {
         }
         if (game.fieldView() && !ui.guided) {
             auto& kit = game.kit;
+            if (k == GLFW_KEY_9 && !game.sensing() && game.mode == Mode::Car && !game.airborneCamera()) {
+                ui.driveLidar = !ui.driveLidar;
+                game.say(ui.driveLidar ? "行车扫描    9  收起" : ui.roadMode(game) ? "街区地图" : "车轮状态");
+                return;
+            }
             if (k == GLFW_KEY_7 && game.roadSeat() && !game.cycling() && !game.airborneCamera() &&
                 (!game.sensing() || kit.bumper)) {
                 if (kit.bumper)
@@ -7549,9 +7566,11 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         ui.streetPick = false;
         ui.road = {};
         const auto presses = r.press.generations;
-        const bool driveAvenue = (n >= 1564 && n <= 1566) || (n >= 1643 && n <= 1647) || n == 1655 ||
-                                 (n >= 1831 && n <= 1833) || n == 1838 || (n >= 1867 && n <= 1870) ||
-                                 n == 1875 || n == 1876 || (n >= 2156 && n <= 2158) || n == 2163 || n == 2164;
+        ui.driveLidar = n >= 2165 && n <= 2180;
+        const bool driveAvenue = (n >= 2165 && n <= 2168) || (n >= 1564 && n <= 1566) ||
+                                 (n >= 1643 && n <= 1647) || n == 1655 || (n >= 1831 && n <= 1833) ||
+                                 n == 1838 || (n >= 1867 && n <= 1870) || n == 1875 || n == 1876 ||
+                                 (n >= 2156 && n <= 2158) || n == 2163 || n == 2164;
         if (driveAvenue) {
             ui.road = planRoad(g.car.pos, forward(g.car.yaw), {}, true);
             if (!ui.road.active() || !ui.driver.engage(g, ui.road))
@@ -8931,6 +8950,13 @@ int main(int argc, char** argv) {
                         ui.exercise = int(Exercise::RainDrive) + (i - 1879) % 5;
                         ui.title = ui.practiceOpen = i >= 1884 && i <= 1888;
                         ui.trial = !ui.title;
+                    }
+                    if (i >= 2165 && i <= 2180) {
+                        ui.driveLidar = true;
+                        if (i == 2171 || i == 2172) {
+                            ui.road = projectedTrip(g, 1983);
+                            ui.glance = true;
+                        }
                     }
                     if (i >= 1994 && i <= 1999) {
                         if (!ui.driver.adjustPace(g, 1))

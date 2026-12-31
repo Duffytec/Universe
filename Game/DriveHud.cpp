@@ -215,7 +215,68 @@ void Hud::projectRoad(const Game& g, const View& v, const RoadPlan& route, const
     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
     glDisable(GL_BLEND);
 }
-void Hud::roadInset(const Game& g, const View& view, const Display& ui) {
+// Reproject only pixels the driver can see. A forward view never invents
+// a return behind the car. The full rotating instrument covers blind areas.
+bool Hud::proximity(const Game& g, const View& v, const Display& ui) {
+    if (!ui.driveLidar || g.airborneCamera() || g.sensing() || v.spherical || !engine ||
+        !engine->primary.sampledDepth || !engine->primary.depth)
+        return false;
+    auto& r = *engine;
+    const auto gear = g.runningGear();
+    bool road = g.roadSeat();
+    const bool tracked = road && g.roadSkin().plant();
+    auto bounds = road ? g.roadSkin().size() : stock(g.luna.landed ? Sev : Prospector).span;
+    double halfWidth = std::max(.34, bounds.x * .5), halfLength = bounds.z * .5;
+    double hub = tracked ? 0. : gear.halfBase;
+    double curvature = tracked
+                           ? (std::abs(g.velocity) > .4 ? std::clamp(g.turnRate / g.velocity, -.21, .21) : 0.)
+                           : std::tan(g.wheelAngle) / (2. * gear.halfBase);
+    V f = forward(g.car.yaw, g.roadPitch);
+    V x = right(g.car.yaw);
+    x = x * cos(g.roadBank) + x.Cross(f) * sin(g.roadBank);
+    const auto up = x.Cross(f);
+    auto local = [&](V p) { return V{p.Dot(x), p.Dot(up), p.Dot(f)}; };
+    renderToVertexTexture();
+    auto& pr = proximityProgram;
+    pr.use();
+    pr.frame("lens", local(v.x), local(v.y), local(v.z));
+    pr.set("origin", local(v.pos - g.car.pos));
+    pr.set("slope", float(v.sx), float(v.sy));
+    pr.set("lunarProjection", int(g.onRock()));
+    pr.set("seaDrop", 0.f);
+    pr.set("depthMap", 0);
+    pr.set("image", 1);
+    pr.set("tarmac", road && !g.alpine ? float(.124 + .158 * smooth((r.groundLight.y + .128) / .74)) : 0.f);
+    glUniform4f(pr.get("hull"), float(halfWidth), float(std::max(1.3, bounds.y)), float(halfLength),
+                float(hub));
+    pr.set("bend", float(curvature), float(std::clamp(8. + .79 * g.velocity, 8., 28.)));
+    int nx = r.stats.quality == 2 ? 288 : r.stats.quality ? 224 : 160, ny = nx / 2;
+    pr.set("raster", float(nx), float(ny));
+    pr.set("pitchPx", float(std::max(1.45, scale * (nx == 288 ? 1.53 : 1.84))));
+    constexpr double centre = 120., edge = 91.;
+    int side = int(std::round(scale * 2. * edge)), pad = int(std::round(scale * (centre - edge)));
+    glViewport(pad, pad, side, side);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBindVertexArray(r.blank);
+    sample(1, r.primary.tex);
+    sample(0, r.primary.depth);
+    pr.set("layer", 0);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    pr.set("layer", 1);
+    glEnable(GL_PROGRAM_POINT_SIZE);
+    glDrawArrays(GL_POINTS, 0, nx * ny);
+    glDisable(GL_PROGRAM_POINT_SIZE);
+    glDisable(GL_BLEND);
+    glViewport(0, 0, int(std::round(width * scale)), int(std::round(height * scale)));
+    r.stats.calls += 2;
+    if (ui.expanded())
+        label("9    行车扫描", centre, height - 226., 14., white, .5);
+    return true;
+}
+void Hud::roadInset(const Game& g, const RoadPlan& trip, const RoadCue& cue) {
     const auto& car = g.car;
     const V centre = car.pos;
     // Keep the last plan registered during an update. A pending snapshot
@@ -284,13 +345,7 @@ void Hud::roadInset(const Game& g, const View& view, const Display& ui) {
                 clipped(p, q, 1.1, fade(night, .68));
         }
     }
-    const auto& trip = ui.road;
     if (trip.active()) {
-        const auto cue = trip.cue(centre, ahead);
-        if (ui.expanded() && !g.airborneCamera() && !g.sensing() && !cue.arrived &&
-            ui.driver.state != RoadPilot::Departing)
-            projectRoad(g, view, trip, cue);
-        roadCue(g, trip, cue);
         const auto& path = trip.line;
         // A binary search on cumulative distances keeps even transcontinental
         // routes constant in cost. Draw a short tail behind the current fix.
@@ -396,8 +451,17 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
     const auto& d = g.motion;
     bool truck = g.luna.landed || g.work.pilot;
     const bool road = ui.roadMode(g) && !truck;
-    if (road)
-        roadInset(g, v, ui);
+    RoadCue cue{};
+    if (road && ui.road.active()) {
+        cue = ui.road.cue(g.car.pos, forward(g.car.yaw));
+        if (ui.expanded() && !g.airborneCamera() && !g.sensing() && !cue.arrived &&
+            ui.driver.state != RoadPilot::Departing)
+            projectRoad(g, v, ui.road, cue);
+        roadCue(g, ui.road, cue);
+    }
+    bool scope = proximity(g, v, ui);
+    if (road && !scope)
+        roadInset(g, ui.road, cue);
     double speed = std::hypot(g.velocity, d.lateral) * 3.6;
     bool crawler = g.roadSeat() && g.roadSkin().plant();
     bool rest = speed < .8 && !ui.driver.moving() && (!crawler || std::abs(g.turnRate) < .023);
@@ -502,8 +566,8 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
         label(a, width - 117., top, 14.5, amber, .5);
     }
     // Off-road steering and wheel slip matter more than an empty map.
-    if (truck || ui.expanded() || !road) {
-        double x = road ? 265. : 75., y = height - 107.;
+    if ((!scope && (truck || !road)) || ui.expanded()) {
+        double x = (road || scope) ? 265. : 75., y = height - 107.;
         haze(x + 52, y + 3, 219., 137., .9);
         double force = std::hypot(g.lateralG, g.longG);
         if (truck || !road) {

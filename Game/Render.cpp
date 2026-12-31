@@ -63,11 +63,11 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
         if (type == GL_FRAGMENT_SHADER && std::string(vs) == "water.vert")
             s.insert(s.find('\n') + 1, "#define TIDAL_GRID\n");
         for (const std::string include :
-             {"beam.glsl",    "stellar.glsl",   "planet_color.glsl", "mars.glsl",   "optics.glsl",
-              "waves.glsl",   "swash.glsl",     "ocean.glsl",        "air.glsl",    "throat.glsl",
-              "lola.glsl",    "altimeter.glsl", "survey.glsl",       "facade.glsl", "lettering.glsl",
-              "avenue.glsl",  "skyline.glsl",   "lamps.glsl",        "depth.glsl",  "measurement.glsl",
-              "horizon.glsl", "gantry.glsl",    "rain.glsl",         "parking.glsl"}) {
+             {"nearby.glsl",      "beam.glsl",    "stellar.glsl",   "planet_color.glsl", "mars.glsl",
+              "optics.glsl",      "waves.glsl",   "swash.glsl",     "ocean.glsl",        "air.glsl",
+              "throat.glsl",      "lola.glsl",    "altimeter.glsl", "survey.glsl",       "facade.glsl",
+              "lettering.glsl",   "avenue.glsl",  "skyline.glsl",   "lamps.glsl",        "depth.glsl",
+              "measurement.glsl", "horizon.glsl", "gantry.glsl",    "rain.glsl",         "parking.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
