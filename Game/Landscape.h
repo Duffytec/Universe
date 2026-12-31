@@ -41,11 +41,11 @@ struct Waterfront {
     explicit Waterfront(const CityLot&);
 };
 // Highest physical landing surface at a probe, excluding decks overhead.
-double citySupport(V);
+double citySupport(V, const struct Fleet* = nullptr);
 // Nearest underside at or above this level. Empty sky returns 1e6 m.
 double cityCeiling(V p, double radius);
 int roofCharger(V p, V& centre);
-bool cityObstacle(V p, double radius);
+bool cityObstacle(V p, double radius, const struct Fleet* = nullptr);
 struct Prop {
     V p{};
     double height, angle;

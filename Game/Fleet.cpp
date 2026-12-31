@@ -1,0 +1,461 @@
+#include "World.h"
+#include "Landscape.h"
+#include "Wharf.h"
+#include <cstdio>
+#include <istream>
+#include <ostream>
+
+namespace tide {
+V coachPaint(int index) {
+    static const V finishes[] = {{.98, .382, .106},  {.906, .976, .991}, {.16, .54, .78},
+                                 {.321, .687, .58},  {.96, .774, .422},  {.704, .773, .828},
+                                 {.288, .592, .674}, {.814, .167, .14},  {.964, .782, .493}};
+    static_assert(std::size(finishes) == Game::coachCount);
+    return finishes[index];
+}
+V MotorSkin::paint() const {
+    return finish == V{} ? coachPaint(model) : finish;
+}
+DriveSpec MotorSkin::drive() const {
+    static constexpr DriveSpec tuning[] = {
+        {1550., 193., 3964., .431}, {1480., 163., 3650., .39},  {1690., 245., 4470., .49},
+        {1820., 196., 4300., .613}, {2030., 224., 4820., .818}, {2490., 190., 5360., .951},
+        {2690., 214., 5890., 1.04}, {1390., 230., 3910., .464}, {1080., 126., 2680., .398}};
+    static_assert(std::size(tuning) == Game::coachCount);
+    if (key.source == MotorSource::Terminal)
+        return {11920., 398., 22920., 3.56};
+    if (key.source == MotorSource::Salvage && key.id == 7)
+        return {7160., 220., 14900., 3.7};
+    return tuning[model];
+}
+V MotorSkin::size() const {
+    if (key.source == MotorSource::Terminal)
+        return {2.68, 3.11, 12.48};
+    if (key.source == MotorSource::Salvage && key.id < nodes.size())
+        return nodes[key.id].size;
+    return {2.05, model == 5 || model == 6 ? 2.1 : model == 0 ? 1.26 : 1.54, 4.63};
+}
+const char* MotorSkin::name() const {
+    if (key.source == MotorSource::Terminal)
+        return "港区接驳巴士";
+    if (key.source == MotorSource::Salvage && key.id < nodes.size())
+        return nodes[key.id].name;
+    static const char* const names[]{"Concept GT", "Prius",  "E24",   "Estate 79", "Scout 90",
+                                     "Cargo 75",   "Bus 75", "GT 72", "City 84"};
+    static_assert(std::size(names) == Game::coachCount);
+    return names[model];
+}
+bool motorDonor(int id) {
+    return id == 2 || (id >= 7 && id <= 11);
+}
+StreetMotor salvageMotor(int id) {
+    if (!motorDonor(id))
+        return {};
+    const auto& n = nodes[id];
+    const int model = id == 2 ? 1 : id == 7 ? 4 : id == 8 ? 2 : id == 9 ? 3 : id == 10 ? 6 : 5;
+    return {{{MotorSource::Salvage, uint64_t(id)}, model, {.72, .776, .85}}, n.pos + V(0., n.base, 0.), n.yaw};
+}
+StreetMotor bayMotor(V pos, double yaw, V up, int model) {
+    static const V bodies[] = {{.254, .305, .351}, {.813, .835, .853}, {.623, .634, .646},
+                               {.204, .256, .285}, {.427, .163, .117}, {.731, .709, .629},
+                               {.258, .297, .326}, {.176, .261, .359}, {.377, .229, .198}};
+    return {{MotorID::stationary(pos), model, bodies[model]}, pos, wrap(yaw), up};
+}
+StreetMotor busMotor(const Berth& b) {
+    V pos = b.point(b.coach(), b.coachZ, .018);
+    return {{MotorID::stationary(pos, true), 6, (b.port & 2) ? V(.837, .912, .933) : V(.743, .906, .796)},
+            pos,
+            wrap(b.yaw + pi * .5)};
+}
+MotorID Traffic::key(int i) const {
+    if (i < count)
+        return {MotorSource::Harbour, uint64_t(i)};
+    if (i >= localEnd())
+        return {MotorSource::Service, motors[i - localEnd()].token};
+    auto& lane = routes[circuit(i)];
+    return {MotorSource::Street, (uint64_t(settlement) << 32) | uint32_t(lane.circuit * 17u + ordinal(i))};
+}
+StreetMotor Traffic::vehicle(int i) const {
+    Pilot p = pose(i);
+    StreetMotor a;
+    a.pos = p.pos;
+    a.yaw = wrap(p.yaw);
+    a.up = right(p.yaw).Cross(forward(p.yaw, p.pitch));
+    a.skin.key = key(i);
+    if (i < count) {
+        static const V paint[] = {V(.863, .925, .975), V(.313, .649, .714), V(.721, .785, .81),
+                                  V(1., .765, .357), V(.642, .829, .978)};
+        constexpr int road[] = {1, 2, 6, 5, 7, 3, 6, 5, 4, 8, 6, 5, 2, 1, 6, 5, 3, 8, 6, 5, 1, 4, 6, 5};
+        static_assert(std::size(road) == count);
+        a.skin.model = road[i];
+        a.skin.finish = paint[(i / 3 + i * 2) % 5];
+    } else {
+        constexpr int model[] = {1, 6, 5, 2, 3, 8, 6, 1, 7, 5, 4, 6};
+        uint32_t hue = identity(i) * 0x85ebca6bu;
+        if (i < localEnd())
+            hue ^= settlement;
+        hue = (hue ^ (hue >> 16)) * 0x7feb352du;
+        a.skin.model = model[(hue >> 11) % std::size(model)];
+        a.skin.finish = coachPaint((hue >> 4) % Game::coachCount) * (.746 + .254 * (hue & 15) / 15.);
+    }
+    return a;
+}
+bool Fleet::has(MotorID key) const {
+    if (current.key == key)
+        return true;
+    for (const auto& a : rest)
+        if (a.car.skin.key == key)
+            return true;
+    return false;
+}
+bool Fleet::blocks(V p, double margin) const {
+    for (const auto& a : rest) {
+        auto d = p - a.car.pos;
+        if (std::abs(d.x) > 9. + margin || std::abs(d.z) > 9. + margin || d.y < -.58)
+            continue;
+        auto box = a.car.skin.size();
+        if (d.y < box.y && std::abs(d.Dot(right(a.car.yaw))) < .5 * box.x + margin &&
+            std::abs(d.Dot(forward(a.car.yaw))) < .5 * box.z + margin)
+            return true;
+    }
+    return false;
+}
+void Traffic::excludeClaimed() {
+    if (fleet.rest.empty() && fleet.current.key.source == MotorSource::Personal)
+        return;
+    // A claimed closed-loop slot remains empty until its route streams
+    // out. There is no invisible car to stop behind or to collide with.
+    for (int i = 0; i < localEnd(); ++i)
+        if (fleet.has(key(i))) {
+            if (i < count)
+                withdrawn |= 1u << i;
+            else
+                routes[circuit(i)].withdrawn |= 1u << ordinal(i);
+        }
+    for (int j = 0; j < cruising;) {
+        if (!fleet.has(key(localEnd() + j))) {
+            ++j;
+            continue;
+        }
+        if (j != cruising - 1)
+            motors[j] = std::move(motors[cruising - 1]);
+        motors[--cruising] = {};
+    }
+}
+int Traffic::leader(int i) const {
+    int first = i < count ? 0 : routes[circuit(i)].first;
+    int n = i < count ? count : routes[circuit(i)].active;
+    for (int j = 1; j < n; ++j) {
+        int index = first + (i - first + j) % n;
+        if (available(index))
+            return index;
+    }
+    return i;
+}
+bool Game::canTransfer() const {
+    return phase == Phase::Ground && !site() &&
+           (mode == Mode::Foot || mode == Mode::Drone || mode == Mode::Car) && !factory;
+}
+MotorTarget Game::aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray) const {
+    MotorTarget choice;
+    if (!canTransfer())
+        return choice;
+    const auto& fleet = traffic.fleet;
+    const auto origin = active().pos;
+    double best = 1.e9;
+    auto offer = [&](const StreetMotor& a, int lane = -1) {
+        const V rel = a.centre() - eye;
+        const double z = rel.Dot(ray), d2 = rel.Dot(rel);
+        // A nearby door can be used without aiming down at the sill. At
+        // distance require a precise sightline. Prefer the frontmost roof.
+        if (d2 > 2500. * 2500.)
+            return;
+        const bool near = mode == Mode::Foot && (a.pos - origin).GetSquaredLength() < 36.;
+        const double width = a.skin.key.source == MotorSource::Terminal ? 2.3 : 1.04;
+        const double lateral2 = std::max(0., d2 - z * z);
+        const double cone = width + std::clamp(.054 * z, 0., 6.75);
+        if (!near && (z < .32 || lateral2 > cone * cone))
+            return;
+        double rank = (z < .32 ? 2. : lateral2 / (cone * cone)) + .0016 * z;
+        if (near)
+            rank = std::min(rank, .65 + .017 * length(a.pos - origin));
+        if (rank >= best)
+            return;
+        best = rank;
+        choice = {a, std::sqrt(d2), lane >= 0 ? traffic.speed(lane) : 0.};
+    };
+    for (int i = flat(eye, initial) < 607. ? 0 : Traffic::count; i < traffic.total(); ++i) {
+        if (!traffic.available(i))
+            continue;
+        auto a = traffic.vehicle(i);
+        if (i < Traffic::count && (eye - a.pos).GetSquaredLength() > 318. * 318.)
+            continue;
+        if (i >= Traffic::count && (eye - a.pos).GetSquaredLength() > 378. * 378.)
+            continue;
+        offer(a, i);
+    }
+    for (const auto& b : bays)
+        if (!fleet.has(b.skin.key))
+            offer(b);
+    if (flat(eye, initial) < 600.)
+        for (int id = 2; id <= 11; ++id)
+            if (motorDonor(id) && !(taken & (1u << id)))
+                offer(salvageMotor(id));
+    for (const auto& parked : fleet.rest)
+        if ((parked.car.pos - eye).GetSquaredLength() < 376. * 376.)
+            offer(parked.car);
+    if ((mode != Mode::Car || work.pilot) && !work.stripped) {
+        const auto& p = work.pilot ? roadCar : car;
+        offer({roadSkin(), p.pos, p.yaw});
+    }
+    return choice;
+}
+bool Game::takeWheel(const MotorTarget& target) {
+    if (!canTransfer() || !target)
+        return false;
+    auto& fleet = traffic.fleet;
+    // A second transfer is atomic even when coming from a printed rover.
+    const auto key = target.unit.skin.key;
+    const auto& ev = work.pilot ? roadCar : car;
+    const bool selected = key == fleet.current.key && !work.stripped;
+    if (selected && mode == Mode::Car && !work.pilot)
+        return false;
+    StreetMotor next = target.unit;
+    V coast{};
+    Bodywork dent{};
+    double spin = 0., angle = 0.;
+    size_t where = fleet.rest.size();
+    for (size_t i = 0; i < fleet.rest.size(); ++i)
+        if (fleet.rest[i].car.skin.key == key) {
+            where = i;
+            break;
+        }
+    if (selected) {
+        next = {roadSkin(), ev.pos, ev.yaw};
+        dent = panels[coach];
+        coast = streetSpeed;
+        spin = wheelSpin;
+    } else if (where < fleet.rest.size()) {
+        const auto& stored = fleet.rest[where];
+        next = stored.car;
+        coast = stored.coast;
+        spin = stored.spin;
+        dent = stored.damage;
+    } else if (key.traffic()) {
+        int i = 0;
+        for (; i < traffic.total(); ++i)
+            if (traffic.available(i) && traffic.key(i) == key)
+                break;
+        if (i == traffic.total())
+            return false;
+        next = traffic.vehicle(i);
+        coast = forward(next.yaw) * traffic.speed(i);
+        spin = wrap(traffic.travel(i) / .344);
+        angle = traffic.steer(i);
+    } else if (key.source == MotorSource::Salvage) {
+        if (key.id >= nodes.size() || !motorDonor(int(key.id)) || (taken & (1u << key.id)))
+            return false;
+        next = salvageMotor(int(key.id));
+    } else if (!key.bay() || key != MotorID::stationary(next.pos, key.source == MotorSource::Terminal))
+        return false;
+    if (next.skin.model < 0 || next.skin.model >= coachCount || length(next.pos - target.unit.pos) > 15. ||
+        length(next.pos - active().pos) > 2600.)
+        return false;
+    const bool printed = work.pilot != 0;
+    if (work.pilot) {
+        if (auto* p = work.find(work.pilot))
+            p->v += forward(car.yaw) * velocity + right(car.yaw) * motion.lateral;
+        work.pilot = 0;
+        car = roadCar;
+    }
+    if (where < fleet.rest.size())
+        fleet.rest.erase(fleet.rest.begin() + where);
+    if (!selected && !work.stripped) {
+        if (fleet.rest.size() >= Fleet::limit) {
+            // Recycle a remote, ordinary street vehicle first. Never drop
+            // the player's original car, harbour convoy or finite salvage.
+            size_t victim = 0;
+            double farthest = -1.;
+            for (size_t j = 0; j < fleet.rest.size(); ++j) {
+                auto& a = fleet.rest[j].car;
+                auto src = a.skin.key.source;
+                if (src == MotorSource::Personal || src == MotorSource::Harbour || src == MotorSource::Salvage)
+                    continue;
+                double d = (a.pos - next.pos).GetSquaredLength();
+                if (d > farthest) {
+                    victim = j;
+                    farthest = d;
+                }
+            }
+            fleet.rest.erase(fleet.rest.begin() + victim);
+        }
+        V drift = streetSpeed;
+        if (mode == Mode::Car && !printed)
+            drift += forward(car.yaw) * velocity + right(car.yaw) * motion.lateral;
+        fleet.rest.push_back({{roadSkin(), car.pos, car.yaw}, panels[coach], drift, wheelSpin});
+        panels[coach] = {};
+    }
+    if (key.source == MotorSource::Salvage)
+        taken |= 1u << key.id;
+    work.stripped = false;
+    fleet.current = next.skin;
+    fleet.aboard = true;
+    traffic.excludeClaimed();
+    coach = next.skin.model;
+    panels[coach] = dent;
+    car = {next.pos, wrap(next.yaw)};
+    velocity = coast.Dot(forward(car.yaw));
+    streetSpeed = {0., coast.y, 0.};
+    bool assist = motion.assist;
+    motion = {};
+    motion.assist = assist;
+    motion.lateral = coast.Dot(right(car.yaw));
+    wheelSpin = spin;
+    wheelAngle = std::clamp(angle, -.68, .68);
+    steering = std::clamp(wheelAngle * (1. + .003 * velocity * velocity) / .6, -1., 1.);
+    turnRate = velocity * tan(angle) / (2. * runningGear().halfBase);
+    lateralG = longG = 0.;
+    roadPitch = asin(std::clamp(-next.up.Dot(forward(car.yaw)), -.74, .74));
+    roadBank = asin(std::clamp(-next.up.Dot(right(car.yaw)), -.74, .74));
+    ski = {};
+    body = car;
+    vertical = 0.;
+    swim = {};
+    panSurface = tiltSurface = 0.;
+    distanceFactor = 1.;
+    thirdPerson = true;
+    mode = Mode::Car;
+    char text[164];
+    std::snprintf(text, sizeof(text), "%s    J 自动驾驶    C 下车", coachName());
+    say(text);
+    return true;
+}
+void Game::leaveVehicle() {
+    auto& fleet = traffic.fleet;
+    if (!fleet.aboard)
+        return;
+    const V f = forward(car.yaw), r = right(car.yaw);
+    const V box = roadSkin().size();
+    auto stepOut = [&](V p) {
+        p.y = floorAt(p);
+        if (std::abs(p.y - car.pos.y) > 2. || !clearSurface(p, p, Mode::Foot))
+            return false;
+        for (int i = 0; i < traffic.total(); ++i)
+            if (traffic.available(i) && (traffic.pose(i).pos - p).GetSquaredLength() < 7.)
+                return false;
+        body = {p, car.yaw};
+        return true;
+    };
+    bool clear = false;
+    for (double n : {0., .86, 2.1, 3.9}) {
+        for (int d : {-1, 1})
+            if (stepOut(car.pos + r * (d * (box.x * .5 + .66 + n))) ||
+                stepOut(car.pos + f * (d * (box.z * .5 + 1. + n)))) {
+                clear = true;
+                break;
+            }
+        if (clear)
+            break;
+    }
+    if (!clear)
+        body = {car.pos + V(0., box.y + .18, 0.), car.yaw};
+    fleet.aboard = false;
+    vertical = 0.;
+    swim = {};
+}
+void Game::settleVehicles(double dt) {
+    for (auto& a : traffic.fleet.rest) {
+        if (a.coast == V{})
+            continue;
+        V& p = a.car.pos;
+        V v{a.coast.x, 0., a.coast.z};
+        double speed = length(v);
+        if (speed < .05) {
+            a.coast = {};
+            continue;
+        }
+        // Unattended cars brake to rest, with no tyre or engine update.
+        double k = std::max(0., 1. - 7.4 * dt / speed);
+        V target = p + v * (.5 * dt * (1. + k));
+        target.y = floorAt(target);
+        if (std::abs(p.y - target.y) > 1. || cityObstacle(target, 1., &traffic.fleet) ||
+            fieldObstacle(target, 1.)) {
+            a.coast = {};
+            continue;
+        }
+        a.spin = wrap(a.spin + (target - p).Dot(forward(a.car.yaw)) / .344);
+        a.coast = v * k;
+        p = target;
+    }
+}
+namespace {
+void vectorOut(std::ostream& s, V v) {
+    s << ' ' << v.x << ' ' << v.y << ' ' << v.z;
+}
+bool vectorIn(std::istream& s, V& v, double limit) {
+    return (s >> v.x >> v.y >> v.z) && length(v) <= limit;
+}
+void skinOut(std::ostream& s, const MotorSkin& a) {
+    s << ' ' << int(a.key.source) << ' ' << a.key.id << ' ' << a.model;
+    vectorOut(s, a.finish);
+}
+bool skinIn(std::istream& s, MotorSkin& a, bool empty) {
+    int type;
+    if (!(s >> type >> a.key.id >> a.model) || type < (empty ? 0 : 1) || type > int(MotorSource::Salvage) ||
+        a.model < 0 || a.model >= Game::coachCount || !vectorIn(s, a.finish, 2.) || a.finish.x < 0. ||
+        a.finish.y < 0. || a.finish.z < 0.)
+        return false;
+    a.key.source = MotorSource(type);
+    switch (a.key.source) {
+    case MotorSource::Harbour:
+        return a.key.id < Traffic::count;
+    case MotorSource::Service:
+        return a.key.id <= 0xffffffffu;
+    case MotorSource::Salvage:
+        return a.key.id < nodes.size() && motorDonor(int(a.key.id));
+    case MotorSource::None:
+    case MotorSource::Personal:
+        return !a.key.id;
+    default:
+        return true;
+    }
+}
+} // namespace
+void Fleet::save(std::ostream& out) const {
+    out << "FLEET " << aboard << ' ' << rest.size();
+    skinOut(out, current);
+    out << '\n';
+    for (const auto& a : rest) {
+        out << "PARK";
+        skinOut(out, a.car.skin);
+        vectorOut(out, a.car.pos);
+        out << ' ' << a.car.yaw << ' ' << a.spin;
+        vectorOut(out, a.coast);
+        for (auto d : a.damage.dent)
+            out << ' ' << int(d);
+        out << '\n';
+    }
+}
+bool Fleet::load(std::istream& in) {
+    std::string tag;
+    int n;
+    if (!(in >> tag >> aboard >> n) || tag != "FLEET" || n < 0 || n > limit || !skinIn(in, current, true))
+        return false;
+    rest.clear();
+    for (int i = 0; i < n; ++i) {
+        ParkedMotor a;
+        if (!(in >> tag) || tag != "PARK" || !skinIn(in, a.car.skin, false) || has(a.car.skin.key) ||
+            !vectorIn(in, a.car.pos, 1.e8) || !(in >> a.car.yaw >> a.spin) ||
+            !(fabs(a.car.yaw) <= 2 * pi && fabs(a.spin) <= 3.15) || !vectorIn(in, a.coast, 300.))
+            return false;
+        for (auto& d : a.damage.dent) {
+            int x;
+            if (!(in >> x) || x < 0 || x > 255)
+                return false;
+            d = uint8_t(x);
+        }
+        rest.push_back(a);
+    }
+    return true;
+}
+} // namespace tide

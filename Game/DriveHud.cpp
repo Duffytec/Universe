@@ -202,6 +202,8 @@ void Hud::roadInset(const Game& g, const Display& ui) {
     // lights. Distant districts have neither poses nor map markers.
     const int first = horizontal2(centre) > 330000. ? Traffic::count : 0;
     for (int i = first; i < g.traffic.total(); ++i) {
+        if (!g.traffic.available(i))
+            continue;
         auto a = g.traffic.pose(i);
         V p = local(a.pos);
         if (p.Dot(p) > (r - 6.) * (r - 6.))
@@ -287,7 +289,10 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
         roadInset(g, ui);
     double speed = std::abs(g.velocity) * 3.6;
     bool rest = speed < .8 && !ui.driver.moving();
-    speedDial(speed, truck ? 45. : 190., d.drive * (g.velocity < -.1 ? -1. : 1.),
+    const double fullScale = truck          ? std::max(60., 30. * std::ceil(speed / 30.))
+                             : speed > 240. ? std::max(320., 80. * std::ceil(speed / 80.))
+                                            : 240.;
+    speedDial(speed, fullScale, d.drive * (g.velocity < -.1 ? -1. : 1.),
               g.velocity < -.1  ? 'R'
               : g.velocity > .1 ? 'D'
                                 : 'P',
@@ -363,8 +368,9 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
         label(fmt("转向 %+.0f°    侧偏 %.1f°", g.wheelAngle * 180. / pi, d.tireSlip * 180. / pi), px, py + 42.,
               14., white, 1.);
     } else if (road && rest && g.toastTime <= 0. && !ui.driver.queued) {
-        controls(ui.driver.engaged() ? "J   手动驾驶     M   地图"
-                                     : "J   自动驾驶       M   地图       [  ]   换车身",
+        controls(ui.driver.engaged()      ? "J   手动驾驶     M   地图"
+                 : g.traffic.fleet.aboard ? "J   自动驾驶       M   地图       F   换车       C   下车"
+                                          : "J   自动驾驶       M   地图       [  ]   换车身",
                  height - 40.);
     }
 }

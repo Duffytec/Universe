@@ -89,6 +89,45 @@ Traffic::Traffic() {
     }
     refresh();
 }
+RoadPlan harbourLane(V start) {
+    std::vector<V> lane;
+    int samples = int(std::ceil(loop / 1.84));
+    double best = 1.e20, origin = 0.;
+    for (int i = 0; i < samples; ++i) {
+        auto p = roadAt(loop * i / samples).pos;
+        double d = (start - p).GetSquaredLength();
+        if (d < best) {
+            origin = loop * (i + .5 * samples) / samples;
+            best = d;
+        }
+    }
+    for (int i = 0; i <= samples; ++i)
+        lane.push_back(roadAt(origin + loop * i / samples).pos);
+    return localRoad(std::move(lane), true);
+}
+RoadPlan convoyRoute(const Traffic& flow, MotorID id) {
+    if (!id.traffic())
+        return {};
+    for (int i = 0; i < flow.total(); ++i) {
+        if (!flow.available(i) || flow.key(i) != id)
+            continue;
+        const auto* lane = i >= Traffic::count && i < flow.localEnd() ? &flow.routes[flow.circuit(i)] : nullptr;
+        const auto* road = i >= flow.localEnd() ? flow.motors[i - flow.localEnd()].path.get() : nullptr;
+        double s = flow.travel(i);
+        double lap = lane ? lane->lap() : road ? road->lap : loop;
+        // A single cruise never imports the rest of the road network.
+        double distance = std::min(lap, 2400.);
+        int count = int(std::ceil(distance / (road ? 3.1 : 1.82)));
+        std::vector<V> line;
+        line.reserve(count + 1);
+        for (int j = 0; j <= count; ++j) {
+            double d = s + distance * j / count;
+            line.push_back((lane ? lane->plan(d) : road ? road->at(d) : roadAt(d)).pos);
+        }
+        return localRoad(std::move(line), lap <= distance);
+    }
+    return {};
+}
 double Traffic::travel(int i) const {
     if (i >= localEnd())
         return motors[i - localEnd()].distance(roadStep);
@@ -154,6 +193,8 @@ double Traffic::clearView(V pivot, double yaw, double pitch, double reach) const
     int start = std::abs(pivot.x - 64.) < 85. + reach && std::abs(pivot.z + 10.) < 112. + reach ? 0 : count;
     double range2 = (reach + 4.) * (reach + 4.);
     for (int i = start; i < total(); ++i) {
+        if (!available(i))
+            continue;
         auto other = pose(i);
         V d = other.pos - pivot;
         if (d.Dot(d) > range2)
@@ -178,6 +219,8 @@ void Traffic::refresh() {
     static_assert(count < 32);
     field.fill(0);
     for (int k = 0; k < count; k++) {
+        if (!available(k))
+            continue;
         V p = roadAt(cars[k].arcLength).pos;
         // One tick of travel plus the bounding circles of both vehicles.
         for (int j = tileZ(p.z - 7.6); j <= tileZ(p.z + 7.6); j++)
@@ -316,22 +359,30 @@ void populate(Traffic::Lane& lane, V walker, V remote, uint32_t seed) {
 }
 template <size_t N>
 void follow(std::array<Traffic::Vehicle, N>& cars, Traffic::Lane* lane, V walker, V remote, V remoteVel,
-            double yaw, V walkerVel, const Traffic* highway = nullptr) {
+            double yaw, V walkerVel, const Traffic* highway) {
     const int count = lane ? lane->active : int(N);
     constexpr double period = Traffic::period;
+    const auto empty = lane ? lane->withdrawn : highway->withdrawn;
     auto cycle = [lane](double s) { return lane ? lane->arc(s) : arc(s); };
     auto atDistance = [lane](double s) { return lane ? lane->plan(s) : roadAt(s); };
     for (int k = 0; k < count; ++k) {
+        if (empty & (1u << k))
+            continue;
         auto& car = cars[k];
         car.arcLength = cycle(car.arcLength + car.shift(period));
         car.speed = std::max(0., car.speed + car.accel * period);
     }
     auto next = cars;
     for (int i = 0; i < count; i++) {
+        if (empty & (1u << i))
+            continue;
         auto& car = cars[i];
-        auto& lead = cars[(i + 1) % count];
+        int j = (i + 1) % count;
+        while (empty & (1u << j))
+            j = (j + 1) % count;
+        auto& lead = cars[j];
         double s = car.arcLength, v = car.speed, front = lead.speed;
-        double gap = cycle(lead.arcLength - s) - 5.04;
+        double gap = j == i ? 1.e5 : cycle(lead.arcLength - s) - 5.04;
         if (lane) {
             double halt = lane->signalGap(s, v);
             if (halt < gap) {
@@ -420,8 +471,16 @@ void follow(std::array<Traffic::Vehicle, N>& cars, Traffic::Lane* lane, V walker
             }
         };
         detect(walker, walkerVel, .32, .32, 0.);
-        detect(remote, remoteVel, 1.033, 2.309, yaw, true);
-        if (highway) {
+        auto footprint = highway->fleet.current.size();
+        detect(remote, remoteVel, std::max(1.033, .5 * footprint.x), std::max(2.309, .5 * footprint.z), yaw,
+               true);
+        for (const auto& a : highway->fleet.rest) {
+            if ((a.car.pos - here.pos).GetSquaredLength() > 43. * 43.)
+                continue;
+            V size = a.car.skin.size();
+            detect(a.car.pos, a.coast, .5 * size.x, .5 * size.z, a.car.yaw);
+        }
+        if (lane) {
             // A commuter joining a delivery circuit becomes a real lead
             // vehicle. Crossing traffic yields on the incoming service.
             for (int k = 0; k < highway->cruising; k++) {
@@ -753,6 +812,7 @@ void Traffic::neighbourhood(double dt, double epoch, V eye, V walker, V remote, 
             std::fill_n(membership.begin() + (first - count), lane.active, uint8_t(i));
             first += lane.active;
         }
+        excludeClaimed();
     }
     intercity(dt, epoch, eye, walker, remote, velocity, yaw, walkerVel);
     if (!used)
@@ -772,7 +832,7 @@ void Traffic::update(double dt, V walker, V remote, V remoteVel, double yaw, V w
     accumulator += dt;
     while (accumulator >= period - 1.e-12) {
         accumulator = std::max(0., accumulator - period);
-        follow(cars, nullptr, walker, remote, remoteVel, yaw, walkerVel);
+        follow(cars, nullptr, walker, remote, remoteVel, yaw, walkerVel, this);
         refresh();
     }
 }
@@ -814,12 +874,14 @@ double Traffic::contact(V& p, double yaw, double width, double depth, double hei
         int first = port ? bit : loop ? routes[bit].first : localEnd() + bit - used;
         int end = first + (loop ? routes[bit].active : 1);
         for (int k = first; k < end; ++k) {
+            if (!available(k))
+                continue;
             Pilot other = pose(k);
             V d = p - other.pos;
             if (d.y + height < 0. || d.y > (identity(k) % 4 == 2 ? 2.327 : 1.889))
                 continue;
             d.y = 0.;
-            if (d.Dot(d) > 34.)
+            if (d.Dot(d) > std::max(34., (depth + 3.31) * (depth + 3.31)))
                 continue;
             V g = forward(other.yaw), s = right(other.yaw);
             double penetration = 1.e12;
@@ -853,10 +915,11 @@ double Traffic::contact(V& p, double yaw, double width, double depth, double hei
             double after = std::clamp(v - align * impulse / 1660., 0., through ? 22.6 : 13.72);
             auto* district = port || through ? nullptr : &routes[bit];
             int idx = k - first;
+            int ahead = through ? k : leader(k);
             double room =
-                through ? 120.
-                : port  ? arc(travel((k + 1) % count) - travel(k)) - 5.04
-                        : district->arc(travel(k - idx + (idx + 1) % district->active) - travel(k)) - 5.04;
+                ahead == k
+                    ? 120.
+                    : (port ? arc(travel(ahead) - travel(k)) : district->arc(travel(ahead) - travel(k))) - 5.04;
             if (through) {
                 auto& motor = motors[k - localEnd()];
                 for (int m = 0; m < cruising; m++)
@@ -911,12 +974,15 @@ bool Traffic::load(std::istream& f) {
     }
     double total = 0.;
     for (int i = 0; i < count; i++) {
-        double gap = arc(travel((i + 1) % count) - travel(i));
+        if (!available(i))
+            continue;
+        int j = leader(i);
+        double gap = j == i ? loop : arc(travel(j) - travel(i));
         if (gap < 4.89)
             return false;
         total += gap;
     }
-    if (fabs(total - loop) > .0001)
+    if (withdrawn != (1u << count) - 1 && fabs(total - loop) > .0001)
         return false;
     refresh();
     return true;

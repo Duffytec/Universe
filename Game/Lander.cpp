@@ -561,7 +561,8 @@ void Game::exploreMoon(const Control& in, double dt) {
     stepSatellites(elapsed);
     if (elapsed > dt)
         return;
-    charge = std::max(0., charge - dt * (in.sprint ? .29 : .132));
+    if (!freeDrive)
+        charge = std::max(0., charge - dt * (in.sprint ? .29 : .132));
     if (charge <= 0.) {
         boardMoon(Command::Recall);
         return;

@@ -1407,7 +1407,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     if (pass < 2 && g.phase == Phase::Ground) {
         if ((!g.site() || g.alpine) && !g.work.stripped) {
             const auto& car = g.work.pilot ? g.roadCar : g.car;
-            stamp(car.pos, car.yaw, 1.33, 2.79, -.75);
+            const V box = g.roadSkin().size();
+            stamp(car.pos, car.yaw, .65 * box.x, .603 * box.z, -.75);
         }
         if (g.mode != Mode::Car || flat(g.body.pos, g.car.pos) > 1.6)
             stamp(g.body.pos, g.body.yaw, .55, .47, .62);
@@ -1436,6 +1437,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             const int limit = std::min(8 - footprints, stats.quality == 2 ? 6 : stats.quality == 1 ? 4 : 2);
             int used = 0;
             for (const auto& bay : s.urban.parking) {
+                if (g.traffic.fleet.moved(bay.pos))
+                    continue;
                 double d = (bay.pos - v.pos).GetSquaredLength();
                 if (d > 42. * 42. || (used == limit && d >= nearBays[limit - 1].distance) ||
                     !v.visible(bay.pos, 3.3))
@@ -1505,6 +1508,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             int n = 0;
             double radius = light.y < .13 ? 62. : 38.;
             for (int i = flat(v.pos, initial) < 252. ? 0 : Traffic::count; i < g.traffic.total(); i++) {
+                if (!g.traffic.available(i))
+                    continue;
                 auto p = g.traffic.pose(i);
                 double dist = (p.pos - v.pos).GetSquaredLength();
                 if (dist < radius * radius)
@@ -1946,6 +1951,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             leaves.set("sun", light);
             leaves.set("site", g.site());
             leaves.set("wind", float(std::fmod(g.proper, 2048.)));
+            leaves.set("boom",
+                       !pass && v.exterior && g.mode == Mode::Car ? g.car.pos + V{0., 1.38, 0.} - v.pos : V{});
             if (pass == 2)
                 sample(1, 0);
             grove.draw(v, s, pass, stats, leaves, lightCenter, shadowExtent.x, waterline);
@@ -2206,6 +2213,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     stats.tiles = stats.uploaded = 0;
     stats.calls = stats.visible = stats.total = stats.terrainPatches = 0;
     stats.visibleDock = {};
+    stats.vehicle = {};
     stats.selectedFaces = stats.fullFaces = 0;
     stats.clippedStreet = stats.occludedStreet = 0;
     glEnable(GL_DEPTH_TEST);
@@ -2265,6 +2273,9 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
             checkpoint(1);
             if (!g.site()) {
                 s.streets(v.pos, stats.quality, streamStreets && !still);
+                s.showBays(g.traffic.fleet);
+                if (g.canTransfer() && !camera)
+                    stats.vehicle = g.aimVehicle(s.urban.bays, v.pos, v.z);
                 if (NightStreets::power(groundLight.y) > 0.f)
                     projectLights(s.urban);
                 if (g.mode == Mode::Drone && g.quad.live) {

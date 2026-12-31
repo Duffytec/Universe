@@ -238,6 +238,7 @@ struct Scene {
             double yaw;
         };
         std::vector<Parked> parking;
+        std::vector<StreetMotor> bays;
         std::vector<V> roofDocks;
         std::array<float, 8> yard{};
         Town district;
@@ -248,6 +249,15 @@ struct Scene {
     std::unique_ptr<Urban> planned;
     std::future<void> cityJob;
     void streets(V eye, int quality, bool stream = true);
+    // Parking changes independently from the asynchronous city batch.
+    // Re-bake only those small instance lists when a bay is vacated.
+    struct BayBatch {
+        Lists instances;
+        std::vector<int> groups;
+        std::vector<uint8_t> empty;
+        uint64_t serial = ~uint64_t(0);
+    } stalls;
+    void showBays(const Fleet& fleet);
     std::vector<uint8_t> skyline() const;
     std::vector<Instance> moonRocks;
     V rockAnchor{}, rockCell{}, rockBase{};

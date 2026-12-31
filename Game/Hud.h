@@ -243,7 +243,7 @@ struct Display {
     double goalPosition() const {
         return 180. + 20. * std::clamp(round((pointerX * canvasX - 30.) / 15.2), 0., 16.);
     }
-    bool menuStill = false;
+    bool menuStill = false, comfort = false;
     bool lunarPractice = false;
     bool trial = false, muted = false, hidden = false, paused = false, map = false, perf = false,
          automatic = true, reset = false;
@@ -513,7 +513,7 @@ struct Hud {
     void plinth(double left, double right, double shelf);
     void drawFabricator(const Game&, const Display&);
     void drawPrinter(const Game&, const Display&);
-    void drawPause(const Display& ui);
+    void drawPause(const Display& ui, const Game& game);
     void drawStick(const Stick&, double x, double y);
     void drawTitle(const Game&, const Display&);
     void drawTour(const Display&);

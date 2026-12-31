@@ -465,7 +465,7 @@ bool Display::saveOptions(const std::filesystem::path& file) {
     std::filesystem::rename(tmp, file, ec);
     return !ec;
 }
-void Hud::drawPause(const Display& u) {
+void Hud::drawPause(const Display& u, const Game& game) {
     // A single, continuous veil keeps the current view visible when paused.
     const double x = width * .5 - 515., y = height * .5 - 295.;
     const double l = x + 384., w = 640.;
@@ -537,7 +537,10 @@ void Hud::drawPause(const Display& u) {
     };
     adjust(4, "音量", GLFW_KEY_MINUS, GLFW_KEY_EQUAL, u.soundLevel);
     adjust(5, "灵敏度", GLFW_KEY_J, GLFW_KEY_K, u.sensitivity);
-    command(6, GLFW_KEY_T, "主菜单镜头", "T", u.menuStill ? "静止" : "动态");
+    if (u.title)
+        command(6, GLFW_KEY_T, "主菜单镜头", "T", u.menuStill ? "静止" : "动态");
+    else
+        command(6, GLFW_KEY_G, "自由驾驶", "G", game.freeDrive ? "开启" : "关闭");
     command(7, GLFW_KEY_H, "仪表显示", "H", u.detailed ? "详细" : "动态");
     shadeEdge(x + 12., y + 429., span - 12., 1., rule, clear);
     if (!u.title && !u.trial)
@@ -569,15 +572,15 @@ void Hud::drawPause(const Display& u) {
     };
     static constexpr Lesson lessons[][8] = {{{"WASD   Shift   空格", "移动、冲刺、跳跃"},
                                              {"Tab   滚轮", "第一人称与跟随视角，调节距离"},
-                                             {"E   K   I", "交互或拆解、收集矿物、打开打印机"},
+                                             {"E   K   I   F", "交互、采集、打印，F 接管瞄准的车"},
                                              {"空格   Ctrl", "游泳时上浮或下潜，浪头会推着你移动"},
                                              {"P   Y   G", "进入雪岭、乘缆车上山、穿脱雪板"},
                                              {"W   A/D   S   Shift", "撑杖、压刃转向、制动、收身减阻"},
                                              {"M   G   滚轮", "地球仪与平面图，连续放大到地形"},
                                              {"H   Y   R", "发射测绘卫星、在夜海等浪、紧急回收"}},
-                                            {{"C   V   N   J", "接入汽车或无人机，N 选路，J 自动驾驶"},
+                                            {{"F   C   V   J", "换车、上下车、无人机，J 自动驾驶"},
                                              {"W/S   A/D   空格   Z", "驱动或倒车、转向、制动、切换防滑辅助"},
-                                             {"Tab   鼠标   X", "切换视角、环顾、车内回正"},
+                                             {"Tab   X   N   左键", "视角、回正、选路，瞄准车辆点击接管"},
                                              {"W/S   A/D", "无人机俯仰、横滚"},
                                              {"Q/E   鼠标   F", "控制航向、俯角，切换广角后滚轮调倾角"},
                                              {"Z   X", "切换定高、自稳、角速率模式，X 恢复定高"},
@@ -636,7 +639,7 @@ void Hud::drawPause(const Display& u) {
     text("右 Alt   按住查看仪表      F2   隐藏界面      F3   性能      F5   保存      F9   读档", l + 5.,
          y + 523., 14.5, white);
     text(group == 6 && u.lunarPractice ? "月面练习      1    低月轨        2    进近        3    最后 25 m"
-         : group == 1                  ? "L    本机训练配送机器人        F7    导出梯度        默认关闭，不上传"
+         : group == 1                  ? "行驶时 G 切换响应     暂停时 G 切换自由驾驶，免解锁和续航限制"
          : group == 2                  ? "BLEND 需要本机 Blender，STEP 需要 FreeCAD。"
                                        : "Tab   或   左右方向键    切换操作页",
          l + 5, y + 552, 14, muted);

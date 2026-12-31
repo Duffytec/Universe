@@ -482,6 +482,8 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
         }
         if (u.zoom < 3.) {
             for (int i = 0; i < g.traffic.total(); ++i) {
+                if (!g.traffic.available(i))
+                    continue;
                 auto car = g.traffic.pose(i);
                 auto q = pt(car.pos);
                 if (!valid(q))

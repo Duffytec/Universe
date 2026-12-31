@@ -56,6 +56,16 @@ struct RoadPlan {
     std::vector<Span> bounds, sections;
     std::vector<Vertex> outline;
     bool limit = false;
+    bool laneCentre = false; // Sampled from an actual marked travel lane.
+    bool circuit = false;
+    // Signed segments for a slow manoeuvre, sampled at the rear axle.
+    // Absent on ordinary itineraries. The destination line stays unchanged.
+    struct ExitPoint {
+        V rear;
+        double yaw;
+        int gear;
+    };
+    std::vector<ExitPoint> departure;
     std::string destination;
     std::vector<V> line;
     std::vector<double> lengths;
@@ -64,6 +74,11 @@ struct RoadPlan {
     V sample(double s) const;
     RoadCue cue(V vehicle, V facing) const;
 };
+// Capture the path of an individual traffic vehicle before it leaves
+// the fleet. J uses it until the driver explicitly selects a destination.
+RoadPlan convoyRoute(const struct Traffic&, struct MotorID);
+RoadPlan harbourLane(V start);
+RoadPlan localRoad(std::vector<V> path, bool circuit);
 // Generated only for a requested preview. x runs from the departure toward
 // the destination. Coordinates stay in metres until after origin subtraction.
 struct RouteChart {

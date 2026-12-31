@@ -4,6 +4,7 @@
 #include "Orbit.h"
 #include "Drive.h"
 #include "Bodywork.h"
+#include "Fleet.h"
 #include "Echo.h"
 #include "Throat.h"
 #include "Quad.h"
@@ -132,6 +133,9 @@ struct Control {
     double roll = 0;
     bool rcs = false;
     double brake = 0., collective = -1.;
+    // Human input uses the direct pedal map. Route controllers request
+    // a calibrated force instead, irrespective of the driver's preference.
+    bool direct = false;
     bool bodyAxes = false; // pilot/joystick axes rotate with the rocket
 };
 enum class Mode { Foot, Car, Drone, Ship, Skiff };
@@ -188,12 +192,24 @@ struct Traffic {
     static constexpr double period = .1;
     std::array<Vehicle, count> cars;
     double accumulator = 0.;
+    Fleet fleet;
+    // Bitsets retain the stable ordinal of adjacent traffic after a transfer.
+    uint32_t withdrawn = 0;
     Traffic();
+    MotorID key(int index) const;
+    bool available(int index) const {
+        if (index < count)
+            return !(withdrawn & (1u << index));
+        return index >= localEnd() || !(routes[circuit(index)].withdrawn & (1u << ordinal(index)));
+    }
+    StreetMotor vehicle(int index) const;
+    void excludeClaimed();
+    int leader(int index) const;
     void update(double dt, V walker, V remote, V remoteVel = {}, double yaw = 0., V walkerVel = {});
     // Delivery circuits around the observer share steering, gaps and impact response.
     // A distant district has no agents and consumes no simulation steps.
     struct Lane {
-        uint32_t circuit = 0;
+        uint32_t circuit = 0, withdrawn = 0;
         V p{}, u{}, v{};
         double x = 0., z = 0., yaw = 0., phase = 0.;
         static constexpr int normalCars = 3, capacity = 15;
@@ -690,12 +706,25 @@ struct Game {
     bool orbit() const { return phase == Phase::Space || deep() || transit(); }
     V eye() const;
     bool thirdPerson = false;
-    bool touring = false; // Only exercises, never set by a save or campaign.
+    bool freeDrive = false; // Independent of progression and craft mass.
+    bool touring = false;   // Only exercises, never set by a save or campaign.
     double distanceFactor = 1., panSurface = 0., tiltSurface = 0., gait = 0., helm = 0., steering = 0.;
     // These road bodies share one wheelbase, drivetrain and collision frame.
     static constexpr int coachCount = 9;
     int coach = 0;
     std::array<Bodywork, coachCount> panels{};
+    // The render thread publishes the small list of on-screen bays. Moving
+    // vehicles are resolved against the live simulation again at transfer.
+    bool canTransfer() const;
+    MotorTarget aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray) const;
+    bool takeWheel(const MotorTarget&);
+    void leaveVehicle();
+    void settleVehicles(double dt);
+    MotorSkin roadSkin() const {
+        auto s = traffic.fleet.current;
+        s.model = coach;
+        return s;
+    }
     void repairCoach();
     bool hatchOpen = false;
     double hatch = 0.;
@@ -726,7 +755,16 @@ struct Game {
                : printed ? RunningGear{.904, .849934, .210136, .947592, .044}
                          : RunningGear{1.395, .839, .344, .839, 0.};
     }
-    RunningGear runningGear() const { return gearFor(luna.landed, work.pilot != 0); }
+    RunningGear runningGear() const {
+        if (!luna.landed && !work.pilot) {
+            auto key = traffic.fleet.current.key;
+            if (key.source == MotorSource::Terminal)
+                return {3.08, 1.02, .51, 0., 0.};
+            if (key.source == MotorSource::Salvage && key.id == 7)
+                return {1.49, 1.04, .448, 0., 0.};
+        }
+        return gearFor(luna.landed, work.pilot != 0);
+    }
     struct Tyre {
         double surface = 0., spin = 0., steer = 0., compression = 0., normal = 0., slip = 0.;
     };

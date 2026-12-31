@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1634;
+constexpr int lastScene = 1642;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -211,6 +211,26 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1635 && n <= 1642) {
+        g.stage = 2;
+        g.touring = true;
+        int k = n == 1635 || n == 1636 ? 3 : 9;
+        auto a = g.traffic.vehicle(k);
+        if (n == 1637 || n == 1638)
+            a = busMotor(homeBerth());
+        if (n >= 1639)
+            a = salvageMotor(n == 1639 ? 2 : n == 1640 ? 7 : n == 1641 ? 11 : 9);
+        g.body = {a.pos - forward(a.yaw) * 9. + right(a.yaw) * 3., wrap(a.yaw - .32), -.095};
+        g.body.pos.y = g.floorAt(g.body.pos);
+        if (n != 1635 && n != 1637) {
+            if (!g.takeWheel({a}))
+                throw std::runtime_error("Transfer setup");
+            g.panSurface = -.72;
+            g.tiltSurface = -.11;
+            g.toastTime = 0.;
+        }
+        return g;
+    }
     if (n >= 1624 && n <= 1627) {
         g = Game{};
         startExercise(g, Exercise::Drive);
@@ -3061,6 +3081,25 @@ struct Controller {
     Importer inputDesign;
     Display ui;
     Game game;
+    MotorTarget focusMotor;
+    RoadPlan inherited;
+    MotorID sourceMotor;
+    void transfer() {
+        auto pick = focusMotor;
+        focusMotor = {};
+        auto path = convoyRoute(game.traffic, pick.unit.skin.key);
+        if (!pick || !game.takeWheel(pick)) {
+            game.say("对准车辆    F 接管    C 连接上辆车");
+            return;
+        }
+        inherited = std::move(path);
+        sourceMotor = pick.unit.skin.key;
+        ui.driver.release();
+        roadSearch.cancel();
+        ui.road = {};
+        ui.scout.release();
+        ui.actions.clear();
+    }
     std::unique_ptr<Game> suspended, preview;
     V previewGoal;
     RoadPlan suspendedRoad;
@@ -3119,6 +3158,10 @@ struct Controller {
             ui.actions.clear();
             return;
         }
+        if (!onMap && !roadSearch.busy() && !ui.road.active() && inherited.active() && game.roadSeat() &&
+            sourceMotor == game.traffic.fleet.current.key &&
+            inherited.cue(game.car.pos, forward(game.car.yaw)).off < 5.7)
+            ui.road = std::move(inherited);
         if (roadSearch.busy() || !ui.road.active()) {
             if (!roadSearch.busy())
                 selectRoad(onMap);
@@ -3151,7 +3194,7 @@ struct Controller {
             game.say("已结束公路导航");
             return;
         }
-        roadSearch.submit(pilot.pos, forward(pilot.yaw), cursor, pick, onMap);
+        roadSearch.submit(pilot.pos, forward(pilot.yaw), cursor, pick, onMap,false,&game);
     }
     void clearJourney() {
         if (ui.journey.pending)
@@ -3892,6 +3935,7 @@ struct Controller {
                 if (fromTour && chosen == int(Exercise::Backstreet)) {
                     tourView();
                     game = std::move(*preview);
+                    game.freeDrive = true;
                     invalidateView();
                     if (ui.journey.plan.active()) {
                         // Transfer the original polyline. It can be replaced or cancelled
@@ -3913,7 +3957,8 @@ struct Controller {
                     if (k == GLFW_KEY_E) {
                         equipTrial(game);
                         game.returned = game.sampled = true;
-                        game.say("自由探索    C 车辆   V 无人机   P 雪岭   I 打印   F6 返回");
+                        game.freeDrive = true;
+                        game.say("自由探索    F 接管车辆    C 召回驾驶位    V 无人机    F6 返回");
                     } else
                         startExercise(game, Exercise::Orbit);
                     if (k == GLFW_KEY_F10) {
@@ -4325,6 +4370,22 @@ struct Controller {
             if (k == GLFW_KEY_H) {
                 ui.detailed = !ui.detailed;
                 ui.preferencesDirty = true;
+                return;
+            }
+            if (k == GLFW_KEY_G && !ui.title) {
+                game.freeDrive = !game.freeDrive;
+                if (game.freeDrive) {
+                    game.charge = game.droneCharge = 100.;
+                    if (auto* pod = game.work.find(game.work.skipper))
+                        pod->drive.energy = 1.;
+                } else if (game.phase == Phase::Ground && !game.site()) {
+                    if (game.mode == Mode::Drone && game.stage < 2)
+                        game.command(Command::Drone);
+                    if (game.roadSeat() && game.stage < 1 &&
+                        game.traffic.fleet.current.key.source == MotorSource::Personal &&
+                        !game.traffic.fleet.aboard)
+                        game.command(Command::Car);
+                }
                 return;
             }
             if (k == GLFW_KEY_HOME && !ui.title && !suspended) {
@@ -4809,7 +4870,15 @@ struct Controller {
             } else
                 game.command(Command::Drone);
             break;
+        case GLFW_KEY_O:
+            if (game.canTransfer())
+                transfer();
+            break;
         case GLFW_KEY_F:
+            if (game.canTransfer() && game.mode != Mode::Drone) {
+                transfer();
+                break;
+            }
             if (game.mode == Mode::Drone) {
                 auto& cam = game.quad;
                 cam.fpv = !cam.fpv;
@@ -4820,7 +4889,10 @@ struct Controller {
                 game.command(Command::Pilot);
             break;
         case GLFW_KEY_G:
-            if (game.mode == Mode::Drone) {
+            if (game.mode == Mode::Car && !game.onMoon()) {
+                ui.comfort = !ui.comfort;
+                game.say(ui.comfort ? "舒适响应    G 切换" : "直接响应    G 切换");
+            } else if (game.mode == Mode::Drone) {
                 ui.scout.release();
                 game.switchMotors();
             } else
@@ -5134,6 +5206,8 @@ struct Controller {
             ui.stick.mix(input, game);
         if (game.atPanel() && !menu())
             ui.deck.input(input);
+        input.direct = !ui.comfort && game.phase == Phase::Ground &&
+                       (game.mode == Mode::Car || game.mode == Mode::Drone || game.sailing());
         return input;
     }
     Control input() const {
@@ -5167,7 +5241,8 @@ struct Controller {
                     glfwGetCursorPos(w, &x, &y);
                     app.mouse(x, y);
                     app.click(action);
-                }
+                } else if (action == GLFW_PRESS && app.game.canTransfer() && app.focusMotor && !app.menu())
+                    app.transfer();
             }
         });
         glfwSetDropCallback(win, [](GLFWwindow* w, int count, const char** names) {
@@ -5387,6 +5462,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             glViewport(0, 0, width, height);
             glClear(GL_COLOR_BUFFER_BIT);
         }
+        app.focusMotor = app.menu() ? MotorTarget{} : r.stats.vehicle;
         hud.render(app.game, cat, app.ui, r.stats, width, height);
         r.finish();
         r.stats.cpu = (glfwGetTime() - t) * 1000.;

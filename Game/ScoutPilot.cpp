@@ -22,7 +22,7 @@ double summit(const Game& g, V p) {
         double canopy = 14.8;
         if (h > -.38)
             canopy += 14.4 * smooth((regionAt(p.x, p.z).forest - .51) * 2.36);
-        return std::max({h + canopy, citySupport(p), g.waterAt(p)});
+        return std::max({h + canopy, citySupport(p, &g.traffic.fleet), g.waterAt(p)});
     }
     p.y = 9000.;
     return std::max(g.floorAt(p) + (g.alpine ? 13.75 : 0.), g.waterAt(p));

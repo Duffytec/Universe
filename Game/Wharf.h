@@ -60,7 +60,7 @@ struct Berth {
     V approach(double x, double z) const;
     double bed(double x, double z, double h, V lane) const;
     bool contact(V& centre, V& velocity, double angle, V size) const;
-    double probe(V p, double r, bool landing) const;
+    double probe(V p, double r, bool landing, const struct Fleet* = nullptr) const;
 };
 const Berth& homeBerth();
 const Berth* nearbyBerth(V p, double r = 0.);

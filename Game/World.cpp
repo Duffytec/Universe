@@ -164,10 +164,7 @@ Pilot& Game::active() {
     return const_cast<Pilot&>(std::as_const(*this).active());
 }
 const char* Game::coachName() const {
-    static const char* const names[]{"Concept GT", "Prius",  "E24",   "Estate 79", "Scout 90",
-                                     "Cargo 75",   "Bus 75", "GT 72", "City 84"};
-    static_assert(std::size(names) == coachCount);
-    return names[coach];
+    return roadSkin().name();
 }
 V Game::driverEye() const {
     // Eye anchors transformed with the same chassis rig as the imported meshes.
@@ -176,6 +173,10 @@ V Game::driverEye() const {
                               {-.5268, 1.6738, -.5703}, {-.4142, 1.1864, .6648}, {-.4142, 1.2096, .5383}};
     static_assert(std::size(seats) == coachCount);
     auto p = seats[coach];
+    if (roadSkin().special()) {
+        auto box = roadSkin().size();
+        p = {-.22 * box.x, .78 * box.y, -.36 * box.z};
+    }
     double bank = roadBank + motion.roll;
     V f = forward(car.yaw, roadPitch + motion.pitch), u = right(car.yaw);
     V side = u * cos(bank) + u.Cross(f) * sin(bank);
@@ -202,7 +203,12 @@ void Game::changeCoach(int delta) {
         say("请先停车");
         return;
     }
+    if (traffic.fleet.current.key.source != MotorSource::Personal) {
+        say("F 切换路上车辆    C 下车");
+        return;
+    }
     coach = (coach + delta + coachCount) % coachCount;
+    traffic.fleet.current.model = coach;
     say(coachName());
 }
 V Game::eye() const {
@@ -274,15 +280,17 @@ Pilot Game::observer() const {
         }
     }
     V center = a.pos + V(0.,
-                         seat                  ? 1.38
-                         : mode == Mode::Foot  ? 1.42
-                         : mode == Mode::Drone ? .0245 * quad.spec().boom
-                                               : .028,
+                         roadSeat() && roadSkin().special() ? roadSkin().size().y * .88
+                         : seat                             ? 1.38
+                         : mode == Mode::Foot               ? 1.42
+                         : mode == Mode::Drone              ? .0245 * quad.spec().boom
+                                                            : .028,
                          0.);
-    double lengthM = (seat                  ? 7.85
-                      : mode == Mode::Foot  ? 3.96
-                      : mode == Mode::Drone ? quad.spec().boom
-                                            : 1.14) *
+    double lengthM = (roadSeat() && roadSkin().special() ? 5.1 + roadSkin().size().z * .94
+                      : seat                             ? 7.85
+                      : mode == Mode::Foot               ? 3.96
+                      : mode == Mode::Drone              ? quad.spec().boom
+                                                         : 1.14) *
                      distanceFactor;
     const V target = center;
     if (mode == Mode::Drone) {
@@ -291,6 +299,23 @@ Pilot Game::observer() const {
     }
     if (mode == Mode::Car && !site())
         pitch = traffic.clearView(center, yaw, pitch, lengthM);
+    // A full-length bus needs a longer boom. Lift it just enough to clear
+    // container roofs, well before the ordinary wall test retracts it.
+    if (roadSeat() && roadSkin().special() && !site()) {
+        V back = -forward(yaw);
+        for (int i = 3; i <= 12 && pitch > -.94; ++i) {
+            double d = lengthM * (i / 12.) * cos(pitch);
+            V q = center + back * d;
+            double top = citySupport({q.x, center.y + 21., q.z}, &traffic.fleet);
+            if (top < center.y)
+                continue;
+            pitch = std::min(
+                pitch,
+                std::max(
+                    -.94,
+                    -atan2(top + (roadSkin().key.source == MotorSource::Terminal ? 3.15 : .94) - center.y, d)));
+        }
+    }
     V end = center - forward(yaw, pitch) * lengthM;
     if (mode == Mode::Foot)
         end += right(yaw) * .36;
@@ -304,7 +329,7 @@ Pilot Game::observer() const {
         if (!site()) {
             if (auto boat = nearFerry(probe); boat && boat->blocked(probe, .16))
                 blocked = true;
-            if (cityObstacle(probe, .16) || fieldObstacle(probe, .14))
+            if (cityObstacle(probe, .16, &traffic.fleet) || fieldObstacle(probe, .14))
                 blocked = true;
             if (!blocked && blockedByDonor(probe, .14, .15, taken))
                 blocked = true;
@@ -769,6 +794,7 @@ void Game::command(Command c) {
     if (phase != Phase::Ground)
         return;
     if (c == Command::Recall) {
+        traffic.fleet.aboard = false;
         ski = {};
         snowField.clear();
         panSurface = tiltSurface = 0.;
@@ -834,16 +860,21 @@ void Game::command(Command c) {
                 say("接管范围内没有车辆");
                 return;
             }
-            if (!rover && stage < (wantCar ? 1 : 2)) {
+            if (!freeDrive && !rover && stage < (wantCar ? 1 : 2) &&
+                !(wantCar && traffic.fleet.current.key.source != MotorSource::Personal)) {
                 say("请先在制造台解锁");
                 return;
             }
+            if (freeDrive && !wantCar)
+                droneCharge = 100.;
             if (!wantCar && droneCharge < 10) {
                 say("等待无人机充电");
                 return;
             }
         }
+        const bool dismount = traffic.fleet.aboard;
         if (mode == Mode::Car) {
+            leaveVehicle();
             auto* piece = work.pilot ? work.find(work.pilot) : nullptr;
             V& coast = piece ? piece->v : streetSpeed;
             coast += forward(car.yaw) * velocity + right(car.yaw) * motion.lateral;
@@ -857,7 +888,7 @@ void Game::command(Command c) {
         velocity = 0;
         if (leaving) {
             mode = Mode::Foot;
-            say("已断开遥控   /   返回本体");
+            say(dismount ? "已下车    F 接管附近车辆" : "已断开遥控   /   返回本体");
             return;
         }
         ski = {};
@@ -865,7 +896,7 @@ void Game::command(Command c) {
         if (wantCar) {
             V& coast = rover ? work.find(rover->id)->v : streetSpeed;
             const auto yaw = rover ? rover->yaw : car.yaw;
-            velocity = std::clamp(coast.Dot(forward(yaw)), -19., 42.);
+            velocity = coast.Dot(forward(yaw));
             motion.lateral = std::clamp(coast.Dot(right(yaw)), -32., 32.);
             coast -= forward(yaw) * velocity + right(yaw) * motion.lateral;
         }
@@ -880,7 +911,10 @@ void Game::command(Command c) {
             drone = {body.pos + V(0, 3, 0), body.yaw, -.16};
             quad.start(drone);
         }
-        say(wantCar ? "已连接 07 号无人车   /   C 返回" : "无人机在线   /   空格上升   Ctrl 下降");
+        say(wantCar
+                ? (traffic.fleet.current.key.source == MotorSource::Personal ? "已连接 07 号无人车   /   C 返回"
+                                                                             : "已连接上次驾驶的车    C 返回")
+                : "无人机在线   /   空格上升   Ctrl 下降");
         return;
     }
     if (c != Command::Use)
@@ -1059,7 +1093,8 @@ bool Game::clearSurface(V v, V p, Mode mode) const {
         return false;
     if (auto boat = nearFerry(v); boat && boat->blocked(v, clearance))
         return false;
-    if (patrol.blocks(v, p, clearance) || cityObstacle(v, clearance) || fieldObstacle(v, clearance))
+    if (patrol.blocks(v, p, clearance) || cityObstacle(v, clearance, &traffic.fleet) ||
+        traffic.fleet.blocks(v, clearance) || fieldObstacle(v, clearance))
         return false;
     if (mode != Mode::Drone && floorAt(v) > v.y + (mode == Mode::Car ? .57 : .32))
         return false;
@@ -1298,6 +1333,7 @@ void Game::step(const Control& in, double dt) {
         return;
     }
     if (!site()) {
+        settleVehicles(dt);
         const auto& ev = work.pilot && mode != Mode::Car ? roadCar : car;
         V speed = mode == Mode::Car ? forward(ev.yaw) * velocity + right(ev.yaw) * motion.lateral : streetSpeed;
         V pace = mode == Mode::Foot
@@ -1313,7 +1349,7 @@ void Game::step(const Control& in, double dt) {
         relay.step(dt);
     // City tours can cover hundreds of kilometres. The idle operator at
     // the trailhead stays powered while driving the trial car remotely.
-    if (!touring || !roadSeat())
+    if (!freeDrive && (!touring || !roadSeat()))
         charge -= dt * (system ? .28 : .12) * (mode == Mode::Foot && in.sprint ? 2. : 1.);
     if (charge <= 0) {
         command(Command::Recall);
@@ -1324,6 +1360,8 @@ void Game::step(const Control& in, double dt) {
         droneCharge = std::min(100., droneCharge + dt * 3.);
     V startFoot = body.pos, startCar = car.pos;
     groundForces(in, dt);
+    if (traffic.fleet.aboard)
+        body = car;
     snowStep(startFoot, startCar, dt);
     if (mode == Mode::Drone)
         flyQuad(in, dt);

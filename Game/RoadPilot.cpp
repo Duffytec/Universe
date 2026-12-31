@@ -58,6 +58,8 @@ const char* RoadPilot::status() const {
     switch (state) {
     case Cruise:
         return "自动驾驶";
+    case Departing:
+        return waitForGap > .05 ? "出库让行" : backing ? "倒车出库" : "驶离车位";
     case Manoeuvre:
         return backing ? "倒车调整" : "掉头";
     case Lights:
@@ -84,12 +86,19 @@ bool RoadPilot::engage(const Game& g, const RoadPlan& route) {
         return false;
     auto& car = g.car;
     auto cue = route.cue(car.pos, forward(car.yaw));
+    if (route.departure.size() > 1 &&
+        flat(route.departure.front().rear, car.pos - forward(car.yaw) * g.runningGear().halfBase * 1.044) <
+            2.2) {
+        state = Departing;
+        lane = route.laneCentre ? 0. : offset(roadSample(cue.closest).width);
+        return true;
+    }
     if (cue.off > 26.)
         return false;
     progress = cue.progress;
     state = Cruise;
     auto p = roadSample(car.pos);
-    lane = offset(p.width);
+    lane = route.laneCentre ? 0. : offset(p.width);
     auto d = tangent(route, progress, 5.);
     if (d.Dot(forward(car.yaw)) < -.42 && cue.remaining > 15.) {
         // Turn across the lane, then reverse at the other edge. All
@@ -124,7 +133,7 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
     V centre = cue.closest;
     centre.y = pos.y;
     double width = roadSample(centre).width;
-    if (width > .1)
+    if (width > .1 && !route.laneCentre)
         lane += std::clamp(offset(width) - lane, -.198, .198);
     bool port = flat(pos, initial) < 580.;
     bool urban = port;
@@ -229,7 +238,14 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
         }
     };
     auto& flow = g.traffic;
+    for (const auto& a : flow.fleet.rest) {
+        V size = a.car.skin.size();
+        double c = std::abs(cos(a.car.yaw - g.car.yaw)), s = std::abs(sin(a.car.yaw - g.car.yaw));
+        traffic(a.car.pos, a.coast, .5 * (size.z * c + size.x * s), .5 * (size.x * c + size.z * s), true);
+    }
     for (int i = port ? 0 : Traffic::count; i < flow.total(); ++i) {
+        if (!flow.available(i))
+            continue;
         auto b = flow.pose(i);
         auto delta = b.pos - pos;
         if (delta.GetSquaredLength() > 104. * 104.)
@@ -262,7 +278,8 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
         double c = std::abs(face.Dot(f)), s = std::abs(face.Dot(r));
         traffic(b.pos, face * flow.speed(i), 2.26 * c + 1.02 * s, 1.019 * c + 2.26 * s, true);
     }
-    traffic(g.body.pos, {}, .31, .31, false);
+    if (!g.traffic.fleet.aboard)
+        traffic(g.body.pos, {}, .31, .31, false);
     for (auto& p : g.work.pieces)
         if (!p.site && p.root() && p.id != g.work.pilot)
             traffic(p.p, p.v, p.radius(), p.radius(), false);
@@ -272,7 +289,7 @@ void RoadPilot::follow(const Game& g, const RoadPlan& route, const RoadCue& cue)
     auto pos = g.car.pos;
     double speed = std::abs(g.velocity), base = 2. * g.runningGear().halfBase;
     double stop = std::clamp(route.lengths.back() * .069, 3., 12.51);
-    double left = cue.remaining - stop;
+    double left = route.circuit ? 1.e6 : cue.remaining - stop;
     double vmax = std::min(limit, stopSpeed(left - .33 * speed));
     if (left < 4.)
         vmax = std::min(vmax, std::max(0., left * .98));
@@ -322,7 +339,8 @@ void RoadPilot::follow(const Game& g, const RoadPlan& route, const RoadCue& cue)
     auto goal = route.sample(at) + normal(d) * bendLane;
     auto bend = std::lower_bound(route.turns.begin(), route.turns.end(), progress - span,
                                  [](auto& t, double ds) { return t.offset < ds; });
-    if (bend != route.turns.end() && bend->offset < progress + span && std::abs(bend->angle) > .45)
+    if (!route.laneCentre && bend != route.turns.end() && bend->offset < progress + span &&
+        std::abs(bend->angle) > .45)
         corner(route, *bend, pos - head * back, bendLane, 4.42, goal);
     V to = plane(goal - pos) + head * back;
     double k = 2. * side.Dot(to) / std::max(3., to.Dot(to));
@@ -391,6 +409,8 @@ Control RoadPilot::update(const Game& g, const RoadPlan& route, Control manual, 
         release();
         return manual;
     }
+    if (state == Departing)
+        return exitBay(g, route, dt);
     Control cmd;
     cmd.tilt = manual.tilt;
     if (moving()) {

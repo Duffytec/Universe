@@ -513,17 +513,20 @@ Probe skiffMotion(Game& g, const Sea& sea, Piece& hull, const Control& keys, dou
     double pedal = aboard ? std::clamp(keys.move, -1., 1.) : 0.;
     double steering = aboard ? std::clamp(keys.strafe + keys.turn, -1., 1.) : 0.;
     double brake = aboard ? (keys.jump ? 1. : keys.brake) : 0.;
-    double drive = brake > .01 ? -std::clamp(u * 1.17, -1., 1.) * brake : pedal * (keys.sprint ? 1. : .675);
+    double drive = brake > .01 ? -std::clamp(u * 1.17, -1., 1.) * brake
+                               : pedal * (keys.sprint   ? 1.
+                                          : keys.direct ? .925
+                                                        : .675);
     // Speed-sensitive jet deflectors. Preserve pivot turns at a standstill,
     // reduce maximum lateral acceleration at speed and avoid lever reversal.
-    steering *= 1. / (1. + .068 * u * u);
+    steering *= 1. / (1. + (keys.direct ? .043 : .068) * u * u);
     h.vane = steering;
     double differential = steering * (.615 - .219 * std::abs(drive));
     // Water jet thrust goes as shaft speed squared. A rate-limited impeller
     // crosses zero before the reversing bucket starts producing reverse force.
     auto spool = [&](double& rpm, double target) {
         target = h.energy > 0. ? std::clamp(target, -1., 1.) : 0.;
-        rpm += (target - rpm) * (1. - exp(-dt * (target * rpm < 0. ? 7.5 : 5.1)));
+        rpm += (target - rpm) * (1. - exp(-dt * (keys.direct ? 11.3 : target * rpm < 0. ? 7.5 : 5.1)));
         if (std::abs(rpm) < 1.e-5)
             rpm = 0.;
     };
@@ -557,7 +560,7 @@ Probe skiffMotion(Game& g, const Sea& sea, Piece& hull, const Control& keys, dou
     };
     jet(-1, h.port);
     jet(1, h.starboard);
-    h.energy = saturate(h.energy + dt * (h.solar - h.watts) / PumpDrive::joules);
+    h.energy = g.freeDrive && aboard ? 1. : saturate(h.energy + dt * (h.solar - h.watts) / PumpDrive::joules);
     // Planar drag is relative to the water, not the shoreline. Resolve
     // quadratic damping implicitly to avoid velocity flips in the large bore.
     double contact = std::min(1., load.lifted / mass);
@@ -757,7 +760,7 @@ void Game::groundForces(const Control& in, double dt) {
         if (afloat < 1.)
             moveGround(delta * (dt * (in.sprint ? 7.5 : 4.2) * (1. - afloat) * (1. - .64 * s.wet)));
     }
-    if (!sailing()) {
+    if (!sailing() && !traffic.fleet.aboard) {
         // Suit and occupant with an inflated collar displace 111 L at 91 kg.
         integrate(s.v, person, 91., 111., {.51, 1.82, .44}, dt);
         moveSurface(body.pos, {s.v.x * dt, 0., s.v.z * dt}, Mode::Foot);

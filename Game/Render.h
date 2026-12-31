@@ -82,6 +82,7 @@ struct Stats {
     int selectedFaces = 0, fullFaces = 0;
     int clippedStreet = 0, occludedStreet = 0;
     V visibleDock{};
+    MotorTarget vehicle;
 };
 struct Grove {
     GLuint textures[2]{}, vao[5]{}, geometry[4]{}, faces[4]{}, groups[5]{};

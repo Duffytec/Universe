@@ -93,7 +93,7 @@ const char* Game::prepare(const Order& a, Piece& p, std::vector<Piece>* draft) c
         if (!site() &&
             blockedByDonor(item.p - V(0., item.foot, 0.), item.radius(), item.foot + item.top, taken))
             return "请避开港区设备";
-        if (!site() && cityObstacle(item.p - V(0., item.foot, 0.), item.radius()))
+        if (!site() && cityObstacle(item.p - V(0., item.foot, 0.), item.radius(), &traffic.fleet))
             return "前方有建筑或泊位";
         if (!site())
             for (auto& b : blocks)
@@ -292,10 +292,16 @@ Part Game::inspect(int id) const {
         return {c.name, flight.kit.body().span, c.frame + c.wiring, 0., shipBill(flight.kit)};
     }
     if (id == scanEV) {
-        Part car{"07 号无人车", roadSize(), 0., roadDisplacement, {}};
+        const auto skin = roadSkin();
+        if (skin.key.source == MotorSource::Salvage)
+            return inspect(scanDonor - int(skin.key.id));
+        bool own = skin.key.source == MotorSource::Personal;
+        Part car{own ? "07 号无人车" : skin.name(), own ? roadSize() : skin.size(), 0., roadDisplacement, {}};
+        double scale = own ? 1. : skin.drive().kg / roadMass;
+        car.displacement *= scale;
         for (auto& sub : roadMaterials) {
-            car.litres += sub.litres;
-            car.bill.add(material(sub.feed, sub.litres));
+            car.litres += sub.litres * scale;
+            car.bill.add(material(sub.feed, sub.litres * scale));
         }
         return car;
     }

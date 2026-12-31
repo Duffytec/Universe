@@ -15,11 +15,15 @@ bool Game::save(const fs::path& path) const {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
     if (!f)
         return false;
-    // Keep a clean car's save readable by the preceding game. Moving to
-    // another range or carrying dents is the only format upgrade here.
+    // Older slots stay readable by the previous release until a transfer
+    // or an extended drivetrain state actually needs new data.
+    bool extended = freeDrive || traffic.fleet.aboard || traffic.withdrawn || !traffic.fleet.rest.empty() ||
+                    traffic.fleet.current.key.source != MotorSource::Personal ||
+                    std::any_of(motion.tyres.begin(), motion.tyres.end(),
+                                [](auto& w) { return w.surface < -45. || w.surface > 55.; });
     bool damaged =
         std::any_of(panels.begin(), panels.end(), [](const Bodywork& car) { return car.peak() != 0; });
-    int version = damaged ? 36 : launch.rangeId ? 35 : 34;
+    int version = extended ? 37 : damaged ? 36 : launch.rangeId ? 35 : 34;
     f << std::setprecision(17) << "FARTIDE " << version << "\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
@@ -88,6 +92,10 @@ bool Game::save(const fs::path& path) const {
     f << "DRIVE " << drive.gear << " " << drive.warp << " " << drive.gateTarget << " " << drive.ring << "\n";
     if (transit())
         passage.save(f);
+    if (version >= 37) {
+        traffic.fleet.save(f);
+        f << "VACANT " << traffic.withdrawn << " " << freeDrive << "\n";
+    }
     traffic.save(f);
     f << "MOTORS " << quad.stopped << '\n';
     f << "FIELD ";
@@ -123,7 +131,7 @@ bool Game::save(const fs::path& path) const {
     }
     if (version >= 35)
         f << "\nPORT " << launch.rangeId;
-    if (damaged) {
+    if (version >= 36) {
         f << "\nPANELS";
         for (const auto& body : panels)
             for (auto dent : body.dent)
@@ -145,14 +153,14 @@ namespace {
 // Restore only positions blocked by a changed structure. Leave the
 // ferry, custom assemblies and unobstructed positions where they were.
 void unstickStreets(Game& g) {
-    auto embedded = [](V p, double radius) {
+    auto embedded = [&](V p, double radius) {
         if (p.x < -413. || p.x > 413. || p.z < -302. || p.z > 302.)
-            return inNewStreetFixture(p, radius);
+            return inNewStreetFixture(p, radius, &g.traffic.fleet);
         if (p.x < -407. || p.x > 347. || p.z < -302. || p.z > 249. || (p.z > -120. && std::abs(p.x) < 151.))
             return false;
         if (p.x < -151. && p.x > -231. && p.z >= -6.8 && p.z <= 210.)
             return false;
-        return cityObstacle(p, 0.) || p.y + .36 < earthFloor(p.x, p.z);
+        return cityObstacle(p, 0., &g.traffic.fleet) || p.y + .36 < earthFloor(p.x, p.z);
     };
     auto& d = g.quad;
     V& fly = g.drone.pos;
@@ -205,7 +213,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 36))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 37))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -234,7 +242,7 @@ bool Game::load(const fs::path& path) {
                     : v >= 7  ? 6
                     : v >= 4  ? 5
                               : 3) ||
-        ((m == 3) != (p != 0)) || ((g.system || m == 3) && g.stage != 5) || (m == 2 && g.stage < 2) ||
+        ((m == 3) != (p != 0)) || ((g.system || m == 3) && g.stage != 5) || (m == 2 && g.stage < 2 && v < 37) ||
         (m == 1 && g.stage < 1 && v < 6))
         return false;
     for (auto a : {&g.body, &g.car, &g.drone, &g.ship}) {
@@ -303,7 +311,8 @@ bool Game::load(const fs::path& path) {
             return false;
         if ((g.work.pilot && (m != 1 || g.work.find(g.work.pilot)->site != g.site())) ||
             (m == 1 && !g.luna.landed &&
-             ((g.site() != 0 && !(v >= 15 && g.alpine)) || g.work.stripped || g.stage < 1) && !g.work.pilot))
+             ((g.site() != 0 && !(v >= 15 && g.alpine)) || g.work.stripped || (v < 37 && g.stage < 1)) &&
+             !g.work.pilot))
             return false;
     } else
         g.work.migrate(metal, cells, g.stage);
@@ -375,8 +384,9 @@ bool Game::load(const fs::path& path) {
             return false;
         for (auto& t : d.tyres)
             if (!(f >> t.surface >> t.spin >> t.steer >> t.compression >> t.normal >> t.slip) ||
-                !(t.surface >= -45. && t.surface <= 55. && fabs(t.spin) <= 3.15 && fabs(t.steer) < 1.24 &&
-                  fabs(t.compression) < .2 && t.normal >= 0. && t.normal < 1.e9 && fabs(t.slip) <= 2.001))
+                !(t.surface >= (v >= 37 ? -280. : -45.) && t.surface <= (v >= 37 ? 280. : 55.) &&
+                  fabs(t.spin) <= 3.15 && fabs(t.steer) < 1.24 && fabs(t.compression) < .2 && t.normal >= 0. &&
+                  t.normal < 1.e9 && fabs(t.slip) <= 2.001))
                 return false;
     }
     if (v >= 15) {
@@ -415,6 +425,27 @@ bool Game::load(const fs::path& path) {
             g.flight.valid = true;
             g.flight.attitude = Quaternion::view(g.ship.yaw, g.ship.pitch);
         }
+    }
+    if (v >= 37) {
+        auto& fleet = g.traffic.fleet;
+        if (!fleet.load(f) || !(f >> tag >> g.traffic.withdrawn >> g.freeDrive) || tag != "VACANT" ||
+            (m == 2 && g.stage < 2 && !g.freeDrive) || g.traffic.withdrawn >= (1u << Traffic::count) ||
+            (fleet.aboard && (m != 1 || g.work.pilot || g.site())) ||
+            (m == 1 && !g.work.pilot && !fleet.aboard && !g.freeDrive && g.stage < 1 &&
+             fleet.current.key.source == MotorSource::Personal))
+            return false;
+        auto valid = [&](MotorID k) {
+            if (k.source == MotorSource::Harbour)
+                return (g.traffic.withdrawn & (1u << k.id)) != 0;
+            if (k.source == MotorSource::Salvage)
+                return (g.taken & (1u << k.id)) != 0;
+            return k.source != MotorSource::None || g.work.stripped;
+        };
+        if (!valid(fleet.current.key))
+            return false;
+        for (const auto& a : fleet.rest)
+            if (!valid(a.car.skin.key))
+                return false;
     }
     if (v >= 23 && !g.traffic.load(f))
         return false;
@@ -515,6 +546,7 @@ bool Game::load(const fs::path& path) {
     }
     if (!(f >> tag) || tag != "END")
         return false;
+    g.traffic.fleet.current.model = g.coach;
     g.mode = Mode(m);
     g.phase = Phase(p);
     if (g.lowFlight()) {

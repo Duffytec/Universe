@@ -137,6 +137,38 @@ void saveRecovery(V rail, V deck) {
         break;
     }
     require(cars, "no low-rise parking at test site");
+    size_t used = 0;
+    for (const auto& bay : street.urban.bays) {
+        if (length(bay.pos - street.urban.centre) > 130. || !bay.skin.key.bay())
+            continue;
+        Game g;
+        g.body.pos = bay.pos + V{0., 0., 3.};
+        auto hit = g.aimVehicle(street.urban.bays, bay.centre() + V{0., 8., 0.}, {0., -1., 0.});
+        require(hit && hit.unit.skin.key == bay.skin.key && g.takeWheel(hit), "aimed parked vehicle");
+        require(!cityObstacle(bay.pos, .22, &g.traffic.fleet), "parked collision remained");
+        Game loaded;
+        reload(g, loaded);
+        require(flat(g.car.pos, loaded.car.pos) < .01 && loaded.traffic.fleet.aboard,
+                "reload moved occupied bay");
+        street.update(g, true);
+        street.showBays(g.traffic.fleet);
+        auto index = size_t(&bay - street.urban.bays.data());
+        require(street.stalls.empty[index], "duplicate parked instance");
+        Game copy = g;
+        double distance = 0.;
+        for (int d : {1, -1}) {
+            copy = g;
+            Control in;
+            in.move = d;
+            for (int i = 0; i < 172; ++i)
+                copy.step(in);
+            distance = std::max(distance, flat(copy.car.pos, bay.pos));
+        }
+        require(distance > .94, "claimed car stuck inside bay");
+        ++used;
+    }
+    std::cout << used << " parked cars evacuated\n";
+    require(used > 0, "no transferable bay");
     // Check infill car spaces in two distant projections. A save from
     // vacant land must move once, a valid spot in the same cell must stay.
     int recoveries = 0;

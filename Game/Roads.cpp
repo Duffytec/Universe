@@ -576,6 +576,14 @@ RoadPlan crossCountry(V pos, V goal, const Feeder& first, const Feeder& last, co
     return unavailable;
 }
 } // namespace
+RoadPlan localRoad(std::vector<V> path, bool circuit) {
+    RoadPlan plan;
+    plan.destination = circuit ? "沿街巡航" : "沿路巡航";
+    plan.line = std::move(path);
+    plan.laneCentre = true;
+    plan.circuit = circuit;
+    return surveyed(std::move(plan));
+}
 RoadPlan planRoad(V pos, V facing, V goal, bool autoPick, const std::atomic_bool* cancelled) {
     if (cancelled && cancelled->load(std::memory_order_relaxed))
         return {};
@@ -795,6 +803,8 @@ RouteChart RouteChart::survey(const RoadPlan& plan, const std::atomic_bool* canc
 V RoadPlan::sample(double s) const {
     if (!active())
         return {};
+    if (circuit && (s < 0. || s > lengths.back()))
+        s -= lengths.back() * floor(s / lengths.back());
     if (s <= 0.)
         return line.front();
     if (s >= lengths.back())
@@ -861,7 +871,9 @@ RoadCue RoadPlan::cue(V pos, V facing) const {
     }
     out.off = std::sqrt(best);
     out.distance = out.remaining = lengths.back() - out.progress;
-    out.arrived = flat(line.back(), pos) < 31.;
+    if (circuit && out.remaining < 16.)
+        out.remaining += lengths.back();
+    out.arrived = !circuit && flat(line.back(), pos) < 31.;
     out.direction = unit(sample(out.progress + 27.) - sample(out.progress - 3.));
     out.reverse = planar(out.direction, facing) < -.31;
     auto turn = std::upper_bound(turns.begin(), turns.end(), out.progress - 2.,

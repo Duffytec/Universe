@@ -6,7 +6,7 @@ namespace tide {
 // Lives beside the selected itinerary. Loading a save and changing
 // vehicles always leave the controls with the human driver.
 struct RoadPilot {
-    enum State { Manual, Cruise, Manoeuvre, Lights, Following, Crossing, Arrived, Blocked };
+    enum State { Manual, Cruise, Manoeuvre, Lights, Following, Crossing, Arrived, Blocked, Departing };
     State state = Manual;
     bool queued = false;
     double progress = 0., target = 0., error = 0.;
@@ -27,6 +27,9 @@ struct RoadPilot {
     double lane = 1.51, steer = 0., limit = 0., caution = 0., stopped = 0., stuck = 0.;
     double street = 0., direction = 0., stroke = 0., gearHold = 0., slow = 0.;
     bool backing = false, reversing = false;
+    size_t exitStep = 1;
+    double changeDelay = 0., waitForGap = 0.;
+    Control exitBay(const Game&, const RoadPlan&, double dt);
     void observe(const Game&, const RoadPlan&, const RoadCue&);
     void follow(const Game&, const RoadPlan&, const RoadCue&);
     void threePoint(const Game& g, const RoadPlan&, double dt);

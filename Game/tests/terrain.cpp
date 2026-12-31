@@ -123,6 +123,10 @@ int main(int argc, char** argv) {
     double peakY = 0., startZ = g.car.pos.z;
     for (int i = 0; i < 120 * 440; ++i) {
         double z = g.car.pos.z;
+        // Run the same continuous road at 120 km/h. The test driver must
+        // now modulate the pedal since the old motor speed limiter is gone.
+        c.move = saturate((34. - g.velocity) * .38);
+        c.brake = saturate((g.velocity - 34.5) * .22);
         double target = azimuth(V(highway(z - 12.) - g.car.pos.x, 0., -12.));
         c.strafe = std::clamp(wrap(target - g.car.yaw) * 9., -1., 1.);
         g.step(c);
@@ -150,7 +154,8 @@ int main(int argc, char** argv) {
     rise.lift = 1.;
     for (int i = 0; i < 120 * 17; ++i)
         g.step(rise);
-    c.strafe = 0.;
+    c.strafe = c.brake = 0.;
+    c.move = 1.;
     auto launchZ = g.drone.pos.z;
     for (int i = 0; i < 120 * 84; ++i)
         g.step(c);

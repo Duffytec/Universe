@@ -287,7 +287,7 @@ double Game::floorAt(V p) const {
         if (auto boat = nearFerry(p))
             h = std::max(h, boat->surface(p));
         if (p.y > .024 || (p.x > -9. && p.x < 52. && p.z > -88. && p.z < 38.))
-            h = std::max(h, citySupport(p));
+            h = std::max(h, citySupport(p, &traffic.fleet));
         if (p.y > .36) {
             uint32_t mask = donorMask(p, taken);
             for (int i = 0; mask; ++i, mask >>= 1) {

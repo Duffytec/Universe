@@ -1,0 +1,77 @@
+#pragma once
+#include "Basis.h"
+#include "Bodywork.h"
+#include <iosfwd>
+
+namespace tide {
+// Never use a draw-list offset as an identity. Street batches are built on
+// another thread. Lanes and intercity services also reorder while driving.
+enum class MotorSource : uint8_t { None, Personal, Harbour, Street, Service, Bay, Terminal, Salvage };
+struct MotorID {
+    MotorSource source = MotorSource::None;
+    uint64_t id = 0;
+    bool operator==(MotorID b) const { return source == b.source && id == b.id; }
+    bool operator!=(MotorID b) const { return !(*this == b); }
+    bool traffic() const { return source >= MotorSource::Harbour && source <= MotorSource::Service; }
+    bool bay() const { return source == MotorSource::Bay || source == MotorSource::Terminal; }
+    static MotorID stationary(V p, bool bus = false) {
+        auto cell = [](double x) { return uint64_t(uint32_t(int64_t(std::round(x * 16.)))); };
+        return {bus ? MotorSource::Terminal : MotorSource::Bay, (cell(p.x) << 32) | cell(p.z)};
+    }
+};
+struct DriveSpec {
+    // Gameplay parameters for the converted EVs, not manufacturer ratings.
+    double kg, kW, wheelTorque, aero;
+};
+struct MotorSkin {
+    MotorID key;
+    int model = 0;
+    V finish{};
+    // The three salvage machines and the full-length terminal bus retain
+    // their own mesh, dimensions and centres of mass when driven.
+    bool special() const {
+        return key.source == MotorSource::Terminal ||
+               (key.source == MotorSource::Salvage && (key.id == 2 || key.id == 7 || key.id == 11));
+    }
+    V size() const;
+    V paint() const;
+    DriveSpec drive() const;
+    const char* name() const;
+};
+struct StreetMotor {
+    MotorSkin skin;
+    V pos{};
+    double yaw = 0.;
+    V up{0., 1., 0.};
+    V centre() const { return pos + V{0., .52 * skin.size().y, 0.}; }
+};
+struct MotorTarget {
+    StreetMotor unit;
+    double distance = 0., speed = 0.;
+    explicit operator bool() const { return unit.skin.key.source != MotorSource::None; }
+};
+struct ParkedMotor {
+    StreetMotor car;
+    Bodywork damage;
+    V coast{};
+    double spin = 0.;
+};
+struct Fleet {
+    // Only cars actually used by the player have independent state. They
+    // sleep once stopped. An arbitrary city adds no persistent allocations.
+    static constexpr int limit = 64;
+    MotorSkin current{{MotorSource::Personal, 0}};
+    std::vector<ParkedMotor> rest;
+    bool aboard = false;
+    bool has(MotorID key) const;
+    bool moved(V p, bool bus = false) const { return has(MotorID::stationary(p, bus)); }
+    bool blocks(V p, double margin) const;
+    void save(std::ostream& out) const;
+    bool load(std::istream& in);
+};
+V coachPaint(int index);
+StreetMotor bayMotor(V pos, double yaw, V up, int model);
+StreetMotor busMotor(const struct Berth& berth);
+StreetMotor salvageMotor(int id);
+bool motorDonor(int id);
+} // namespace tide

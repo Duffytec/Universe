@@ -175,20 +175,23 @@ void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, d
         target = {-stick.x * rate, limit(-3.1 * (in.turn + in.roll) - wrap(heading - drone.yaw) * 6., 3.45),
                   -stick.z * rate};
     } else {
-        double lean = in.sprint ? .689 : .383;
+        double lean = in.direct ? (in.sprint ? .89 : .641) : in.sprint ? .689 : .383;
         V slope = stick * (-lean);
         if (mode == Height) {
             // X2 targets its published 40 km/h maximum, while heavier
             // and lighter frames have separate drag feed-forward. Motors
             // tilt the craft and brake it. Angle and Rates bypass this loop.
-            V targetVelocity = stick * (in.sprint ? craft.sprint : craft.cruise);
+            V targetVelocity = stick * (in.direct   ? (in.sprint ? 1.5 * craft.sprint : craft.sprint)
+                                        : in.sprint ? craft.sprint
+                                                    : craft.cruise);
             V current = {velocity.Dot(forward(heading)), 0., velocity.Dot(right(heading))};
             auto feed = [&](double v, double k, double c) {
                 return v * (k + c * std::abs(v)) * .918 / craft.weight;
             };
             V trim = {feed(targetVelocity.x, craft.linear.z, craft.quadratic.z), 0.,
                       feed(targetVelocity.z, craft.linear.x, craft.quadratic.x)};
-            slope = clip((current - targetVelocity) * .105 - trim, (length(stick) < .015) ? .462 : lean);
+            slope = clip((current - targetVelocity) * (in.direct ? .143 : .105) - trim,
+                         (length(stick) < .015) ? (in.direct ? .618 : .462) : lean);
         }
         Quaternion wanted = Quaternion::view(heading, 0.) * Quaternion::axis(slope);
         Quaternion error = Quaternion{q.w, -q.v} * wanted;
@@ -201,7 +204,8 @@ void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, d
     double supply = 1. - .116 * (1. - smooth(power / 19.));
     double maximum = 4. * craft.thrust(craft.maxSpeed * supply);
     if (mode == Height) {
-        double vz = in.lift * (in.lift > 0. ? craft.climb : craft.descend);
+        double vz = in.lift * (in.lift > 0. ? craft.climb : craft.descend) *
+                    (in.direct ? (in.sprint ? 1.85 : 1.29) : 1.);
         // The local altimeter can soften a commanded descent. It never
         // selects a target, steers laterally, or retards the other modes.
         if (vz < 0. && clearance < 12.)
@@ -381,7 +385,11 @@ void Game::flyQuad(const Control& in, double dt) {
     d.impact = std::max(0., d.impact - 2. * dt);
     double yaw = std::clamp(in.turn + in.roll, -1., 1.);
     if (d.mode != Quad::Rates)
-        d.heading = wrap(d.heading + yaw * (in.sprint ? 2.92 : 1.83) * dt);
+        d.heading = wrap(d.heading + yaw *
+                                         (in.direct   ? (in.sprint ? 3.24 : 2.55)
+                                          : in.sprint ? 2.92
+                                                      : 1.83) *
+                                         dt);
     int n = std::clamp(int(std::ceil(dt * 240.)), 1, 24);
     double h = dt / n;
     for (int k = 0; k < n; ++k) {
@@ -488,7 +496,8 @@ void Game::flyQuad(const Control& in, double dt) {
             d.heading = drone.yaw;
         // Hover time depends on the pack. Draw scales with individual shaft speeds cubed.
         const double percentPerSecond = 100. / (craft.minutes * 60.);
-        droneCharge = std::max(0., droneCharge - h * percentPerSecond * d.drawn);
+        if (!freeDrive)
+            droneCharge = std::max(0., droneCharge - h * percentPerSecond * d.drawn);
     }
     if (site() <= 1 && d.top().y > .41) {
         V pos = drone.pos;

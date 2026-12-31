@@ -334,7 +334,8 @@ Traffic::Vehicle command(const Motor& car, double clock, V walker, V walkerVel, 
         reserve(remote, velocity, true);
         reserve(walker, walkerVel, true);
         for (int j = 0; j < traffic.localEnd() - Traffic::count; ++j)
-            reserve(town[j].at.pos, town[j].f * town[j].speed, false);
+            if (traffic.available(j + Traffic::count))
+                reserve(town[j].at.pos, town[j].f * town[j].speed, false);
         for (int j = 0; j < traffic.cruising; j++) {
             auto& m = traffic.motors[j];
             if (&m == &car)
@@ -406,7 +407,14 @@ Traffic::Vehicle command(const Motor& car, double clock, V walker, V walkerVel, 
             sense({p, forward(p.yaw), other.motion.speed}, other.token < car.token);
     }
     for (int j = 0; j < traffic.localEnd() - Traffic::count; ++j)
-        sense(town[j], true);
+        if (traffic.available(j + Traffic::count))
+            sense(town[j], true);
+    for (const auto& a : traffic.fleet.rest) {
+        if ((a.car.pos - car.station.pos).GetSquaredLength() > 124. * 124.)
+            continue;
+        V f = forward(a.car.yaw);
+        sense({{a.car.pos, a.car.yaw}, f, a.coast.Dot(f)}, true);
+    }
     // Do not queue across a turn. Wait before the conflict area until
     // both the bend and one car length of the receiving lane are empty.
     if (ahead.leader < 2.4 && ahead.gap < 46.) {
@@ -529,6 +537,8 @@ void Traffic::intercity(double dt, double epoch, V eye, V walker, V remote, V ve
             double phase = time * (15.06 + .01 * (path->key & 127)) + step * ((path->key >> 12) & 255) / 256.;
             for (int k = 0; k < count && cruising < highwayLimit; k++) {
                 uint32_t token = scramble(path->key + uint32_t(k) * 0x9e3779b9u);
+                if (fleet.has({MotorSource::Service, token}))
+                    continue;
                 // Permanent phase per vehicle so extras come in groups and
                 // re-enter at the same road position after a page change.
                 double jitter = .728 * (double(token >> 8) / 16777216. - .5);
@@ -559,7 +569,7 @@ void Traffic::intercity(double dt, double epoch, V eye, V walker, V remote, V ve
                     }
                 }
                 for (int j = Traffic::count; j < localEnd() && safe; ++j)
-                    if ((pilot.pos - pose(j).pos).GetSquaredLength() < 25. * 25.)
+                    if (available(j) && (pilot.pos - pose(j).pos).GetSquaredLength() < 25. * 25.)
                         safe = false;
                 if (!safe)
                     continue;

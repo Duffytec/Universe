@@ -539,6 +539,31 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             shadeEdge(tx + s * w / 2, label - 13, s * 18., 26, fade(solid, .73), fade(solid, 0.));
         text(tag, tx, label, 14, gold, .5);
     }
+    if (auto pick = stats.vehicle; pick && g.canTransfer() && !ui.driver.engaged() && !ui.scout.current(g)) {
+        double u, h;
+        const auto& a = pick.unit;
+        if (v.project(a.centre(), u, h) && std::abs(u) < .83 && std::abs(h) < .67) {
+            double cx = x * (1. + u), cy = y * (1. - h);
+            double b = std::clamp(y / (v.sy * std::max(1., pick.distance)) * .82, 10., 48.);
+            const double t = std::max(74., cy - b - 21.);
+            auto name = fmt("%s   %.0f m", a.skin.name(), pick.distance);
+            const double w = measure(name, 13.) + 47.;
+            double x0 = std::clamp(cx - .5 * w, 26., width - w - 26.);
+            for (int i : {-1, 1})
+                for (int j : {-1, 1}) {
+                    double px = cx + i * b, py = cy + j * b;
+                    for (int k = 0; k < 2; ++k) {
+                        auto c = k ? aqua : fade(solid, .72);
+                        line(px, py, px - 7 * i, py, k ? 1.4 : 3.2, c);
+                        line(px, py, px, py - 7 * j, k ? 1.4 : 3.2, c);
+                    }
+                }
+            tile(x0, t - 12., w, 24., fade(solid, .81));
+            tile(x0 + 3., t - 9., 21., 18., aqua);
+            text(drone ? "O" : "F", x0 + 13.5, t, 13., solid, .5);
+            text(name, x0 + 33., t, 13., white);
+        }
+    }
     if ((space && !g.deep()) || (drone && !v.exterior) ||
         (onFoot && !v.exterior && (near.type != Target::None || ui.expanded())))
         for (int k : {-1, 1}) {
@@ -607,7 +632,7 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
     else if (ui.map)
         drawMap(g, cat, ui);
     else if (ui.paused)
-        drawPause(ui);
+        drawPause(ui, g);
     else if (ui.title)
         drawTitle(g, ui);
     else if (g.factory)

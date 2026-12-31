@@ -11,6 +11,7 @@ uniform sampler2DArray leaf,crown;
 uniform sampler2DShadow shadow;
 uniform vec3 eye,sun;
 uniform float seaLevel;
+uniform vec3 boom;
 uniform int pass,sliced,site;
 out vec4 pixel;
 void main(){
@@ -49,6 +50,15 @@ void main(){
     if(pass==1)e.y=2.*seaLevel-e.y;
     vec3 to=P-e;
     float d=length(to);
+    // Only the third-person sight line is cleared. Shadows, the mirror and
+    // neighbouring foliage retain their actual depth and normal density.
+    float reach2=dot(boom,boom);
+    if(reach2>0. && d*d<reach2) {
+        float t=clamp(dot(to,boom)/reach2,0.,1.);
+        vec3 gap=to-boom*t;
+        float cover=1.-smoothstep(.4,2.6,dot(gap,gap)/(1.+.7*t));
+        if(mask<cover*(1.-smoothstep(.69,1.,t)))discard;
+    }
     vec3 ray=to/d;
     vec3 n=normalize(N);
     float day=smoothstep(-.151,.207,sun.y);

@@ -200,8 +200,6 @@ void wharfModel(Lists& draft, const Berth& b, double d, double nearRange, double
         part(b.gantry(i), b.railZ, .023, 0., DockGantry);
     for (double x : {-101., 0., 101.})
         part(x, b.mastZ, 0., 0., YardMast);
-    part(b.coach(), b.coachZ, .018, pi * .5, LowFloorBus,
-         (b.port & 2) ? V(.837, .912, .933) : V(.743, .906, .796));
     static const V weather[] = {{1., 1., 1.},      {.79, .91, .913},   {.727, .746, .849}, {.94, .731, .635},
                                 {.772, .68, .528}, {.762, .741, .708}, {.64, .766, .667},  {.943, .892, .763}};
     for (int bay = 0; bay < 6; ++bay)
@@ -2052,13 +2050,6 @@ constexpr CoachParts coaches[] = {
     {CityCar, CityCarGlass, CityCarHand, CityCarTyre},
 };
 static_assert(std::size(coaches) == Game::coachCount);
-V coachPaint(int index) {
-    static const V finishes[] = {{.98, .382, .106},  {.906, .976, .991}, {.16, .54, .78},
-                                 {.321, .687, .58},  {.96, .774, .422},  {.704, .773, .828},
-                                 {.288, .592, .674}, {.814, .167, .14},  {.964, .782, .493}};
-    static_assert(std::size(finishes) == Game::coachCount);
-    return finishes[index];
-}
 void courierEV(Model frame, const Game* g, double advance, double angle, V shade, bool stopping, bool lamps,
                int index, double distance);
 void wreck(Model& m, int i, double distance = 0.) {
@@ -2147,17 +2138,31 @@ void courierEV(Model frame, const Game* g, double advance, double angle, V shade
         }
     }
 }
-// Imported static pieces share the same batches and reduced index streams as
-// the working vehicles. This function is only called when the anchor changes.
-// A grounded car shares the traffic mesh and tyre buffers. All nine
-// bodies draw from the same paint selection as the centre-city car parks.
+// The same skin is used by a parked instance, a moving agent, the car in
+// front of the camera and its inspection mesh. No model swap on transfer.
+void roadVehicle(Model frame, MotorSkin skin, const Game* live, double spin, double steer, bool brake,
+                 bool lamps, double distance) {
+    if (!skin.special()) {
+        courierEV(frame, live, spin, steer, skin.paint(), brake, lamps, skin.model, distance);
+        return;
+    }
+    if (live) {
+        V f = forward(0., live->roadPitch + live->motion.pitch);
+        double bank = live->roadBank + live->motion.roll;
+        V x = X * cos(bank) + X.Cross(f) * sin(bank);
+        Model axes = frame;
+        frame.u = axes.axis(x);
+        frame.v = axes.axis(x.Cross(f));
+        frame.w = axes.axis(-f);
+        frame.p += Y * live->motion.heave;
+    }
+    if (skin.key.source == MotorSource::Terminal)
+        frame.stockPart(LowFloorBus, skin.finish);
+    else
+        wreck(frame, int(skin.key.id), distance);
+}
 void parkedCar(Scene::Urban& cache, Model item, const Fixture& f, double d) {
-    static const V bodies[] = {{.254, .305, .351}, {.813, .835, .853}, {.623, .634, .646},
-                               {.204, .256, .285}, {.427, .163, .117}, {.731, .709, .629},
-                               {.258, .297, .326}, {.176, .261, .359}, {.377, .229, .198}};
-    courierEV(item, nullptr, 0., 0., bodies[f.variant], false, false, f.variant, d);
-    // The street cache can trail the eye by 62 metres. The contact
-    // shadow itself fades completely by 42 metres.
+    cache.bays.push_back(bayMotor(item.p, azimuth(-item.w), item.v, f.variant));
     if (d < 106.)
         cache.parking.push_back({item.p, azimuth(-item.w)});
 }
@@ -3263,6 +3268,7 @@ struct CityBuilder {
         cache.canopy.clear();
         cache.lights.clear();
         cache.parking.clear();
+        cache.bays.clear();
         cache.roofDocks.clear();
         cache.yard = {};
         double litRange = 509.;
@@ -3296,6 +3302,7 @@ struct CityBuilder {
             if (distance > radius + 162.)
                 return;
             wharfModel(draft, b, distance, detailed, middle);
+            cache.bays.push_back(busMotor(b));
             if (distance < litRange) {
                 litRange = distance;
                 auto q = b.edge - shift;
@@ -4168,6 +4175,42 @@ void Scene::streets(V eye, int quality, bool stream) {
     plants.insert(plants.end(), urban.canopy.begin(), urban.canopy.end());
 }
 
+void Scene::showBays(const Fleet& fleet) {
+    auto& parked = stalls;
+    bool rebuild = parked.serial != urban.serial || parked.empty.size() != urban.bays.size();
+    if (rebuild)
+        parked.empty.resize(urban.bays.size());
+    for (size_t k = 0; k < urban.bays.size(); ++k) {
+        bool vacant = fleet.has(urban.bays[k].skin.key);
+        rebuild |= parked.empty[k] != vacant;
+        parked.empty[k] = uint8_t(vacant);
+    }
+    if (rebuild) {
+        parked.serial = urban.serial;
+        auto& batch = parked.instances;
+        for (auto group : parked.groups)
+            batch[group].clear();
+        parked.groups.clear();
+        batch.origin = moving.origin;
+        for (size_t k = 0; k < urban.bays.size(); ++k) {
+            if (parked.empty[k])
+                continue;
+            auto& a = urban.bays[k];
+            Model item(batch, a.pos, a.yaw);
+            item.u = unit(a.up.Cross(item.w));
+            item.v = a.up;
+            item.w = item.u.Cross(a.up);
+            roadVehicle(item, a.skin, nullptr, 0., 0., false, false, length(a.pos - urban.centre));
+        }
+        for (int i = 0; i < Count; ++i)
+            if (!batch[i].empty())
+                parked.groups.push_back(i);
+    }
+    for (int i : parked.groups) {
+        auto& items = parked.instances[i];
+        moving[i].insert(moving[i].end(), items.begin(), items.end());
+    }
+}
 void Scene::landingShadow(const Game& g) {
     Model hull(moving, g.ship.pos + Y * g.lunarCabin());
     auto q = g.vessel();
@@ -4381,31 +4424,34 @@ void Scene::update(const Game& g, bool exterior) {
                 car.v = unit(car.w.Cross(car.u + Y * camber));
                 car.u = car.v.Cross(car.w);
             }
-            noteDamage(g);
-            courierEV(car, live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0., coachPaint(g.coach),
-                      false, true, g.coach, flat(ev.pos, eye));
+            if (!g.roadSkin().special())
+                noteDamage(g);
+            // Some one-piece utility meshes have no transparent cabin.
+            if (!live || exterior || !g.roadSkin().special())
+                roadVehicle(car, g.roadSkin(), live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0.,
+                            false, true, flat(ev.pos, eye));
         }
     }
     if (!system && g.streaming()) {
-        static constexpr int model[] = {1, 6, 5, 2, 3, 8, 6, 1, 7, 5, 4, 6};
-        for (int k = Traffic::count; k < g.traffic.total(); k++) {
-            auto car = g.traffic.pose(k);
-            double d = length(car.pos - eye);
-            if (d > 378.)
+        for (auto& stored : g.traffic.fleet.rest) {
+            auto& a = stored.car;
+            double d = length(a.pos - eye);
+            if (d < 376.)
+                roadVehicle(Model(moving, a.pos, a.yaw), a.skin, nullptr, stored.spin, 0., false, false, d);
+        }
+        int first = flat(eye, initial) < 600. ? 0 : Traffic::count;
+        for (int k = first; k < g.traffic.total(); ++k) {
+            if (!g.traffic.available(k))
                 continue;
-            uint32_t paintKey = g.traffic.identity(k) * 0x85ebca6bu;
-            if (k < g.traffic.localEnd())
-                paintKey ^= g.traffic.settlement;
-            paintKey = (paintKey ^ (paintKey >> 16)) * 0x7feb352du;
-            int type = model[(paintKey >> 11) % std::size(model)];
-            V finish = coachPaint((paintKey >> 4) % Game::coachCount) * (.746 + .254 * (paintKey & 15) / 15.);
-            Model agent(moving, car.pos, car.yaw);
-            if (car.pitch != 0.) {
-                agent.w = -forward(car.yaw, car.pitch);
-                agent.v = agent.w.Cross(agent.u);
-            }
-            courierEV(agent, nullptr, g.traffic.travel(k) / .344, g.traffic.steer(k), finish,
-                      g.traffic.braking(k), true, type, d);
+            auto a = g.traffic.vehicle(k);
+            double d = length(a.pos - eye);
+            if (d > (k < Traffic::count ? 318. : 378.))
+                continue;
+            Model agent(moving, a.pos, a.yaw);
+            agent.v = a.up;
+            agent.w = agent.u.Cross(a.up);
+            roadVehicle(agent, a.skin, nullptr, g.traffic.travel(k) / .344, g.traffic.steer(k),
+                        g.traffic.braking(k), true, d);
         }
     }
     if (!system)
@@ -4438,20 +4484,6 @@ void Scene::update(const Game& g, bool exterior) {
             porter(bot, courier.enabled);
         }
         m.box({1.65 + .99 * courier.tx, .063, -8. - courier.tz}, {.66, .03, .66}, mint, Light);
-        for (int i = 0; i < Traffic::count; i++) {
-            Pilot car = g.traffic.pose(i);
-            double d = length(car.pos - eye);
-            if (d < 318.) {
-                Model runner(moving, car.pos, car.yaw);
-                const V paint[] = {V(.863, .925, .975), V(.313, .649, .714), V(.721, .785, .81),
-                                   V(1., .765, .357), V(.642, .829, .978)};
-                const auto shade = paint[(i / 3 + i * 2) % 5];
-                double wheel = g.traffic.travel(i) / .344, steer = g.traffic.steer(i);
-                constexpr int road[] = {1, 2, 6, 5, 7, 3, 6, 5, 4, 8, 6, 5, 2, 1, 6, 5, 3, 8, 6, 5, 1, 4, 6, 5};
-                courierEV(runner, nullptr, wheel, steer, shade, g.traffic.braking(i), true,
-                          road[i % std::size(road)], d);
-            }
-        }
         for (const auto& v : g.ferries().ships) {
             Model ferry(moving, v.centre);
             ferry.u = v.x;
@@ -4632,8 +4664,9 @@ double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& 
     else if (id == scanHull)
         shipShell(m, choice ? *choice : g.flight.kit, false, 0., focus, 0., focus == 6 ? 1. : 0.);
     else if (id == scanEV) {
-        noteDamage(g);
-        courierEV(m, nullptr, 0., 0., coachPaint(g.coach), false, true, g.coach, 0.);
+        if (!g.roadSkin().special())
+            noteDamage(g);
+        roadVehicle(m, g.roadSkin(), nullptr, 0., 0., false, true, 0.);
     } else if (id <= scanDonor && id > scanDonor - int(nodes.size()))
         wreck(m, scanDonor - id);
     else if (!assembly.empty()) {

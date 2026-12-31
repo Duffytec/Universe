@@ -179,10 +179,10 @@ bool inCity(V p, double r) {
     return std::abs(p.x) < 412. + r && std::abs(p.z) < 301. + r && p.y < 260.;
 }
 } // namespace
-bool cityObstacle(V p, double radius) {
+bool cityObstacle(V p, double radius, const Fleet* fleet) {
     if (!inCity(p, radius))
-        return districtObstacle(p, radius);
-    if (homeBerth().probe(p, radius, false) > -1.e5)
+        return districtObstacle(p, radius, fleet);
+    if (homeBerth().probe(p, radius, false, fleet) > -1.e5)
         return true;
     return skyline().test(p, radius, [&](const Solid& s) {
         return s.top > .15 && p.y < s.top && p.y + std::min(radius, .24) > s.bottom;
@@ -218,11 +218,11 @@ double cityCeiling(V p, double radius) {
     });
     return h;
 }
-double citySupport(V p) {
+double citySupport(V p, const Fleet* fleet) {
     double h = -1.e6;
     if (!inCity(p, 0.))
-        return districtSupport(p);
-    h = homeBerth().probe(p, 0., true);
+        return districtSupport(p, fleet);
+    h = homeBerth().probe(p, 0., true, fleet);
     skyline().test(p, 0., [&](const Solid& s) {
         if (s.top <= p.y + .46)
             h = std::max(h, double(s.top));

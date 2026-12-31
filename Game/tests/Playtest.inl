@@ -283,6 +283,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             minTiles = std::min(minTiles, r.stats.terrainPatches);
             maxTiles = std::max(maxTiles, r.stats.terrainPatches);
         }
+        app.focusMotor=app.menu()?MotorTarget{}:r.stats.vehicle;
         hud.render(g, cat, app.ui, r.stats, width, height);
         r.finish();
         checkGL("playtest");
@@ -429,6 +430,53 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             << " fewer instances\n";
     }
     app.assets = base;
+    {
+        auto original=std::make_unique<Game>(g);
+        auto ui=std::make_unique<Display>(app.ui);
+        g=scene(1635);
+        app.ui.title=app.ui.paused=false;
+        paint();
+        auto selected=app.focusMotor;
+        require(selected && selected.unit.skin.key==g.traffic.key(3),"project live traffic");
+        press(GLFW_KEY_F);
+        require(g.roadSeat() && g.traffic.fleet.aboard && g.car.pos==selected.unit.pos &&
+                g.roadSkin().paint()==selected.unit.skin.paint() && !g.traffic.available(3),"drive marked car");
+        press(GLFW_KEY_J);
+        require(app.ui.driver.moving()&&app.ui.road.laneCentre,"autopilot at moving handoff");
+        for(int i=0;i<180;++i) app.advance({});
+        Control input=app.sampleInput([](int k){return k==GLFW_KEY_W?1.:0.;},0.);
+        app.advance(input);
+        require(!app.ui.driver.engaged() && input.direct,"direct manual override");
+        press(GLFW_KEY_G);
+        require(!app.sampleInput([](int){return 0.;},0.).direct,"comfort controls");
+        press(GLFW_KEY_C);
+        require(g.mode==Mode::Foot && flat(g.body.pos,g.car.pos)<9.,"leave car on location");
+        g=scene(1637);
+        paint();
+        require(app.focusMotor && app.focusMotor.unit.skin.key.source==MotorSource::Terminal,"select harbour coach");
+        press(GLFW_KEY_F);
+        require(g.roadSeat() && g.roadSkin().special(),"board terminal coach");
+        press(GLFW_KEY_J);
+        finishRoad();
+        require(app.ui.driver.moving() && app.ui.road.active(), "terminal coach departure");
+        auto gate = g.car.pos;
+        for(int i=0;i<3600 && flat(g.car.pos,gate)<35.;++i) app.advance({});
+        require(flat(g.car.pos,gate)>=35. && app.ui.driver.state!=RoadPilot::Departing, "coach joins traffic");
+        paint();
+        checkGL("coach departure");
+        app.ui.driver.release();
+        app.ui.road={};
+        g=scene(1639);
+        press(GLFW_KEY_J);
+        finishRoad();
+        require(app.ui.driver.moving() && !app.ui.road.departure.empty(), "plan reverse and merge");
+        press(GLFW_KEY_J);
+        require(!app.ui.driver.engaged(), "cancel manoeuvre");
+        g=std::move(*original);
+        app.ui=std::move(*ui);
+        app.focusMotor={};app.inherited={};app.sourceMotor={};
+        log<<"Transfer from rendered street and terminal, manual override and local exit OK\n";
+    }
     app.ui.title = true;
     paint();
     {

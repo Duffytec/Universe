@@ -1,5 +1,6 @@
 #pragma once
 #include "Roads.h"
+#include "Parking.h"
 #include <chrono>
 #include <future>
 #include <memory>
@@ -12,6 +13,7 @@ class RoadRequest {
     struct Query {
         V origin, face, target;
         bool automatic = false, onMap = false, preview = false;
+        std::shared_ptr<const Departure> departure;
     } next;
     struct Result {
         Query source;
@@ -25,7 +27,10 @@ class RoadRequest {
         waiting = ignore = false;
         stop = std::make_shared<std::atomic_bool>(false);
         job = std::async(std::launch::async, [q = next, flag = stop] {
-            Result result{q, planRoad(q.origin, q.face, q.target, q.automatic, flag.get()), {}};
+            Result result{q,
+                          q.departure ? q.departure->plan(q.target, q.automatic, flag.get())
+                                      : planRoad(q.origin, q.face, q.target, q.automatic, flag.get()),
+                          {}};
             // Some islands have no through-road. Offer a drive to the local
             // centre if there is no reachable outlying junction ahead.
             if (q.preview && q.automatic && !result.plan.active())
@@ -38,8 +43,14 @@ class RoadRequest {
 
   public:
     ~RoadRequest() { cancel(); }
-    void submit(V origin, V face, V target, bool automatic, bool onMap, bool preview = false) {
-        next = {origin, face, target, automatic, onMap, preview};
+    void submit(V origin, V face, V target, bool automatic, bool onMap, bool preview = false,
+                const Game* vehicle = nullptr) {
+        next = {origin, face, target, automatic, onMap, preview, {}};
+        if (vehicle && vehicle->roadSeat() && !vehicle->site() && std::abs(vehicle->velocity) < 1.9) {
+            auto key = vehicle->roadSkin().key;
+            if (key.bay() || key.source == MotorSource::Salvage)
+                next.departure = std::make_shared<Departure>(*vehicle);
+        }
         if (job.valid()) {
             stop->store(true, std::memory_order_relaxed);
             waiting = true;

@@ -68,7 +68,8 @@ Patch tyre(Game::RoadMotion& d, Game::Tyre& w, double command, double mu, double
     double after = prev + (command - fx) * impulse;
     if (brake && after * (std::abs(prev) > .02 ? prev : along) < 0.)
         after = 0.;
-    w.surface = std::clamp(after, -45., 55.);
+    // Guard a free-spinning unloaded wheel without clipping road speed.
+    w.surface = std::clamp(after, -216., 216.);
     w.spin = wrap(w.spin + .5 * (w.surface + prev) * dt / radius);
     w.slip = (w.surface - along) / std::max(scale, std::abs(w.surface));
     if (available > .05) {
@@ -84,15 +85,24 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     auto& d = motion;
     bool rover = work.pilot != 0 || luna.landed;
     const auto gear = runningGear();
+    const auto spec = roadSkin().drive();
+    const bool direct = in.direct;
+    const bool heavy = !rover && spec.kg > 3600.;
     double base = 2. * gear.halfBase, radius = gear.radius;
     double a = base * .478, b = base - a;
-    double mass = luna.landed ? 582. : rover ? work.find(work.pilot)->mass() : roadMass;
-    double inertia = mass * (luna.landed ? 2.31 : rover ? .935 : 1.72);
-    double cg = luna.landed ? 1.07 : rover ? .60 : .524;
+    double mass = luna.landed ? 582. : rover ? work.find(work.pilot)->mass() : spec.kg;
+    double inertia = mass * (luna.landed ? 2.31 : rover ? .935 : heavy ? (base * base * .33) : 1.72);
+    double cg = luna.landed ? 1.07 : rover ? .60 : heavy ? 1.09 : .524;
     double command = std::clamp(in.strafe + in.turn, -1., 1.);
-    steering += (command - steering) * (1. - exp(-dt * (std::abs(command) > .01 ? 9.4 : 11.9)));
-    double steer = steering * (rover ? .635 : .56) / (1. + velocity * velocity * .0041);
-    wheelAngle += std::clamp(steer - wheelAngle, -1.43 * dt, 1.43 * dt);
+    double servo = direct ? (std::abs(command) > .01 ? 19.6 : 24.5) : (std::abs(command) > .01 ? 9.4 : 11.9);
+    steering += (command - steering) * (1. - exp(-dt * servo));
+    double steer = steering *
+                   (rover    ? .635
+                    : direct ? .623
+                             : .56) /
+                   (1. + velocity * velocity * (direct ? .00347 : .0041));
+    double rack = (direct ? (heavy ? 2.34 : 3.34) : 1.43) * dt;
+    wheelAngle += std::clamp(steer - wheelAngle, -rack, rack);
     V dir = forward(seat.yaw), side = right(seat.yaw), p = seat.pos;
     const int n = rover ? 6 : 4;
     const double track = gear.halfTrack;
@@ -129,19 +139,27 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     bool coast = std::abs(in.move) < .001 && !braking;
     // Fixed reduction drive: torque-limited below base speed, then
     // power-limited; pedal input is a torque request, never a velocity.
-    double torque = luna.landed ? 142. : rover ? 101. : 458.;
-    double ratio = rover ? 10.5 : 9.1;
-    double kw = rover ? 57. : 193.;
-    double top = (rover ? 18. : 34.) * (in.move < 0. ? .32 : 1.);
-    double cap = std::min(.951 * ratio * torque / radius, 1000. * kw / std::max(1., speed));
-    double pedal = in.sprint ? 1. : .579;
-    double requested = power * cap * pedal * in.move * (1. - smooth((speed - .86 * top) / (.14 * top))) / mass;
+    // Rolling resistance and aerodynamic load now find the terminal
+    // speed. No forced cut at 34 m/s, including on a downhill grade.
+    const double torque = rover ? (luna.landed ? 142. : 101.) * 10.5 * .951 : spec.wheelTorque;
+    double kw = rover ? 57. : spec.kW;
+    const double overdrive = direct && in.sprint ? (rover ? 1.21 : 1.43) : 1.;
+    double cap = std::min(torque / radius, 1000. * kw / std::max(1., speed)) * overdrive;
+    double pedal = in.sprint ? 1. : direct ? .917 : .579;
+    if (in.move < 0.)
+        pedal *= direct ? .715 : .71;
+    double requested = power * cap * pedal * in.move / mass;
+    if (rover && !direct)
+        requested *= 1. - smooth((speed - (in.move < 0. ? 4.95 : 15.48)) / (in.move < 0. ? .81 : 2.52));
     if (braking) {
         // A static brake must still oppose the component of gravity along
         // a hill as speed tends to zero. Never make more grip than N * mu.
         double slopeLoad = std::max(0., -gravity * sin(grade) * std::copysign(1., u));
-        requested = -std::copysign(
-            std::min(brake > 0. ? brake * 9.64 : 6.34, slopeLoad + std::max(.32, speed * 6.8)), u);
+        requested = -std::copysign(std::min(brake > 0. ? brake * 9.64
+                                            : direct   ? 8.75
+                                                       : 6.34,
+                                            slopeLoad + std::max(.32, speed * 6.8)),
+                                   u);
     } else if (coast)
         requested = -std::copysign((rover ? .66 : .39) * smooth(speed / .93), u);
     // Do not wind the motor controller up to full dry-road torque when
@@ -149,9 +167,18 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     double achievable = 1.13 * normal * mu / mass;
     if (d.assist && d.intervention > 0.)
         requested = std::clamp(requested, -achievable, achievable);
-    double slew = braking ? 26. : coast ? 12.25 : in.sprint ? 13.5 : 8.85;
-    double step =
-        std::clamp((requested - d.drive) * (1. - exp(-dt * (braking ? 24. : 10.3))), -dt * slew, dt * slew);
+    double slew = direct      ? (braking     ? 54.
+                                 : coast     ? 36.
+                                 : in.sprint ? 36.
+                                             : 28.)
+                  : braking   ? 26.
+                  : coast     ? 12.25
+                  : in.sprint ? 13.5
+                              : 8.85;
+    double step = std::clamp((requested - d.drive) * (1. - exp(-dt * (direct    ? 30.
+                                                                      : braking ? 24.
+                                                                                : 10.3))),
+                             -dt * slew, dt * slew);
     d.drive += step;
     double frontShare = std::clamp(b / base - cg * longG / base, .22, .79);
     // A pedal change does not instantaneously reverse the axle torques.
@@ -194,7 +221,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
         sum.moment += f.moment;
     }
     d.initialized = true;
-    double drag = luna.landed ? 0. : (rover ? .00093 : .000278) * u * speed;
+    double drag = luna.landed ? 0. : (rover ? .00132 : spec.aero / mass) * u * speed;
     double rolling = contact * (luna.landed ? .049 : tarmac ? .123 : snow ? .297 : .249) * std::tanh(u * 4.);
     double Fx = sum.longitudinal / mass;
     double Fy = sum.lateral / mass;
@@ -212,7 +239,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     turnRate = (1. - low) * u * k + low * rate;
     d.lateral = ((1. - low) * u * (rover ? (b - base * .5) : b) * k + low * slipSpeed) * exp(-dt * wet * 2.);
     double measured = std::clamp(accel + r * v, -21., 21.);
-    velocity = std::clamp((u + measured * dt) * exp(-dt * wet * 1.21), -19., 42.);
+    velocity = (u + measured * dt) * exp(-dt * wet * 1.21);
     if ((braking || coast) && (velocity * u < 0. || speed < (braking ? .05 : .055)) &&
         std::abs(tan(grade)) < mu * contact && (brake <= 0. || std::abs(sin(grade)) * gravity < brake * 9.64)) {
         velocity = 0.;
@@ -241,7 +268,8 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     // that was parked with its nose already over a kerb or inside a post.
     V allowed = travel;
     if (!rover && !site() && travel.Dot(travel) > 1.e-12) {
-        V lead = p + dir * (w >= 0. ? 1.12 : -1.12);
+        double offset = heavy ? roadSkin().size().z * .5 - 1.16 : 1.12;
+        V lead = p + dir * (w >= 0. ? offset : -offset);
         if (!clearSurface(lead + travel, lead, Mode::Car) && clearSurface(lead, lead, Mode::Car)) {
             V clipped = lead;
             moveSurface(clipped, travel, Mode::Car);
@@ -266,9 +294,18 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
                 velocityNow -= into * 1.041;
             }
         }
-        double impact = traffic.contact(seat.pos, seat.yaw, rover ? 1.147 : 1.038, rover ? 1.998 : 2.314,
-                                        rover ? 1.54 : 1.77, mass, velocityNow, &turnRate,
-                                        rover ? nullptr : &panels[coach]);
+        auto box = roadSkin().size();
+        double impact = traffic.contact(seat.pos, seat.yaw,
+                                        rover   ? 1.147
+                                        : heavy ? .5 * box.x
+                                                : 1.038,
+                                        rover   ? 1.998
+                                        : heavy ? .5 * box.z
+                                                : 2.314,
+                                        rover   ? 1.54
+                                        : heavy ? box.y
+                                                : 1.77,
+                                        mass, velocityNow, &turnRate, rover ? nullptr : &panels[coach]);
         impact = std::max(impact, barrier);
         if (impact > .0) {
             // Couple the actual velocity change into the existing damped
@@ -279,7 +316,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
                 d.rollRate = std::clamp(d.rollRate - .056 * sideStep, -1.08, 1.08);
                 d.shock = std::max(d.shock, saturate((std::hypot(dv, sideStep) - 1.25) / 12.));
             }
-            velocity = std::clamp(velocityNow.Dot(dir), -32., 52.);
+            velocity = velocityNow.Dot(dir);
             d.lateral = std::clamp(velocityNow.Dot(side), -29., 29.);
             d.heaveRate = std::clamp(d.heaveRate + .027 * impact, -1.4, 1.4);
             d.skid = std::max(d.skid, saturate(impact * .137));

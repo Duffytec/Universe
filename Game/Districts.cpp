@@ -14,6 +14,7 @@
 #include "Suburbs.h"
 #include "Coast.h"
 #include "Wharf.h"
+#include "Fleet.h"
 #include "Promenade.h"
 #include "Landscape.h"
 #include <fstream>
@@ -3098,7 +3099,7 @@ Streetside furnish(const Town& t, int i, int j, const Block& plan) {
 }
 namespace {
 void parkedContact(double& best, const CityPage& area, const Quarter& block, int n, V origin, V p,
-                   double radius, bool landing) {
+                   double radius, bool landing, const Fleet* fleet) {
     double border = std::max(std::abs(p.x - origin.x), std::abs(p.z - origin.z));
     if (border < 38.30 - radius || border > 43.16 + radius || !Streetfront::motorCourt(block, n))
         return;
@@ -3110,7 +3111,7 @@ void parkedContact(double& best, const CityPage& area, const Quarter& block, int
         return;
     Fixture car;
     V up;
-    if (!f.park(origin, block.address(n), car, up))
+    if (!f.park(origin, block.address(n), car, up) || (fleet && fleet->moved(car.pos)))
         return;
     double top = car.pos.y + car.dimensions().y;
     if (p.y > car.pos.y - .9 && (landing ? top <= p.y + .46 : top > p.y))
@@ -3166,12 +3167,12 @@ double poleTop(const CityPage& city, const Quarter& block, V p, double radius, b
     }
     return best;
 }
-template <bool overhead = false> double probe(V p, double radius, bool landing) {
+template <bool overhead = false> double probe(V p, double radius, bool landing, const Fleet* fleet = nullptr) {
     const auto& a = page(p.x, p.z);
     double best = overhead ? 1.e6 : -1.e6;
     if constexpr (!overhead)
         for (auto b : a.docks)
-            best = std::max(best, b->probe(p, radius, landing));
+            best = std::max(best, b->probe(p, radius, landing, fleet));
     int bin = a.bucket(p.x, p.z);
     if (!a.spans.empty()) {
         for (auto k = a.heads[bin]; k;) {
@@ -3332,7 +3333,7 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
                     continue;
                 auto lot = quarter->lot(origin, n);
                 V q = p - lot.base;
-                parkedContact(best, *a.city, *quarter, n, origin, p, radius, landing);
+                parkedContact(best, *a.city, *quarter, n, origin, p, radius, landing, fleet);
                 if (b.graded() && std::abs(b.grade()) >= .169) {
                     EntrySteps steps(*quarter, n);
                     double d = q.Dot(steps.axis) - steps.wall;
@@ -3422,6 +3423,8 @@ template <bool overhead = false> double probe(V p, double radius, bool landing) 
                             continue;
                         if (f.kind == FixtureKind::Stop && d.y < 2.25 && std::abs(u) < 1.79 - radius &&
                             v * (f.quarter ? -1. : 1.) < .43 - radius)
+                            continue;
+                        if (f.kind == FixtureKind::Car && fleet && fleet->moved(f.pos))
                             continue;
                         double top = f.pos.y + box.y;
                         if (landing ? top <= p.y + .46 : top > p.y)
@@ -3558,7 +3561,7 @@ int districtCharger(V p, V& centre) {
     }
     return id;
 }
-bool inNewStreetFixture(V p, double radius) {
+bool inNewStreetFixture(V p, double radius, const Fleet* fleet) {
     auto& area = page(p.x, p.z);
     if (!area.city)
         return false;
@@ -3570,7 +3573,7 @@ bool inNewStreetFixture(V p, double radius) {
     // Check the actual solid, not just the outline of a newly occupied
     // lot. Pavements, courtyards and landings on the roof remain valid.
     if (area.city->added(bin) &&
-        (districtObstacle(p + V{0., .005, 0.}, 0.) || p.y + .32 < earthFloor(p.x, p.z)))
+        (districtObstacle(p + V{0., .005, 0.}, 0., fleet) || p.y + .32 < earthFloor(p.x, p.z)))
         return true;
     if (area.city->garden(bin)) {
         const Pocket square(*area.city, *block);
@@ -3589,7 +3592,7 @@ bool inNewStreetFixture(V p, double radius) {
             auto roof = block->lot(origin, n);
             V delta = p - roof.base;
             if (plot.highOffice() && delta.y <= roof.size.y + 5.14 &&
-                FittingContact::outside(delta, plot) <= 0. && districtObstacle(p + V{0., .005, 0.}, 0.))
+                FittingContact::outside(delta, plot) <= 0. && districtObstacle(p + V{0., .005, 0.}, 0., fleet))
                 return true;
             if (delta.y >= roof.size.y - .01 && delta.y < roof.size.y + 5. && RoofPlant::flatRoof(roof)) {
                 double above = RoofPlant::obstacle(roof, structure(roof), delta, radius);
@@ -3599,7 +3602,7 @@ bool inNewStreetFixture(V p, double radius) {
         }
         if (plot.storeys > 4)
             continue;
-        parkedContact(best, *area.city, *block, n, origin, p, radius, false);
+        parkedContact(best, *area.city, *block, n, origin, p, radius, false, fleet);
         if (best > p.y)
             return true;
         if (plot.storeys == 1)
@@ -3619,14 +3622,14 @@ bool inNewStreetFixture(V p, double radius) {
     }
     return false;
 }
-bool districtObstacle(V p, double r) {
-    return probe(p, r, false) > -1.e5;
+bool districtObstacle(V p, double r, const Fleet* fleet) {
+    return probe(p, r, false, fleet) > -1.e5;
 }
 double bridgeCeiling(V p, double radius) {
     return probe<true>(p, radius, false);
 }
-double districtSupport(V p) {
-    return probe(p, 0., true);
+double districtSupport(V p, const Fleet* fleet) {
+    return probe(p, 0., true, fleet);
 }
 } // namespace tide
 

@@ -1,4 +1,5 @@
 #include "Wharf.h"
+#include "Fleet.h"
 #include "Districts.h"
 #include <fstream>
 #include <stdexcept>
@@ -145,7 +146,7 @@ bool Berth::contact(V& centre, V& velocity, double angle, V size) const {
     }
     return touched;
 }
-double Berth::probe(V world, double r, bool landing) const {
+double Berth::probe(V world, double r, bool landing, const Fleet* fleet) const {
     const double voidLevel = -1.e6;
     if (!nearby(world.x, world.z, 166. + r) || (!landing && world.y > edge.y + 53.))
         return voidLevel;
@@ -202,7 +203,8 @@ double Berth::probe(V world, double r, bool landing) const {
         }
     }
     if (p.z > 37. - r) {
-        box(coach(), coachZ, 6.24, 1.34, 0., 3.11);
+        if (!fleet || !fleet->moved(point(coach(), coachZ), true))
+            box(coach(), coachZ, 6.24, 1.34, 0., 3.11);
         for (double x : {-101., 0., 101.})
             box(x, mastZ, .42, .42, 0., 31.51);
         if (p.z >= 46. - r && p.z <= 66. + r) {
