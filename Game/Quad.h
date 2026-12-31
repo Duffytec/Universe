@@ -1,5 +1,6 @@
 #pragma once
 #include "Orbit.h"
+#include "RideSetup.h"
 #include <iosfwd>
 namespace tide {
 struct Control;
@@ -61,7 +62,8 @@ struct Quad {
     static const char* label(Mode m);
     void start(const Pilot&);
     void select(Mode, const Pilot&);
-    void servo(const Control&, const Pilot&, double h, double t, double power, double clearance);
+    void servo(const Control&, const Pilot&, double h, double t, double power, double clearance,
+               const RideSetup& tune = {});
     void plant(const std::array<double, 4>& desired, double dt, double now);
     void save(std::ostream&) const;
     bool load(std::istream&);

@@ -145,9 +145,14 @@ struct Drill {
     void update(const Game&, const Display&, double dt);
 };
 constexpr int vehicleChoice = 7660, vehicleGroup = 7690, vehiclePaint = 7700;
+constexpr int tunePosition = 7720;
 struct GarageMenu {
     bool active = false;
     int selected = 0, paint = -1;
+    Game::Setups draft{};
+    bool adjusting = false, edited = false;
+    int control = 0, factoryPaint = -1;
+    int controls() const { return selected == MotorSkin::Plant || selected == MotorSkin::Bike ? 3 : 4; }
     static constexpr int finishCount = 8;
     std::array<int, 3> recent{0, MotorSkin::Shuttle, MotorSkin::Count};
     double spin = 2.24, tilt = .272, magnify = 1.;
@@ -675,6 +680,7 @@ struct Hud {
     void drawWheel(const Game&, const Display&);
     void drawVehicles(const Game&, const Display&);
     void drawGarage(const Game&, const Display&);
+    void tuningPanel(const GarageMenu&, const MotorSkin&, const QuadProfile&);
     void drawField(const Game&, const View&, const Display&, const Stats&);
     void drawDrill(const Game&, const View&, const Display&);
     void drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats);

@@ -791,6 +791,8 @@ struct Game {
     // Select the physical platform in free exploration. Does not unlock or
     // debit a blueprint. Empty on success, otherwise keep the old vehicle.
     static constexpr int garageCount = MotorSkin::Count + Quad::Count;
+    using Setups = std::array<RideSetup, garageCount>;
+    Setups setups{};
     const char* chooseRide(int type, V colour = {});
     bool canBrowseGarage() const {
         return fieldView() && !onRock() && (!site() || alpine) && !sailing() && !work.pilot;

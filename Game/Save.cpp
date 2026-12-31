@@ -9,6 +9,42 @@
 #endif
 namespace tide {
 namespace fs = std::filesystem;
+namespace {
+void writeSetups(std::ostream& f, const Game::Setups& bank) {
+    int count = 0;
+    for (auto& tuning : bank)
+        count += tuning.changed();
+    f << "RESPONSE " << count << '\n';
+    for (int i = 0; i < Game::garageCount; ++i) {
+        if (!bank[i].changed())
+            continue;
+        f << i;
+        for (int value : bank[i].step)
+            f << ' ' << value;
+        f << '\n';
+    }
+}
+bool readSetups(std::istream& f, Game::Setups& bank) {
+    int count, id, prev = -1;
+    std::string tag;
+    if (!(f >> tag >> count) || tag != "RESPONSE" || count < 1 || count > Game::garageCount)
+        return false;
+    for (int i = 0; i < count; ++i) {
+        if (!(f >> id) || id <= prev || id >= Game::garageCount)
+            return false;
+        for (auto& k : bank[id].step) {
+            int x;
+            if (!(f >> x) || x < -RideSetup::zero || x > RideSetup::zero)
+                return false;
+            k = static_cast<int8_t>(x);
+        }
+        if (!bank[id].changed() || ((id == MotorSkin::Plant || id == MotorSkin::Bike) && bank[id].step[3]))
+            return false;
+        prev = id;
+    }
+    return true;
+}
+} // namespace
 bool Game::save(const fs::path& path, bool verify) const {
     auto tmp = path;
     tmp += ".tmp";
@@ -24,7 +60,9 @@ bool Game::save(const fs::path& path, bool verify) const {
                                 [](auto& w) { return w.surface < -45. || w.surface > 55.; });
     bool damaged =
         std::any_of(panels.begin(), panels.end(), [](const Bodywork& car) { return car.peak() != 0; });
-    int version = rain.active()                      ? 43
+    bool tuned = std::any_of(setups.begin(), setups.end(), [](const RideSetup& x) { return x.changed(); });
+    int version = tuned                              ? 44
+                  : rain.active()                    ? 43
                   : relay.recorded()                 ? 42
                   : traffic.fleet.customized()       ? 41
                   : !work.library.empty()            ? 40
@@ -114,6 +152,8 @@ bool Game::save(const fs::path& path, bool verify) const {
         relay.save(f);
     if (version >= 43)
         rain.save(f);
+    if (version >= 44)
+        writeSetups(f, setups);
     traffic.save(f);
     f << "MOTORS " << quad.stopped << '\n';
     f << "FIELD ";
@@ -238,7 +278,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 43))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 44))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -490,6 +530,8 @@ bool Game::load(const fs::path& path) {
     if (v >= 42 && !g.relay.load(f))
         return false;
     if (v >= 43 && !g.rain.load(f))
+        return false;
+    if (v >= 44 && !readSetups(f, g.setups))
         return false;
     if (v >= 23 && !g.traffic.load(f))
         return false;

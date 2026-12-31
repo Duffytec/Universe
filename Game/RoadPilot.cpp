@@ -641,7 +641,8 @@ Control RoadPilot::matchPace(const Game& g, Control cmd, double dt) {
     // tyres. Feed forward slope, rolling resistance and quadratic drag.
     // Integral action only corrects small steady errors, never saturates
     // during a long climb, a stopped queue or a driver's pass.
-    auto spec = g.roadSkin().drive();
+    auto skin = g.roadSkin();
+    auto spec = skin.drive().tuned(cmd.direct && g.freeDrive ? g.setups[skin.body()] : RideSetup{});
     double error = target - v;
     integral =
         state == Cruise && std::abs(error) < 1.3 ? std::clamp(integral + .71 * dt * error, -.38, .38) : 0.;
@@ -651,7 +652,7 @@ Control RoadPilot::matchPace(const Game& g, Control cmd, double dt) {
     if (accel < -.027)
         cmd.brake = std::min(1., -accel / 9.64);
     else if (accel > .015) {
-        double motor = std::min(spec.wheelTorque / g.runningGear().radius, 1000. * spec.kW / std::max(1., v));
+        double motor = spec.wheelForce(g.runningGear().radius, v);
         double power = cmd.sprint ? (cmd.direct ? 1.43 : 1.) : (cmd.direct ? .917 : .579);
         cmd.move = saturate(accel * spec.kg / (motor * power));
     }

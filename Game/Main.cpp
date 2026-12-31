@@ -27,7 +27,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 2188;
+constexpr int lastScene = 2197;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -232,6 +232,8 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 2189 && n <= 2197)
+        return scene(1796);
     if (n >= 2181 && n <= 2188) {
         g = scene(n == 2184 ? 1648 : 1564);
         g.kit.close();
@@ -5178,9 +5180,18 @@ struct Controller {
             } else if (k == GLFW_KEY_ENTER || k == GLFW_KEY_J) {
                 const auto former = game.car.pos;
                 const bool driving = game.roadSeat();
-                if (const char* reason = game.chooseRide(a.selected, a.finish())) {
+                const int current = driving                    ? game.roadSkin().body()
+                                    : game.mode == Mode::Drone ? int(game.quad.type) + MotorSkin::Count
+                                                               : -1;
+                bool keep = game.freeDrive && a.edited && a.selected == current && a.paint == a.factoryPaint;
+                if (const char* reason = keep ? nullptr : game.chooseRide(a.selected, a.finish())) {
                     a.notice = reason;
                 } else {
+                    if (a.edited) {
+                        game.setups = a.draft;
+                        ui.comfort = false;
+                        game.say("已应用直控调校    G 切换响应");
+                    }
                     a.active = false;
                     if (driving && game.roadSeat() && flat(former, game.car.pos) < .1) {
                         ui.scout.release();
@@ -9275,6 +9286,24 @@ int main(int argc, char** argv) {
                         r.sensor.pump();
                         r.stats.sensor.metres = r.sensor.range;
                         log << "Backing " << i << " range " << r.stats.sensor.metres << " m\n";
+                    }
+                    if (i >= 2189 && i <= 2197) {
+                        ui.title = ui.trial = false;
+                        auto& a = ui.garage;
+                        a.begin(g);
+                        constexpr int models[]{0, 7, 12, 10, 13, 14, 15, 16, 0};
+                        a.select(models[i - 2189]);
+                        a.adjusting = true;
+                        a.control = (i - 2189) % a.controls();
+                        if (i != 2197) {
+                            auto& map = a.draft[a.selected];
+                            map.step = {2, 1, 2, -2};
+                            if (a.controls() == 3)
+                                map.step[3] = 0;
+                            if (i == 2191)
+                                map.step = {3, 3, 0, 3};
+                            a.edited = true;
+                        }
                     }
                     if (i >= 1796 && i <= 1813) {
                         ui.title = false;

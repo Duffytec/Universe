@@ -643,6 +643,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                 "publish background surge and preserve camera");
         log<<"Async shoreline, cancel / resume and camera OK\n";
 #include "Garage.inl"
+#include "Calibration.inl"
 #include "Pick.inl"
 #include "RoverPick.inl"
         g=scene(1635);

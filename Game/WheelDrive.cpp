@@ -203,9 +203,13 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     auto& d = motion;
     bool rover = work.pilot != 0 || luna.landed;
     const auto gear = runningGear();
-    const auto spec = roadSkin().drive();
+    const auto skin = roadSkin();
     const bool direct = in.direct;
-    const bool tracked = !rover && roadSkin().plant();
+    const bool tracked = !rover && skin.plant();
+    // An automatic driver requests calibrated forces. The manual direct
+    // profile is restored as soon as a human takes the wheel.
+    const auto tuning = direct && freeDrive && !rover ? setups[skin.body()] : RideSetup{};
+    auto spec = skin.drive().tuned(tuning);
     const bool bike = cycling();
     const bool unrestricted = direct && !d.assist && !rover && !bike;
     d.handbrake = in.handbrake && !rover && !bike;
@@ -222,6 +226,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     double cg = luna.landed ? 1.07 : rover ? .60 : bike ? .835 : heavy ? 1.09 : .524;
     double command = std::clamp(in.strafe + in.turn, -1., 1.);
     double servo = direct ? (std::abs(command) > .01 ? 19.6 : 24.5) : (std::abs(command) > .01 ? 9.4 : 11.9);
+    servo *= tuning.rack();
     steering += (command - steering) * (1. - exp(-dt * servo));
     double steer = steering *
                    (rover    ? .635
@@ -236,7 +241,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
         double slide = smooth((std::abs(d.lateral) - 1.8) / 4.4);
         steer += (.588 * steering - steer) * slide;
     }
-    double rack = (direct ? (heavy ? 2.34 : 3.34) : 1.43) * dt;
+    double rack = (direct ? (heavy ? 2.34 : 3.34) : 1.43) * dt * tuning.rack();
     wheelAngle += std::clamp(steer - wheelAngle, -rack, rack);
     if (!rover && !bike)
         d.signals.advance(wheelAngle, velocity, in.indicator, dt);
@@ -294,11 +299,12 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     // power-limited; pedal input is a torque request, never a velocity.
     // Rolling resistance and aerodynamic load now find the terminal
     // speed. No forced cut at 34 m/s, including on a downhill grade.
-    const double torque = rover ? (luna.landed ? 142. : 101.) * 10.5 * .951 : spec.wheelTorque;
-    double kw = rover ? 57. : spec.kW;
+    if (rover) {
+        spec.wheelTorque = (luna.landed ? 142. : 101.) * 10.5 * .951;
+        spec.kW = 57.;
+    }
     const double overdrive = direct && in.sprint ? (rover ? 1.21 : 1.43) : 1.;
-    double cap =
-        std::min(torque * (1. + lowGear * 1.18) / radius, 1000. * kw / std::max(1., speed)) * overdrive;
+    double cap = spec.wheelForce(radius, speed, lowGear) * overdrive;
     double pedal = in.sprint ? 1. : direct ? .917 : .579;
     if (in.move < 0.)
         pedal *= direct ? .715 : .71;
@@ -337,7 +343,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     double frontShare = std::clamp(b / base - cg * longG / base, .22, .79);
     // A pedal change does not instantaneously reverse the axle torques.
     const bool retarding = d.drive * u < 0. || ((braking || coast) && speed < .001);
-    double driveShare = retarding ? (coast ? .49 : .616) : bike ? 0. : .435;
+    double driveShare = retarding ? (coast ? .49 : .616) : bike ? 0. : tuning.forward();
     double traction = mass * d.drive;
     const double transfer = bike ? 0. : std::clamp(cg * lateralG / track, -.8, .8);
     double axleScale = rover ? 2. / 3. : 1.;
@@ -374,8 +380,8 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
             cap *= 1. + .45 * hold * (1. - lowGear);
         }
         sum = tracks(d, normal / std::max(1.e-6, total), track, .5 * base, mu, u, v, r, aim, inertia, traction,
-                     cap * power, kw * 1000. * overdrive * power, braking || (coast && !pivot && speed > .14),
-                     dt);
+                     cap * power, spec.kW * 1000. * overdrive * power,
+                     braking || (coast && !pivot && speed > .14), dt);
     } else
         for (int i = 0; i < n; i += stride) {
             auto& w = d.tyres[i];

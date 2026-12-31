@@ -193,7 +193,8 @@ void Game::switchMotors() {
     } else
         say("落地停稳后按 G 停桨");
 }
-void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, double power, double clearance) {
+void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, double power, double clearance,
+                 const RideSetup& tune) {
     if (stopped) {
         collective = 0.;
         plant({}, dt, now);
@@ -203,19 +204,21 @@ void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, d
     V stick = clip({in.move, 0., in.strafe}, 1.);
     V target;
     if (mode == Rates) {
-        const double rate = in.sprint ? 6.2 : 3.43;
+        const double rate = (in.sprint ? 6.2 : 3.43) * tune.rates();
         target = {-stick.x * rate, limit(-3.1 * (in.turn + in.roll) - wrap(heading - drone.yaw) * 6., 3.45),
                   -stick.z * rate};
     } else {
         double lean = in.direct ? (in.sprint ? (craft.measured ? .89 : 1.064) : .641) : in.sprint ? .689 : .383;
+        lean = std::min(lean * tune.lean(), 1.19);
         V slope = stick * (-lean);
         if (mode == Height) {
             // X2 targets its published 40 km/h maximum, while heavier
             // and lighter frames have separate drag feed-forward. Motors
             // tilt the craft and brake it. Angle and Rates bypass this loop.
-            V targetVelocity = stick * (in.direct   ? (in.sprint ? craft.dash() : craft.sprint)
-                                        : in.sprint ? craft.sprint
-                                                    : craft.cruise);
+            V targetVelocity = stick * tune.horizontal() *
+                               (in.direct   ? (in.sprint ? craft.dash() : craft.sprint)
+                                : in.sprint ? craft.sprint
+                                            : craft.cruise);
             V current = {velocity.Dot(forward(heading)), 0., velocity.Dot(right(heading))};
             auto feed = [&](double v, double k, double c) {
                 return v * (k + c * std::abs(v)) * .918 / craft.weight;
@@ -236,7 +239,7 @@ void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, d
     double supply = 1. - .116 * (1. - smooth(power / 19.));
     double maximum = 4. * craft.thrust(craft.maxSpeed * supply);
     if (mode == Height) {
-        double vz = in.lift * (in.lift > 0. ? craft.climb : craft.descend) *
+        double vz = in.lift * tune.vertical() * (in.lift > 0. ? craft.climb : craft.descend) *
                     (in.direct ? (in.sprint ? 1.85 : 1.29) : 1.);
         // The local altimeter can soften a commanded descent. It never
         // selects a target, steers laterally, or retards the other modes.
@@ -411,6 +414,7 @@ void upperContact(Quad& d, V& p, V previous) {
 void Game::flyQuad(const Control& in, double dt) {
     auto& d = quad;
     const auto& craft = d.spec();
+    const auto tune = freeDrive && in.direct ? setups[MotorSkin::Count + int(d.type)] : RideSetup{};
     const double spanScale = craft.radius / Quad::standard().radius;
     if (!d.live)
         d.start(drone);
@@ -444,7 +448,7 @@ void Game::flyQuad(const Control& in, double dt) {
         } else
             d.boost = {};
         d.servo(in, drone, h, proper - dt + (k + 1) * h, droneCharge,
-                surface >= wave ? range - craft.skids : 1.e6);
+                surface >= wave ? range - craft.skids : 1.e6, tune);
         V travel = (previous + d.velocity) * (.5 * h);
         drone.pos.y += travel.y;
         moveSurface(drone.pos, travel, Mode::Drone);

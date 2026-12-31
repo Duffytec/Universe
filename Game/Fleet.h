@@ -1,6 +1,7 @@
 #pragma once
 #include "Basis.h"
 #include "Bodywork.h"
+#include "RideSetup.h"
 #include <iosfwd>
 
 namespace tide {
@@ -66,6 +67,14 @@ struct Indicators {
 struct DriveSpec {
     // Gameplay parameters for the converted EVs, not manufacturer ratings.
     double kg, kW, wheelTorque, aero;
+    DriveSpec tuned(const RideSetup& map) const {
+        return {kg, kW * map.power(), wheelTorque * map.torque(), aero};
+    }
+    // Force at the contact patch before tyre saturation. Shared by the
+    // drive, cruise controller and the curve shown on the workbench.
+    double wheelForce(double radius, double speed, double lowGear = 0.) const {
+        return std::min(wheelTorque * (1. + lowGear * 1.18) / radius, 1000. * kW / std::max(1., speed));
+    }
 };
 struct MotorSkin {
     MotorID key;
