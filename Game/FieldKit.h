@@ -10,7 +10,25 @@ struct FieldKit {
     int mount = 0;
     double zoom = 1., yaw = -.41, tilt = .34, distance = 17.;
     bool hold = false;
-    uint64_t capture = 0;
+    uint64_t capture = 0, panorama = 0;
+    void survey(uint64_t id) {
+        *this = {};
+        mode = Cloud;
+        mount = 1;
+        hold = true;
+        panorama = id;
+        tilt = .83;
+        distance = 36.;
+    }
+    void live() {
+        if (panorama) {
+            yaw = -.41;
+            tilt = .34;
+            distance = 17.;
+        }
+        hold = false;
+        panorama = 0;
+    }
     bool lidar() const { return mode == Sweep || mode == Cloud; }
     void close() { *this = {}; }
     void cycle(bool scan) {
@@ -18,7 +36,7 @@ struct FieldKit {
             mode = mode == Cloud ? Off : mode == Sweep ? Cloud : Sweep;
         else
             mode = mode == Depth ? Off : mode == LowLight ? Depth : mode == Colour ? LowLight : Colour;
-        hold = false;
+        live();
         if (mode == Off)
             close();
     }

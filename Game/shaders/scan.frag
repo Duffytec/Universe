@@ -5,11 +5,14 @@ in vec2 uv;
 layout(location=0) out uvec4 sample4;
 uniform sampler2D image,depthMap;
 uniform vec2 slope;
+uniform int panorama;
 
 // Uniform azimuth/elevation beams. Every accepted return carries its
 // original pixel, axial depth in 1/256 m and RGB565. Zero depth is a miss.
 void main() {
     vec2 angle=(2.*uv-1.)*atan(slope);
+    // Only the common vertical field of all four 90 degree quadrants.
+    if (panorama!=0) angle.y=(uv.y-.5)*1.0471975512;
     float ca=cos(angle.x);
     vec2 p=vec2(sin(angle.x),tan(angle.y))/(ca*slope);
     sample4=uvec4(0u);

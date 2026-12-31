@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1693;
+constexpr int lastScene = 1698;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -211,6 +211,22 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1694 && n <= 1698) {
+        g = scene(n == 1694 ? 1564 : n == 1695 ? 1648 : n == 1696 ? 1652 : n == 1697 ? 1566 : 1661);
+        g.kit.survey(20000 + n);
+        if (n == 1695) {
+            g.kit.tilt = 1.21;
+            g.kit.distance = 165.;
+        }
+        if (n == 1696)
+            g.kit.distance = 51.;
+        if (n == 1697) {
+            g.kit.yaw = 1.18;
+            g.kit.tilt = .64;
+        }
+        g.toastTime = 0.;
+        return g;
+    }
     if (n == 1693)
         return scene(1564);
     if (n >= 1687 && n <= 1692) {
@@ -4705,8 +4721,8 @@ struct Controller {
                 cursor();
             return;
         }
-        if (ui.trial && runningExercise == int(Exercise::Swell) && game.phase == Phase::Ground &&
-            game.system == 1 && k >= GLFW_KEY_1 && k <= GLFW_KEY_4) {
+        if (!game.sensing() && ui.trial && runningExercise == int(Exercise::Swell) &&
+            game.phase == Phase::Ground && game.system == 1 && k >= GLFW_KEY_1 && k <= GLFW_KEY_4) {
             game = Game{};
             if (k == GLFW_KEY_3)
                 startExercise(game, Exercise::Swell);
@@ -4718,6 +4734,14 @@ struct Controller {
         }
         if (game.fieldView() && !ui.guided) {
             auto& kit = game.kit;
+            if (k == GLFW_KEY_4) {
+                if (kit.panorama)
+                    kit.live();
+                else
+                    kit.survey(++shutters);
+                focusMotor = {};
+                return;
+            }
             if (k == GLFW_KEY_5 || k == GLFW_KEY_6) {
                 kit.cycle(k == GLFW_KEY_5);
                 focusMotor = {};
@@ -4729,7 +4753,7 @@ struct Controller {
                     return;
                 }
                 if (k == GLFW_KEY_7) {
-                    kit.hold = false;
+                    kit.live();
                     kit.mount = (kit.mount + 1) % 4;
                     return;
                 }
@@ -4738,7 +4762,16 @@ struct Controller {
                     return;
                 }
                 if (k == GLFW_KEY_9 && kit.mode == FieldKit::Cloud) {
-                    kit.hold = !kit.hold;
+                    if (kit.hold)
+                        kit.live();
+                    else
+                        kit.hold = true;
+                    return;
+                }
+                if (k == GLFW_KEY_X && kit.panorama) {
+                    kit.yaw = -.41;
+                    kit.tilt = .83;
+                    kit.distance = 36.;
                     return;
                 }
                 if (kit.hold && k != GLFW_KEY_F1)
@@ -5736,7 +5769,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             last = glfwGetTime();
             continue;
         }
-        if (!app.menu() && app.game.sensing() && app.game.kit.hold && !app.ui.stick.enabled)
+        if (!app.menu() && app.game.sensing() && r.sensor.frozen(app.game) && !app.ui.stick.enabled)
             glfwWaitEventsTimeout(.06);
         else if (app.tourOpen() && !app.repaintTour && !app.ui.stick.enabled)
             glfwWaitEventsTimeout(.095);
@@ -7374,6 +7407,9 @@ int main(int argc, char** argv) {
                         r.moonMesh.prepare(true, true);
                     if (g.onMoon() || g.flight.lunar || i == 269)
                         r.lunarTiles.update(true, true);
+                    if (g.kit.panorama)
+                        for (int step = 0; step < 4 && !r.sensor.frozen(g); ++step)
+                            r.draw(g, width, height);
                     r.draw(g, width, height, home ? &opening : nullptr);
                     hud.synchronous = true;
                     hud.render(g, cat, ui, r.stats, width, height);

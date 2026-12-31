@@ -75,7 +75,7 @@ struct View {
     bool project(V p, double& x, double& y) const;
 };
 struct Reading {
-    int beams = 0, rings = 0;
+    int beams = 0, rings = 0, panels = 0;
     double metres = -1.;
     enum Export { Idle, Writing, Saved, Failed } status = Idle;
 };
@@ -114,6 +114,10 @@ struct Render {
             V pos, right, up, forward;
             double sx = 0., sy = 0., earth = 0., proper = 0., floor = 0.;
             int width = 0, height = 0, beams = 0, rings = 0, site = 0, mount = 0;
+            uint64_t panorama = 0;
+            int captured = 0;
+            int views() const { return panorama ? 4 : 1; }
+            bool complete() const { return captured == views(); }
         } frame;
         struct Readback {
             GLsync fence = nullptr;
@@ -143,6 +147,10 @@ struct Render {
         void sample(const Game&, const View&, const TargetBuffer&, Stats&, bool, GLuint);
         void draw(const Game&, const View&, const TargetBuffer&, Stats&, int w, int h, GLuint blank,
                   bool still);
+        bool frozen(const Game& g) const {
+            return g.kit.mode == FieldKit::Cloud && g.kit.hold && points && frame.panorama == g.kit.panorama &&
+                   frame.site == g.site() && frame.proper == g.proper && frame.complete();
+        }
         void exportFrame(const TargetBuffer&, bool);
         void pump(bool finish = false);
         void release();

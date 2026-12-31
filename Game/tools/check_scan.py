@@ -38,7 +38,28 @@ def check(folder):
                 raise ValueError("Camera axes are not orthonormal")
     stride = (3 * width + 3) & ~3
     error = colour = 0
+    views = int(details.get("views", [1])[0])
+    if views not in (1, 4) or (views == 4 and image):
+        raise ValueError("Unexpected camera layout")
+    sides = [0] * views
     for x, y, z, r, g, b in struct.iter_unpack("<fffBBB", points):
+        if views == 4:
+            # Transform from the common frame into the matching lens.
+            # PLY uses the graphics convention with the front along -Z.
+            if abs(x) > abs(z):
+                if x > 0:
+                    x, z = z, -x
+                    sides[1] += 1
+                else:
+                    x, z = -z, x
+                    sides[3] += 1
+            elif z > 0:
+                x, z = -x, -z
+                sides[2] += 1
+            else:
+                sides[0] += 1
+            if abs(math.atan2(y, math.hypot(x, z))) > math.pi / 6 + 2 / height:
+                raise ValueError("Beam outside survey elevation")
         if not -248.0 <= z < 0.0 or not 0.294 < math.hypot(x, y, z) < 248.14:
             raise ValueError("Invalid point range")
         u, v = cx - fx * x / z, cy + fy * y / z
@@ -55,6 +76,8 @@ def check(folder):
     print(f"{n:,} points, {width} x {height}, max reprojection error {error:.7f} px")
     if image:
         print(f"Max RGB channel error {colour} / 255")
+    if views == 4:
+        print("Front, right, rear and left returns", *sides)
     return n
 
 

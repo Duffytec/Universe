@@ -2297,8 +2297,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     if (!instruments) {
         if (sensor.points)
             sensor.release();
-    } else if (g.kit.hold && g.kit.mode == FieldKit::Cloud && sensor.points && sensor.frame.site == g.site() &&
-               sensor.frame.proper == g.proper) {
+    } else if (sensor.frozen(g)) {
         // Inspection is paused. Rotate the stored samples alone, leaving
         // terrain generation, physics, city uploads and lighting idle.
         stats.calls = stats.visible = stats.total = stats.terrainPatches = stats.selectedFaces =
@@ -2312,6 +2311,20 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         return;
     }
     int w = std::max(1, int(width * stats.scale)), h = std::max(1, int(height * stats.scale));
+    if (instruments && g.kit.panorama) {
+        // Acquire one quadrant per normal frame, all at the same world time.
+        // A resize mid-sweep restarts it to keep the four calibrations identical.
+        auto& seen = sensor.frame;
+        if (seen.panorama != g.kit.panorama || seen.width != w || seen.height != h || seen.proper != g.proper ||
+            seen.site != g.site())
+            sensor.release();
+        double yaw = g.active().yaw + seen.captured * (pi * .5);
+        v.x = right(yaw);
+        v.z = forward(yaw);
+        v.y = {0., 1., 0.};
+        v.sx = v.sy = 1.;
+        v.nx = v.ny = std::sqrt(2.);
+    }
     int dim = stats.quality == 2 ? 2048 : stats.quality ? 1024 : 512;
     selectSky(g, v.sy / h);
     primary.resize(w, h, false, true);
@@ -3056,7 +3069,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     glViewport(0, 0, width, height);
     glDisable(GL_DEPTH_TEST);
     mark(GpuMarkers::Overlay);
-    sensor.sample(g, v, primary, stats, instruments, blank);
+    if (!instruments || !g.kit.panorama)
+        sensor.sample(g, v, primary, stats, instruments, blank);
     if (instruments) {
         sensor.draw(g, v, primary, stats, width, height, blank, still);
         mark(GpuMarkers::Post);

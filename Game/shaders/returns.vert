@@ -5,7 +5,7 @@ uniform vec2 source,slope,tangent;
 uniform float density,time;
 uniform mat3 view;
 uniform vec3 eye;
-uniform int mode;
+uniform int mode,rows;
 out vec3 signal;
 void main(){
     ivec2 sz=textureSize(rays,0);
@@ -17,6 +17,12 @@ void main(){
     if(raw.z==0u)return;
     vec2 projected=(vec2(raw.xy)+.5)*2./source-1.;
     vec3 point=vec3(projected*slope,1.)*(float(raw.z)/256.);
+    // Quadrants share the same optical centre. Rotate in the
+    // front frame by exact quarter turns, as in the PLY encoder.
+    int face=at.y/rows;
+    if(face==1)point.xz=vec2(point.z,-point.x);
+    if(face==2)point.xz=-point.xz;
+    if(face==3)point.xz=vec2(-point.z,point.x);
     vec3 offset=point-eye;
     vec3 clip=offset*view;
     if(clip.z<.18)return;
@@ -29,7 +35,7 @@ void main(){
     tint=mix(tint,vec3(.12,.73,1.),smoothstep(15.,36.,r));
     tint=mix(tint,vec3(.42,.49,1.),smoothstep(36.,94.,r));
     float band=fract(float(at.x)/float(sz.x)-time*.39);
-    float flash=1.-smoothstep(.0,.043,band);
+    float flash=sz.y>rows?.0:1.-smoothstep(.0,.043,band);
     bool cloud=mode==2;
     float coverage=cloud?clamp((r+3.5)/clip.z,.43,1.68):.92;
     gl_PointSize=clamp(density*(cloud?.411:.235)*coverage,1.22,5.1)+flash*.74;

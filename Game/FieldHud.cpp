@@ -29,8 +29,11 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
     haze(81, 38, 217, 87, .77);
     haze(width - 88, 44, 204, 89, .72);
     dot(left + 3., 45., 3.4, accent);
-    label(channels[k.mode], left + 17., 44., 18., white);
-    label(k.hold ? "已定格" : mounts[k.mount], left + 110., 45., 14., accent);
+    label(k.panorama ? "环扫点云" : channels[k.mode], left + 17., 44., 18., white);
+    if (k.panorama)
+        label(format("%d°", info.panels * 90), left + 110., 45., 15., accent);
+    else
+        label(k.hold ? "已定格" : mounts[k.mount], left + 110., 45., 14., accent);
     if (points) {
         label(format("%d  x  %d", info.beams, info.rings), width - left, 42., 17., white, 1.);
         label("248 m", width - left, 65., 13., muted, 1.);
@@ -120,7 +123,10 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
                   : depth                      ? "返回"
                   : k.mode == FieldKit::Colour ? "微光"
                                                : "深度");
-    x = cloud ? hint(x, "9", k.hold ? "继续" : "定格") : hint(x, "7", "机位");
+    if (!k.panorama)
+        x = cloud ? hint(x, "9", k.hold ? "继续" : "定格") : hint(x, "7", "机位");
+    if (points)
+        x = hint(x, "4", k.panorama ? "实时" : "环扫");
     x = hint(x, "8", "采集");
     label(cloud ? "鼠标旋转    滚轮缩放" : "滚轮变焦    Esc 返回", x, bottom, 13.5, muted);
     if (!cloud && !autoDrive && stats.vehicle && g.canTransfer() && g.toastTime <= 0. &&

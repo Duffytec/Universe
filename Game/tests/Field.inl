@@ -64,6 +64,71 @@
     press(GLFW_KEY_9);
     press(GLFW_KEY_5);
     require(!g.sensing() && !r.sensor.fb && !r.sensor.points, "release scanner");
+    press(GLFW_KEY_4);
+    auto scan = r.sensor.frame;
+    double epoch = g.proper;
+    require(scan.panorama && g.kit.hold && scan.captured == 1 && scan.views() == 4 && scan.sx == 1. &&
+                scan.sy == 1. && !r.sensor.frozen(g),
+            "ring start over live view");
+    std::vector<uint16_t> packed(size_t(scan.rings) * scan.beams * scan.views() * 4);
+    std::vector<float> localDepth(size_t(scan.width) * scan.height);
+    require(packed.size() * 2 <= 2 * 1024 * 1024, "survey budget");
+    int all = 0;
+    log << "360 survey";
+    for (int side = 0; side < 4; ++side) {
+        if (side == 1)
+            press(GLFW_KEY_8);
+        else if (side)
+            paint();
+        app.advance({});
+        require(g.proper == epoch && r.sensor.frame.captured == side + 1 && r.sensor.frozen(g) == (side == 3) &&
+                    r.stats.sensor.panels == side + 1,
+                "one quadrant per frame");
+        if (side < 3)
+            require(!r.sensor.photo.fence, "partial survey exported");
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, r.sensor.points);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, packed.data());
+        glBindTexture(GL_TEXTURE_2D, r.primary.depth);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, GL_FLOAT, localDepth.data());
+        glBindTexture(GL_TEXTURE_2D, 0);
+        int good = 0;
+        size_t stride = packed.size() / 4;
+        for (size_t j = side * stride; j < (side + 1) * stride; j += 4) {
+            if (!packed[j + 2])
+                continue;
+            int x = packed[j], y = packed[j + 1];
+            require(x < scan.width && y < scan.height, "survey sample address");
+            double z = packed[j + 2] / 256., d = localDepth[size_t(y) * scan.width + x];
+            double truth = .08 / (1. - d * (1. - .08 / 32768.));
+            require(std::abs(z - truth) < .0021 + .0000014 * z * z, "quadrant uses current ranged pixel");
+            ++good;
+        }
+        require(good > scan.beams * scan.rings / 5, "empty angular sector");
+        log << " " << good;
+        all += good;
+    }
+    r.sensor.pump(true);
+    require(r.sensor.result == Reading::Saved, "survey shutter");
+    bool joined = false;
+    for (auto& file : fs::directory_iterator(captures)) {
+        if (file.path() == shot || !file.is_directory())
+            continue;
+        auto dir = file.path();
+        std::ifstream in(dir / "calibration.txt");
+        std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (data.find("views 4") != std::string::npos &&
+            data.find("returns " + std::to_string(all) + "\n") != std::string::npos)
+            joined = !fs::exists(dir / "camera.bmp") && fs::file_size(dir / "cloud.ply") >= 15 * size_t(all);
+    }
+    require(joined, "all sectors share a single calibrated PLY");
+    paint();
+    require(r.stats.calls == 2 && r.stats.visible == 0, "frozen ring bypasses scene");
+    log << ", total " << all << " in " << packed.size() * 2 << " bytes, held draw calls " << r.stats.calls
+        << "\n";
+    press(GLFW_KEY_4);
+    require(!g.kit.hold && !g.kit.panorama && r.sensor.frame.views() == 1, "live after survey");
+    press(GLFW_KEY_0);
     auto savedQuality = r.stats.quality;
     for (int q : {0, 1, 2}) {
         r.stats.quality = q;
