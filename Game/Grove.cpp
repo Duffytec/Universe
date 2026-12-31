@@ -1,6 +1,6 @@
 #include "ArtInput.h"
 #include "Render.h"
-#include "BlockTexture.h"
+#include "TextureUpload.h"
 #include <fstream>
 #include <stdexcept>
 
@@ -19,7 +19,7 @@ void Grove::init(const fs::path& data, bool compressed) {
     glGenBuffers(5, groups);
     glGenBuffers(4, geometry);
     glGenBuffers(4, faces);
-    std::vector<uint8_t> scratch, expanded;
+    std::vector<uint8_t> scratch;
     for (int i = 0; i < 5; ++i) {
         glBindVertexArray(vao[i]);
         glBindBuffer(GL_ARRAY_BUFFER, groups[i]);
@@ -66,6 +66,7 @@ void Grove::init(const fs::path& data, bool compressed) {
         for (int j = 0; j < 4; ++j)
             rects[i + j] = crop[i + j] / 192.f;
     }
+    TextureUpload upload;
     glGenTextures(2, textures);
     for (int i = 0; i < 2; ++i) {
         int n = i ? 192 : 512, layers = i ? 63 : 5;
@@ -76,19 +77,8 @@ void Grove::init(const fs::path& data, bool compressed) {
         glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        for (int level = 0; n; n /= 2, ++level) {
-            int pitch = (n + 3) & ~3;
-            scratch.resize(pitch * pitch * layers);
-            read(scratch.data(), scratch.size());
-            if (compressed)
-                glCompressedTexImage3D(target, level, GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, n, n, layers, 0,
-                                       GLsizei(scratch.size()), scratch.data());
-            else {
-                unpackBlocks<true>(expanded, scratch.data(), n, layers);
-                glTexImage3D(target, level, GL_RGBA8, n, n, layers, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                             expanded.data());
-            }
-        }
+        for (int level = 0; n; n /= 2, ++level)
+            upload.load(file, compressed ? GL_COMPRESSED_RGBA_S3TC_DXT5_EXT : GL_RGBA8, level, n, layers);
     }
     if (file.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Unexpected bytes in grove.bin");

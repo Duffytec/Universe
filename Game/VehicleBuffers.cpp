@@ -1,7 +1,7 @@
 #include "ArtInput.h"
 #include "Render.h"
 #include "Signs.h"
-#include "BlockTexture.h"
+#include "TextureUpload.h"
 #include "Stock.h"
 #include <fstream>
 #include <cstring>
@@ -32,7 +32,7 @@ void Render::loadWalls(const fs::path& assets) {
     board.seekg(places, std::ios_base::cur);
     constexpr GLenum array = GL_TEXTURE_2D_ARRAY;
     glGenTextures(2, masonry);
-    std::vector<uint8_t> blocks, expanded;
+    TextureUpload upload;
     for (int channel = 0; channel < 2; ++channel) {
         glActiveTexture(GL_TEXTURE8 + channel);
         glBindTexture(array, masonry[channel]);
@@ -42,38 +42,18 @@ void Render::loadWalls(const fs::path& assets) {
             glTexParameterf(array, GL_TEXTURE_MAX_ANISOTROPY_EXT, 4.f);
         const int layers = int(header[0] + Signs::titles);
         for (int side = int(header[1 + channel]), mip = 0; side; side >>= 1, ++mip) {
-            int width = std::max(4, side);
-            size_t slice = size_t(width) * width / 2;
-            size_t walls = slice * header[0], shopBytes = slice * Signs::titles;
-            blocks.resize(walls + shopBytes);
-            if (!input.read(reinterpret_cast<char*>(blocks.data()), std::streamsize(walls)))
-                throw std::runtime_error("Short wall mip");
-            if (channel)
-                Signs::expand(shops, blocks.data() + walls, shopBytes);
-            else if (!shops.read(reinterpret_cast<char*>(blocks.data() + walls), std::streamsize(shopBytes)))
-                throw std::runtime_error("Short shop elevation mip");
             const auto depth = layers + (channel ? int(Signs::sheets + finishes) : 0);
+            upload.level(channel   ? GL_COMPRESSED_RED_RGTC1
+                         : useDxt1 ? GL_COMPRESSED_RGB_S3TC_DXT1_EXT
+                                   : GL_RGB8,
+                         mip, side, depth);
+            upload.read(input, header[0]);
             if (channel) {
-                const size_t offset = blocks.size(), extra = size_t(width) * width * Signs::sheets / 2;
-                blocks.resize(offset + extra + slice * finishes);
-                Signs::expand(board, blocks.data() + offset, extra);
-                if (!roofs.read(reinterpret_cast<char*>(blocks.data() + offset + extra),
-                                std::streamsize(slice * finishes)))
-                    throw std::runtime_error("Short roof material mip");
-            }
-            if (channel || useDxt1)
-                glCompressedTexImage3D(array, mip,
-                                       channel ? GL_COMPRESSED_RED_RGTC1 : GL_COMPRESSED_RGB_S3TC_DXT1_EXT,
-                                       side, side, depth, 0, GLsizei(blocks.size()), blocks.data());
-            else {
-                unpackBlocks(expanded, blocks.data(), side, layers);
-                GLint old;
-                glGetIntegerv(GL_UNPACK_ALIGNMENT, &old);
-                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                glTexImage3D(array, mip, GL_RGB8, side, side, layers, 0, GL_RGB, GL_UNSIGNED_BYTE,
-                             expanded.data());
-                glPixelStorei(GL_UNPACK_ALIGNMENT, old);
-            }
+                upload.masked(shops, Signs::titles, Signs::expand);
+                upload.masked(board, Signs::sheets, Signs::expand);
+                upload.read(roofs, finishes);
+            } else
+                upload.read(shops, Signs::titles);
         }
     }
     if (input.peek() != std::char_traits<char>::eof())
@@ -212,9 +192,6 @@ void Render::loadVehicles(const fs::path& assets) {
         if (!ok)
             throw std::runtime_error("Missing or invalid vehicles.bin");
     };
-    auto read = [&](void* data, size_t n) {
-        expect(bool(input.read(static_cast<char*>(data), std::streamsize(n))));
-    };
     stockmesh::Reader depot;
     depot.open(input);
     expect(depot.file.count == FirstDesign - firstVehicle);
@@ -264,24 +241,11 @@ void Render::loadVehicles(const fs::path& assets) {
     glTexParameteri(array, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     if (GLEW_EXT_texture_filter_anisotropic)
         glTexParameterf(array, GL_TEXTURE_MAX_ANISOTROPY_EXT, 4.f);
-    GLint alignment = 4;
-    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    std::vector<uint8_t> expanded;
-    for (int mip = 0; side; side >>= 1, mip++) {
-        auto size = std::max(side, 4u);
-        buffer.resize(size * size * layers / 2);
-        read(buffer.data(), buffer.size());
-        if (useDxt1)
-            glCompressedTexImage3D(array, mip, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, side, side, layers, 0,
-                                   GLsizei(buffer.size()), buffer.data());
-        else {
-            unpackBlocks(expanded, buffer.data(), int(side), int(layers));
-            glTexImage3D(array, mip, GL_RGB8, side, side, layers, 0, GL_RGB, GL_UNSIGNED_BYTE, expanded.data());
-        }
-    }
+    depot = {};
+    TextureUpload upload;
+    for (int mip = 0; side; side >>= 1, ++mip)
+        upload.load(input, useDxt1 ? GL_COMPRESSED_RGB_S3TC_DXT1_EXT : GL_RGB8, mip, int(side), int(layers));
     expect(input.peek() == std::char_traits<char>::eof());
-    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
     glActiveTexture(GL_TEXTURE0);
     checkGL("vehicle meshes");
 }

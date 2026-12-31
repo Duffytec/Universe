@@ -1,7 +1,7 @@
 #include "ArtInput.h"
 #include "Render.h"
 #include "RearLens.h"
-#include "BlockTexture.h"
+#include "TextureUpload.h"
 #include "NightStreets.h"
 #include "StreetSight.h"
 #include "Suburbs.h"
@@ -588,10 +588,7 @@ void Render::surfaceMaterials(const fs::path& assets) {
     if (!file.read(head, 8) || std::string(head, 8) != "FTSOIL02")
         throw std::runtime_error("Missing surface layers");
     glGenTextures(2, soil);
-    GLint unpack;
-    glGetIntegerv(GL_UNPACK_ALIGNMENT, &unpack);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    std::vector<uint8_t> data, expanded;
+    TextureUpload upload;
     for (int channel = 0; channel < 2; ++channel) {
         glActiveTexture(GL_TEXTURE13 + channel);
         glBindTexture(surface, soil[channel]);
@@ -600,23 +597,14 @@ void Render::surfaceMaterials(const fs::path& assets) {
         if (GLEW_EXT_texture_filter_anisotropic)
             glTexParameterf(surface, GL_TEXTURE_MAX_ANISOTROPY_EXT, 2.f);
         for (int lod = 0; lod < 10; ++lod) {
-            const int n = 512 >> lod, side = std::max(n, 4);
-            const int bytes = side * side * layers / (channel ? 1 : 2);
-            data.resize(bytes);
-            if (!file.read(reinterpret_cast<char*>(data.data()), bytes))
-                throw std::runtime_error("Incomplete surface materials");
-            if (channel || useDxt1) {
-                const auto format = channel ? GL_COMPRESSED_RG_RGTC2 : GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
-                glCompressedTexImage3D(surface, lod, format, n, n, layers, 0, bytes, data.data());
-            } else {
-                unpackBlocks(expanded, data.data(), n, layers);
-                glTexImage3D(surface, lod, GL_RGB8, n, n, layers, 0, GL_RGB, GL_UNSIGNED_BYTE, expanded.data());
-            }
+            auto storage = channel   ? GL_COMPRESSED_RG_RGTC2
+                           : useDxt1 ? GL_COMPRESSED_RGB_S3TC_DXT1_EXT
+                                     : GL_RGB8;
+            upload.load(file, storage, lod, 512 >> lod, layers);
         }
     }
     if (file.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Unexpected surface material data");
-    glPixelStorei(GL_UNPACK_ALIGNMENT, unpack);
     glActiveTexture(GL_TEXTURE0);
     checkGL("surface materials");
 }
@@ -2588,7 +2576,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     View v(g, width, height, camera);
     const bool instruments = !camera && g.sensing();
     sensor.pump();
-    stats.sensor = {};
+    stats.sensor = Reading{};
     stats.lightSources = 0;
     if (!instruments) {
         if (sensor.points)
