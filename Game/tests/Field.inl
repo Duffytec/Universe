@@ -57,7 +57,9 @@
             "inspect without rerender");
     double yaw = g.kit.yaw;
     app.first = false;
+    app.click(GLFW_PRESS);
     app.mouse(app.lastX + 68., app.lastY + 13.);
+    app.click(GLFW_RELEASE);
     g.kit.magnify(3.);
     paint();
     require(g.kit.yaw != yaw && g.kit.distance < 15. && r.stats.calls == 2, "orbit point cloud");
@@ -126,6 +128,80 @@
     require(r.stats.calls == 2 && r.stats.visible == 0, "frozen ring bypasses scene");
     log << ", total " << all << " in " << packed.size() * 2 << " bytes, held draw calls " << r.stats.calls
         << "\n";
+    {
+        // Select two real angular samples through native window coordinates.
+        // Verify that the GPU returns a member of the sampled point set, not
+        // a distance reconstructed from a distant surface under the mouse.
+        auto& k = g.kit;
+        double a = k.yaw, b = k.tilt;
+        V rAxis{cos(a), 0., -sin(a)}, up{sin(a) * sin(b), cos(b), cos(a) * sin(b)};
+        V ahead{sin(a) * cos(b), -sin(b), cos(a) * cos(b)};
+        auto vertex = [&](size_t j) {
+            double z = packed[j + 2] / 256.;
+            double x = ((packed[j] + .5) * 2. / scan.width - 1.) * z;
+            double y = ((packed[j + 1] + .5) * 2. / scan.height - 1.) * z;
+            auto face = j / (packed.size() / 4);
+            return face == 1 ? V{z, y, -x} : face == 2 ? V{-x, y, -z} : face == 3 ? V{-z, y, x} : V{x, y, z};
+        };
+        int ww, hh;
+        glfwGetWindowSize(w, &ww, &hh);
+        auto aim = [&](double fx, double fy) {
+            double u = 0., v = 0., cost = 1.e10;
+            for (size_t j = 0; j < packed.size(); j += 4) {
+                if (!packed[j + 2])
+                    continue;
+                auto q = vertex(j) + ahead * k.distance;
+                double z = q.Dot(ahead);
+                if (z < .18)
+                    continue;
+                double x = .5 + .5 * q.Dot(rAxis) * height / (z * .53 * width);
+                double y = .5 - .5 * q.Dot(up) / (z * .53);
+                double d = std::hypot(x - fx, y - fy);
+                if (d < cost) {
+                    cost = d;
+                    u = x;
+                    v = y;
+                }
+            }
+            require(cost < .067, "visible measurement sample");
+            app.mouse(u * ww, v * hh);
+            app.click(GLFW_PRESS);
+            app.click(GLFW_RELEASE);
+            paint();
+            require(r.stats.calls == 3 && r.sensor.ruler.fence, "only the measurement patch");
+            glFinish();
+            paint();
+            int i = r.stats.sensor.marks - 1;
+            require(i >= 0 && i < 2 && r.stats.calls == 2, "measurement readback returns idle");
+            auto mark = r.stats.sensor.pins[i];
+            require(std::hypot((mark.x - u) * width, (mark.y - v) * height) < 3.5, "clicked point projection");
+            auto sample = r.sensor.anchors[i];
+            double gap = 1.e5;
+            for (size_t j = 0; j < packed.size(); j += 4)
+                if (packed[j + 2])
+                    gap = std::min(gap, length(sample - vertex(j)));
+            require(gap < .00004, "point belongs to lidar");
+            return sample;
+        };
+        auto left = aim(.413, .569);
+        auto right = aim(.596, .55);
+        double metres = length(right - left);
+        require(metres > 3. && r.stats.sensor.marks == 2 &&
+                    std::abs(r.stats.sensor.distance - metres) < 1.e-6 &&
+                    std::abs(r.stats.sensor.rise - (right - left).y) < 1.e-6,
+                "survey ruler in metres");
+        auto start = r.stats.sensor.pins[0];
+        app.click(GLFW_PRESS);
+        app.mouse(app.lastX + 49., app.lastY + 11.);
+        app.click(GLFW_RELEASE);
+        paint();
+        require(r.stats.calls == 2 && std::abs(r.stats.sensor.distance - metres) < 1.e-6 &&
+                    std::abs(start.x - r.stats.sensor.pins[0].x) > .0001,
+                "anchors follow orbit");
+        log << "Ruler " << metres << " m, rise " << r.stats.sensor.rise << " m; drag preserves world anchors\n";
+        press(GLFW_KEY_BACKSPACE);
+        require(!r.stats.sensor.marks && !r.sensor.ruler.buffer && !r.sensor.tile, "ruler release");
+    }
     press(GLFW_KEY_4);
     require(!g.kit.hold && !g.kit.panorama && r.sensor.frame.views() == 1, "live after survey");
     press(GLFW_KEY_0);

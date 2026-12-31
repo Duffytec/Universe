@@ -94,6 +94,36 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
         }
         label("m", x + 2., cy + 109., 11., muted, .5);
     }
+    if (cloud && k.hold) {
+        auto project = [&](int i) {
+            return V{info.pins[i].x * width, info.pins[i].y * height, info.pins[i].z};
+        };
+        auto inside = [&](V p) {
+            return p.z > .18 && p.x > 16. && p.x < width - 16. && p.y > 71. && p.y < height - 72.;
+        };
+        if (info.marks == 2) {
+            V a = project(0), b = project(1);
+            if (inside(a) && inside(b)) {
+                line(a.x, a.y, b.x, b.y, 4.6, fade(night, .87));
+                line(a.x, a.y, b.x, b.y, 1.86, white);
+            }
+            haze(cx, 56., 237., 89., .84);
+            label(format("%.2f m", info.distance), cx, 43., 24., white, .5);
+            label(format("高差   %+.2f m", info.rise), cx, 68., 14., accent, .5);
+        }
+        for (int i = 0; i < info.marks; ++i) {
+            V a = project(i);
+            if (!inside(a))
+                continue;
+            auto color = i ? ice : amber;
+            dot(a.x, a.y, 8.2, night);
+            circle(a.x, a.y, 6.5, color, 2.2);
+            dot(a.x, a.y, 2., white);
+            label(i ? "B" : "A", a.x + 12., a.y - 10., 15., color);
+        }
+        if (info.missed)
+            label("这里没有回波", cx, height - 100., 15., amber, .5);
+    }
     haze(165., height, 412., 119., .78);
     haze(width - 79., height - 40., 251., 115., .76);
     const bool autoDrive = ui.driver.engaged() || ui.scout.current(g);
@@ -128,7 +158,10 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
     if (points)
         x = hint(x, "4", k.panorama ? "实时" : "环扫");
     x = hint(x, "8", "采集");
-    label(cloud ? "鼠标旋转    滚轮缩放" : "滚轮变焦    Esc 返回", x, bottom, 13.5, muted);
+    label(k.hold  ? "单击测距    拖动旋转    右键清除"
+          : cloud ? "鼠标旋转    滚轮缩放"
+                  : "滚轮变焦    Esc 返回",
+          x, bottom, 13.5, muted);
     if (!cloud && !autoDrive && stats.vehicle && g.canTransfer() && g.toastTime <= 0. &&
         info.status == Reading::Idle) {
         auto& a = stats.vehicle;

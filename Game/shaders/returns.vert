@@ -5,7 +5,7 @@ uniform vec2 source,slope,tangent;
 uniform float density,time;
 uniform mat3 view;
 uniform vec3 eye;
-uniform int mode,rows;
+uniform int mode,rows,probe;
 out vec3 signal;
 void main(){
     ivec2 sz=textureSize(rays,0);
@@ -27,6 +27,11 @@ void main(){
     vec3 clip=offset*view;
     if(clip.z<.18)return;
     gl_Position=vec4(clip.xy/tangent,linearClip(clip.z),clip.z);
+    if(probe==1){
+        gl_PointSize=2.7;
+        signal=point;
+        return;
+    }
     float r=length(point);
     vec3 color=vec3(raw.w>>11u,(raw.w>>5u)&63u,raw.w&31u)/vec3(31.,63.,31.);
     float luma=dot(color,vec3(.24,.66,.10));

@@ -330,7 +330,8 @@ void TargetBuffer::resize(int width, int height, bool shadowOnly, bool readableD
         glDrawBuffer(GL_NONE);
         glReadBuffer(GL_NONE);
     } else {
-        tex = texture(GL_RGBA8, GL_UNSIGNED_BYTE, GL_RGBA, w, h, nullptr, false, false);
+        tex = texture(coordinates ? GL_RGBA32F : GL_RGBA8, coordinates ? GL_FLOAT : GL_UNSIGNED_BYTE, GL_RGBA,
+                      w, h, nullptr, false, false);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
         sampledDepth = readableDepth;
         if (readableDepth) {

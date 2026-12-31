@@ -57,7 +57,7 @@ struct PlanetMaps {
 struct TargetBuffer {
     GLuint fb = 0, tex = 0, depth = 0;
     int w = 0, h = 0;
-    bool sampledDepth = false;
+    bool sampledDepth = false, coordinates = false;
     void resize(int width, int height, bool shadowOnly = false, bool readableDepth = false,
                 bool compactDepth = false);
     void bind() const {
@@ -77,6 +77,10 @@ struct View {
 struct Reading {
     int beams = 0, rings = 0, panels = 0;
     double metres = -1.;
+    V pins[2]{};
+    int marks = 0;
+    bool missed = false;
+    double distance = 0., rise = 0.;
     enum Export { Idle, Writing, Saved, Failed } status = Idle;
 };
 struct Stats {
@@ -128,7 +132,14 @@ struct Render {
             int ready(bool wait = false);
             void clear();
             ~Readback();
-        } probe, photo;
+        } probe, photo, ruler;
+        std::unique_ptr<TargetBuffer> tile;
+        uint64_t click = 0;
+        V anchors[2]{};
+        int pinned = 0;
+        double missed = -1.;
+        void measure(const FieldKit&, Stats&, int w, int h);
+        void disarm();
         struct Shot {
             Frame frame;
             fs::path to;

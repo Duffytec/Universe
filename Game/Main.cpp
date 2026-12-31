@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1698;
+constexpr int lastScene = 1699;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -211,6 +211,8 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n == 1699)
+        return scene(1694);
     if (n >= 1694 && n <= 1698) {
         g = scene(n == 1694 ? 1564 : n == 1695 ? 1648 : n == 1696 ? 1652 : n == 1697 ? 1566 : 1661);
         g.kit.survey(20000 + n);
@@ -3595,7 +3597,9 @@ struct Controller {
         return !menu() && game.powered() && !game.atPanel() &&
                (ui.livePlot(game) || (!ui.hidden && game.tracking()));
     }
-    bool pointer() const { return menu() || game.atPanel() || flightPointer(); }
+    bool measuring() const { return !menu() && game.sensing() && game.kit.hold; }
+    bool rotated = false;
+    bool pointer() const { return menu() || game.atPanel() || flightPointer() || measuring(); }
     void setLever(double amount) {
         if (!flightPointer())
             return;
@@ -3653,6 +3657,8 @@ struct Controller {
     void cursor() {
         ui.actions.clear();
         ui.pad = {};
+        if (measuring())
+            ui.drag = false;
         ui.stick.block();
         if (menu()) {
             game.observe(false);
@@ -4739,22 +4745,28 @@ struct Controller {
                     kit.live();
                 else
                     kit.survey(++shutters);
+                cursor();
                 focusMotor = {};
                 return;
             }
             if (k == GLFW_KEY_5 || k == GLFW_KEY_6) {
+                bool held = kit.hold;
                 kit.cycle(k == GLFW_KEY_5);
+                if (held)
+                    cursor();
                 focusMotor = {};
                 return;
             }
             if (game.sensing()) {
                 if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_0) {
                     kit.close();
+                    cursor();
                     return;
                 }
                 if (k == GLFW_KEY_7) {
                     kit.live();
                     kit.mount = (kit.mount + 1) % 4;
+                    cursor();
                     return;
                 }
                 if (k == GLFW_KEY_8) {
@@ -4766,6 +4778,11 @@ struct Controller {
                         kit.live();
                     else
                         kit.hold = true;
+                    cursor();
+                    return;
+                }
+                if (k == GLFW_KEY_BACKSPACE && kit.hold) {
+                    kit.sample(++shutters);
                     return;
                 }
                 if (k == GLFW_KEY_X && kit.panorama) {
@@ -5260,6 +5277,19 @@ struct Controller {
     void click(int action) {
         if (!pointer())
             return;
+        if (measuring()) {
+            if (action == GLFW_PRESS) {
+                ui.drag = true;
+                rotated = false;
+                ui.dragX = lastX;
+                ui.dragY = lastY;
+            } else {
+                if (ui.drag && !rotated)
+                    game.kit.sample(++shutters, ui.pointerX, ui.pointerY);
+                ui.drag = false;
+            }
+            return;
+        }
         if (action == GLFW_RELEASE && ui.mapTap) {
             ui.mapTap = false;
             if (ui.map && ui.drag && !ui.planning && !ui.search) {
@@ -5385,6 +5415,16 @@ struct Controller {
                 int lastHit = tourOpen() ? ui.hit() : 0;
                 ui.pointerX = x / w;
                 ui.pointerY = y / h;
+                if (measuring() && ui.drag) {
+                    double dx = x - ui.dragX, dy = y - ui.dragY;
+                    if (rotated || std::hypot(dx, dy) > 3.) {
+                        rotated = true;
+                        double step = .00047 * ui.sensitivity;
+                        game.kit.turn(dx * step, dy * step);
+                        ui.dragX = x;
+                        ui.dragY = y;
+                    }
+                }
                 if (tourOpen() && ui.hit() != lastHit)
                     repaintTour = true;
                 if (ui.title && !ui.paused && !ui.roaming) {
@@ -5608,6 +5648,11 @@ struct Controller {
         glfwSetMouseButtonCallback(win, [](GLFWwindow* w, int key, int action, int) {
             if (key == GLFW_MOUSE_BUTTON_RIGHT) {
                 auto& app = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
+                if (app.measuring()) {
+                    if (action == GLFW_PRESS)
+                        app.game.kit.sample(++app.shutters);
+                    return;
+                }
                 app.panFlight(action);
                 if (!app.pointer() && (app.game.deep() || app.game.phase == Phase::Space))
                     app.game.observe(action == GLFW_PRESS);
@@ -7410,6 +7455,16 @@ int main(int argc, char** argv) {
                     if (g.kit.panorama)
                         for (int step = 0; step < 4 && !r.sensor.frozen(g); ++step)
                             r.draw(g, width, height);
+                    if (i == 1699) {
+                        // Verification fixture. Use the same small GPU pick
+                        // surface as mouse clicks, waiting only in --shots.
+                        for (int j = 0; j < 2; ++j) {
+                            g.kit.sample(1101 + j, j ? .596 : .413, j ? .55 : .569);
+                            r.draw(g, width, height);
+                            glFinish();
+                            r.draw(g, width, height);
+                        }
+                    }
                     r.draw(g, width, height, home ? &opening : nullptr);
                     hud.synchronous = true;
                     hud.render(g, cat, ui, r.stats, width, height);

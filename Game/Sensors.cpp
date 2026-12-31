@@ -242,7 +242,77 @@ void Render::Sensor::exportFrame(const TargetBuffer& src, bool held) {
     photo.submit();
     result = Reading::Writing;
 }
+void Render::Sensor::disarm() {
+    pinned = 0;
+    missed = -1.;
+    click = 0;
+    if (ruler.buffer)
+        ruler.clear();
+    tile.reset();
+}
+void Render::Sensor::measure(const FieldKit& k, Stats& stats, int w, int h) {
+    // The cloud program is still bound. Rasterize the same points with a
+    // shifted viewport, retaining their true 3D position in a 13x13 patch.
+    // No full-frame colour attachment, CPU ray traversal or blocking read.
+    constexpr int radius = 6, side = radius * 2 + 1;
+    constexpr size_t bytes = side * side * 4 * sizeof(float);
+    if (k.click != click && k.pointerX < 0.) {
+        disarm();
+        click = k.click;
+        return;
+    }
+    if (auto done = ruler.ready()) {
+        int best = radius * radius + 1;
+        V near{};
+        if (done > 0) {
+            std::array<float, side * side * 4> area{};
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, ruler.buffer);
+            glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0, bytes, area.data());
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+            for (int y = 0; y < side; ++y)
+                for (int x = 0; x < side; ++x) {
+                    auto sample = &area[(y * side + x) * 4];
+                    int d = (x - radius) * (x - radius) + (y - radius) * (y - radius);
+                    if (sample[3] < .5f || d >= best)
+                        continue;
+                    best = d;
+                    near = {sample[0], sample[1], sample[2]};
+                }
+        }
+        if (best <= radius * radius) {
+            if (pinned == 2)
+                pinned = 0;
+            anchors[pinned++] = near;
+            missed = -1.;
+        } else
+            missed = glfwGetTime() + 1.37;
+    }
+    if (k.click == click || ruler.fence || !frame.complete())
+        return;
+    click = k.click;
+    if (!tile) {
+        tile = std::make_unique<TargetBuffer>();
+        tile->coordinates = true;
+        tile->resize(side, side);
+    }
+    tile->bind();
+    glViewport(radius - int(k.pointerX * w), radius - int((1. - k.pointerY) * h), w, h);
+    const float zero[] = {0.f, 0.f, 0.f, 0.f}, one = 1.f;
+    glClearBufferfv(GL_COLOR, 0, zero);
+    glClearBufferfv(GL_DEPTH, 0, &one);
+    cloud.set("probe", 1);
+    bindSensor(2, points);
+    glDrawArrays(GL_POINTS, 0, frame.beams * frame.rings * frame.captured);
+    ++stats.calls;
+    cloud.set("probe", 0);
+    ruler.allocate(bytes);
+    glReadPixels(0, 0, side, side, GL_RGBA, GL_FLOAT, nullptr);
+    ruler.submit();
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, w, h);
+}
 void Render::Sensor::release() {
+    disarm();
     if (points)
         glDeleteTextures(1, &points);
     if (fb)
@@ -320,6 +390,8 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
                           GLuint blank, bool /*still*/) {
     const auto& k = g.kit;
     const bool held = frozen(g);
+    if (!k.hold && (click || tile))
+        disarm();
     const bool save = k.capture && k.capture != sequence;
     if (k.lidar() || save) {
         int beams = stats.quality == 2 ? 640 : stats.quality ? 512 : 384;
@@ -419,6 +491,7 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
         bindSensor(2, points);
         cloud.set("rays", 2);
         cloud.set("rows", frame.rings);
+        cloud.set("probe", 0);
         cloud.set("source", float(frame.width), float(frame.height));
         cloud.set("slope", float(frame.sx), float(frame.sy));
         cloud.set("density", float(std::clamp(double(h) / frame.rings, 3.5, 16.)));
@@ -431,6 +504,23 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
         }
         glDrawArrays(GL_POINTS, 0, frame.beams * frame.rings * frame.captured);
         ++stats.calls;
+        if (orbit && k.hold && frame.complete()) {
+            measure(k, stats, w, h);
+            info.marks = pinned;
+            info.missed = missed > glfwGetTime();
+            for (int i = 0; i < pinned; ++i) {
+                V rel = anchors[i] - pos;
+                double z = rel.Dot(ahead);
+                double x = rel.Dot(right) / (std::max(.18, z) * sx);
+                double y = rel.Dot(up) / (std::max(.18, z) * sy);
+                info.pins[i] = {(x + 1.) * .5, (1. - y) * .5, z};
+            }
+            if (pinned == 2) {
+                V delta = anchors[1] - anchors[0];
+                info.distance = length(delta);
+                info.rise = delta.Dot(V{frame.right.y, frame.up.y, frame.forward.y});
+            }
+        }
         if (orbit)
             glDisable(GL_DEPTH_TEST);
         glDisable(GL_PROGRAM_POINT_SIZE);
