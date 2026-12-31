@@ -433,8 +433,41 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     {
         auto original=std::make_unique<Game>(g);
         auto ui=std::make_unique<Display>(app.ui);
-        g=scene(1635);
         app.ui.title=app.ui.paused=false;
+        g=scene(1386);
+        g.body={{6.,0.,.1},0.,0.};
+        g.body.pos.y=g.floorAt(g.body.pos);
+        require(g.print(Order{}),"assemble fourth surf item");
+        g.body.pos.z+=4.;
+        g.body.pos.y=g.floorAt(g.body.pos);
+        require(g.print(Order{})&&ShoreRequest::dense(g),"assemble fifth surf item");
+        auto waveTime=g.proper;
+        auto landing=g.pad();
+        auto drain=[&] {
+            double until=glfwGetTime()+6.;
+            do {
+                paint();
+                app.tideJob.poll(g,glfwGetTime());
+                require(glfwGetTime()<until,"async surge timeout");
+            } while (app.tideJob.running());
+        };
+        app.key(GLFW_KEY_Y);
+        require(app.tideJob.waiting() && g.proper==waveTime,"background wave started");
+        app.key(GLFW_KEY_ESCAPE);
+        drain();
+        require(!app.ui.paused && g.proper==waveTime && g.pad()==landing,"cancelled surge mutated scene");
+        Control warp;
+        warp.wait=true;
+        app.advance({});
+        waveTime=g.proper;
+        app.advance(warp);
+        require(app.tideJob.waiting() && g.proper==waveTime,"hold T defers dense runup");
+        g.body.yaw=.714;
+        drain();
+        require(g.proper==waveTime+tick*3600. && flat(g.pad(),landing)>4. && g.body.yaw==.714,
+                "publish background surge and preserve camera");
+        log<<"Async shoreline, cancel / resume and camera OK\n";
+        g=scene(1635);
         paint();
         auto selected=app.focusMotor;
         require(selected && selected.unit.skin.key==g.traffic.key(3),"project live traffic");

@@ -3,7 +3,6 @@
 #include "Wharf.h"
 
 namespace tide {
-namespace {
 constexpr double dry = -1.e7, gravity = 9.81;
 struct Sea {
     int site;
@@ -72,6 +71,7 @@ struct Sea {
         return V(vx, std::clamp(rate + .986 * dy, -14., 19.), transport) * atten;
     }
 };
+namespace {
 // Analytic incident waves and rigid-body response are separate. A light
 // submerged volume quadrature only runs while water can reach this ship.
 // The same world-space velocity is used by swimmers and floating cargo.
@@ -631,8 +631,8 @@ double Game::immersed() const {
     return smooth((waterAt(pos) - pos.y + .15) / .42);
 }
 // A time jump must not tunnel through a breaker. Integrate just the
-// shore window, at the fixed tick for a hull in contact and a lower
-// rate for unpiloted debris. No avatar, view, particles or economy steps.
+// shore window at the fixed tick near a steep front. Far from water
+// we only poll for a possible hit. No avatar, rendering or economy steps.
 // A whole orbital wait can cover over a thousand swells. Bound its work
 // to the current encounter, largest high water and last encounter.
 void Game::passBreakers(double elapsed) {
@@ -668,48 +668,35 @@ void Game::passBreakers(double elapsed) {
             continue;
         previous = finish;
         auto peak = tideAt(centre);
-        if (stage == 5 && (peak.height + peak.amplitude + 2.9 > pad().y || (wash.free && wash.quiet < .71))) {
-            double t = begin;
-            while (t < finish) {
-                bool active = wash.free && wash.quiet < .71;
-                double dt = std::min(finish - t, active ? tick : 1. / 20.);
-                t += dt;
-                setTime(t);
+        bool ship =
+            stage == 5 && (peak.height + peak.amplitude + 2.9 > pad().y || (wash.free && wash.quiet < .71));
+        bool cargo = std::any_of(work.pieces.begin(), work.pieces.end(), [&](const Piece& p) {
+            return p.site == 1 && p.root() && !p.fixed() && flat(p.p, lookout) <= 123. &&
+                   (p.rest < .71 || p.p.y - p.foot < peak.height + peak.amplitude + 2.7);
+        });
+        if (!ship && !cargo)
+            continue;
+        // Skip the quiet interval, not the actual wet contacts. Use the same
+        // group buoyancy, jet, tilt and collision solver as a normal tick.
+        // Fixed pieces still take part as obstacles, but the observer does not.
+        bool active = true;
+        for (double t = begin; t < finish;) {
+            if (tideAbort && tideAbort->load(std::memory_order_relaxed))
+                return;
+            double dt = std::min(finish - t, active ? tick : 1. / 20.);
+            t += dt;
+            setTime(t);
+            water = {};
+            if (ship)
                 landedShip(*this, sea, dt);
-                if (wash.quiet > .71 && sea.tide.centre < -320.)
-                    break;
+            if (cargo) {
+                nearby.clear();
+                cargoForces(sea, {}, dt, lookout, true);
             }
-        }
-        for (auto& p : work.pieces) {
-            if (p.site != 1 || !p.root() || p.fixed() || flat(p.p, lookout) > 123.)
-                continue;
-            if (p.p.y - p.foot > peak.height + peak.amplitude + 2.7 && p.rest > .7)
-                continue;
-            double t = begin;
-            while (t < finish) {
-                double dt = std::min(finish - t, 1. / 20.);
-                t += dt;
-                setTime(t);
-                V box = waterBox(p);
-                auto q = sample(sea, p.p, box, p.yaw);
-                double pitch = q.pitch, bank = q.bank;
-                p.wet = q.wet;
-                topple(p, q, q.flow - p.v, pitch, bank);
-                integrate(p.v, q, p.mass(), p.volume, box, dt);
-                p.p += p.v * dt;
-                double half = uprightPrint(p) ? .5 * box.y : p.foot;
-                double y = floorAt(p.p) + half;
-                restOn(p.p, p.v, y, dt, 4.6);
-                if (p.p.y <= y + .003 && !p.wet && length(p.v) < .014)
-                    p.rest += dt;
-                else
-                    p.rest = 0.;
-                double a = 1. - exp(-4.3 * dt);
-                p.pitch += std::clamp((pitch - p.pitch) * a, -7.4 * dt, 7.4 * dt);
-                p.bank += std::clamp((bank - p.bank) * a, -7.4 * dt, 7.4 * dt);
-                if (p.rest > .71 && sea.tide.centre < -320.)
-                    break;
-            }
+            active = (ship && wash.free && wash.quiet < .71) || water.moving || water.contacts ||
+                     (sea.tide.centre < 224. && sea.tide.centre > -336.);
+            if (!active && sea.tide.centre < -336.)
+                break;
         }
     }
     placeRig(work.pieces, rack);
@@ -844,9 +831,14 @@ void Game::groundForces(const Control& in, double dt) {
         double r = skin.bicycle() ? .72 : skin.special() ? .5 * box.z : 1.7;
         nearby.add(-2, old + mid, ev.pos + mid, {r, mid.y, r});
     }
+    cargoForces(sea, in, dt, start, false);
+}
+void Game::cargoForces(const Sea& sea, const Control& in, double dt, V start, bool waiting) {
     if (work.pieces.empty())
         return;
-    V viewer = eye();
+    bool driving = mode == Mode::Car;
+    auto& s = swim;
+    V viewer = waiting ? start : eye();
     auto& all = work.pieces;
     V light;
     bool sampledLight = false;
@@ -854,7 +846,7 @@ void Game::groundForces(const Control& in, double dt) {
         Piece& p = all[i];
         if (p.site != site())
             continue;
-        V from = p.p - body.pos;
+        V from = p.p - (waiting ? start : body.pos);
         bool pilot = p.id == work.pilot;
         bool boat = p.helm >= 0;
         bool ridden = boat && all[p.helm].id == work.skipper;
@@ -862,7 +854,8 @@ void Game::groundForces(const Control& in, double dt) {
             ++water.sleeping;
             continue;
         }
-        if (p.order.product == Collector && length(from) < 8. && (charge < 100. || droneCharge < 100.)) {
+        if (!waiting && p.order.product == Collector && length(from) < 8. &&
+            (charge < 100. || droneCharge < 100.)) {
             if (!sampledLight) {
                 light = localLight();
                 sampledLight = true;
@@ -871,7 +864,7 @@ void Game::groundForces(const Control& in, double dt) {
             charge = std::min(100., charge + solar * dt * 2.4);
             droneCharge = std::min(100., droneCharge + solar * dt * 2.9);
         }
-        if (p.order.product == DroneBay && length(from) < 6.)
+        if (!waiting && p.order.product == DroneBay && length(from) < 6.)
             droneCharge = std::min(100., droneCharge + dt * 7.);
         if (!p.root())
             continue;
@@ -926,7 +919,7 @@ void Game::groundForces(const Control& in, double dt) {
                 double lift = p.displaced * q.wet;
                 V moment{}, flux = q.flow * lift;
                 double projected = area(p.size) * q.wet;
-                double tilt = q.pitch * lift, roll = q.bank * lift;
+                double tilt = q.pitch * lift, roll = q.bank * lift, heave = q.lift * lift;
                 for (int j = p.first; j >= 0; j = all[j].next) {
                     Piece& child = all[j];
                     auto s = sample(sea, child.p, child.size, child.yaw);
@@ -939,6 +932,7 @@ void Game::groundForces(const Control& in, double dt) {
                     flux += s.flow * displaced;
                     tilt += s.pitch * displaced;
                     roll += s.bank * displaced;
+                    heave += s.lift * displaced;
                     projected += area(child.size) * s.wet;
                     q.surface = std::max(q.surface, s.surface);
                     if (std::abs(s.surface - child.p.y) < child.size.y * .5 + .31)
@@ -950,6 +944,7 @@ void Game::groundForces(const Control& in, double dt) {
                     dragArea = projected / std::max(.000001, q.wet);
                     V lever = moment / lift - p.centreMass;
                     q.flow = flux / lift;
+                    q.lift = heave / lift;
                     double response = .41 * std::min(1., lift / p.mass()) / std::max(.2, p.reach);
                     q.pitch = std::clamp(tilt / lift - response * lever.z, -.82, .82);
                     q.bank = std::clamp(roll / lift + response * lever.x, -.82, .82);
@@ -1085,6 +1080,11 @@ void Game::groundForces(const Control& in, double dt) {
         resolve(a, pair.a, -1.);
         resolve(b, pair.b, 1.);
         ++water.contacts;
+    }
+    if (waiting) {
+        if (water.moving || water.contacts)
+            placeRig(work.pieces, rack);
+        return;
     }
     if (auto* p = work.find(work.pilot))
         car.pos = p->p - V(0, .5 * p->size.y, 0.);

@@ -1,5 +1,6 @@
 #include "Hud.h"
 #include "RoadRequest.h"
+#include "ShoreRequest.h"
 #include "Coast.h"
 #include "Wharf.h"
 #include "Promenade.h"
@@ -3250,6 +3251,18 @@ struct Controller {
     V previewGoal;
     RoadPlan suspendedRoad;
     RoadRequest roadSearch;
+    ShoreRequest tideJob;
+    bool releaseWait = false;
+    void waitTide(double delay = 0.) {
+        auto action = [delay](Game& g) {
+            if (delay > 0.)
+                g.waitOnShore(delay);
+            else
+                g.command(Command::TideWait);
+        };
+        if (!tideJob.begin(game, glfwGetTime(), action))
+            action(game);
+    }
     void toggleScout(bool map) {
         auto& s = ui.scout;
         if (s.current(game)) {
@@ -3556,6 +3569,10 @@ struct Controller {
                game.factory;
     }
     void loadDesign(const fs::path& file) {
+        if (tideJob.waiting()) {
+            tideJob.cancel();
+            releaseWait = true;
+        }
         if (ui.title) {
             if (ui.search)
                 key(GLFW_KEY_ESCAPE);
@@ -3897,6 +3914,14 @@ struct Controller {
         }
     }
     void key(int k) {
+        if (tideJob.waiting()) {
+            if (k == GLFW_KEY_ESCAPE) {
+                tideJob.cancel();
+                releaseWait = true;
+                game.say("已取消快进");
+            }
+            return;
+        }
         repaintTour = true;
         if (tourOpen())
             ui.drag = false;
@@ -4404,7 +4429,7 @@ struct Controller {
                 return;
             }
             if (layer == 7 && k == GLFW_KEY_ENTER && game.mode == Mode::Foot && ui.fraction > 0.) {
-                game.waitOnShore(game.ocean().period * ui.fraction);
+                waitTide(game.ocean().period * ui.fraction);
                 closeMap();
                 return;
             }
@@ -4507,7 +4532,7 @@ struct Controller {
                 return;
             }
             if (k == GLFW_KEY_Y && game.system == 1 && !game.orbit() && game.mode == Mode::Foot) {
-                game.command(Command::TideWait);
+                waitTide();
                 closeMap();
                 return;
             }
@@ -5083,7 +5108,7 @@ struct Controller {
                        (game.phase == Phase::Space || game.system != 1))
                 game.say("外置货架已锁定舱门");
             else
-                game.command(Command::TideWait);
+                waitTide();
             break;
         case GLFW_KEY_N:
             if (game.mode == Mode::Car)
@@ -5538,6 +5563,17 @@ struct Controller {
         first = false;
     }
     void advance(const Control& in) {
+        if (tideJob.waiting())
+            return;
+        if (!in.wait)
+            releaseWait = false;
+        if (game.system == 1 && in.wait && game.phase == Phase::Ground && game.mode == Mode::Foot &&
+            !game.ski.on && !game.touchdownHold && !ui.guided && !game.kit.hold) {
+            if (releaseWait)
+                return;
+            if (tideJob.begin(game, glfwGetTime(), [in](Game& g) { g.step(in); }))
+                return;
+        }
         if (game.sensing() && game.kit.hold)
             return;
         bool hadPanel = game.lookDown, hadPointer = pointer();
@@ -5828,6 +5864,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             glfwPollEvents();
         app.pollDesign();
         app.pollRoad();
+        app.tideJob.poll(app.game, glfwGetTime());
         int width, height;
         glfwGetFramebufferSize(w, &width, &height);
         double t = glfwGetTime(), dt = std::min(.1, t - last);
@@ -5871,7 +5908,8 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         app.ui.uiTime += dt;
         app.ui.glance = !app.menu() && (glfwGetKey(w, GLFW_KEY_GRAVE_ACCENT) == GLFW_PRESS ||
                                         glfwGetKey(w, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS);
-        sound.update(app.game, inspecting || app.ui.muted || app.menu(), app.ui.soundLevel * .1);
+        sound.update(app.game, inspecting || app.tideJob.waiting() || app.ui.muted || app.menu(),
+                     app.ui.soundLevel * .1);
         if (app.ui.preferencesDirty && !app.ui.paused) {
             if (!app.ui.saveOptions(options))
                 std::cerr << "Could not save preferences\n";

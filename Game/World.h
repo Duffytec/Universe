@@ -20,6 +20,7 @@
 #include "Marine.h"
 #include "Snow.h"
 #include <memory>
+#include <atomic>
 
 namespace tide {
 // Metres on the ground, kilometres in local flight, parsecs on the map.
@@ -298,6 +299,7 @@ struct Traffic {
     bool deliveries(V eye, double epoch, V walker, V remote);
     void intercity(double dt, double epoch, V eye, V walker, V remote, V velocity, double yaw, V walkerVel);
 };
+struct Sea;
 struct Game {
     Game();
     Relay relay;
@@ -353,6 +355,7 @@ struct Game {
     Matter shipBill(const Loadout& choice) const;
     bool refit(const Loadout& choice);
     void groundForces(const Control&, double dt);
+    void cargoForces(const Sea&, const Control&, double dt, V start, bool waiting);
     double waterAt(V p) const;
     V localLight() const;
     double panelFlux(const Piece&, V light) const;
@@ -389,6 +392,8 @@ struct Game {
     } wash;
     bool touchdownHold = false;
     bool recoverShore();
+    // Only installed in a detached preview. A cancelled wait is discarded.
+    std::shared_ptr<const std::atomic_bool> tideAbort;
     void passBreakers(double elapsed);
     void requestApproach();
     void startVertical(bool rising);
