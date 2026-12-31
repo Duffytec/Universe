@@ -6,7 +6,18 @@
 namespace tide {
 // Never use a draw-list offset as an identity. Street batches are built on
 // another thread. Lanes and intercity services also reorder while driving.
-enum class MotorSource : uint8_t { None, Personal, Harbour, Street, Service, Bay, Terminal, Salvage, Cycle };
+enum class MotorSource : uint8_t {
+    None,
+    Personal,
+    Harbour,
+    Street,
+    Service,
+    Bay,
+    Terminal,
+    Salvage,
+    Cycle,
+    Printed
+};
 struct MotorID {
     MotorSource source = MotorSource::None;
     uint64_t id = 0;
@@ -69,6 +80,7 @@ struct MotorSkin {
     int body() const;
     MotorSkin factory() const;
     MotorSkin fitted(int type, V colour) const;
+    bool printed() const { return key.source == MotorSource::Printed; }
     bool bicycle() const { return body() == Bike; }
     bool bus() const { return body() == Shuttle; }
     bool plant() const { return body() == Plant; }

@@ -313,6 +313,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     auto paint = [&]() {
         r.begin();
         auto offset = r.lunarTiles.offset;
+        const bool frozenSurvey = r.sensor.frozen(g);
         if (app.ui.choosing())
             app.drawWheelScene(r, width, height);
         else if (app.ui.garage.active) {
@@ -331,9 +332,14 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         if (g.system == 2 && g.mode == Mode::Foot && g.phase == Phase::Ground) {
             require(r.stats.terrainPatches < r.stats.tiles && r.stats.tiles <= Landscape::capacity,
                     "terrain view budget");
-            maxActive = std::max(maxActive, r.stats.tiles);
-            minTiles = std::min(minTiles, r.stats.terrainPatches);
-            maxTiles = std::max(maxTiles, r.stats.terrainPatches);
+            if (frozenSurvey) {
+                require(r.stats.terrainPatches == 0 && r.stats.total == 0 && r.stats.calls <= 3,
+                        "frozen surface rendered terrain");
+            } else {
+                maxActive = std::max(maxActive, r.stats.tiles);
+                minTiles = std::min(minTiles, r.stats.terrainPatches);
+                maxTiles = std::max(maxTiles, r.stats.terrainPatches);
+            }
         }
         app.readView(r);
         hud.render(g, cat, app.ui, r.stats, width, height);
@@ -630,6 +636,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         log<<"Async shoreline, cancel / resume and camera OK\n";
 #include "Garage.inl"
 #include "Pick.inl"
+#include "RoverPick.inl"
         g=scene(1635);
         paint();
         auto selected=app.focusMotor;

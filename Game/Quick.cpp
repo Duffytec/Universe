@@ -44,7 +44,7 @@ void QuickWheel::start(const Game& g, const Display& ui, MotorTarget motor) {
                              : Option{GLFW_KEY_G, ui.comfort ? "直接响应" : "舒适响应", "切换驾驶响应"};
     } else if (g.alpine) {
         slot[7] = {GLFW_KEY_G, g.ski.on ? "收起雪板" : "穿上雪板", "切换滑行与步行"};
-    } else if (g.site() && !g.onRock()) {
+    } else if (g.site() && !g.onRock() && !motor) {
         slot[2] = {GLFW_KEY_E, "互动", "使用附近设备"};
     }
     if (foot && g.onRock())
@@ -60,13 +60,17 @@ void QuickWheel::start(const Game& g, const Display& ui, MotorTarget motor) {
                    : k.mode == FieldKit::Cloud ? "关闭雷达"
                                                : "激光雷达",
                    "切换扫描显示"};
+        if (k.path)
+            slot[5] = {GLFW_KEY_5, k.trueColour ? "相对高度" : "原色", "切换点云配色"};
         slot[6] = {GLFW_KEY_6,
                    k.mode == FieldKit::Colour     ? "微光相机"
                    : k.mode == FieldKit::LowLight ? "深度相机"
                    : k.mode == FieldKit::Depth    ? "关闭相机"
                                                   : "彩色相机",
                    "切换成像模式"};
-        slot[7] = k.mode == FieldKit::Cloud ? Option{GLFW_KEY_9, "定格", "选点测量和导航"} : chart;
+        slot[7] = k.mode == FieldKit::Cloud ? Option{GLFW_KEY_9, "定格", "选点测量和导航"}
+                  : k.lidar()               ? Option{GLFW_KEY_3, "移动测绘", "沿途拼合局部点云"}
+                                            : chart;
     }
 }
 void QuickWheel::shift(double dx, double dy) {

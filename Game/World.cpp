@@ -598,6 +598,68 @@ void Game::dock() {
         : system    ? "夜海   /   地球时钟正在走快"
                     : "昼岸   /   已返回太阳系");
 }
+void Game::switchSeat(bool wantCar, bool leaving, const Piece* rover) {
+    // Free exploration follows the vehicle even for a tour or an
+    // older remote-drive save. Starting the drone should not put the
+    // player back in the town where the drive began.
+    const bool dismount = traffic.fleet.aboard || (freeDrive && mode == Mode::Car);
+    if (mode == Mode::Car) {
+        if (dismount)
+            traffic.fleet.aboard = true;
+        leaveVehicle();
+        auto* piece = work.pilot ? work.find(work.pilot) : nullptr;
+        V& coast = piece ? piece->v : streetSpeed;
+        coast += forward(car.yaw) * velocity + right(car.yaw) * motion.lateral;
+    }
+    bool assist = motion.assist;
+    motion = {};
+    motion.assist = assist;
+    steering = wheelAngle = turnRate = lateralG = longG = roadPitch = roadBank = 0.;
+    panSurface = tiltSurface = 0.;
+    if (work.pilot)
+        car = roadCar;
+    work.pilot = 0;
+    velocity = 0;
+    if (leaving) {
+        mode = Mode::Foot;
+        say(dismount ? "已下车    F 接管附近车辆" : "已断开遥控   /   返回本体");
+        return;
+    }
+    ski = {};
+    mode = wantCar ? Mode::Car : Mode::Drone;
+    if (wantCar) {
+        if (freeDrive && !site() && !rover) {
+            traffic.fleet.aboard = true;
+            body = car;
+            swim = {};
+            vertical = 0.;
+        }
+        V& coast = rover ? work.find(rover->id)->v : streetSpeed;
+        const auto yaw = rover ? rover->yaw : car.yaw;
+        velocity = coast.Dot(forward(yaw));
+        motion.lateral = std::clamp(coast.Dot(right(yaw)), -32., 32.);
+        coast -= forward(yaw) * velocity + right(yaw) * motion.lateral;
+    }
+    if (rover) {
+        roadCar = car;
+        work.pilot = rover->id;
+        car = {rover->p - V(0., rover->size.y * .5, 0.), rover->yaw};
+        if (freeDrive) {
+            body = car;
+            vertical = 0.;
+            swim = {};
+        }
+        say("六轮勘探车    J 地形巡航    C 离开");
+        return;
+    }
+    if (!wantCar) {
+        drone = {body.pos + V(0, 3, 0), body.yaw, -.16};
+        quad.start(drone);
+    }
+    say(wantCar ? (traffic.fleet.current.key.source == MotorSource::Personal ? "已连接 07 号无人车   /   C 返回"
+                                                                             : "已连接上次驾驶的车    C 返回")
+                : "无人机在线   /   空格上升   Ctrl 下降");
+}
 void Game::setFreeDrive(bool enabled) {
     freeDrive = enabled;
     if (enabled) {
@@ -926,60 +988,7 @@ void Game::command(Command c) {
                 return;
             }
         }
-        // Free exploration follows the vehicle even for a tour or an
-        // older remote-drive save. Starting the drone should not put the
-        // player back in the town where the drive began.
-        const bool dismount = traffic.fleet.aboard || (freeDrive && roadSeat());
-        if (mode == Mode::Car) {
-            if (dismount)
-                traffic.fleet.aboard = true;
-            leaveVehicle();
-            auto* piece = work.pilot ? work.find(work.pilot) : nullptr;
-            V& coast = piece ? piece->v : streetSpeed;
-            coast += forward(car.yaw) * velocity + right(car.yaw) * motion.lateral;
-        }
-        motion = {};
-        steering = wheelAngle = turnRate = lateralG = longG = roadPitch = roadBank = 0.;
-        panSurface = tiltSurface = 0.;
-        if (work.pilot)
-            car = roadCar;
-        work.pilot = 0;
-        velocity = 0;
-        if (leaving) {
-            mode = Mode::Foot;
-            say(dismount ? "已下车    F 接管附近车辆" : "已断开遥控   /   返回本体");
-            return;
-        }
-        ski = {};
-        mode = wantCar ? Mode::Car : Mode::Drone;
-        if (wantCar) {
-            if (freeDrive && !site() && !rover) {
-                traffic.fleet.aboard = true;
-                body = car;
-                swim = {};
-                vertical = 0.;
-            }
-            V& coast = rover ? work.find(rover->id)->v : streetSpeed;
-            const auto yaw = rover ? rover->yaw : car.yaw;
-            velocity = coast.Dot(forward(yaw));
-            motion.lateral = std::clamp(coast.Dot(right(yaw)), -32., 32.);
-            coast -= forward(yaw) * velocity + right(yaw) * motion.lateral;
-        }
-        if (rover) {
-            roadCar = car;
-            work.pilot = rover->id;
-            car = {rover->p - V(0., rover->size.y * .5, 0.), rover->yaw};
-            say("已接入勘探车   /   C 返回");
-            return;
-        }
-        if (!wantCar) {
-            drone = {body.pos + V(0, 3, 0), body.yaw, -.16};
-            quad.start(drone);
-        }
-        say(wantCar
-                ? (traffic.fleet.current.key.source == MotorSource::Personal ? "已连接 07 号无人车   /   C 返回"
-                                                                             : "已连接上次驾驶的车    C 返回")
-                : "无人机在线   /   空格上升   Ctrl 下降");
+        switchSeat(wantCar, leaving, rover);
         return;
     }
     if (c != Command::Use)
@@ -1428,7 +1437,7 @@ void Game::step(const Control& in, double dt) {
         droneCharge = std::min(100., droneCharge + dt * 3.);
     V startFoot = body.pos, startCar = car.pos;
     groundForces(in, dt);
-    if (traffic.fleet.aboard)
+    if (traffic.fleet.aboard || (freeDrive && work.pilot))
         body = car;
     snowStep(startFoot, startCar, dt);
     if (mode == Mode::Drone)

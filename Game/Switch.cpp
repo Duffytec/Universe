@@ -238,7 +238,10 @@ void Hud::drawVehicles(const Game& g, const Display& ui) {
     double cx = std::clamp((lx + rx) * .5, 43., width - 43.);
     if (ty > 84.)
         label(desc, cx, ty - 16., 14.5, ice, .5);
-    const auto spec = a.drive();
+    auto spec = a.drive();
+    if (a.printed())
+        if (auto* root = g.work.find(int(a.key.id)))
+            spec.kg = root->mass();
     icon(Symbol::Wheel, 44., height - 51., 15., ice);
     text(a.name(), 75., height - 65., 24., white);
     std::snprintf(desc, sizeof(desc), "%.0f kg    /    %.3g kW    /    %.0f km/h", spec.kg, spec.kW,
@@ -248,7 +251,7 @@ void Hud::drawVehicles(const Game& g, const Display& ui) {
     text("滚轮    换车", width - (chase ? 536. : 401.), height - 47., 15.5, white);
     if (chase)
         text("V    跟车航拍", width - 401., height - 47., 15.5, white);
-    text("J    自动驾驶", width - 264., height - 47., 15.5, ice);
+    text(a.printed() || g.alpine ? "J    地形巡航" : "J    自动驾驶", width - 264., height - 47., 15.5, ice);
     tile(width - 149., height - 68., 121., 42., ice);
     text("F    接管", width - 88.5, height - 47., 17., night, .5);
 }

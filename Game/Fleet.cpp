@@ -17,6 +17,8 @@ V MotorSkin::paint() const {
     return finish == V{} ? coachPaint(model) : finish;
 }
 DriveSpec MotorSkin::drive() const {
+    if (printed())
+        return {520., 57., 101. * 10.5 * .951, .8};
     static constexpr DriveSpec tuning[] = {
         {1550., 193., 3964., .431}, {1480., 163., 3650., .39},  {1690., 245., 4470., .49},
         {1820., 196., 4300., .613}, {2030., 224., 4820., .818}, {2490., 190., 5360., .951},
@@ -31,6 +33,8 @@ DriveSpec MotorSkin::drive() const {
     return tuning[model];
 }
 V MotorSkin::size() const {
+    if (printed())
+        return {2.15, 1.62, 3.34};
     if (survey())
         return {2.125, 1.997, 4.505};
     if (bicycle())
@@ -42,6 +46,8 @@ V MotorSkin::size() const {
     return {2.05, model == 5 || model == 6 ? 2.1 : model == 0 ? 1.26 : 1.54, 4.63};
 }
 const char* MotorSkin::name() const {
+    if (printed())
+        return "六轮勘探车";
     if (bicycle())
         return "电助力单车";
     if (bus())
@@ -191,7 +197,7 @@ int Traffic::leader(int i) const {
     return i;
 }
 bool Game::canTransfer() const {
-    return phase == Phase::Ground && !site() &&
+    return phase == Phase::Ground && !onRock() && (!site() || alpine || !work.pieces.empty()) &&
            (mode == Mode::Foot || mode == Mode::Drone || mode == Mode::Car) && !factory;
 }
 // Both direct handoff and the depth-resolved picker use the same roster.
@@ -199,6 +205,28 @@ bool Game::canTransfer() const {
 // the accepted target, or once for a paused picker session.
 template <class Offer>
 static void eachStreetTarget(const Game& g, const std::vector<StreetMotor>& bays, V eye, Offer offer) {
+    for (const auto& p : g.work.pieces) {
+        if (p.id == g.work.pilot || p.site != g.site() || !p.rover() || p.order.socket != Loose ||
+            (p.p - eye).GetSquaredLength() > 228. * 228.)
+            continue;
+        V f = forward(p.yaw, p.pitch), r = right(p.yaw);
+        V up = unit((r * cos(p.bank) + r.Cross(f) * sin(p.bank)).Cross(f));
+        StreetMotor machine;
+        machine.skin.key = {MotorSource::Printed, uint64_t(p.id)};
+        machine.pos = p.p - up * (p.size.y * .5);
+        machine.up = up;
+        machine.yaw = p.yaw;
+        offer(machine);
+    }
+    if (g.site()) {
+        // The alpine valley has one shared garage position. No city
+        // traffic, bays or salvage from the coast exist in this frame.
+        if (g.alpine && (g.mode != Mode::Car || g.work.pilot) && !g.work.stripped) {
+            const auto& p = g.work.pilot ? g.roadCar : g.car;
+            offer({g.roadSkin(), p.pos, p.yaw});
+        }
+        return;
+    }
     const auto& traffic = g.traffic;
     const auto& fleet = traffic.fleet;
     for (int i = flat(eye, initial) < 607. ? 0 : Traffic::count; i < traffic.total(); ++i) {
@@ -229,8 +257,13 @@ std::vector<MotorTarget> Game::streetTargets(const std::vector<StreetMotor>& bay
     if (canTransfer())
         eachStreetTarget(*this, bays, eye, [&](const StreetMotor& a, int lane = -1) {
             const double d = (a.centre() - eye).GetSquaredLength();
-            if (d < 2500. * 2500.)
-                all.push_back({a, std::sqrt(d), lane >= 0 ? traffic.speed(lane) : 0.});
+            if (d < 2500. * 2500.) {
+                double speed = lane >= 0 ? traffic.speed(lane) : 0.;
+                if (a.skin.printed())
+                    if (auto* p = work.find(int(a.skin.key.id)))
+                        speed = std::hypot(p->v.x, p->v.z);
+                all.push_back({a, std::sqrt(d), speed});
+            }
         });
     return all;
 }
@@ -244,7 +277,7 @@ MotorTarget Game::aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray,
     // is above the centre ray, even when the cars are perfectly aligned.
     // Use a narrow horizontal lane on screen, never a wider cone for depth
     // picks. Prefer an exact crosshair hit over a vehicle high in the frame.
-    const bool boom = !sample && roadSeat() && following() && ray.y > -.8;
+    const bool boom = !sample && mode == Mode::Car && following() && ray.y > -.8;
     const V screenUp = boom ? unit(V{0., 1., 0.} - ray * ray.y) : V{};
     auto offer = [&](const StreetMotor& a, int lane = -1) {
         const V rel = a.centre() - eye;
@@ -300,6 +333,23 @@ bool Game::takeWheel(const MotorTarget& target) {
     auto& fleet = traffic.fleet;
     // A second transfer is atomic even when coming from a printed rover.
     const auto key = target.unit.skin.key;
+    if (key.source == MotorSource::Printed) {
+        // This short-lived pick refers to the workshop root. Never turn it
+        // into a copy in Fleet, or a second materials claim in a save.
+        if (!key.id || key.id > uint64_t(INT32_MAX) || work.pilot == int(key.id))
+            return false;
+        const Piece* p = work.find(int(key.id));
+        if (!p || p->site != site() || !p->rover() || p->order.socket != Loose ||
+            length(p->p - target.unit.pos) > 15. || flat(p->p, active().pos) > 2600.)
+            return false;
+        switchSeat(true, false, p);
+        thirdPerson = true;
+        distanceFactor = 1.;
+        wheelSpin = 0.;
+        return true;
+    }
+    if (site() && !(alpine && key == fleet.current.key && !work.stripped))
+        return false;
     const auto& ev = work.pilot ? roadCar : car;
     const bool selected = key == fleet.current.key && !work.stripped;
     if (selected && mode == Mode::Car && !work.pilot)
@@ -431,12 +481,15 @@ void Game::leaveVehicle() {
     if (!fleet.aboard)
         return;
     const V f = forward(car.yaw), r = right(car.yaw);
-    const V box = roadSkin().size();
+    auto* piece = work.pilot ? work.find(work.pilot) : nullptr;
+    V box = piece ? piece->size : roadSkin().size();
+    if (piece && piece->first >= 0)
+        box.x = box.z = 2. * piece->radius();
     auto stepOut = [&](V p) {
         p.y = floorAt(p);
         if (std::abs(p.y - car.pos.y) > 2. || !clearSurface(p, p, Mode::Foot))
             return false;
-        for (int i = 0; i < traffic.total(); ++i)
+        for (int i = 0; !site() && i < traffic.total(); ++i)
             if (traffic.available(i) && (traffic.pose(i).pos - p).GetSquaredLength() < 7.)
                 return false;
         body = {p, car.yaw};

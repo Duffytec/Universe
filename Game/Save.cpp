@@ -462,7 +462,7 @@ bool Game::load(const fs::path& path) {
         auto& fleet = g.traffic.fleet;
         if (!fleet.load(f, v >= 41) || !(f >> tag >> g.traffic.withdrawn >> g.freeDrive) || tag != "VACANT" ||
             (m == 2 && g.stage < 2 && !g.freeDrive) || g.traffic.withdrawn >= (1u << Traffic::count) ||
-            (fleet.aboard && (m != 1 || g.work.pilot || g.site())) ||
+            (fleet.aboard && (m != 1 || g.work.pilot || (g.site() && !g.alpine))) ||
             (m == 1 && !g.work.pilot && !fleet.aboard && !g.freeDrive && g.stage < 1 &&
              fleet.current.key.source == MotorSource::Personal))
             return false;

@@ -2617,6 +2617,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     if (ground) {
         auto& s = scenes[g.site()];
         s.update(g, v.exterior);
+        if (g.site() && !camera && g.canTransfer())
+            stats.vehicle = g.aimVehicle({}, v.pos, v.z);
         updatePanels(g, s);
         checkpoint(0);
         const bool smoothTrees = streamStreets && !still && !g.kit.panorama;

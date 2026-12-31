@@ -24,7 +24,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1838;
+constexpr int lastScene = 1844;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -213,6 +213,46 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1839 && n <= 1844) {
+        if (n <= 1840) {
+            equipTrial(g);
+            for (double x : {-3., 3.}) {
+                g.body = {{x, 0., 20.}, 0., -.14};
+                Order a;
+                a.product = Rover;
+                if (!g.print(a))
+                    throw std::runtime_error(g.message);
+                if (x > 0.)
+                    continue;
+                a.product = Collector;
+                a.socket = Roof;
+                a.parent = 1;
+                if (!g.print(a))
+                    throw std::runtime_error(g.message);
+            }
+            g.body = {{0., 0., 23.}, 0., -.107};
+            g.thirdPerson = false;
+        } else if (n == 1844) {
+            equipTrial(g);
+            g.enterPeaks();
+            V look = unit(g.car.pos + V{0., .98, 0.} - g.eye());
+            g.body.yaw = azimuth(look);
+            g.body.pitch = asin(look.y);
+            g.thirdPerson = false;
+        } else {
+            startExercise(g, Exercise::RedRover);
+            g.command(Command::Car);
+            g.thirdPerson = false;
+            V look = unit(g.work.pieces.front().p - g.eye());
+            g.body.yaw = azimuth(look);
+            g.body.pitch = asin(look.y);
+            g.setFreeDrive(true);
+            if (n == 1843)
+                g.kit.survey(87003);
+        }
+        g.toastTime = 0.;
+        return g;
+    }
     if (n == 1838) {
         g = scene(1831);
         g.kit.cycle(false);
@@ -4362,8 +4402,16 @@ struct Controller {
                 chase();
             else {
                 transfer(true);
-                if (k == GLFW_KEY_J && game.roadSeat() && game.roadSkin().key == target.unit.skin.key)
-                    toggleDriver(false);
+                if (k == GLFW_KEY_J && game.mode == Mode::Car) {
+                    const auto id = target.unit.skin.key;
+                    if (target.unit.skin.printed() ? uint64_t(game.work.pilot) == id.id
+                                                   : game.roadSeat() && game.roadSkin().key == id) {
+                        if (ScoutPilot::available(game))
+                            toggleScout(false);
+                        else
+                            toggleDriver(false);
+                    }
+                }
             }
         }
         cursor();
@@ -5363,7 +5411,8 @@ struct Controller {
             ui.garage.begin(game);
             return;
         }
-        if (k == GLFW_KEY_1 && !game.sensing() && !ui.guided && game.canTransfer()) {
+        if (k == GLFW_KEY_1 && !game.sensing() && !ui.guided && game.canTransfer() &&
+            !(game.alpine && game.mode == Mode::Foot)) {
             ui.vehicles.open();
             return;
         }
@@ -8343,7 +8392,7 @@ int main(int argc, char** argv) {
                         if (i == 1798 || i == 1801)
                             ui.garage.paint = i == 1798 ? 3 : 6;
                     }
-                    if (i >= 1787 && i <= 1795) {
+                    if ((i >= 1787 && i <= 1795) || i == 1840 || i == 1842) {
                         ui.title = false;
                         ui.vehicles.open();
                         ui.vehicles.sampleRoad(r, g, width, height, r.stats.vehicle.unit.skin.key);
