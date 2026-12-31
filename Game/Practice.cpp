@@ -94,6 +94,11 @@ const Activity& activity(Exercise e) {
         {"俯视测绘", "上海 · 无人机", "W 前飞    空格 爬升    9 冻结测距    8 保存", ""},
         {"夜视巡航", "北京 · 车载相机", "W 起步    6 切换通道    7 切换镜头    8 拍摄", ""},
         {"雨林探路", "亚马孙 · 林地越野", "M 在地图选点    J 自动驾驶    WASD 手动接管", ""},
+        {"雨幕车流", "上海 · 中央大道", "W 起步    J 自动驾驶    Y 伴飞    Tab 驾驶位", ""},
+        {"雨夜行车", "北京 · 驾驶位", "W 起步    J 自动驾驶    Tab 跟车视角", ""},
+        {"霓虹雨巷", "上海 · 沿街商铺", "WASD 漫步    6 取景    8 拍照    F 上车", ""},
+        {"山路客运", "山口 · 长车制动", "W 起步    空格制动    J 自动驾驶    Tab 驾驶位", ""},
+        {"雨后航拍", "柏林 · 林荫大道", "J 自动驾驶    V 手飞    Y 收回    3 测绘", ""},
     };
     static_assert(sizeof(list) / sizeof(list[0]) == exerciseCount);
     return list[std::clamp(int(e), 0, exerciseCount - 1)];
@@ -1497,6 +1502,29 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
         startExercise(g, Exercise::AvenueDay);
         g.setFreeDrive(true);
         break;
+    case Exercise::RainDrive:
+    case Exercise::RainCab:
+    case Exercise::RainSquare:
+    case Exercise::RainBus:
+    case Exercise::RainSky: {
+        Exercise place = e == Exercise::RainDrive    ? Exercise::AvenueDay
+                         : e == Exercise::RainCab    ? Exercise::AvenueNight
+                         : e == Exercise::RainSquare ? Exercise::ShopWalk
+                         : e == Exercise::RainBus    ? Exercise::Pass
+                                                     : Exercise::AvenueWest;
+        startExercise(g, place);
+        g.setFreeDrive(true);
+        g.rain.set(e == Exercise::RainSky   ? Rain::Clearing
+                   : e == Exercise::RainBus ? Rain::Drizzle
+                                            : Rain::Shower,
+                   true);
+        if (e == Exercise::RainCab)
+            g.thirdPerson = false;
+        if (e == Exercise::RainBus)
+            if (auto msg = g.chooseRide(MotorSkin::Shuttle))
+                throw std::runtime_error(msg);
+        break;
+    }
     case Exercise::EchoStrand:
         g.system = g.route = 1;
         g.trips = 1;

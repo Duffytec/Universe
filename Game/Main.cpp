@@ -24,7 +24,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1866;
+constexpr int lastScene = 1890;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -213,6 +213,43 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1879 && n <= 1890) {
+        int i = (n - 1879) % 5;
+        startExercise(g, Exercise(int(Exercise::RainDrive) + i));
+        if (n == 1883) {
+            ScoutPilot camera;
+            if (auto problem = camera.film(g))
+                throw std::runtime_error(problem);
+            for (int k = 0; k < 490; ++k)
+                camera.alongside(g, {});
+        }
+        if (n == 1889 || n == 1890) {
+            g.rain.set(Rain::Shower, true);
+            g.thirdPerson = n == 1889;
+            auto road = garageCruise(g);
+            if (!road.active())
+                road = planRoad(g.car.pos, forward(g.car.yaw), g.car.pos, true);
+            RoadPilot pilot;
+            pilot.engage(g, road);
+            for (int k = 0; k < (n == 1889 ? 575 : 503); ++k)
+                g.step(pilot.update(g, road));
+        }
+        g.toastTime = 0.;
+        return g;
+    }
+    if (n >= 1867 && n <= 1878) {
+        const int index = n - 1867;
+        constexpr int views[] = {1564, 1566, 1564, 1566, 1579, 1407, 0, 1419, 1564, 1566, 1865, 1668};
+        g = scene(views[index]);
+        g.rain.set(index == 4 || index == 8   ? Rain::Clearing
+                   : index == 5 || index == 9 ? Rain::Drizzle
+                                              : Rain::Shower,
+                   true);
+        if (index == 2 || index == 3)
+            g.thirdPerson = false;
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 1859 && n <= 1866) {
         startExercise(g, n == 1860   ? Exercise::Lakes
                          : n == 1861 ? Exercise::AvenueDay
@@ -4074,6 +4111,8 @@ struct Controller {
             game.kit.distance = 53.;
             game.kit.tilt = .94;
         }
+        if (chosen == int(Exercise::RainSky))
+            flyCamera();
         const bool pick = avenueDrive(Exercise(chosen));
         if ((previewGoal != V{} || pick) && game.roadSeat()) {
             ui.roadFailed = -100.;
@@ -5518,6 +5557,10 @@ struct Controller {
                 ui.preferencesDirty = true;
                 return;
             }
+            if (k == GLFW_KEY_BACKSLASH && !ui.title && game.rainZone()) {
+                game.rain.cycle();
+                return;
+            }
             if (k == GLFW_KEY_G && !ui.title) {
                 auto seat = game.mode;
                 game.setFreeDrive(!game.freeDrive);
@@ -5749,6 +5792,11 @@ struct Controller {
                     return;
                 }
             }
+        }
+        if (k == GLFW_KEY_BACKSLASH && game.rainZone()) {
+            game.rain.cycle();
+            game.say((std::string("天气    ") + game.rain.name()).c_str());
+            return;
         }
         if (game.alpine && game.mode == Mode::Foot && k >= GLFW_KEY_1 && k <= GLFW_KEY_3) {
             game.changeSkis(true, k - GLFW_KEY_1);
@@ -7153,7 +7201,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         ui.road = {};
         const auto presses = r.press.generations;
         const bool driveAvenue = (n >= 1564 && n <= 1566) || (n >= 1643 && n <= 1647) || n == 1655 ||
-                                 (n >= 1831 && n <= 1833) || n == 1838;
+                                 (n >= 1831 && n <= 1833) || n == 1838 || (n >= 1867 && n <= 1870) ||
+                                 n == 1875 || n == 1876;
         if (driveAvenue) {
             ui.road = planRoad(g.car.pos, forward(g.car.yaw), {}, true);
             if (!ui.road.active() || !ui.driver.engage(g, ui.road))
@@ -8517,6 +8566,11 @@ int main(int argc, char** argv) {
                     if (isStreetMap(i))
                         streetMapView(ui, g, i);
                     tourScene(ui, g, i);
+                    if (i >= 1879 && i <= 1890) {
+                        ui.exercise = int(Exercise::RainDrive) + (i - 1879) % 5;
+                        ui.title = ui.practiceOpen = i >= 1884 && i <= 1888;
+                        ui.trial = !ui.title;
+                    }
                     if (i >= 1859 && i <= 1866) {
                         ui.road = garageCruise(g);
                         if (!ui.road.active())

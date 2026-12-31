@@ -179,6 +179,8 @@ struct Render {
         void release();
         ~Sensor();
     } sensor;
+    Program showers, wetPost, glints;
+    bool wetFrame = false;
     Program world, vehicle, shadow, shore, post, terrainProgram, terrainShadow, mist, leaves, jet, rotor, spray,
         running;
     void runningLights(const Game&, const View&, double daylight);

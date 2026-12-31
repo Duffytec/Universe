@@ -1063,6 +1063,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
 #include "Drill.inl"
 #include "Mars.inl"
 #include "Yard.inl"
+#include "Rain.inl"
             if (avenueDrive(Exercise(which))) {
                 auto& u = app.ui;
                 finishRoad();

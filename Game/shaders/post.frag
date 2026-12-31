@@ -24,9 +24,13 @@ float droplet(vec2 p) {
 }
 uniform int quality;
 float intensity(vec3 c){return dot(c,vec3(.26,.62,.12));}
+#ifdef WET_GLASS
+#include "rain.glsl"
+#endif
 void main(){
     vec2 d=1./vec2(textureSize(image,0));
-    vec3 c=texture(image,uv).rgb;
+    vec4 surfaceData=texture(image,uv);
+    vec3 c=surfaceData.rgb;
     if(quality>0){
         vec3 a=texture(image,uv+d*vec2(-.68,-.68)).rgb;
         vec3 b=texture(image,uv+d*vec2( .68,-.68)).rgb;
@@ -50,6 +54,9 @@ void main(){
         }
     }
     vec2 xy=uv*2.-1.;
+#ifdef WET_GLASS
+    c=rainyView(c,xy,surfaceData.a);
+#endif
     if(glow>.001){
         vec2 p=xy+vec2(0.,.146);
         float r=length(p),a=atan(p.y,p.x);

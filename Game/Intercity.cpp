@@ -255,7 +255,7 @@ struct Ahead {
         // Find a possible passage in the lane's swept strip. Check a short
         // horizon only at projected conflicts, never run a vehicle mesh test.
         double v = run.speed;
-        double range = std::min({98., gap + 6., std::max(22., v * 4.7)});
+        double range = std::min({98., gap + std::max(6., halfLength + 3.65), std::max(22., v * 4.7)});
         if (distance > (range + 12.) * (range + 12.))
             return;
         double apparent = sqrt(distance);
@@ -307,7 +307,10 @@ Traffic::Vehicle command(const Motor& car, double clock, V walker, V walkerVel, 
     target *= .859 + .141 * ((car.token >> 11) & 255) / 255.;
     Ahead ahead{car, path.redLight(s, v, clock)};
     ahead.scan(walker, walkerVel, .32, .32, 0.);
-    ahead.scan(remote, velocity, 1.038, 2.314, yaw, false, true);
+    // A transferred bus or truck can project well behind the standard
+    // saloon. Keep the same swept shape as the contact solver.
+    V size = traffic.fleet.current.size();
+    ahead.scan(remote, velocity, std::max(1.038, size.x * .5), std::max(2.314, size.z * .5), yaw, false, true);
     // Commit to the turn only if there is room on the priority road.
     // Waiting at the mouth of the curve would leave the nose of the car
     // directly in front of an oncoming driver.
@@ -412,6 +415,11 @@ Traffic::Vehicle command(const Motor& car, double clock, V walker, V walkerVel, 
     for (const auto& a : traffic.fleet.rest) {
         if ((a.car.pos - car.station.pos).GetSquaredLength() > 124. * 124.)
             continue;
+        if (a.car.skin.special()) {
+            auto box = a.car.skin.size();
+            ahead.scan(a.car.pos, a.coast, .5 * box.x, .5 * box.z, a.car.yaw);
+            continue;
+        }
         V f = forward(a.car.yaw);
         sense({{a.car.pos, a.car.yaw}, f, a.coast.Dot(f)}, true);
     }

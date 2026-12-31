@@ -7,6 +7,7 @@
 #include "Bodywork.h"
 #include "Fleet.h"
 #include "FieldKit.h"
+#include "Rain.h"
 #include "Echo.h"
 #include "Throat.h"
 #include "Quad.h"
@@ -761,6 +762,8 @@ struct Game {
     }
     bool thirdPerson = false;
     FieldKit kit;
+    Rain rain;
+    bool rainZone() const { return phase == Phase::Ground && !site(); }
     bool fieldView() const { return phase == Phase::Ground && mode != Mode::Ship && !factory; }
     bool sensing() const { return kit.mode != FieldKit::Off && fieldView(); }
     bool freeDrive = false; // Independent of progression and craft mass.

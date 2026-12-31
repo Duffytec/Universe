@@ -50,7 +50,7 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
               "swash.glsl",     "ocean.glsl",        "air.glsl",    "throat.glsl",      "lola.glsl",
               "altimeter.glsl", "survey.glsl",       "facade.glsl", "lettering.glsl",   "avenue.glsl",
               "skyline.glsl",   "lamps.glsl",        "depth.glsl",  "measurement.glsl", "horizon.glsl",
-              "gantry.glsl"}) {
+              "gantry.glsl",    "rain.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -723,6 +723,9 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     shadow.submit(path, "world.vert", "depth.frag");
     shore.submit(path, "shore.vert", "depth.frag");
     post.submit(path, "screen.vert", "post.frag");
+    wetPost.submit(path, "screen.vert", "post.frag", false, false, "WET_GLASS");
+    showers.submit(path, "shower.vert", "shower.frag");
+    glints.submit(path, "glints.vert", "glints.frag");
     sensor.meter.submit(path, "meter.vert", "depth.frag");
     sensor.scan.submit(path, "screen.vert", "scan.frag");
     sensor.lens.submit(path, "screen.vert", "field.frag");
@@ -938,11 +941,11 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         p.link();
     };
     double queueStart = glfwGetTime();
-    for (Program* p : {&moonMesh.map, &moonMesh.shader,  &rotor,          &jet,         &spray,
-                       &running,      &terrainShadow,    &terrainProgram, &leaves,      &world,
-                       &vehicle,      &press.shader,     &shadow,         &shore,       &post,
-                       &mist,         &dome.program,     &sensor.scan,    &sensor.lens, &sensor.cloud,
-                       &sensor.meter, &lightPaths.shader})
+    for (Program* p : {&moonMesh.map, &moonMesh.shader,   &rotor,          &jet,         &spray,
+                       &running,      &terrainShadow,     &terrainProgram, &leaves,      &world,
+                       &vehicle,      &press.shader,      &shadow,         &shore,       &post,
+                       &mist,         &dome.program,      &sensor.scan,    &sensor.lens, &sensor.cloud,
+                       &sensor.meter, &lightPaths.shader, &wetPost,        &showers,     &glints})
         link(*p);
     for (auto& shader : background.programs)
         link(shader);
@@ -1026,9 +1029,11 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     for (auto& shader : background.programs)
         configure(shader);
     mark(GpuMarkers::Overlay);
-    post.use();
-    post.set("image", 0);
-    post.set("depthMap", 1);
+    for (auto* p : {&post, &wetPost}) {
+        p->use();
+        p->set("image", 0);
+        p->set("depthMap", 1);
+    }
 
     glGenQueries(8, queries);
     checkGL("Renderer startup");
@@ -1812,6 +1817,9 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             if (&pr == &world || &pr == &terrainProgram || &pr == &vehicle) {
                 if (&pr == &vehicle)
                     pr.set("streetDetail", stats.quality);
+                else
+                    pr.set("rainFilm", float(g.rainZone() ? g.rain.film : 0.),
+                           int(!pass && !g.sensing()) ? 1.f : 0.f);
                 bool projected = (localMap || streets) && pass != 3 && townSun.y > .04 && groundLight.y >= .047;
                 pr.set("townVector", projected
                                          ? V(townSun.x / townSun.y, localMap ? 1. : 0., townSun.z / townSun.y)
@@ -2510,6 +2518,48 @@ Render::ShoreTest::~ShoreTest() {
     if (handles[0])
         glDeleteQueries(4, handles);
 }
+// Share the rain draw with a limited set of visible wheel wakes. Each
+// source is a pair of wheel contacts and a tangent, independent of axle LOD.
+static int wheelSpray(const Game& g, const View& v, const Program& drops, int quality) {
+    if (quality == 0 || g.rain.film < .045)
+        return 0;
+    float sources[6][8];
+    int count = 0, maxSources = quality == 2 ? 6 : 3;
+    auto axle = [&](V center, double yaw, double pitch, double speed, double width, double back) {
+        if (std::abs(speed) < 2. || count == maxSources || !v.visible(center, 6.))
+            return;
+        V p = center - v.pos;
+        if (p.Dot(p) > 52. * 52.)
+            return;
+        V facing = forward(yaw, pitch) * (speed < 0. ? -1. : 1.);
+        p -= facing * back;
+        auto& s = sources[count++];
+        s[0] = float(p.x);
+        s[1] = float(p.y + .048);
+        s[2] = float(p.z);
+        s[3] = float(width);
+        s[4] = float(facing.x);
+        s[5] = float(facing.y);
+        s[6] = float(facing.z);
+        s[7] = float(std::min(std::abs(speed), 51.));
+    };
+    if (g.mode == Mode::Car && g.motion.paved) {
+        auto type = g.roadSkin();
+        V extent = type.size();
+        axle(g.car.pos, g.car.yaw, g.roadPitch, g.velocity, g.cycling() ? 0. : extent.x * .412,
+             extent.z * .312);
+    }
+    int first = flat(v.pos, initial) > 282. ? Traffic::count : 0;
+    for (int i = first; i < g.traffic.total() && count < maxSources; ++i) {
+        if (!g.traffic.available(i))
+            continue;
+        auto vehicle = g.traffic.pose(i);
+        axle(vehicle.pos, vehicle.yaw, vehicle.pitch, g.traffic.speed(i), .837, 1.41);
+    }
+    if (count)
+        glUniform4fv(drops.get("wheels[0]"), count * 2, &sources[0][0]);
+    return count;
+}
 void Render::draw(const Game& g, int width, int height, const Pilot* camera, bool still) {
     if (cpuTrace)
         cpuStart = glfwGetTime();
@@ -2599,6 +2649,12 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
                                     : V{};
     groundLight = g.system ? g.localLight() : localSun;
     weather = ground && g.site() == 0 ? planets.cloudsAbove.site(v.pos, g.earth) : Weather{};
+    if (ground && g.rainZone() && g.rain.cover > 0.) {
+        const double amount = g.rain.cover;
+        weather.cover += (1. - weather.cover) * amount;
+        weather.threshold += (.185 - weather.threshold) * amount;
+        weather.mist += (1. - weather.mist) * amount;
+    }
     Tide tide = g.system == 1 ? g.ocean() : Tide{};
     waterline = g.system == 1 ? tide.height : -2.;
     eyeDepth = ground && g.site() < 2 && (g.site() == 1 || v.pos.y < -.9) ? g.waterAt(v.pos) - v.pos.y : -100.;
@@ -3332,6 +3388,42 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         glDepthRange(0., 1.);
         glDisable(GL_CULL_FACE);
     }
+    const bool shelter =
+        g.rainZone() && g.roadSeat() && !g.cycling() && !v.exterior && !g.airborneCamera() && !instruments;
+    const bool rainPass = ground && g.rainZone() && g.rain.active() && !below && !v.spherical;
+    if (rainPass && (g.rain.rate > .001 || g.rain.film > .045) && weather.visible > .001) {
+        // Analytic world-space streaks in two wrapping volumes. Use the
+        // ordinary depth buffer for coverage, never write a false range.
+        V travel{};
+        if (g.airborneCamera() || g.mode == Mode::Drone)
+            travel = g.quad.velocity;
+        else if (g.mode == Mode::Car)
+            travel = forward(g.car.yaw) * g.velocity + right(g.car.yaw) * g.motion.lateral;
+        showers.use();
+        showers.frame("camera", v.x, v.y, v.z);
+        showers.set("fov", float(v.sx), float(v.sy));
+        showers.set("motion", travel);
+        showers.set("origin", V{std::remainder(v.pos.x, 32.), std::remainder(v.pos.y, 32.),
+                                std::remainder(v.pos.z, 32.)});
+        double density = g.rain.rate * weather.visible;
+        glUniform4f(showers.get("weather"), float(std::fmod(g.proper, 256.)),
+                    float(smooth((groundLight.y + .14) / .36)), shelter ? 1.27f : .48f, float(h));
+        glBindVertexArray(blank);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        int streaks = int((stats.quality == 2 ? 13100 : stats.quality ? 8100 : 4100) * density);
+        int pairs = wheelSpray(g, v, showers, stats.quality);
+        showers.set("rainCount", streaks);
+        showers.set("film", float(g.rain.film));
+        if (streaks || pairs) {
+            glDrawArraysInstanced(GL_TRIANGLES, 0, 6, streaks + pairs * 160);
+            ++stats.calls;
+        }
+        glDisable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    }
     glDisable(GL_DEPTH_TEST);
     if (ground && g.streaming() && (!g.site() || g.alpine) && g.phase == Phase::Ground && !v.spherical)
         runningLights(g, v, smooth((groundLight.y + .096) / .29));
@@ -3345,17 +3437,25 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         mark(GpuMarkers::Post);
         return;
     }
-    post.use();
+    wetFrame = rainPass;
+    auto& screen = wetFrame ? wetPost : post;
+    screen.use();
+    if (wetFrame) {
+        glUniform4f(screen.get("drizzle"), float(g.rain.rate * weather.visible), float(g.rain.film),
+                    float(std::fmod(g.proper, 256.)), float(shelter ? 1. : 0.));
+        screen.set("glass", V{g.panSurface, g.tiltSurface, std::abs(g.velocity)});
+        screen.set("offset", float(std::remainder(v.pos.x, 1024.)), float(std::remainder(v.pos.z, 1024.)));
+    }
     sample(0, primary.tex);
     sample(1, primary.depth);
-    post.set("surface", int(ground));
-    post.set("flash", float(g.flash));
-    post.set("glow", float(g.entering() && !g.tracking() ? smooth((g.descent.heat - 40000.) / 1.37e6) : 0.));
-    post.set("immersion", V(eyeDepth, g.mode == Mode::Foot && !g.following() ? g.swim.splash : 0.,
-                            std::fmod(g.proper, 512.)));
-    post.frame("waterView", v.x * v.sx, v.y * v.sy, v.z);
-    post.set("waterLight", groundLight);
-    post.set("quality", stats.quality);
+    screen.set("surface", int(ground));
+    screen.set("flash", float(g.flash));
+    screen.set("glow", float(g.entering() && !g.tracking() ? smooth((g.descent.heat - 40000.) / 1.37e6) : 0.));
+    screen.set("immersion", V(eyeDepth, g.mode == Mode::Foot && !g.following() ? g.swim.splash : 0.,
+                              std::fmod(g.proper, 512.)));
+    screen.frame("waterView", v.x * v.sx, v.y * v.sy, v.z);
+    screen.set("waterLight", groundLight);
+    screen.set("quality", stats.quality);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     if (g.deep() && g.system == 1)
         bindRays(tex[3]);
@@ -3377,7 +3477,7 @@ void Render::repeatSurface(const Game& g, int width, int height) {
         sensor.draw(g, View(g, width, height), primary, stats, width, height, blank, true);
         return;
     }
-    post.use();
+    (wetFrame ? wetPost : post).use();
     sample(0, primary.tex);
     sample(1, primary.depth);
     glDrawArrays(GL_TRIANGLES, 0, 3);

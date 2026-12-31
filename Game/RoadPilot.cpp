@@ -450,6 +450,12 @@ void RoadPilot::follow(const Game& g, const RoadPlan& route, const RoadCue& cue)
         target = 0.;
         return;
     }
+    // A wider stopping margin on wet streets. Preserve low-speed turning
+    // and departure commands, especially for the bus and tracked driveline.
+    if (g.rain.film > 0. && g.rainZone() && vmax > 5.) {
+        double available = g.rain.grip(std::max(12., speed), true);
+        vmax = 5. + (vmax - 5.) * std::sqrt(available) * (1. - .087 * g.rain.rate);
+    }
     state = caution < vmax ? obstacle : Cruise;
     target = std::min(vmax, caution);
     if (left < .43 && speed < .16)

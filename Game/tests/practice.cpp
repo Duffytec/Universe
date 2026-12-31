@@ -559,6 +559,15 @@ int main(int argc, char** argv) {
         case Exercise::Woodland:
             check(g.freeDrive && g.roadSeat() && length(g.car.pos) > 5000., "forest laboratory");
             break;
+        case Exercise::RainDrive:
+        case Exercise::RainCab:
+        case Exercise::RainBus:
+        case Exercise::RainSquare:
+        case Exercise::RainSky:
+            check(g.rainZone() && g.rain.film > 0. && g.freeDrive &&
+                      (e == Exercise::RainSquare || g.roadSeat()),
+                  "wet activity");
+            break;
         case Exercise::RelayDrive:
             check(g.freeDrive && g.mode == Mode::Foot && g.traffic.available(3), "relay start");
             break;

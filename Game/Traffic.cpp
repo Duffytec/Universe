@@ -443,7 +443,7 @@ void follow(std::array<Traffic::Vehicle, N>& cars, Traffic::Lane* lane, V walker
             if (delta.y > 2.32 || delta.y < -2. || delta.Dot(delta) > 42. * 42. || gap < 0.)
                 return;
             bool reserve = player && enteringLane;
-            for (double d = 0.; d < std::min(36., gap + 6.); d += 2.) {
+            for (double d = 0.; d < std::min(36., gap + std::max(6., length + 3.65)); d += 2.) {
                 auto at = atDistance(s + d);
                 V f = forward(at.yaw), r = right(at.yaw);
                 double a = std::abs(sin(heading - at.yaw)), b = std::abs(cos(heading - at.yaw));

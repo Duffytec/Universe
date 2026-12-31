@@ -28,6 +28,27 @@ void Render::runningLights(const Game& g, const View& v, double daylight) {
     constexpr int batch = 96;
     float lamps[batch][8];
     int used = 0;
+    // Reuse the actual bulb sockets. In rain, reflect sources in a thin
+    // screen-aligned strip. The road film in destination alpha gates the
+    // light, so it cannot spill onto a vehicle, wall or the sky.
+    bool wet = g.rainZone() && g.rain.film > .015 && !g.sensing() && stats.quality > 0 && eyeDepth < 0.;
+    if (wet)
+        daylight *= 1. - .49 * g.rain.rate;
+    float streak[batch][8];
+    int rays = 0;
+    auto gleam = [&](double x, double y, double z, double up, V rgb, double strength) {
+        if (rays == batch || strength < .006 || z > 137. || z < .72 || std::abs(x) > 1.03 || std::abs(y) > 1.01)
+            return;
+        auto& p = streak[rays++];
+        p[0] = float(x);
+        p[1] = float(y);
+        p[2] = float(z);
+        p[3] = float(up);
+        p[4] = float(rgb.x);
+        p[5] = float(rgb.y);
+        p[6] = float(rgb.z);
+        p[7] = float(strength * (1. - smooth((z - 93.) / 44.)));
+    };
     bool drawing = false;
     auto submit = [&] {
         if (!used)
@@ -118,12 +139,43 @@ void Render::runningLights(const Game& g, const View& v, double daylight) {
                 out[5] = float(blink ? .458 : front ? .936 : reverse ? .78 : .061);
                 out[6] = float(blink ? .035 : front ? 1. : reverse ? .69 : .024);
                 out[7] = float((.17 + .83 * night) * (brake || blink ? 1.18 : 1.));
+                if (wet)
+                    gleam(x, y, depth, location.y, {front ? .79 : 1., out[5], out[6]}, power * 1.31);
                 if (used == batch)
                     submit();
             }
         }
     }
     submit();
+    if (wet && daylight < .82) {
+        for (auto point : s.urban.lights) {
+            auto p = vec(point) - eye;
+            double depth = p.Dot(v.z);
+            if (depth < 5. || depth > 137. || rays == batch)
+                continue;
+            double x = p.Dot(v.x) / (depth * v.sx);
+            double y = p.Dot(v.y) / (depth * v.sy);
+            gleam(x, y, depth, 6.37, {1., .684, .402}, (.82 - daylight) * 1.72);
+        }
+    }
+    if (rays) {
+        primary.bindColorOnly();
+        glBindVertexArray(blank);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_ONE_MINUS_DST_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+        glints.use();
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, primary.depth);
+        glints.set("surfaceDepth", 0);
+        glints.set("pixelSize", 2.f / primary.w, 2.f / primary.h);
+        glints.set("vertical", V{v.x.y / v.sx, v.y.y / v.sy, v.z.y});
+        glUniform4fv(glints.get("emit[0]"), rays * 2, &streak[0][0]);
+        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, rays);
+        ++stats.calls;
+        drawing = true;
+    }
     if (drawing) {
         glDisable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

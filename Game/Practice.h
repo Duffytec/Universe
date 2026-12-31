@@ -80,6 +80,11 @@ enum class Exercise {
     ValleySurvey,
     NightWatch,
     Woodland,
+    RainDrive,
+    RainCab,
+    RainSquare,
+    RainBus,
+    RainSky,
     Count
 };
 constexpr bool avenueDrive(Exercise e) {

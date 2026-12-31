@@ -85,8 +85,22 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent, double
         freq = std::sqrt(rpm) * 103.;
         air += .51 * saturate(speed / 8.) + .18 * drive.wet * rpm;
     }
+    if (g.airborneCamera()) {
+        // Keep rotor rate in sync while following the player's car.
+        freq = g.quad.rpm() / 36.;
+        slip *= .045;
+        impact = 0.;
+    }
     const double strain = g.vibration();
     double under = g.immersed(), splash = g.mode == Mode::Foot ? g.swim.splash : 0.;
+    const double rain = g.rainZone() ? g.rain.rate * (1. - under) : 0.;
+    const bool windscreen = g.roadSeat() && !g.cycling() && !g.airborneCamera() && !g.thirdPerson;
+    const double spray = g.rainZone() && g.roadSeat() && !g.airborneCamera() && g.motion.paved
+                             ? g.rain.film * smooth(speed / 21.)
+                             : 0.;
+    const bool wet = rain > 0. || spray > 0. || shower > 1.e-6 || hiss > 1.e-6;
+    if (wet && windscreen)
+        air *= 1. - .67 * rain;
     for (int i = 0; i < count; i++) {
         clock += 1. / 24000;
         double n = random.next() * 2 - 1.;
@@ -106,6 +120,20 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent, double
         tyre += .002 * (slip - tyre);
         double contact = tyre * (mid - .7 * low) + impact * (low * .64 + mid * .24 + sin(clock * 577) * .038) +
                          n * .135 * pow(impact, 7.);
+        if (wet) {
+            // Reuse the pressure noise for the tread hiss. A sparse
+            // excitation and a damped two-pole response make the bead
+            // impacts intermittent, with a lower resonance in the cab.
+            shower += .0014 * (rain - shower);
+            hiss += .002 * (spray - hiss);
+            double pulse = n > 1. - .018 * shower ? .0115 * n : 0.;
+            double old = drops;
+            drops = (windscreen ? 1.82 : 1.51) * drops - .914 * coat + pulse;
+            coat = old;
+            surf += (windscreen ? .53 : 1.) * ((mid - .57 * low) * (.066 * shower + .137 * hiss) +
+                                               (n - mid) * (.016 * shower + .023 * hiss)) +
+                    (drops - coat) * 2.74;
+        }
         if (g.onRock())
             contact *= .41;
         // Inside a pressure hull the pilot hears structural vibration, not an

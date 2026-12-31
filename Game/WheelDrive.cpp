@@ -272,6 +272,8 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     d.paved = tarmac && wet < .15;
     bool snow = alpine || (!site() && !tarmac && y > regionAt(p.x, p.z).snow);
     double mu = tarmac ? .966 : snow ? (rover ? .44 : .33) : rover ? .818 : .643;
+    if (rain.film > 0. && rainZone() && !snow)
+        mu *= rain.grip(std::abs(velocity), tarmac);
     // Creeper reduction and snow chains. Engagement fades with wheel
     // speed. Human and automatic drivers command the same running gear.
     double lowGear = in.lowRange ? 1. - smooth((std::abs(velocity) - 5.) / 5.) : 0.;

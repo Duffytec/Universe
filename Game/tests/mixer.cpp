@@ -112,5 +112,35 @@ int main(int argc, char** argv) {
     if (peak < 300 || peak > 4000)
         return 11;
     std::cout << "Lunar coast silent, thrust peak " << db(peak / 32768.) << " dBFS\n";
+    auto street = std::make_unique<Game>();
+    street->stage = 2;
+    street->command(Command::Car);
+    street->thirdPerson = false;
+    street->rain.set(Rain::Shower, true);
+    Game& drive = *street;
+    Mixer downpour, dry;
+    double energy = 0.;
+    int maxDiff = 0;
+    for (int frame = 0; frame < 150; ++frame) {
+        drive.rain.rate = 1.;
+        downpour.fill(q, 200, drive, false);
+        drive.rain.rate = 0.;
+        dry.fill(f, 200, drive, false);
+        for (int j = 0; j < 200; j++) {
+            double diff = (q[j] - f[j]) / 32768.;
+            energy += diff * diff;
+            maxDiff = std::max(maxDiff, std::abs(int(q[j]) - int(f[j])));
+        }
+    }
+    double rms = sqrt(energy / 30000.);
+    std::cout << "Windscreen rain " << db(rms) << " dBFS peak delta " << maxDiff << "\n";
+    if (rms < .003 || rms > .052 || maxDiff > 8300)
+        return 12;
+    drive.rain.rate = 1.;
+    for (int i = 0; i < 60; ++i)
+        downpour.fill(q, 200, drive, true);
+    for (int16_t x : q)
+        if (std::abs(int(x)) > 2)
+            return 13;
     return 0;
 }

@@ -101,7 +101,7 @@ void Hud::drawPractice(const Display& u) {
     text("主菜单", left + 21, 53., 16., back ? ice : white);
     text("Esc", left + 88, 53., 14., muted);
     const char* tabs[exerciseGroups] = {"地表", "航天", "深空", "桥路", "港区", "长途", "街巷", "近郊",
-                                        "地貌", "城市", "车流", "远征", "火星", "试驾", "感知"};
+                                        "地貌", "城市", "车流", "远征", "火星", "试驾", "感知", "雨天"};
     const double cell = std::min((edge - left) / exerciseGroups, 86.);
     for (int j = 0; j < exerciseGroups; j++) {
         double xx = left + cell * j;
@@ -495,7 +495,14 @@ void Hud::drawPause(const Display& u, const Game& game) {
          x + 45., y + 23., 27., white);
     if (u.trial)
         text(u.exploring ? "独立存档" : "不写入存档", x + 292., y + 26., 14., amber, 1.);
-    const auto middle = [&](int i) { return y + 81. + i * 43. + (i > 0 ? 13. : 0.) + (i > 7 ? 27. : 0.); };
+    bool weather = !u.title && game.rainZone();
+    const auto middle = [&](int i) {
+        if (weather) {
+            int slot = i == 11 ? 8 : i > 7 ? i + 1 : i;
+            return y + 76. + slot * 40. + (slot > 0 ? 8. : 0.) + (slot > 8 ? 23. : 0.);
+        }
+        return y + 81. + i * 43. + (i > 0 ? 13. : 0.) + (i > 7 ? 27. : 0.);
+    };
     const double span = 301.;
     auto row = [&](double cy, const char* name, const char* keyName, bool hot) {
         auto tint = hot ? ice : white;
@@ -506,7 +513,8 @@ void Hud::drawPause(const Display& u, const Game& game) {
     };
     auto command = [&](int i, int code, const char* name, const char* keyName, const char* value = nullptr) {
         double cy = middle(i);
-        bool hover = hotspot(x, cy - 21., span, 42., code);
+        double half = weather ? 19.5 : 21.;
+        bool hover = hotspot(x, cy - half, span, half * 2., code);
         if (!i) {
             option(x, cy, span, name, keyName, true, false);
             if (hover)
@@ -549,7 +557,9 @@ void Hud::drawPause(const Display& u, const Game& game) {
     else
         command(6, GLFW_KEY_G, "自由驾驶", "G", game.freeDrive ? "开启" : "关闭");
     command(7, GLFW_KEY_H, "仪表显示", "H", u.detailed ? "详细" : "动态");
-    shadeEdge(x + 12., y + 429., span - 12., 1., rule, clear);
+    if (weather)
+        command(11, GLFW_KEY_BACKSLASH, "天气", "\\", game.rain.name());
+    shadeEdge(x + 12., y + (weather ? 435. : 429.), span - 12., 1., rule, clear);
     if (!u.title && !u.trial)
         command(8, GLFW_KEY_HOME, "保存并返回主菜单", "Home");
     else

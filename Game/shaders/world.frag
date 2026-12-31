@@ -65,6 +65,7 @@ uniform vec2 climate,geoShift,habitat;
 uniform vec3 eye,sun;
 #include "lamps.glsl"
 uniform int pass,world,ascending,homePort;
+uniform vec2 rainFilm; // retained film, use spare alpha in opaque main pass
 #include "gantry.glsl"
 uniform float clearance,draft;
 uniform vec4 contacts[16];
@@ -320,6 +321,7 @@ void main(){
     vec3 n=normalize(N),base=mat.rgb;
     vec3 ref=reflect(ray,n);
     int kind=int(mat.w+.5);
+    float pavement=kind==45||kind==19||kind==48?1.:(kind==4||kind==5||kind==6||kind==35||kind==37||kind==61||kind==62?.64:0.);
     float ndl=max(dot(n,sun),0.);
     float vis=(world==0||world==3)&&sun.y<=-.151?1.:visibility(ndl);
     float spec=.075,shine=46.;
@@ -593,6 +595,7 @@ void main(){
 #endif
         float ds=clamp(length(fwidth(P.xz))*.42,.001,3.);
         float road=smoothstep(-.21-ds,.19+ds,inset);
+        pavement=road;
         vec2 t=P.xz+P.y*vec2(.32,.12);
         vec3 fine=texture(noiseMap,t*(586./4096.)).rgb-.5;
         vec3 coarse=texture(noiseMap,t*(46./4096.)).rgb-.5;
@@ -1033,6 +1036,7 @@ void main(){
                         traffic=mix(traffic,vec3(.789,.761,.658),row*mark*(.872+.23*grain-.17*stain)*(.514+.486*flake));
                     }
                     base=mix(base,traffic,weight);
+                    pavement=max(pavement,.72*weight);
                     fine.rg*=1.-weight*.58;
                 }
             }
@@ -1253,6 +1257,21 @@ void main(){
                 shine=27.+38.*(1.-pack.a);
             }
         }
+    }
+    // One filtered roughness mask in road coordinates, independent of
+    // the camera or terrain LOD. Only asphalt and flat masonry retain water.
+    float film=0.;
+    if(rainFilm.x>.001 && pavement>.001 && n.y>.928 && dist<207.) {
+        vec2 area=P.xz+mod(geoShift,1024.);
+        vec3 a=texture(noiseMap,area*(3./1024.)).rgb;
+        vec3 b=texture(noiseMap,area*(23./1024.)).rgb;
+        float bowl=smoothstep(.307,.691,a.x*.49+a.z*.33+b.g*.18+.10*(rainFilm.x-.73));
+        float amount=rainFilm.x*pavement*(1.-smoothstep(124.,205.,dist))*smoothstep(.928,.997,n.y);
+        film=amount*(.506+.494*bowl);
+        base*=1.-.226*amount-.147*film;
+        spec+=film*.56;
+        shine=mix(shine,135.,film);
+        light+=vec3(.129,.16,.205)*film*(.18+.82*day)*(.19+.74*fres);
     }
     // Signed near-field displacement. A negative sample lifts a powder
     // ridge. Reconstruct the cross-section and cavity shading per fragment.
@@ -1537,7 +1556,8 @@ void main(){
     }
 #endif
     if(world==0 && ascending==0) {
-        pixel=vec4(mix(result,groundAir(ray,sun,day,warm),groundMist(dist,P.y)),1.);
+        // Surveys keep the complete alpha channel for traffic rejection.
+        pixel=vec4(mix(result,groundAir(ray,sun,day,warm),groundMist(dist,P.y)),1.-.68*film*rainFilm.y);
         return;
     }
     float h=max(0.,P.y);

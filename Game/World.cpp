@@ -1417,6 +1417,8 @@ void Game::step(const Control& sampled, double dt) {
         passBreakers(elapsed);
     proper += elapsed;
     earth += elapsed * dilation;
+    if (rain.active() && rainZone())
+        rain.update(elapsed);
     stepSatellites(elapsed);
     flash = std::max(0., flash - dt * .86);
     toastTime = std::max(0., toastTime - dt);
