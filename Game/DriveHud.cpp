@@ -398,7 +398,9 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
     } else if (!road && rest && g.toastTime <= 0. && !ui.scout.current(g)) {
         controls("J   地形巡航     M   地图     右 Shift   低速挡", height - 40.);
     } else if (road && rest && g.toastTime <= 0. && !ui.driver.queued) {
-        controls(ui.driver.engaged()      ? "J   手动驾驶     M   地图"
+        controls(ui.driver.engaged() ? "J   手动驾驶     M   地图"
+                 : g.freeDrive && !g.alpine
+                     ? "1   选车      2   车库      J   自动驾驶      M   地图      C   下车"
                  : g.traffic.fleet.aboard ? "J   自动驾驶       M   地图       F   换车       C   下车"
                                           : "J   自动驾驶       M   地图       [  ]   换车身",
                  height - 40.);

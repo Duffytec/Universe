@@ -661,8 +661,9 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
     ui.roadPins.clear();
     if (ui.title && ui.roaming && ui.hidden && !ui.paused && !ui.search)
         return;
-    if (ui.hidden && !ui.choosing() && !ui.livePlot(g) && !ui.hangar.active && !ui.curve.active &&
-        !g.atPanel() && !ui.printer.active && !ui.title && !ui.paused && !ui.map && !g.factory)
+    if (ui.hidden && !ui.choosing() && !ui.livePlot(g) && !ui.garage.active && !ui.hangar.active &&
+        !ui.curve.active && !g.atPanel() && !ui.printer.active && !ui.title && !ui.paused && !ui.map &&
+        !g.factory)
         return;
     scale = std::min(h / 720., w / 1160.);
     width = w / scale;
@@ -670,7 +671,9 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
     ui.canvasX = width;
     ui.canvasY = height;
     points.clear();
-    if (ui.vehicles.active)
+    if (ui.garage.active)
+        drawGarage(g, ui);
+    else if (ui.vehicles.active)
         drawVehicles(g, ui);
     else if (ui.wheelMenu.active)
         drawWheel(g, ui);

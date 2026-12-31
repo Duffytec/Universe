@@ -294,7 +294,7 @@ Part Game::inspect(int id) const {
         return {c.name, flight.kit.body().span, c.frame + c.wiring, 0., shipBill(flight.kit)};
     }
     if (id == scanEV) {
-        const auto skin = roadSkin();
+        const auto skin = roadSkin().factory();
         if (skin.key.source == MotorSource::Salvage)
             return inspect(scanDonor - int(skin.key.id));
         bool own = skin.key.source == MotorSource::Personal;

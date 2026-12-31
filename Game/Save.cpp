@@ -24,7 +24,8 @@ bool Game::save(const fs::path& path, bool verify) const {
                                 [](auto& w) { return w.surface < -45. || w.surface > 55.; });
     bool damaged =
         std::any_of(panels.begin(), panels.end(), [](const Bodywork& car) { return car.peak() != 0; });
-    int version = !work.library.empty()              ? 40
+    int version = traffic.fleet.customized()         ? 41
+                  : !work.library.empty()            ? 40
                   : (nearMars() || marsSurvey >= 0.) ? 39
                   : !traffic.fleet.marks.empty()     ? 38
                   : extended                         ? 37
@@ -231,7 +232,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 40))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 41))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -459,7 +460,7 @@ bool Game::load(const fs::path& path) {
     }
     if (v >= 37) {
         auto& fleet = g.traffic.fleet;
-        if (!fleet.load(f) || !(f >> tag >> g.traffic.withdrawn >> g.freeDrive) || tag != "VACANT" ||
+        if (!fleet.load(f, v >= 41) || !(f >> tag >> g.traffic.withdrawn >> g.freeDrive) || tag != "VACANT" ||
             (m == 2 && g.stage < 2 && !g.freeDrive) || g.traffic.withdrawn >= (1u << Traffic::count) ||
             (fleet.aboard && (m != 1 || g.work.pilot || g.site())) ||
             (m == 1 && !g.work.pilot && !fleet.aboard && !g.freeDrive && g.stage < 1 &&
@@ -579,6 +580,8 @@ bool Game::load(const fs::path& path) {
         g.syncLaunch();
     }
     if (!(f >> tag) || tag != "END")
+        return false;
+    if (g.traffic.fleet.current.replacement >= 0 && g.traffic.fleet.current.model != g.coach)
         return false;
     g.traffic.fleet.current.model = g.coach;
     g.mode = Mode(m);

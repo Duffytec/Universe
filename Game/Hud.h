@@ -143,6 +143,21 @@ struct Drill {
     void begin(Exercise, const Game&, RoadPlan&);
     void update(const Game&, const Display&, double dt);
 };
+constexpr int vehicleChoice = 7660, vehicleGroup = 7690, vehiclePaint = 7700;
+struct GarageMenu {
+    bool active = false;
+    int selected = 0, paint = -1;
+    static constexpr int finishCount = 8;
+    std::array<int, 3> recent{0, MotorSkin::Shuttle, MotorSkin::Count};
+    double spin = 2.24, tilt = .272, magnify = 1.;
+    std::string notice;
+    int group() const { return selected >= MotorSkin::Count ? 2 : selected >= MotorSkin::Inspection ? 1 : 0; }
+    bool tintable() const { return group() == 0 || selected == MotorSkin::Shuttle; }
+    V finish() const;
+    void begin(const Game&);
+    void select(int);
+    void action(int);
+};
 struct VehiclePick {
     static constexpr int side = 16;
     struct Mark {
@@ -175,6 +190,7 @@ struct Display {
     Drill drill;
     QuickWheel wheelMenu;
     VehiclePick vehicles;
+    GarageMenu garage;
     bool choosing() const { return wheelMenu.active || vehicles.active; }
     RoadPlan road;
     RoadPilot driver;
@@ -632,6 +648,7 @@ struct Hud {
     void drawMap(const Game& g, const Catalog& stars, const Display& ui);
     void drawWheel(const Game&, const Display&);
     void drawVehicles(const Game&, const Display&);
+    void drawGarage(const Game&, const Display&);
     void drawField(const Game&, const View&, const Display&, const Stats&);
     void drawDrill(const Game&, const View&, const Display&);
     void drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats);

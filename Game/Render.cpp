@@ -3303,9 +3303,14 @@ void Render::repeatSurface(const Game& g, int width, int height) {
 Render::BenchMarks Render::displayPart(const Game& g, int id, Order order, const std::vector<Piece>& assembly,
                                        double angle, double tilt, double magnify, int x, int y, int w, int h,
                                        const Loadout* choice, int focus, const Flotation* launch) {
-    Scene& stage = scenes[g.site()];
     V centre;
-    double span = stage.exhibit(g, id, order, assembly, choice, focus, centre);
+    double span = scenes[g.site()].exhibit(g, id, order, assembly, choice, focus, centre);
+    return displayPrepared(g, centre, span, angle, tilt, magnify, x, y, w, h, launch);
+}
+Render::BenchMarks Render::displayPrepared(const Game& g, V centre, double span, double angle, double tilt,
+                                           double magnify, int x, int y, int w, int h,
+                                           const Flotation* launch) {
+    auto& stage = scenes[g.site()];
     updatePanels(g, stage);
     glViewport(x, y, w, h);
     glEnable(GL_DEPTH_TEST);

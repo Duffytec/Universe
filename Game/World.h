@@ -759,6 +759,13 @@ struct Game {
         return s;
     }
     void repairCoach();
+    // Select the physical platform in free exploration. Does not unlock or
+    // debit a blueprint. Empty on success, otherwise keep the old vehicle.
+    static constexpr int garageCount = MotorSkin::Count + Quad::Count;
+    const char* chooseRide(int type, V colour = {});
+    bool canBrowseGarage() const {
+        return fieldView() && !onRock() && (!site() || alpine) && !sailing() && !work.pilot;
+    }
     bool hatchOpen = false;
     double hatch = 0.;
     bool hatchAvailable() const {
@@ -789,17 +796,18 @@ struct Game {
                : printed ? RunningGear{.904, .849934, .210136, .947592, .044}
                          : RunningGear{1.395, .839, .344, .839, 0.};
     }
+    static RunningGear roadGear(const MotorSkin& skin) {
+        if (skin.bicycle())
+            return {.56, 0., .351, 0., 0.};
+        if (skin.bus())
+            return {3.08, 1.02, .51, 0., 0.};
+        if (skin.plant())
+            return {1.49, 1.04, .448, 0., 0.};
+        return gearFor(false, false);
+    }
     RunningGear runningGear() const {
-        if (!luna.landed && !work.pilot) {
-            auto key = traffic.fleet.current.key;
-            if (key.source == MotorSource::Cycle)
-                return {.56, 0., .351, 0., 0.};
-            if (key.source == MotorSource::Terminal)
-                return {3.08, 1.02, .51, 0., 0.};
-            if (key.source == MotorSource::Salvage && key.id == 7)
-                return {1.49, 1.04, .448, 0., 0.};
-        }
-        return gearFor(luna.landed, work.pilot != 0);
+        return !luna.landed && !work.pilot ? roadGear(traffic.fleet.current)
+                                           : gearFor(luna.landed, work.pilot != 0);
     }
     struct Tyre {
         double rub = 0.;

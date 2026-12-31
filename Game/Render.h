@@ -375,6 +375,8 @@ struct Render {
     BenchMarks displayPart(const Game&, int subject, Order, const std::vector<Piece>& assembly, double azimuth,
                            double tilt, double magnify, int x, int y, int w, int h,
                            const Loadout* choice = nullptr, int focus = -1, const Flotation* launch = nullptr);
+    BenchMarks displayPrepared(const Game&, V centre, double span, double angle, double tilt, double magnify,
+                               int x, int y, int w, int h, const Flotation* launch = nullptr);
     // Wall time on the submitting thread. This includes waits inside
     // the driver. The GPU timestamps below measure the actual device.
     using CpuTrace = std::array<double, 9>;

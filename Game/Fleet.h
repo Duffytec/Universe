@@ -62,11 +62,18 @@ struct MotorSkin {
     V finish{};
     // The three salvage machines and the full-length terminal bus retain
     // their own mesh, dimensions and centres of mass when driven.
-    bool bicycle() const { return key.source == MotorSource::Cycle; }
-    bool special() const {
-        return key.source == MotorSource::Terminal ||
-               (key.source == MotorSource::Salvage && (key.id == 2 || key.id == 7 || key.id == 11));
-    }
+    // The traffic identity is never repurposed as a body number. The
+    // native model stays available for the original salvage bill.
+    enum Type : int8_t { Inspection = 9, Plant, Flatbed, Shuttle, Bike, Count };
+    int8_t native = -1, replacement = -1;
+    int body() const;
+    MotorSkin factory() const;
+    MotorSkin fitted(int type, V colour) const;
+    bool bicycle() const { return body() == Bike; }
+    bool bus() const { return body() == Shuttle; }
+    bool plant() const { return body() == Plant; }
+    int donor() const;
+    bool special() const { return body() >= Inspection && body() <= Shuttle; }
     V size() const;
     V paint() const;
     DriveSpec drive() const;
@@ -114,7 +121,8 @@ struct Fleet {
     bool cycled(V p) const { return has(MotorID::bicycle(p)); }
     bool blocks(V p, double margin) const;
     void save(std::ostream& out) const;
-    bool load(std::istream& in);
+    bool customized() const;
+    bool load(std::istream& in, bool allowCustom = true);
 };
 V coachPaint(int index);
 StreetMotor bayMotor(V pos, double yaw, V up, int model);

@@ -175,11 +175,11 @@ V Game::driverEye() const {
     auto p = seats[coach];
     if (roadSkin().special()) {
         auto box = roadSkin().size();
-        bool plant = roadSkin().key.source == MotorSource::Salvage && roadSkin().key.id == 7;
+        bool plant = roadSkin().plant();
         p = {plant ? 0. : -.22 * box.x, .78 * box.y,
-             plant                                            ? .25
-             : roadSkin().key.source == MotorSource::Terminal ? -.397 * box.z
-                                                              : -.13 * box.z};
+             plant              ? .25
+             : roadSkin().bus() ? -.397 * box.z
+                                : -.13 * box.z};
     }
     if (cycling())
         p = {0., 1.798, -.119};
@@ -211,20 +211,15 @@ void Game::changeCoach(int delta) {
         say("请先停车");
         return;
     }
-    // All ordinary road variants share wheel anchors and a collision
-    // footprint. Keep the selected agent and its progress along the lane.
-    // Converted machinery, buses and bikes use their own contact geometry.
-    auto key = traffic.fleet.current.key;
-    if (key.source != MotorSource::Personal &&
-        (!freeDrive || !(key.traffic() || key.source == MotorSource::Bay))) {
-        say("F 切换路上车辆    C 下车");
+    int next = (coach + delta + coachCount) % coachCount;
+    if (freeDrive) {
+        if (const char* hint = chooseRide(next))
+            say(hint);
         return;
     }
-    int next = (coach + delta + coachCount) % coachCount;
-    if (key.source != MotorSource::Personal) {
-        // One damaged body for one claimed agent. Changing its model
-        // must not steal the panel history of the player's original car.
-        std::swap(panels[coach], panels[next]);
+    if (traffic.fleet.current.key.source != MotorSource::Personal || roadSkin().replacement >= 0) {
+        say("F 切换路上车辆    C 下车");
+        return;
     }
     coach = next;
     traffic.fleet.current.model = coach;
@@ -331,11 +326,8 @@ Pilot Game::observer() const {
             double top = citySupport({q.x, center.y + 21., q.z}, &traffic.fleet);
             if (top < center.y)
                 continue;
-            pitch = std::min(
-                pitch,
-                std::max(
-                    -.94,
-                    -atan2(top + (roadSkin().key.source == MotorSource::Terminal ? 3.15 : .94) - center.y, d)));
+            pitch =
+                std::min(pitch, std::max(-.94, -atan2(top + (roadSkin().bus() ? 3.15 : .94) - center.y, d)));
         }
     }
     V end = center - forward(yaw, pitch) * lengthM;

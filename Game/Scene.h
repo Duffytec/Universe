@@ -275,7 +275,7 @@ struct Scene {
     void console(const Game& g, int width, int height);
     void vehicleView(const Game&);
     double exhibit(const Game&, int subject, Order, const std::vector<Piece>& assembly, const Loadout* choice,
-                   int focus, V& centre);
+                   int focus, V& centre, const MotorSkin* garage = nullptr);
 };
 struct Vertex {
     F p, n;

@@ -315,7 +315,11 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         auto offset = r.lunarTiles.offset;
         if (app.ui.choosing())
             app.drawWheelScene(r, width, height);
-        else if (app.tourOpen())
+        else if (app.ui.garage.active) {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(0, 0, width, height);
+            glClear(GL_COLOR_BUFFER_BIT);
+        } else if (app.tourOpen())
             app.drawTour(r, width, height);
         else if (app.ui.title && app.ui.practiceOpen)
             r.draw(app.practiceView(), width, height);
@@ -624,6 +628,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         require(g.proper==waveTime+tick*3600. && flat(g.pad(),landing)>4. && g.body.yaw==.714,
                 "publish background surge and preserve camera");
         log<<"Async shoreline, cancel / resume and camera OK\n";
+#include "Garage.inl"
 #include "Pick.inl"
         g=scene(1635);
         paint();

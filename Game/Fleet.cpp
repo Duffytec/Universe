@@ -24,28 +24,34 @@ DriveSpec MotorSkin::drive() const {
     static_assert(std::size(tuning) == Game::coachCount);
     if (bicycle()) // 29 kg electric cycle plus a suited 85 kg rider
         return {114., 1.44, 132., .335};
-    if (key.source == MotorSource::Terminal)
+    if (bus())
         return {11920., 398., 22920., 3.56};
-    if (key.source == MotorSource::Salvage && key.id == 7)
+    if (plant())
         return {7160., 220., 14900., 3.7};
     return tuning[model];
 }
 V MotorSkin::size() const {
     if (bicycle())
         return {.625, 1.148, 1.871};
-    if (key.source == MotorSource::Terminal)
+    if (bus())
         return {2.68, 3.11, 12.48};
-    if (key.source == MotorSource::Salvage && key.id < nodes.size())
-        return nodes[key.id].size;
+    if (int id = donor(); id >= 0)
+        return nodes[id].size;
     return {2.05, model == 5 || model == 6 ? 2.1 : model == 0 ? 1.26 : 1.54, 4.63};
 }
 const char* MotorSkin::name() const {
     if (bicycle())
         return "电助力单车";
-    if (key.source == MotorSource::Terminal)
+    if (bus())
         return "港区接驳巴士";
-    if (key.source == MotorSource::Salvage && key.id < nodes.size())
-        return nodes[key.id].name;
+    if (replacement == Inspection)
+        return "巡检车";
+    if (replacement == Plant)
+        return "工程车";
+    if (replacement == Flatbed)
+        return "平板运输车";
+    if (int id = donor(); id >= 0)
+        return nodes[id].name;
     static const char* const names[]{"Concept GT", "Prius",  "E24",   "Estate 79", "Scout 90",
                                      "Cargo 75",   "Bus 75", "GT 72", "City 84"};
     static_assert(std::size(names) == Game::coachCount);
@@ -263,7 +269,7 @@ MotorTarget Game::aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray,
             return;
         }
         const bool near = mode == Mode::Foot && (a.pos - origin).GetSquaredLength() < 36.;
-        const double width = a.skin.bicycle() ? .446 : a.skin.key.source == MotorSource::Terminal ? 2.3 : 1.04;
+        const double width = a.skin.bicycle() ? .446 : a.skin.bus() ? 2.3 : 1.04;
         const double lateral2 = std::max(0., d2 - z * z);
         const double cone = width + std::clamp(.054 * z, 0., 6.75);
         double rank = (z < .32 ? 2. : lateral2 / (cone * cone)) + .0016 * z;
@@ -484,20 +490,32 @@ void vectorOut(std::ostream& s, V v) {
 bool vectorIn(std::istream& s, V& v, double limit) {
     return (s >> v.x >> v.y >> v.z) && length(v) <= limit;
 }
-void skinOut(std::ostream& s, const MotorSkin& a) {
+void skinOut(std::ostream& s, const MotorSkin& a, bool custom) {
     s << ' ' << int(a.key.source) << ' ' << a.key.id << ' ' << a.model;
     vectorOut(s, a.finish);
+    if (custom)
+        s << ' ' << int(a.native) << ' ' << int(a.replacement);
 }
-bool skinIn(std::istream& s, MotorSkin& a, bool empty) {
+bool skinIn(std::istream& s, MotorSkin& a, bool empty, bool custom) {
     int type;
     if (!(s >> type >> a.key.id >> a.model) || type < (empty ? 0 : 1) || type > int(MotorSource::Cycle) ||
         a.model < 0 || a.model >= Game::coachCount || !vectorIn(s, a.finish, 2.) || a.finish.x < 0. ||
         a.finish.y < 0. || a.finish.z < 0.)
         return false;
     a.key.source = MotorSource(type);
+    a.replacement = a.native = -1;
+    if (custom) {
+        int base, body;
+        if (!(s >> base >> body) || base < -1 || base >= Game::coachCount || body < -1 ||
+            body >= MotorSkin::Count || ((base < 0) != (body < 0)) ||
+            (body >= 0 && (!type || a.fitted(body, {}).model != a.model)))
+            return false;
+        a.native = int8_t(base);
+        a.replacement = int8_t(body);
+    }
     switch (a.key.source) {
     case MotorSource::Cycle:
-        return a.model == 8;
+        return a.factory().model == 8;
     case MotorSource::Harbour:
         return a.key.id < Traffic::count;
     case MotorSource::Service:
@@ -548,13 +566,18 @@ bool Fleet::loadMarks(std::istream& in) {
     }
     return true;
 }
+bool Fleet::customized() const {
+    return current.replacement >= 0 ||
+           std::any_of(rest.begin(), rest.end(), [](const auto& b) { return b.car.skin.replacement >= 0; });
+}
 void Fleet::save(std::ostream& out) const {
-    out << "FLEET " << aboard << ' ' << rest.size();
-    skinOut(out, current);
+    const bool custom = customized();
+    out << (custom ? "FLEET2 " : "FLEET ") << aboard << ' ' << rest.size();
+    skinOut(out, current, custom);
     out << '\n';
     for (const auto& a : rest) {
         out << "PARK";
-        skinOut(out, a.car.skin);
+        skinOut(out, a.car.skin, custom);
         vectorOut(out, a.car.pos);
         out << ' ' << a.car.yaw << ' ' << a.spin;
         vectorOut(out, a.coast);
@@ -563,16 +586,19 @@ void Fleet::save(std::ostream& out) const {
         out << '\n';
     }
 }
-bool Fleet::load(std::istream& in) {
+bool Fleet::load(std::istream& in, bool allowCustom) {
     std::string tag;
     int n;
-    if (!(in >> tag >> aboard >> n) || tag != "FLEET" || n < 0 || n > limit || !skinIn(in, current, true))
+    if (!(in >> tag >> aboard >> n) || n < 0 || n > limit)
+        return false;
+    const bool custom = tag == "FLEET2" && allowCustom;
+    if ((!custom && tag != "FLEET") || !skinIn(in, current, true, custom))
         return false;
     rest.clear();
     marks.clear();
     for (int i = 0; i < n; ++i) {
         ParkedMotor a;
-        if (!(in >> tag) || tag != "PARK" || !skinIn(in, a.car.skin, false) || has(a.car.skin.key) ||
+        if (!(in >> tag) || tag != "PARK" || !skinIn(in, a.car.skin, false, custom) || has(a.car.skin.key) ||
             !vectorIn(in, a.car.pos, 1.e8) || !(in >> a.car.yaw >> a.spin) ||
             !(fabs(a.car.yaw) <= 2 * pi && fabs(a.spin) <= 3.15) || !vectorIn(in, a.coast, 300.))
             return false;

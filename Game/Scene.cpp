@@ -2150,8 +2150,7 @@ void courierEV(Model frame, const Game* g, double advance, double angle, V shade
 // imported mesh, and the cluster takes real speed, torque and brake input.
 void utilityCab(Model m, const Game& g) {
     MotorSkin skin = g.roadSkin();
-    bool bus = skin.key.source == MotorSource::Terminal,
-         plant = skin.key.source == MotorSource::Salvage && skin.key.id == 7;
+    bool bus = skin.bus(), plant = skin.plant();
     bool truck = plant || bus;
     V f = forward(g.car.yaw, g.roadPitch + g.motion.pitch);
     V side = right(g.car.yaw);
@@ -2276,10 +2275,10 @@ void roadVehicle(Model frame, MotorSkin skin, const Game* live, double spin, dou
         frame.w = axes.axis(-f);
         frame.p += Y * live->motion.heave;
     }
-    if (skin.key.source == MotorSource::Terminal)
+    if (skin.bus())
         frame.stockPart(LowFloorBus, skin.finish, runningMaterial(live, brake, lamps));
     else
-        wreck(frame, int(skin.key.id), distance, runningMaterial(live, brake, lamps));
+        wreck(frame, skin.donor(), distance, runningMaterial(live, brake, lamps));
 }
 void parkedCar(Scene::Urban& cache, Model item, const Fixture& f, double d) {
     cache.bays.push_back(bayMotor(item.p, azimuth(-item.w), item.v, f.variant));
@@ -4522,10 +4521,10 @@ void Scene::landingShadow(const Game& g) {
 std::array<Scene::CarPart, 2> Scene::shell(MotorSkin skin) const {
     std::array<CarPart, 2> parts{};
     if (skin.special()) {
-        Shape body = skin.key.source == MotorSource::Terminal ? LowFloorBus
-                     : skin.key.id == 7                       ? EarthMover
-                     : skin.key.id == 11                      ? FlatTruck
-                                                              : DonorEV;
+        Shape body = skin.bus()                          ? LowFloorBus
+                     : skin.plant()                      ? EarthMover
+                     : skin.body() == MotorSkin::Flatbed ? FlatTruck
+                                                         : DonorEV;
         parts[0] = {int(body), moving[body].size()};
     } else {
         const auto& c = coaches[skin.model];
@@ -4981,7 +4980,7 @@ void Scene::update(const Game& g, bool exterior) {
     }
 }
 double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& assembly, const Loadout* choice,
-                      int focus, V& centre) {
+                      int focus, V& centre, const MotorSkin* garage) {
     bent = {};
     nearbyCount = 0;
     cycle.active = false;
@@ -4989,7 +4988,14 @@ double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& 
     for (auto& v : moving)
         v.clear();
     Model m(moving);
-    if (g.factory && id == scanHull && !choice && focus >= 0) {
+    if (garage) {
+        if (focus >= MotorSkin::Count && focus < Game::garageCount) {
+            Quad q;
+            q.type = Quad::Platform(focus - MotorSkin::Count);
+            droneView(m, .0115, q);
+        } else
+            roadVehicle(m, *garage, nullptr, 0., 0., false, true, 0.);
+    } else if (g.factory && id == scanHull && !choice && focus >= 0) {
         if (focus == 0)
             courierEV(m, nullptr, 0., 0., coachPaint(g.coach), false, true, g.coach, 0.);
         else if (focus == 1)

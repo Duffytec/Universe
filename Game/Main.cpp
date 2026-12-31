@@ -24,7 +24,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1795;
+constexpr int lastScene = 1813;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -213,6 +213,13 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1796 && n <= 1813) {
+        if (n == 1813)
+            return g;
+        equipTrial(g);
+        g.setFreeDrive(true);
+        return g;
+    }
     if (n >= 1787 && n <= 1795) {
         const int views[] = {1635, 1637, 1662, 1730, 1735, 1564, 1566, 1407, 0};
         return scene(views[n - 1787]);
@@ -3846,10 +3853,14 @@ struct Controller {
         }
     }
     bool menu() const {
-        return ui.vehicles.active || ui.hangar.active || ui.curve.active || ui.printer.active || ui.title ||
-               ui.map || ui.paused || game.factory;
+        return ui.vehicles.active || ui.garage.active || ui.hangar.active || ui.curve.active ||
+               ui.printer.active || ui.title || ui.map || ui.paused || game.factory;
     }
     void loadDesign(const fs::path& file) {
+        if (ui.garage.active) {
+            ui.garage.active = false;
+            cursor();
+        }
         if (tideJob.waiting()) {
             tideJob.cancel();
             releaseWait = true;
@@ -4245,7 +4256,11 @@ struct Controller {
         }
         cursor();
     }
+    bool freshGarage = false;
+    int drawnWidth = 0, drawnHeight = 0, garageHover = -1;
     bool stillWheel(int width, int height) const {
+        if (ui.garage.active)
+            return freshGarage && width == drawnWidth && height == drawnHeight && ui.hit() == garageHover;
         auto& pick = ui.vehicles;
         if (pick.active)
             return !pick.dirty && pick.width == width && pick.height == height;
@@ -4345,6 +4360,38 @@ struct Controller {
         }
     }
     void handleKey(int k) {
+        if (ui.garage.active) {
+            freshGarage = false;
+            auto& a = ui.garage;
+            if (k == GLFW_KEY_G && !game.freeDrive) {
+                game.setFreeDrive(true);
+                a.notice.clear();
+            } else if (k == GLFW_KEY_ENTER || k == GLFW_KEY_J) {
+                const auto former = game.car.pos;
+                const bool driving = game.roadSeat();
+                if (const char* reason = game.chooseRide(a.selected, a.finish())) {
+                    a.notice = reason;
+                } else {
+                    a.active = false;
+                    if (driving && game.roadSeat() && flat(former, game.car.pos) < .1) {
+                        ui.scout.release();
+                        ui.driver.release();
+                        focusMotor = {};
+                    } else
+                        clearDrive();
+                    if (k == GLFW_KEY_J) {
+                        if (ScoutPilot::available(game))
+                            toggleScout(false);
+                        else if (game.roadSeat() && ui.roadMode(game))
+                            toggleDriver(false);
+                    }
+                }
+            } else
+                a.action(k);
+            ui.actions.clear();
+            ui.drag = false;
+            return;
+        }
         if (ui.hangar.active) {
             ui.hangar.action(game, k);
             ui.actions.clear();
@@ -5198,6 +5245,12 @@ struct Controller {
             cursor();
             return;
         }
+        if ((k == GLFW_KEY_0 || (k == GLFW_KEY_2 && !(game.alpine && game.mode == Mode::Foot))) &&
+            !game.sensing() && !ui.guided && game.canBrowseGarage()) {
+            freshGarage = false;
+            ui.garage.begin(game);
+            return;
+        }
         if (k == GLFW_KEY_1 && !game.sensing() && !ui.guided && game.canTransfer()) {
             ui.vehicles.open();
             return;
@@ -5872,7 +5925,7 @@ struct Controller {
                 ui.pad.left = true;
                 return;
             }
-            if (ui.hangar.active || ui.printer.active || game.factory) {
+            if (ui.garage.active || ui.hangar.active || ui.printer.active || game.factory) {
                 ui.drag = true;
                 ui.dragX = lastX;
                 ui.dragY = lastY;
@@ -5978,6 +6031,9 @@ struct Controller {
                         }
                         ui.dragX = x;
                         ui.dragY = y;
+                    } else if (ui.garage.active) {
+                        freshGarage = false;
+                        turnModel(ui.garage);
                     } else if (ui.hangar.active)
                         turnModel(ui.hangar);
                     else if (ui.printer.active)
@@ -6258,6 +6314,9 @@ struct Controller {
             else if (ui.title && ui.practiceOpen && !ui.paused) {
                 ui.selectRow(ui.choice() + (y > 0. ? -1 : 1));
                 ui.keyFocus = true;
+            } else if (ui.garage.active) {
+                ctl.freshGarage = false;
+                ui.garage.magnify = std::clamp(ui.garage.magnify * exp(y * .135), .47, 3.5);
             } else if (ui.hangar.active)
                 ui.hangar.magnify = std::clamp(ui.hangar.magnify * exp(y * .13), .42, 3.6);
             else if (ctl.game.factory)
@@ -6301,6 +6360,7 @@ struct Controller {
         glfwSetWindowFocusCallback(win, [](GLFWwindow* w, int focused) {
             auto& ctl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
             ctl.repaintTour = true;
+            ctl.freshGarage = false;
             if (ctl.tourOpen())
                 ctl.ui.drag = false;
             if (!focused) {
@@ -6392,7 +6452,8 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             glfwWaitEventsTimeout(.095);
         else if (app.menu())
             glfwWaitEventsTimeout(((app.ui.paused && app.ui.guide == 7) || app.ui.printer.active ||
-                                   app.ui.hangar.active || (app.game.factory && app.ui.drag))
+                                   app.ui.hangar.active || (app.ui.garage.active && app.ui.drag) ||
+                                   (app.game.factory && app.ui.drag))
                                       ? .016
                                   : app.ui.map || app.ui.title ? .029
                                                                : .085);
@@ -6471,8 +6532,8 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         else if (app.ui.title) {
             auto opening = shoreView(backdrop, app.ui.menuStill ? 0. : app.ui.uiTime, double(width) / height);
             r.draw(backdrop, width, height, &opening);
-        } else if (!app.ui.map && !app.ui.printer.active && !app.ui.hangar.active && !app.game.factory &&
-                   (!app.ui.livePlot(app.game) || app.ui.paused || app.ui.curve.active))
+        } else if (!app.ui.map && !app.ui.printer.active && !app.ui.garage.active && !app.ui.hangar.active &&
+                   !app.game.factory && (!app.ui.livePlot(app.game) || app.ui.paused || app.ui.curve.active))
             r.draw(app.game, width, height);
         else {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -6481,6 +6542,12 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         }
         app.readView(r);
         hud.render(app.game, cat, app.ui, r.stats, width, height);
+        if (app.ui.garage.active) {
+            app.drawnWidth = width;
+            app.drawnHeight = height;
+            app.garageHover = app.ui.hit();
+            app.freshGarage = true;
+        }
         r.finish();
         r.stats.cpu = (glfwGetTime() - t) * 1000.;
         glfwSwapBuffers(w);
@@ -8114,6 +8181,14 @@ int main(int argc, char** argv) {
                         }
                     }
                     r.draw(g, width, height, home ? &opening : nullptr);
+                    if (i >= 1796 && i <= 1813) {
+                        ui.title = false;
+                        ui.garage.begin(g);
+                        if (i < 1813)
+                            ui.garage.select(i - 1796);
+                        if (i == 1798 || i == 1801)
+                            ui.garage.paint = i == 1798 ? 3 : 6;
+                    }
                     if (i >= 1787 && i <= 1795) {
                         ui.title = false;
                         ui.vehicles.open();
