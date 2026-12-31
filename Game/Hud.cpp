@@ -344,7 +344,8 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         if (g.sailing())
             dest.y = g.waterAt(dest) + 1.6;
         double dx = 0., dy = 0.;
-        if (v.project(dest, dx, dy) && std::abs(dx) < .84 && std::abs(dy) < .52 && ui.scout.distance > 9.) {
+        if (!ui.scout.tracking() && v.project(dest, dx, dy) && std::abs(dx) < .84 && std::abs(dy) < .52 &&
+            ui.scout.distance > 9.) {
             double u = x + x * dx, h = y - y * dy;
             diamond(u, h, 10., dark);
             diamond(u, h, 8.1, gold);
@@ -361,7 +362,8 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
     if (drone && g.quad.live) {
         const auto& d = g.quad;
         double a = std::atan2(v.x.y, v.y.y);
-        if (!v.exterior) {
+        bool showAttitude = !v.exterior && (!ui.scout.tracking() || d.fpv || ui.expanded());
+        if (showAttitude) {
             double u, h;
             if (length(d.velocity) > 1.3 && v.project(v.pos + d.velocity, u, h) && std::abs(u) < .83 &&
                 std::abs(h) < .58) {
@@ -375,7 +377,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         }
         V axis(cos(a), sin(a), 0.), normal(-sin(a), cos(a), 0.);
         double pitch = asin(std::clamp(v.z.y, -1., 1.));
-        for (int i = -8; !v.exterior && i <= 8; ++i) {
+        for (int i = -8; showAttitude && i <= 8; ++i) {
             double offset = pitch - i * pi / 18.;
             if (std::abs(offset) > .26)
                 continue;
@@ -394,7 +396,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         }
         V charge;
         int bay = g.site() ? -1 : roofCharger(g.drone.pos, charge);
-        if (bay < 0 && stats.visibleDock.y > 0. && !g.site()) {
+        if (!ui.scout.tracking() && bay < 0 && stats.visibleDock.y > 0. && !g.site()) {
             double u, h;
             if (v.project(stats.visibleDock, u, h)) {
                 double x0 = x * (1. + u), y0 = y * (1. - h) - 15.;
@@ -543,19 +545,54 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             shadeEdge(tx + s * w / 2, label - 13, s * 18., 26, fade(solid, .73), fade(solid, 0.));
         text(tag, tx, label, 14, gold, .5);
     }
-    if (auto pick = stats.vehicle; pick && g.canTransfer() && !ui.driver.engaged() && !ui.scout.current(g)) {
+    if (auto pick = stats.vehicle;
+        pick && g.canTransfer() && !ui.driver.engaged() &&
+        (!ui.scout.current(g) ||
+         (ui.scout.tracking() && ui.scout.subject.unit.skin.key == pick.unit.skin.key))) {
         double u, h;
         const auto& a = pick.unit;
         if (v.project(a.centre(), u, h) && std::abs(u) < .83 && std::abs(h) < .67) {
             double cx = x * (1. + u), cy = y * (1. - h);
             double b = std::clamp(y / (v.sy * std::max(1., pick.distance)) * .82, 10., 48.);
-            const double t = std::max(74., cy - b - 21.);
-            auto name = fmt("%s   %.0f m", a.skin.name(), pick.distance);
+            double bh = b;
+            if (drone) {
+                // Only the selected body needs screen bounds. Eight oriented
+                // corners keep the corners and the label off the camera subject.
+                V box = a.skin.size() * .5;
+                V nose = unit(a.up.Cross(right(a.yaw))), side = nose.Cross(a.up);
+                auto centre = a.pos + a.up * box.y;
+                double left = cx, top = cy, rightEdge = cx, base = cy;
+                bool all = true;
+                for (int mask = 0; mask < 8; ++mask) {
+                    V at = centre + side * (mask & 1 ? box.x : -box.x) + nose * (mask & 2 ? box.z : -box.z) +
+                           a.up * (mask & 4 ? box.y : -box.y);
+                    if (!v.project(at, u, h)) {
+                        all = false;
+                        break;
+                    }
+                    double px = x * (1. + u), py = y * (1. - h);
+                    left = std::min(left, px);
+                    rightEdge = std::max(rightEdge, px);
+                    top = std::min(top, py);
+                    base = std::max(base, py);
+                }
+                if (all) {
+                    cx = .5 * (rightEdge + left);
+                    cy = .5 * (base + top);
+                    b = std::clamp(.5 * (rightEdge - left) + 5., 12., x * .45);
+                    bh = std::clamp(.5 * (base - top) + 4., 11., y * .58);
+                }
+            }
+            const double t = std::max(74., cy - bh - 20.);
+            auto name = ui.scout.tracking() ? fmt("%s    %.0f km/h", a.skin.name(), pick.speed * 3.6)
+                                            : fmt("%s   %.0f m", a.skin.name(), pick.distance);
+            if (ScoutPilot::canTrack(g, pick) && !ui.scout.tracking())
+                name += "     J   跟拍";
             const double w = measure(name, 13.) + 47.;
             double x0 = std::clamp(cx - .5 * w, 26., width - w - 26.);
             for (int i : {-1, 1})
                 for (int j : {-1, 1}) {
-                    double px = cx + i * b, py = cy + j * b;
+                    double px = cx + i * b, py = cy + j * bh;
                     for (int k = 0; k < 2; ++k) {
                         auto c = k ? aqua : fade(solid, .72);
                         line(px, py, px - 7 * i, py, k ? 1.4 : 3.2, c);
@@ -568,7 +605,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
             text(name, x0 + 33., t, 13., white);
         }
     }
-    if ((space && !g.deep()) || (drone && !v.exterior) ||
+    if ((space && !g.deep()) || (drone && !v.exterior && !ui.scout.tracking()) ||
         (onFoot && !v.exterior && (near.type != Target::None || ui.expanded())))
         for (int k : {-1, 1}) {
             line(x + 5 * k, y, x + 10 * k, y, 3, dark);

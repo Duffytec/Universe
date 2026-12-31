@@ -192,9 +192,14 @@ void Hud::surfacePanel(const Game& g, const View& v, const Display& ui, const Go
         groundVehicle(g, v, ui);
     else if (drone) {
         quadPanel(g, v, ui);
-        if (ui.scout.current(g))
-            ribbon(Symbol::Bearing, ui.scout.status(), metres(ui.scout.distance), 36., y - 105.,
-                   ui.scout.moving() ? ice : amber, false);
+        if (ui.scout.current(g)) {
+            const auto& pilot = ui.scout;
+            auto range = pilot.tracking() ? fmt("%.0f m    J   退出", pilot.distance) : metres(pilot.distance);
+            ribbon(Symbol::Bearing, pilot.status(), range, 36., y - 105., pilot.moving() ? ice : amber, false);
+            if (pilot.tracking() && ui.expanded())
+                label(fmt("跟距  %.0f m     方位  %+.0f°", pilot.standOff, pilot.side * 180. / pi), 36.,
+                      y - 76., 14., ice);
+        }
     } else {
         const auto& s = g.swim;
         const bool wet = s.wet > .32;

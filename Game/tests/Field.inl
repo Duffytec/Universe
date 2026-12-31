@@ -353,6 +353,72 @@
         require(app.ui.scout.state == ScoutPilot::Hold && flat(g.drone.pos, site) < 1.3,
                 "hover at measured point");
         app.ui.scout.release();
+        // One live camera and one frozen LiDAR click. The same motor
+        // must be framed, transferred and on the same lane after several
+        // junctions, even when the crosshair later falls on another car.
+        for (bool lidar : {false, true}) {
+            g = scene(1730);
+            auto a = g.traffic.vehicle(3);
+            g.drone.pos.y = a.centre().y + 8.;
+            g.drone.pitch = atan2(-8., 18.);
+            if (lidar)
+                select(a.centre());
+            else {
+                paint();
+                glFinish();
+                paint();
+            }
+            require(app.focusMotor && app.focusMotor.unit.skin.key == a.skin.key,
+                    "camera identifies selected van");
+            press(GLFW_KEY_J);
+            auto& scout = app.ui.scout;
+            require(scout.tracking() && scout.subject.unit.skin.key == a.skin.key && !g.sensing(),
+                    "turn on flight tracking");
+            double worst = 0.;
+            int seen = 0;
+            for (int j = 0; j < 1500; ++j) {
+                if (j == 500) {
+                    app.first = false;
+                    app.mouse(app.lastX + 168., app.lastY - 49.);
+                    require(scout.side > 0. && scout.elevation > 0., "move pursuit camera");
+                    scout.dolly(3.);
+                }
+                app.advance({});
+                if (j < 120 || j % 32)
+                    continue;
+                auto frame = View(g, width, height);
+                auto ray = unit(g.traffic.vehicle(3).centre() - frame.pos);
+                worst = std::max(worst, acos(std::clamp(ray.Dot(frame.z), -1., 1.)) * 180. / pi);
+                paint();
+                if (app.focusMotor && app.focusMotor.unit.skin.key == a.skin.key)
+                    ++seen;
+            }
+            log << (lidar ? "LiDAR" : "Photo") << " pursuit, max framing angle " << worst
+                << " deg, visible picks " << seen << "\n";
+            require(worst < 1.8 && seen > 15 && scout.tracking(), "stabilized sight");
+            press(GLFW_KEY_F);
+            require(g.quad.fpv && scout.tracking(), "rigid FPV");
+            press(GLFW_KEY_F);
+            require(!g.quad.fpv && scout.tracking(), "restore gimbal");
+            if (lidar) {
+                // Hold the lock even as a neighbouring car passes the reticle.
+                app.focusMotor = {g.traffic.vehicle(4)};
+                press(GLFW_KEY_O);
+                require(g.roadSeat() && g.traffic.fleet.current.key == a.skin.key && !scout.engaged(),
+                        "handoff selected van");
+                press(GLFW_KEY_J);
+                require(app.ui.driver.moving() && app.ui.road.laneCentre, "continue on subject lane");
+                app.ui.driver.release();
+                app.ui.road = {};
+                app.sourceMotor = {};
+                app.inherited = {};
+            } else {
+                Control hand;
+                hand.lift = .73;
+                app.advance(hand);
+                require(!scout.engaged(), "manual lift during pursuit");
+            }
+        }
         g = Game{};
         startExercise(g, Exercise::Skiff);
         p = g.active().pos + forward(g.active().yaw + .55) * 28.;

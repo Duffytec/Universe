@@ -526,6 +526,7 @@ void Game::flyQuad(const Control& in, double dt) {
                 wake(pos, (1. - near) * d.requested, .36 * spanScale + .172 * gap);
         }
     }
+    d.frame(in.subject, drone, dt);
     if (chargingQuad())
         droneCharge = std::min(100., droneCharge + dt * 7.2);
     if (!droneCharge)
@@ -558,6 +559,7 @@ bool Quad::load(std::istream& in) {
         !(std::abs(heading) <= pi + .001 && std::abs(altitude) < 100000. && collective >= 0. &&
           collective <= 1.))
         return false;
+    blend = 0.;
     mode = Mode(m);
     for (auto p : {&q.v, &velocity, &omega, &integral, &previous, &filtered})
         if (!(in >> p->x >> p->y >> p->z) || !(length(*p) < 15000.))

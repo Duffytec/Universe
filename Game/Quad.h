@@ -46,6 +46,11 @@ struct Quad {
     void tilt(int step) { uptilt = std::clamp(uptilt + step, -15, 60); }
     Quaternion q;
     V velocity{}, omega{}, integral{}, previous{}, filtered{}, acceleration{};
+    // Transient lens state, never a saved autopilot or a change to the
+    // airframe. The operator can always switch back to the rigid FPV view.
+    double lensYaw = 0., lensTilt = 0., blend = 0., focal = 1.;
+    void frame(V subject, const Pilot&, double dt);
+    Quaternion optics(double pitch) const;
     double heading = 0., altitude = 0., collective = 0., requested = 0., impact = 0., drawn = 0.;
     std::array<double, 4> speed{}, theta{}, boost{};
     void ground(const std::array<double, 4>& clearance);

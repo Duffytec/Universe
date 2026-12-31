@@ -398,7 +398,7 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
     if (g.mode == Mode::Drone && g.quad.live && !exterior) {
         auto& d = g.quad;
         double a = d.fpv ? d.cameraPitch() : g.drone.pitch;
-        auto q = d.q * Quaternion::axis({a, 0, 0});
+        auto q = d.optics(a);
         if (d.impact > .001) {
             double e = d.impact * d.impact * .047;
             q = q * Quaternion::axis({e * sin(g.proper * 63.), 0., e * sin(g.proper * 87.)});
@@ -443,6 +443,8 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
         ground = 43.;
     double orbit = g.orbit() ? 1. : g.mode == Mode::Ship ? smooth((pos.y - 160.) / 4800.) : 0.;
     sy = tan(pi / 180. * (ground + (35. - ground) * orbit));
+    if (!camera && g.mode == Mode::Drone && !exterior && g.quad.blend > 0. && !g.quad.fpv && !g.sensing())
+        sy /= 1. + (g.quad.focal - 1.) * smooth(g.quad.blend);
     // The finder can contain a shadow larger than a cockpit window.
     // Stereographic projection preserves circles even beyond a 180° field.
     spherical = g.system == 1 && g.deep() && g.freeLook;

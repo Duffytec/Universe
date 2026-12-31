@@ -131,6 +131,8 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
                           : g.mode == Mode::Drone ? format("J    飞至 %s 上空", key)
                           : g.sailing()           ? format("J    航向 %s", key)
                                                   : format("J    导航至 %s 附近", key);
+            if (ScoutPilot::canTrack(g, stats.vehicle))
+                action += "     J    跟拍";
             if (!stats.vehicle && range >= minRange)
                 action += format("    %.1f m", range);
             double w = measure(action, 15.) + 32.;
@@ -147,9 +149,11 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
         double speed = g.mode == Mode::Drone ? length(g.quad.velocity)
                        : g.sailing()         ? length(g.helmPod()->v)
                                              : std::hypot(g.velocity, g.motion.lateral);
-        label(k.hold      ? "已暂停"
-              : autoDrive ? "自动驾驶   J   接管"
-                          : "手动驾驶   J   自动",
+        label(k.hold                                                 ? "已暂停"
+              : ui.scout.tracking()                                  ? "跟车航拍   J   接管"
+              : !autoDrive && ScoutPilot::canTrack(g, stats.vehicle) ? "O   接管    J   跟拍"
+              : autoDrive                                            ? "自动驾驶   J   接管"
+                                                                     : "手动驾驶   J   自动",
               width - left, bottom - 35., 14., autoDrive ? ice : white, 1.);
         label(g.mode == Mode::Drone ? format("%.1f  m/s", speed) : format("%.0f  km/h", speed * 3.6),
               width - left, bottom - 3., 23., white, 1.);

@@ -142,6 +142,7 @@ struct Control {
     bool handbrake = false;
     int indicator = 0;
     bool bodyAxes = false; // pilot/joystick axes rotate with the rocket
+    V subject{}; // relative sight vector for automatic aerial photography (zero releases)
 };
 enum class Mode { Foot, Car, Drone, Ship, Skiff };
 enum class Phase { Ground, Climbing, Space, Descending, Transit, Cruise, Ascent, Entry, Lander, Vertical };

@@ -100,7 +100,11 @@ double skim(const Game& g, V p) {
 }
 } // namespace
 const char* ScoutPilot::status() const {
+    if (tracking())
+        return state == Climb ? "跟拍    避障" : "跟车航拍";
     switch (state) {
+    case Lost:
+        return "车辆离开范围    悬停";
     case Plotting:
         return carrier == Mode::Car ? "勘察坡度" : "检查水深";
     case Climb:
@@ -147,6 +151,21 @@ const char* ScoutPilot::waterTarget(const Game& g, V point) {
         return "航点水深不足";
     return nullptr;
 }
+const char* ScoutPilot::preflight(Game& g, double d) {
+    auto& q = g.quad;
+    if (!g.freeDrive && g.droneCharge < 4.)
+        return "电量低   B 补能";
+    if (q.live && q.top().y < .44)
+        return "先按 X 恢复定高";
+    auto& spec = q.spec();
+    if (!g.freeDrive && d > g.droneCharge * .01 * spec.minutes * 60. * spec.cruise * .78)
+        return "电量有限    请选近处航点";
+    if (q.stopped)
+        g.switchMotors();
+    if (!q.live || q.mode != Quad::Height)
+        q.select(Quad::Height, g.drone);
+    return nullptr;
+}
 const char* ScoutPilot::engage(Game& g, V point) {
     if (!available(g) && !(g.mode == Mode::Car && g.phase == Phase::Ground))
         return "当前载具不可用";
@@ -167,18 +186,8 @@ const char* ScoutPilot::engage(Game& g, V point) {
         if (d < 2.)
             return "停车点已在车旁";
     } else if (air) {
-        auto& q = g.quad;
-        if (!g.freeDrive && g.droneCharge < 4.)
-            return "电量低   B 补能";
-        if (q.live && q.top().y < .44)
-            return "先按 X 恢复定高";
-        auto& spec = q.spec();
-        if (!g.freeDrive && d > g.droneCharge * .01 * spec.minutes * 60. * spec.cruise * .78)
-            return "电量有限    请选近处航点";
-        if (q.stopped)
-            g.switchMotors();
-        if (!q.live || q.mode != Quad::Height)
-            q.select(Quad::Height, g.drone);
+        if (auto err = preflight(g, d))
+            return err;
     } else {
         if (auto reason = waterTarget(g, point))
             return reason;
@@ -214,27 +223,21 @@ const char* ScoutPilot::engage(Game& g, V point) {
         surveyTrail(g);
     return nullptr;
 }
-void ScoutPilot::air(const Game& g, bool scan) {
+double ScoutPilot::airClearance(const Game& g, bool scan, V dir, double lookAhead, double minimum) {
     auto p = g.drone.pos;
     auto& q = g.quad;
     auto& spec = q.spec();
-    V dir = target - p;
-    dir.y = 0.;
-    dir = dir / std::max(.02, distance);
     double along = q.velocity.Dot(dir);
-    double vmax = std::min(spec.cruise, 10.4);
-    double cruise =
-        std::min({vmax, .73 * distance, stopping(distance - .043 - std::max(0., along) * .64, 2.28)});
     if (scan) {
         double y = summit(g, p);
-        double top = std::max(y + 10., start.y);
+        double top = std::max(y + 10., minimum);
         double room = 1.e4;
         // Probe the intended flight path, including both rotor tips.
         // Narrow obstacles are checked densely inside braking distance.
         double span = std::max(.63, spec.clearance + .35);
         V side = {-dir.z * span, 0., dir.x * span};
-        for (double s = 0.; s < std::min(74., distance);) {
-            s = std::min(distance, s + (s < 19. ? 1.6 : s < 39. ? 2.8 : 5.6));
+        for (double s = 0.; s < lookAhead;) {
+            s = std::min(lookAhead, s + (s < 19. ? 1.6 : s < 39. ? 2.8 : 5.6));
             V probe = p + dir * s;
             double level = summit(g, probe);
             if (s < 35.)
@@ -251,7 +254,7 @@ void ScoutPilot::air(const Game& g, bool scan) {
     if (!g.freeDrive && g.droneCharge <= 2.)
         state = LowPower;
     if (state == Obstacle || state == LowPower)
-        return;
+        return -1.;
     // Hold the last safe altitude over a gap. Descend slowly after
     // crossing a rooftop, well clear of the trailing edge.
     if (height > altitude || age < .06)
@@ -261,7 +264,23 @@ void ScoutPilot::air(const Game& g, bool scan) {
     double vertical = altitude - p.y;
     double vz = std::clamp(vertical * .92 - .16 * q.velocity.y, -std::min(2., spec.descend), spec.climb);
     input.lift = std::abs(vz) < .042 ? 0. : vz / (vz > 0. ? spec.climb : spec.descend);
-    double cap = stopping(clear - 5.7 - .68 * std::max(.0, along), 2.33);
+    return stopping(clear - 5.7 - .68 * std::max(.0, along), 2.33);
+}
+void ScoutPilot::air(const Game& g, bool scan) {
+    auto p = g.drone.pos;
+    auto& q = g.quad;
+    auto& spec = q.spec();
+    V dir = target - p;
+    dir.y = 0.;
+    dir = dir / std::max(.02, distance);
+    double along = q.velocity.Dot(dir);
+    double vmax = std::min(spec.cruise, 10.4);
+    double cruise =
+        std::min({vmax, .73 * distance, stopping(distance - .043 - std::max(0., along) * .64, 2.28)});
+    double cap = airClearance(g, scan, dir, std::min(74., distance), start.y);
+    if (cap < 0.)
+        return;
+
     speed = std::min(cruise, cap);
     if (distance < .63 && std::hypot(q.velocity.x, q.velocity.z) < .47)
         state = Hold;
@@ -430,7 +449,10 @@ Control ScoutPilot::update(const Game& g, Control manual, double dt) {
     if (clock <= 0.) {
         distance = flat(g.active().pos, target);
         input = {};
-        if (airframe)
+        if (airframe && subject) {
+            if (moving())
+                pursuit(g, survey <= 0.);
+        } else if (airframe)
             air(g, survey <= 0.);
         else
             boat(g, survey <= 0.);
@@ -439,6 +461,8 @@ Control ScoutPilot::update(const Game& g, Control manual, double dt) {
         clock += .05;
     }
     input.tilt = manual.tilt;
+    if (tracking())
+        input.subject = target + travel * (.05 - clock) - g.drone.pos;
     double v = airframe ? length(g.quad.velocity) : std::hypot(g.swim.v.x, g.swim.v.z);
     waiting = state != Hold && state != Yield &&
                       ((!airframe && std::abs(input.strafe) < .23) || speed > .72 || state == Climb) && v < .25

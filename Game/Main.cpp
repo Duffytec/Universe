@@ -23,7 +23,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1729;
+constexpr int lastScene = 1739;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -212,6 +212,38 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1730 && n <= 1739) {
+        if (n < 1735)
+            g = scene(1635);
+        else
+            g = scene(n == 1739 ? 1566 : 1564);
+        g.setFreeDrive(true);
+        g.mode = Mode::Drone;
+        auto& t = g.traffic;
+        g.drone.pos = g.body.pos;
+        t.neighbourhood(0., g.earth, g.drone.pos, g.body.pos, g.car.pos, {}, g.car.yaw, {});
+        int id = 3;
+        if (n >= 1735) {
+            double best = 315.;
+            for (int k = Traffic::count; k < t.localEnd(); ++k) {
+                double d = flat(g.car.pos, t.pose(k).pos);
+                if (d < best && t.available(k)) {
+                    best = d;
+                    id = k;
+                }
+            }
+            if (id == 3)
+                throw std::runtime_error("no street flight");
+        }
+        auto a = t.vehicle(id);
+        auto p = a.centre();
+        auto eye = p - forward(a.yaw) * 18. + V(0., n < 1735 ? 12. : 34., 0.);
+        g.drone = {eye, a.yaw, atan2(p.y - eye.y, 18.)};
+        g.quad.start(g.drone);
+        g.thirdPerson = false;
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 1725 && n <= 1729) {
         g = scene(n < 1727 ? 1657 : n < 1729 ? 1659 : 1635);
         g.kit.survey(9000 + n);
@@ -3310,7 +3342,7 @@ struct Controller {
     void transfer(bool fromPoint = false) {
         if (!fromPoint && game.sensing() && game.kit.mode == FieldKit::Cloud)
             return;
-        auto pick = focusMotor;
+        auto pick = !fromPoint && ui.scout.current(game) && ui.scout.tracking() ? ui.scout.subject : focusMotor;
         focusMotor = {};
         auto path = convoyRoute(game.traffic, pick.unit.skin.key);
         if (!pick || !game.takeWheel(pick)) {
@@ -3343,6 +3375,19 @@ struct Controller {
         if (!tideJob.begin(game, glfwGetTime(), action))
             action(game);
     }
+    void chase() {
+        if (auto error = ui.scout.follow(game, focusMotor)) {
+            game.say(error);
+            return;
+        }
+        game.quad.fpv = false;
+        game.thirdPerson = false;
+        game.kit.close();
+        fixedReturn = 0;
+        ui.actions.clear();
+        game.say("跟车航拍    鼠标环绕    滚轮调跟距    O 接管车辆");
+        cursor();
+    }
     void pointCommand(bool drive) {
         auto& kit = game.kit;
         if (!fixedReturn || fixedReturn != kit.click || !kit.hold) {
@@ -3360,6 +3405,10 @@ struct Controller {
         }
         if (game.mode == Mode::Foot)
             return;
+        if (ScoutPilot::canTrack(game, focusMotor)) {
+            chase();
+            return;
+        }
         const auto& pilot = game.active();
         bool roads = game.roadSeat() && !game.alpine && ui.roadMode(game);
         bool offroad = roads && !roadSample(pilot.pos).paved() && !roadSample(waypoint).paved();
@@ -3403,6 +3452,10 @@ struct Controller {
             s.release();
             ui.actions.clear();
             game.say("手动接管");
+            return;
+        }
+        if (!map && ScoutPilot::canTrack(game, focusMotor)) {
+            chase();
             return;
         }
         auto& seat = game.active();
@@ -5383,7 +5436,9 @@ struct Controller {
                 cam.fpv = !cam.fpv;
                 if (cam.fpv)
                     game.thirdPerson = false;
-                game.say(cam.fpv ? "固定广角   /   滚轮调倾角" : "侦察镜头   /   鼠标调俯仰");
+                game.say(cam.fpv               ? "固定广角   /   滚轮调倾角"
+                         : ui.scout.tracking() ? "跟拍云台    鼠标环绕"
+                                               : "侦察镜头   /   鼠标调俯仰");
             } else
                 game.command(Command::Pilot);
             break;
@@ -5700,6 +5755,8 @@ struct Controller {
             double factor = .1 * ui.sensitivity;
             if (game.sensing() && game.kit.mode == FieldKit::Cloud)
                 game.kit.turn((x - lastX) * .0047 * factor, (y - lastY) * .0047 * factor);
+            else if (ui.scout.current(game) && ui.scout.tracking() && !game.quad.fpv && !game.thirdPerson)
+                ui.scout.orbit((x - lastX) * .0042 * factor, (lastY - y) * .0038 * factor);
             else if (ui.livePlot(game) || game.tracking())
                 turnFlight(x - lastX, y - lastY);
             else
@@ -5868,6 +5925,11 @@ struct Controller {
             auto& ui = ctl.ui;
             if (!ctl.menu() && ctl.game.sensing()) {
                 ctl.game.kit.magnify(y);
+                return;
+            }
+            if (!ctl.menu() && ui.scout.current(ctl.game) && ui.scout.tracking() && !ctl.game.quad.fpv &&
+                !ctl.game.thirdPerson) {
+                ui.scout.dolly(y);
                 return;
             }
             if (ctl.scrollFlight(y))
@@ -7545,6 +7607,27 @@ int main(int argc, char** argv) {
                     if (isStreetMap(i))
                         streetMapView(ui, g, i);
                     tourScene(ui, g, i);
+                    if (i >= 1730 && i <= 1739) {
+                        ui.title = false;
+                        ui.trial = true;
+                        View view(g, width, height);
+                        auto pick = g.aimVehicle({}, view.pos, view.z);
+                        if (i != 1730 && i != 1735) {
+                            if (auto err = ui.scout.follow(g, pick))
+                                throw std::runtime_error(err);
+                            if (i == 1732 || i == 1737)
+                                ui.scout.orbit(1.24, -.07);
+                            if (i == 1734 || i == 1738)
+                                ui.scout.orbit(-2.79, .32);
+                            for (int j = 0; j < (i == 1734 || i == 1738 ? 1290 : 882); ++j)
+                                g.step(ui.scout.update(g));
+                            if (i == 1733)
+                                g.kit.mode = FieldKit::Colour;
+                            if (i == 1739)
+                                g.kit.mode = FieldKit::LowLight;
+                        }
+                        g.toastTime = 0.;
+                    }
                     if (i >= 1657 && i <= 1661) {
                         ui.title = false;
                         ui.trial = true;
@@ -7642,6 +7725,10 @@ int main(int argc, char** argv) {
                     if (g.kit.panorama)
                         for (int step = 0; step < 4 && !r.sensor.frozen(g); ++step)
                             r.draw(g, width, height);
+                    if (i >= 1730 && i <= 1739) {
+                        r.draw(g, width, height);
+                        glFinish();
+                    }
                     if (i == 1699) {
                         // Verification fixture. Use the same small GPU pick
                         // surface as mouse clicks, waiting only in --shots.
