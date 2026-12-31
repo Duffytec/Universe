@@ -147,6 +147,33 @@ EarthFrame earthFrame(double elapsed, Geo place, double heading) {
             eqNorth,
             west};
 }
+MoonAxes marsFrame(double earth) {
+    // IAU Mars body-fixed frame. JPL NAIF PCK00011, BODY499 and the
+    // planet's terms of BODY4, with the prime meridian advancing east.
+    double d = 14610. + (earth + epochOffset) / day;
+    double t = d / 36525.;
+    auto angle = [t](double a, double b) { return (a + b * t) * deg; };
+    double ra = angle(317.269202, -.10927547) + deg * (.000068 * sin(angle(198.991226, 19139.4819985)) +
+                                                       .000238 * sin(angle(226.292679, 38280.8511281)) +
+                                                       .000052 * sin(angle(249.663391, 57420.7251593)) +
+                                                       .000009 * sin(angle(266.183510, 76560.6367950)) +
+                                                       .419057 * sin(angle(79.398797, .5042615)));
+    double dec =
+        angle(54.432516, -.05827105) +
+        deg * (.000051 * cos(angle(122.433576, 19139.9407476)) +
+               .000141 * cos(angle(43.058401, 38280.8753272)) + .000031 * cos(angle(57.663379, 57420.7517205)) +
+               .000005 * cos(angle(79.476401, 76560.6495004)) + 1.591274 * cos(angle(166.325722, .5042615)));
+    double w =
+        std::remainder(d * marsOmega * day, 2 * pi) +
+        deg * (176.049863 + .000145 * sin(angle(129.071773, 19140.0328244)) +
+               .000157 * sin(angle(36.352167, 38281.0473591)) + .000040 * sin(angle(56.668646, 57420.9295360)) +
+               .000001 * sin(angle(67.364003, 76560.2552215)) +
+               .000001 * sin(angle(104.792680, 95700.4387578)) + .584542 * sin(angle(95.391654, .5042615)));
+    V X(1., 0., 0.);
+    V N = (X * cos(ra) + eqY * sin(ra)) * cos(dec) + eqNorth * sin(dec);
+    V I = eqY * cos(ra) - X * sin(ra), Q = N.Cross(I);
+    return {I * cos(w) + Q * sin(w), N, I * sin(w) - Q * cos(w)};
+}
 bool lunarData() {
     return loaded;
 }

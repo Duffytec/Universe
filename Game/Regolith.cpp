@@ -16,9 +16,11 @@
 namespace tide {
 namespace {
 constexpr int width = 5760, height = 2880;
-constexpr size_t mapBytes = 8 + width * height / 64 * 68;
+constexpr size_t lolaBytes = 8 + width * height / 64 * 68;
 // The OS can evict any page. No 63 MiB float array on the title screen.
-struct Altimeter {
+template <bool mars> struct Altimeter {
+    static constexpr size_t mapBytes = mars ? 8 + 4 * molaWidth * molaRows : lolaBytes;
+    double polar[2]{};
     const uint8_t* raw = nullptr;
     ~Altimeter() { closeFile(); }
     void closeFile() {
@@ -59,22 +61,51 @@ struct Altimeter {
             close(file);
         }
 #endif
-        if (!raw || std::memcmp(raw, "FTLOLA01", 8)) {
+        if (!raw || std::memcmp(raw, mars ? "UNMOLA01" : "FTLOLA01", 8)) {
             closeFile();
-            throw std::runtime_error("Missing or malformed lola.bin");
+            throw std::runtime_error(mars ? "Missing or malformed mola.bin" : "Missing or malformed lola.bin");
+        }
+        for (int k = 0; k < 2; k++) {
+            double sum = 0.;
+            for (int x = 0; x < width; x++)
+                sum += altitude(x, k ? height - 1 : 0);
+            polar[k] = sum / width;
         }
     }
     double altitude(int x, int y) const {
         x = (x + width) % width;
-        const uint8_t* block = raw + 8 + ((y >> 3) * (width / 8) + (x >> 3)) * 68;
+        unsigned index = (y >> 3) * (width / 8) + (x >> 3);
+        const uint8_t* block;
+        if constexpr (mars) {
+            const uint8_t* head = raw + 8 + index * 4;
+            unsigned h = head[0] | head[1] << 8 | head[2] << 16 | unsigned(head[3]) << 24;
+            if (!(h >> 31)) {
+                int u = int((h >> 15) & 255) - 128, v = int((h >> 23) & 255) - 128;
+                return int(h & 32767) - 8192 + (2. / 7.) * (u * (2 * (x & 7) - 7) + v * (2 * (y & 7) - 7));
+            }
+            unsigned position = h & 0x7fffffffu;
+            if (position > molaWidth * molaRows - 9)
+                return 0.;
+            block = raw + 8 + 4 * position;
+            if ((block[2] + 256u * block[3]) > 3840u && position > molaWidth * molaRows - 17)
+                return 0.;
+        } else
+            block = raw + 8 + index * 68;
         int low = int(block[0]) + (int(block[1]) << 8);
         if (low >= 32768)
             low -= 65536;
         unsigned range = block[2] + (unsigned(block[3]) << 8);
-        return .5 * low + range * block[4 + ((y & 7) << 3) + (x & 7)] * (.5 / 255.);
+        int k = ((y & 7) << 3) + (x & 7);
+        if constexpr (mars) {
+            if (range <= 3840u)
+                return low + range * ((block[4 + (k >> 1)] >> (4 * (k & 1))) & 15) * (1. / 15.);
+            return low + range * block[4 + k] * (1. / 255.);
+        }
+        return .5 * low + range * block[4 + k] * (.5 / 255.);
     }
-} grid;
-double polar[2]{};
+};
+Altimeter<false> grid;
+Altimeter<true> red;
 inline double lerp(double a, double b, double t) {
     return a + (b - a) * t;
 }
@@ -112,26 +143,41 @@ double hills(V p, double step) {
 
 void mapAltimeter(const std::filesystem::path& directory) {
     grid.openFile(directory / "lola.bin");
-    for (int k = 0; k < 2; k++) {
-        double sum = 0.;
-        for (int x = 0; x < width; x++)
-            sum += grid.altitude(x, k ? height - 1 : 0);
-        polar[k] = sum / width;
-    }
+    red.openFile(directory / "mola.bin");
 }
 const uint8_t* lolaBlocks() {
     return grid.raw + 8;
 }
-static_assert(lolaWidth * lolaRows * 4 == mapBytes - 8);
-double moonRelief(Geo place) {
+const uint8_t* molaBlocks() {
+    return red.raw + 8;
+}
+static_assert(lolaWidth * lolaRows * 4 == lolaBytes - 8);
+template <bool mars> static double relief(Geo place, const Altimeter<mars>& surface) {
+    auto& polar = surface.polar;
     double sx = (place.lon * (.5 / pi) + .5) * width - .5, sy = (.5 - place.lat / pi) * height - .5;
     int i = int(floor(sx)), j = int(floor(sy));
-    auto row = [&](int y) { return lerp(grid.altitude(i, y), grid.altitude(i + 1, y), sx - i); };
+    auto row = [&](int y) { return lerp(surface.altitude(i, y), surface.altitude(i + 1, y), sx - i); };
     if (j < 0)
         return lerp(polar[0], row(0), saturate(2. * sy + 1.));
     if (j >= height - 1)
         return lerp(polar[1], row(height - 1), saturate(2. * (height - sy) - 1.));
     return lerp(row(j), row(j + 1), sy - j);
+}
+double moonRelief(Geo place) {
+    return relief(place, grid);
+}
+double marsRelief(Geo place) {
+    return relief(place, red);
+}
+double marsDetail(V n) {
+    // Windward ramps, eroded ledges and drift ripples below MOLA resolution.
+    // The same field is evaluated relative to the eye in lola.glsl.
+    V p = n * marsM;
+    double shelf = hills(p, 532.), r = hills(p, 95.), sand = hills(p, 14.);
+    double phase = p.Dot(duneWave) + r * 5. + sand * 1.26;
+    double dune = (sin(phase) + .23 * sin(phase * 2.)) * (.36 + .64 * smooth(.5 - 2. * shelf));
+    return 89. * shelf + 11. * (smooth(.5 + 5. * shelf) - .5) + r * 13. + sand * .68 + hills(p, 2.45) * .076 +
+           dune * .21 + pit(p, 1398., 1271) * .48 + pit(p, 247., 17) * .23 + pit(p, 69., 97) * .11;
 }
 double moonDetail(V n) {
     V p = n * seleneM;
@@ -140,7 +186,7 @@ double moonDetail(V n) {
 }
 double MoonGround::floor(double x, double z) const {
     V n = normal(x, z);
-    return (seleneM + moonHeight(n)) * n.Dot(frame.y) - centre;
+    return (rockRadius(mars) + rockHeight(n, mars)) * n.Dot(frame.y) - centre;
 }
 V MoonGround::slope(double x, double z, double span) const {
     return unit({floor(x - span, z) - floor(x + span, z), span * 2., floor(x, z - span) - floor(x, z + span)});

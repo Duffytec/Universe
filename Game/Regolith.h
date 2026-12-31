@@ -2,7 +2,11 @@
 #include "Geography.h"
 
 namespace tide {
-constexpr double seleneM = 1737400.;
+constexpr double seleneM = 1737400., marsM = 3389500.;
+constexpr double marsOmega = 350.891982443297 * (pi / 180. / 86400.);
+constexpr double rockRadius(bool mars) {
+    return mars ? marsM : seleneM;
+}
 // Right-handed frame shared by ephemeris, rendering, radar and footsteps.
 // Moon-fixed directions are (+X near side, +Y north, +Z west).
 struct MoonAxes {
@@ -12,6 +16,13 @@ struct MoonAxes {
 };
 MoonAxes moonFrame(double earth);
 V lunarSpin(double earth);
+MoonAxes marsFrame(double earth);
+inline MoonAxes rockFrame(double earth, bool mars) {
+    return mars ? marsFrame(earth) : moonFrame(earth);
+}
+inline V rockSpin(double earth, bool mars) {
+    return mars ? marsFrame(earth).y * marsOmega : lunarSpin(earth);
+}
 inline V moonNormal(Geo p) {
     V n = p.normal();
     return {n.x, n.y, -n.z};
@@ -29,13 +40,13 @@ inline MoonAxes moonTangent(V n) {
 // seam and tangent frame rotations cannot drag stones across the regolith.
 struct MoonPatch {
     V origin{}, xx{}, zz{};
-    MoonPatch(V n) {
+    MoonPatch(V n, bool mars = false) {
         auto frame = moonTangent(n);
         int plane = fabs(n.x) > fabs(n.y) ? (fabs(n.x) > fabs(n.z) ? 0 : 2) : (fabs(n.y) > fabs(n.z) ? 1 : 2);
         auto map = [&](V p) {
             return plane == 0 ? V{p.z, 0., p.y} : plane == 1 ? V{p.x, 0., p.z} : V{p.x, 0., p.y};
         };
-        origin = map(n) * seleneM;
+        origin = map(n) * rockRadius(mars);
         xx = map(frame.x);
         zz = map(frame.z);
     }
@@ -50,15 +61,28 @@ void mapAltimeter(const std::filesystem::path& directory);
 double moonRelief(Geo place);
 const uint8_t* lolaBlocks();
 constexpr int lolaWidth = 3060, lolaRows = 1440;
+constexpr int molaWidth = 2048, molaRows = 612;
+const uint8_t* molaBlocks();
+double marsRelief(Geo place);
 double moonDetail(V normal);
+inline const V duneWave{.241, .073, -.103};
+double marsDetail(V normal);
+inline double marsHeight(V normal) {
+    return marsRelief(moonGeo(normal)) + marsDetail(normal);
+}
 inline double moonHeight(V normal) {
     return moonRelief(moonGeo(normal)) + moonDetail(normal);
 }
 
+inline double rockHeight(V normal, bool mars) {
+    return mars ? marsHeight(normal) : moonHeight(normal);
+}
 struct MoonGround {
     MoonAxes frame;
     double centre;
-    explicit MoonGround(V n) : frame(moonTangent(n)), centre(seleneM + moonHeight(n)) {}
+    bool mars;
+    explicit MoonGround(V n, bool red = false)
+        : frame(moonTangent(n)), centre(rockRadius(red) + rockHeight(n, red)), mars(red) {}
     V normal(double x, double z) const { return unit(frame.global({x, centre, z})); }
     double floor(double x, double z) const;
     V slope(double x, double z, double span = 1.5) const;
