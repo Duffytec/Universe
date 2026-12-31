@@ -314,7 +314,9 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         r.begin();
         auto offset = r.lunarTiles.offset;
         const bool frozenSurvey = r.sensor.frozen(g);
-        if (app.ui.choosing())
+        if (app.reuseMenu(width, height))
+            r.repeatSurface(g, width, height);
+        else if (app.ui.choosing())
             app.drawWheelScene(r, width, height);
         else if (app.ui.garage.active) {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -343,6 +345,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         }
         app.readView(r);
         hud.render(g, cat, app.ui, r.stats, width, height);
+        app.rememberMenu(r, g, width, height);
         r.finish();
         checkGL("playtest");
         glfwSwapBuffers(w);
@@ -2109,6 +2112,23 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     log << "Printed twin jet, helm, passenger camera, turn, brake, dismount OK\n";
     clickAction(GLFW_KEY_F1);
     require(app.ui.paused && !app.ui.expanded(), "main settings with adaptive HUD");
+    {
+        for (int i = 0; i < 96 && !app.stillMenu(width, height); ++i)
+            paint();
+        require(app.stillMenu(width, height) && !app.stillMenu(width + 1, height),
+                "idle pause and resized pause");
+        int ww, hh;
+        glfwGetWindowSize(w, &ww, &hh);
+        app.mouse(1., 1.);
+        require(app.reuseMenu(width, height), "pause backdrop lost on pointer move");
+        paint();
+        require(r.stats.calls == 1 && r.stats.visible == 0, "pause hover drew 3D geometry");
+        press(GLFW_KEY_8);
+        require(!app.reuseMenu(width, height) && !app.stillMenu(width, height),
+                "live controller preview frozen");
+        press(GLFW_KEY_1);
+        log << "Idle pause, single-pass hover, resize wake and live monitor OK\n";
+    }
     app.ui.glance = true;
     require(app.ui.expanded() && !app.ui.detailed, "temporary instruments");
     app.ui.glance = false;
@@ -2128,6 +2148,11 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(app.ui.saveOptions(prefs) && loaded.readOptions(prefs) && loaded.sensitivity == 11 &&
                 loaded.soundLevel == 7 && loaded.menuStill && loaded.detailed,
             "pilot settings persist");
+    press(GLFW_KEY_ESCAPE);
+    for (int i = 0; i < 96 && !app.stillMenu(width, height); ++i)
+        paint();
+    require(app.ui.title && !app.ui.paused && app.stillMenu(width, height), "static home drawing while idle");
+    press(GLFW_KEY_F1);
     // Prior releases saved the same options without the optional HUD section.
     {
         std::ifstream previous(prefs);
@@ -2150,6 +2175,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     fs::remove(prefs);
     clickAction(GLFW_KEY_ESCAPE);
     require(app.ui.title && !app.ui.paused, "home");
+    require(!app.ui.menuStill && !app.stillMenu(width, height), "moving home camera frozen");
     clickAction(GLFW_KEY_F10);
     require(app.ui.guided && app.ui.trial, "guided trial");
     for (int i = 0; i < 70 && !g.transit(); i++)
@@ -2259,6 +2285,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     double before = g.earth;
     advance(24);
     require(g.earth == before, "pause");
+    require(app.stillMenu(width, height), "in-game pause did not sleep");
     clickAction(GLFW_KEY_F8);
     require(app.ui.muted, "mute button");
     clickAction(GLFW_KEY_F8);

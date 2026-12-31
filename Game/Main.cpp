@@ -4133,13 +4133,52 @@ struct Controller {
         double since = 0.;
         bool ready = false, keys = false;
     } browser;
-    int previewSky() const {
-        if (!preview)
+    // The static home camera and pause pages are also event-driven. Only
+    // reuse the currently presented backplate. Changing scenes or opening
+    // the live controller monitor invalidates it immediately.
+    struct Held {
+        int layer = 0, w = 0, h = 0, hit = 0, sky = 0;
+        bool keys = false;
+    } held;
+    int staticLayer() const {
+        if (ui.practiceOpen || ui.roaming || ui.map || ui.choosing() || ui.garage.active || ui.hangar.active ||
+            ui.printer.active || ui.curve.active || game.factory)
             return 0;
-        if (preview->system)
-            return preview->system;
-        return (preview->orbit() || preview->powered() || preview->mode == Mode::Ship) ? preview->destination()
-                                                                                       : 0;
+        if (ui.paused)
+            return ui.guide != 7 && !game.sensing() ? 2 : 0;
+        return ui.title && ui.menuStill ? 1 : 0;
+    }
+    static bool completedFrame(const Render& r, int dest) {
+        return (!r.stats.tiles || !r.land.loading()) && !r.lunarTiles.job.valid() &&
+               (r.lunarTiles.level < 0 || r.lunarTiles.bytes.empty()) &&
+               (!r.moonMesh.height || r.moonMesh.ready()) && (dest < 1 || dest > 2 || !r.skies[dest].pending());
+    }
+    bool reuseMenu(int width, int height) const {
+        return held.layer && !repaintTour && held.w == width && held.h == height &&
+               staticLayer() == held.layer && !ui.actions.empty();
+    }
+    bool stillMenu(int w, int h) const {
+        return reuseMenu(w, h) && held.hit == ui.hit() && held.keys == ui.keyFocus;
+    }
+    void rememberMenu(const Render& r, const Game& view, int width, int height) {
+        held.layer = (ui.title || ui.paused) ? staticLayer() : 0;
+        if (!held.layer)
+            return;
+        held.sky = visibleSky(view);
+        if (!completedFrame(r, held.sky)) {
+            held.layer = 0;
+            return;
+        }
+        held.w = width;
+        held.h = height;
+        held.hit = ui.hit();
+        held.keys = ui.keyFocus;
+        repaintTour = false;
+    }
+    static int visibleSky(const Game& scene) {
+        if (scene.system)
+            return scene.system;
+        return (scene.orbit() || scene.powered() || scene.mode == Mode::Ship) ? scene.destination() : 0;
     }
     bool browsing() const { return ui.title && ui.practiceOpen && !ui.paused; }
     void pointAtExercise(int hit) {
@@ -4183,10 +4222,7 @@ struct Controller {
             browser.width = w;
             browser.height = h;
             browser.shown = prepared;
-            int dest = previewSky();
-            browser.ready = (!r.stats.tiles || !r.land.loading()) && !r.lunarTiles.job.valid() &&
-                            (r.lunarTiles.level < 0 || r.lunarTiles.bytes.empty()) &&
-                            (dest < 1 || dest > 2 || !r.skies[dest].pending());
+            browser.ready = completedFrame(r, visibleSky(scene));
         }
         browser.keys = ui.keyFocus;
         browser.focus = ui.hit();
@@ -7143,11 +7179,11 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             app.ui.preferencesDirty = false;
         }
         app.settlePractice();
-        if (app.stillPractice(width, height)) {
+        if (app.stillPractice(width, height) || app.stillMenu(width, height)) {
             if (r.sensor.photo.fence || r.sensor.writer.valid())
                 r.sensor.pump();
             if (r.skies[1].lastUse >= 0. || r.skies[2].lastUse >= 0.)
-                r.retireSkies(app.previewSky(), t);
+                r.retireSkies(app.held.layer ? app.held.sky : app.visibleSky(*app.preview), t);
             continue;
         }
         if (app.stillTour(width, height) || app.stillWheel(width, height))
@@ -7157,7 +7193,9 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         r.begin();
         if (r.sensor.photo.fence || r.sensor.writer.valid())
             r.sensor.pump();
-        if (app.ui.choosing())
+        if (app.reuseMenu(width, height))
+            r.repeatSurface(app.ui.title ? backdrop : app.game, width, height);
+        else if (app.ui.choosing())
             app.drawWheelScene(r, width, height);
         else if (app.tourOpen())
             app.drawTour(r, width, height);
@@ -7176,6 +7214,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         }
         app.readView(r);
         hud.render(app.game, cat, app.ui, r.stats, width, height);
+        app.rememberMenu(r, app.ui.title ? backdrop : app.game, width, height);
         if (app.ui.garage.active) {
             app.drawnWidth = width;
             app.drawnHeight = height;
