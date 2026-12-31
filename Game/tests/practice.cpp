@@ -521,6 +521,24 @@ int main(int argc, char** argv) {
             move(240);
             check(g.velocity > .35, "red traverse");
             break;
+        case Exercise::MarsOrbit:
+            check(g.flight.martian && !g.flight.lunar && g.phase==Phase::Space,"Mars orbit");
+            break;
+        case Exercise::MarsEntry:
+            check(g.onMars() && g.landingRock() && g.luna.skirt>.99 && g.luna.radar.q>100. && g.luna.program != Lander::Guide,"Mars air brake");
+            break;
+        case Exercise::MarsFinal:
+            check(g.onMars() && g.landingRock() && g.luna.radar.clearance < 500. && g.luna.radar.speed.y<0.,"Mars terminal");
+            break;
+        case Exercise::MarsRover:
+            check(g.onMars() && g.luna.landed && g.mode==Mode::Car, "Mars excursion");
+            c.move=1.;
+            move(320);
+            check(g.velocity>1.,"Mars drive");
+            break;
+        case Exercise::MarsDusk:
+            check(g.onMars() && g.luna.landed && g.mode==Mode::Foot && g.localLight().y<.15,"Mars dusk");
+            break;
         case Exercise::RelayDrive:
             check(g.freeDrive && g.mode == Mode::Foot && g.traffic.available(3), "relay start");
             break;

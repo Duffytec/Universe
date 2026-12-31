@@ -415,6 +415,7 @@ struct Game {
     bool nearMars() const { return flight.martian || onMars(); }
     void moonTrial(double altitude = 100.);
     void moonPractice(int preset);
+    void marsPractice(int preset);
     void parkRock();
     bool descendRock();
     bool exitLander();
@@ -683,8 +684,9 @@ struct Game {
         if (powered())
             return launch.port().place;
         if (onRock())
-            return moonGeo(landingRock() ? luna.radar.normal
-                                         : MoonGround(luna.anchor).normal(active().pos.x, active().pos.z));
+            return moonGeo(landingRock()
+                               ? luna.radar.normal
+                               : MoonGround(luna.anchor, luna.mars).normal(active().pos.x, active().pos.z));
         return mapGeo(phase == Phase::Ground ? active().pos : (entering() || lowFlight()) ? ship.pos : initial);
     }
     Geo skyLocation() const {

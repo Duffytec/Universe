@@ -176,7 +176,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     double lowGear = in.lowRange ? 1. - smooth((std::abs(velocity) - 5.) / 5.) : 0.;
     if (snow)
         mu += lowGear * .245;
-    double gravity = luna.landed ? lunarMu * 1.e9 / std::pow(seleneM + luna.radar.ground, 2.) : 9.80665;
+    double gravity = luna.landed ? luna.groundGravity() : 9.80665;
     double normal = mass * gravity * contact * cos(grade) * cos(bank);
     double u = velocity, v = d.lateral, r = turnRate;
     double speed = std::abs(u);
@@ -275,7 +275,10 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
         sum.moment += f.moment;
     }
     d.initialized = true;
-    double drag = luna.landed ? 0. : (rover ? .00132 : spec.aero / mass) * u * speed;
+    double drag = (luna.landed ? (luna.mars ? 1.25 * luna.radar.density / mass : 0.)
+                   : rover     ? .00132
+                               : spec.aero / mass) *
+                  u * speed;
     double rolling = contact * (luna.landed ? .049 : tarmac ? .123 : snow ? .297 : .249) * std::tanh(u * 4.);
     double Fx = sum.longitudinal / mass;
     double Fy = sum.lateral / mass;

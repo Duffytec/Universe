@@ -58,9 +58,8 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent, double
         freq = std::sqrt(g.luna.nozzle) * 72.;
     }
     if (g.onRock()) {
-        // No surf or air rush in vacuum. The pilot hears vibration
-        // conducted through the hull, drivetrain or suit.
-        air = 0.;
+        // Hull vibration in a vacuum, with a subdued pressure-dependent rush during Mars entry.
+        air = g.onMars() && g.landingRock() ? .24 * smooth(g.luna.radar.q * .00014) : 0.;
         if (g.landingRock())
             freq = std::sqrt(g.luna.nozzle) * 72.;
         else if (g.mode == Mode::Car)

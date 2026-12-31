@@ -600,7 +600,8 @@ Probe skiffMotion(Game& g, const Sea& sea, Piece& hull, const Control& keys, dou
 } // namespace
 V Game::localLight() const {
     if (onRock())
-        return moonTangent(luna.anchor).local(moonFrame(earth).local(unit(-positionOf(moonId, earth))));
+        return moonTangent(luna.anchor)
+            .local(rockFrame(earth, luna.mars).local(unit(-positionOf(luna.mars ? 4 : moonId, earth))));
     if (system == 2 && !orbit())
         return surveyTangent(skyLocation()).local(redDwarf);
     if (system)

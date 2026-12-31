@@ -3491,7 +3491,8 @@ struct Controller {
         auto& seat = game.active();
         V p = map ? ui.scoutPoint(game) : seat.pos;
         const char* error = nullptr;
-        if (map && game.luna.landed && game.lunarSurvey / scanTime < Mapper::firstImage({ui.angle, ui.incline}))
+        if (map && game.luna.landed &&
+            game.surveyClock(game.surveyBody()) / scanTime < Mapper::firstImage({ui.angle, ui.incline}))
             error = "该区域还没有测绘数据";
         else if (map && game.system == 2 &&
                  game.satellites[game.system] / scanTime < Mapper::firstImage(ui.destination(game)))
@@ -5199,13 +5200,14 @@ struct Controller {
             }
         }
         if (k == GLFW_KEY_L && (game.deep() || game.phase == Phase::Space) && !game.system) {
-            if (!game.descendRock() && !game.flight.lunar)
-                game.say("进入月球引力区后可切换下降引擎");
+            if (!game.descendRock() && !game.flight.lunar && !game.flight.martian &&
+                (!game.deep() || game.localOrbit().status == Game::LocalOrbit::Far))
+                game.say("进入月球或火星引力区后可切换下降引擎");
             return;
         }
         if (game.onRock() &&
             (k == GLFW_KEY_I || k == GLFW_KEY_U || k == GLFW_KEY_P || k == GLFW_KEY_J || k == GLFW_KEY_L)) {
-            game.say("月球车   C     取样   K     登船   E");
+            game.say("探测车   C     取样   K     登船   E");
             return;
         }
         if (game.deep() && k >= GLFW_KEY_1 && k <= GLFW_KEY_4) {
@@ -5383,7 +5385,7 @@ struct Controller {
             ui.map = true;
             refreshMap();
             if (game.luna.landed && game.mode == Mode::Car)
-                ui.zoom = game.lunarSurvey >= 0. ? 3.08 : 1.;
+                ui.zoom = game.surveyClock(game.surveyBody()) >= 0. ? 3.08 : 1.;
             else if (game.mode == Mode::Car && ui.roadMode(game))
                 ui.zoom = 2.079;
             else if (ScoutPilot::available(game) && ui.siteKnown(game)) {

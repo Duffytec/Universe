@@ -79,6 +79,11 @@ const Activity& activity(Exercise e) {
         {"赤原勘探车", "比邻星 b · 向阳面", "W 起步    Tab 驾驶位    C 步行    I 装配", ""},
         {"背面观星", "比邻星 b · 永夜带", "移动鼠标观星    V 无人机    E 登船", ""},
         {"潮间带", "夜海 · 黑洞近岸", "WASD 行走    V 无人机    Y 等浪    M 潮汐预报", ""},
+        {"近火轨道", "火星 · 低轨", "O 变轨    L 下降    F 辅助着陆    H 测绘    R 返航", ""},
+        {"气动减速", "火星 · 高层大气", "B 收放减速罩    G 逆速    F 辅助    T 快进", ""},
+        {"峡谷进近", "火星 · 水手峡谷", "W S 油门    空格 配平    F 辅助    V 视角", ""},
+        {"峡谷穿行", "火星 · 峡谷底部", "W 起步    C 步行    H 放卫星    M 地图    J 领航", ""},
+        {"火山暮色", "火星 · 奥林帕斯山麓", "K 取样    4 环扫    C 火星车    E 登船    T 快进", ""},
         {"路口换乘", "港区 · 接力驾驶", "瞄准路上的车    F 接管    每辆行驶 20 米", ""},
         {"巴士出库", "客运站 · 定点停车", "W 起步    空格刹车    J 自动停靠", ""},
         {"港区计时", "环线 · 单圈 562 米", "依次通过路标    绿线计时    J 跟线试跑", ""},
@@ -1413,6 +1418,13 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
         }
         break;
     }
+    case Exercise::MarsOrbit:
+    case Exercise::MarsEntry:
+    case Exercise::MarsFinal:
+    case Exercise::MarsRover:
+    case Exercise::MarsDusk:
+        g.marsPractice(int(e) - int(Exercise::MarsOrbit));
+        break;
     case Exercise::RelayDrive:
     case Exercise::CameraRun: {
         g.setFreeDrive(true);
