@@ -125,7 +125,26 @@ struct QuickWheel {
     void select(int choice);
     void close() { *this = {}; }
 };
+// Local to a practice visit. No timings, targets or transient input state
+// are shared with the suspended voyage.
+struct Drill {
+    Exercise kind = Exercise::Count;
+    struct Gate {
+        V p, axis;
+    };
+    std::array<Gate, 12> gates{};
+    std::array<double, 12> marks{}, record{};
+    MotorID first{}, vehicle{};
+    V target{}, last{};
+    double now = 0., previous = 0., best = 0., progress = 0., since = 0.;
+    int stage = 0, laps = 0;
+    bool done = false, pinned = false, assisted = false, previousAssisted = false;
+    bool active() const { return kind != Exercise::Count; }
+    void begin(Exercise, const Game&, RoadPlan&);
+    void update(const Game&, const Display&, double dt);
+};
 struct Display {
+    Drill drill;
     QuickWheel wheelMenu;
     RoadPlan road;
     RoadPilot driver;
@@ -572,6 +591,7 @@ struct Hud {
     void drawMap(const Game& g, const Catalog& stars, const Display& ui);
     void drawWheel(const Game&, const Display&);
     void drawField(const Game&, const View&, const Display&, const Stats&);
+    void drawDrill(const Game&, const View&, const Display&);
     void drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats);
     void plinth(double left, double right, double shelf);
     void drawFabricator(const Game&, const Display&);

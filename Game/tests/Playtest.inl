@@ -1030,6 +1030,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             require(app.ui.trial && !app.ui.title && app.runningExercise == which && !g.autoNav,
                     "launch exercise");
             advance(3);
+#include "Drill.inl"
             if (avenueDrive(Exercise(which))) {
                 auto& u = app.ui;
                 finishRoad();
@@ -1266,7 +1267,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             }
             press(GLFW_KEY_F6);
             require(!app.ui.road.active() && app.ui.title && app.ui.practiceOpen && app.ui.exercise == which &&
-                        !app.ui.trial && !fs::exists(app.path) && g.earth == 0.,
+                        !app.ui.trial && !app.ui.drill.active() && !fs::exists(app.path) && g.earth == 0.,
                     "restore practice");
         }
     }

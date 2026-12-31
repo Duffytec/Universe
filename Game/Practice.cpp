@@ -79,6 +79,11 @@ const Activity& activity(Exercise e) {
         {"赤原勘探车", "比邻星 b · 向阳面", "W 起步    Tab 驾驶位    C 步行    I 装配", ""},
         {"背面观星", "比邻星 b · 永夜带", "移动鼠标观星    V 无人机    E 登船", ""},
         {"潮间带", "夜海 · 黑洞近岸", "WASD 行走    V 无人机    Y 等浪    M 潮汐预报", ""},
+        {"路口换乘", "港区 · 接力驾驶", "瞄准路上的车    F 接管    每辆行驶 20 米", ""},
+        {"巴士出库", "客运站 · 定点停车", "W 起步    空格刹车    J 自动停靠", ""},
+        {"港区计时", "环线 · 单圈 562 米", "依次通过路标    绿线计时    J 跟线试跑", ""},
+        {"跟车航拍", "港区 · 无人机", "鼠标环绕    滚轮调距    跟拍后按 O 接管", ""},
+        {"扫描停靠", "上海 · 环扫点云", "点选路面    J 自动停靠    4 重新扫描", ""},
     };
     static_assert(sizeof(list) / sizeof(list[0]) == exerciseCount);
     return list[std::clamp(int(e), 0, exerciseCount - 1)];
@@ -1408,6 +1413,45 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
         }
         break;
     }
+    case Exercise::RelayDrive:
+    case Exercise::CameraRun: {
+        g.setFreeDrive(true);
+        const auto a = g.traffic.vehicle(3);
+        g.body = {a.pos - forward(a.yaw) * 9. + right(a.yaw) * 3., wrap(a.yaw - .32), -.095};
+        g.body.pos.y = g.floorAt(g.body.pos);
+        if (e == Exercise::CameraRun) {
+            g.mode = Mode::Drone;
+            g.drone = {a.centre() - forward(a.yaw) * 18. + V(0., 12., 0.), a.yaw, atan2(-12., 18.)};
+            g.quad.start(g.drone);
+            g.thirdPerson = false;
+        }
+        break;
+    }
+    case Exercise::BusStop: {
+        g.setFreeDrive(true);
+        auto b = busMotor(homeBerth());
+        g.body.pos = b.pos + V(0., 0., 3.);
+        if (!g.takeWheel({b}))
+            throw std::runtime_error("bus departure");
+        g.thirdPerson = true;
+        g.tiltSurface = -.19;
+        g.distanceFactor = 1.28;
+        break;
+    }
+    case Exercise::TimeTrial:
+        g.setFreeDrive(true);
+        g.car = g.traffic.pose(0);
+        g.traffic.withdrawn = (1u << Traffic::count) - 1;
+        g.command(Command::Car);
+        g.changeCoach(7);
+        g.thirdPerson = true;
+        g.tiltSurface = -.126;
+        g.distanceFactor = 1.04;
+        break;
+    case Exercise::SpotPark:
+        startExercise(g, Exercise::AvenueDay);
+        g.setFreeDrive(true);
+        break;
     case Exercise::EchoStrand:
         g.system = g.route = 1;
         g.trips = 1;

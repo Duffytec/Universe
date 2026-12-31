@@ -23,7 +23,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1748;
+constexpr int lastScene = 1755;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -212,6 +212,13 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1749 && n <= 1755) {
+        startExercise(g, Exercise(int(Exercise::RelayDrive) + (n - 1749) % 5));
+        g.toastTime = 0.;
+        if (n == 1753)
+            g.kit.survey(90215);
+        return g;
+    }
     if (n >= 1740 && n <= 1748) {
         const int poses[] = {1635, 1564, 1730, 1652, 1657, 1643, 1661, 1566, 1659};
         return scene(poses[n - 1740]);
@@ -3432,6 +3439,11 @@ struct Controller {
             // Explicit points never fall back to a random route ahead.
             roadSearch.submit(pilot.pos, forward(pilot.yaw), waypoint, false, true, false, &game, true);
             ui.driver.queued = true;
+            if (ui.drill.kind == Exercise::SpotPark) {
+                ui.drill.pinned = false;
+                ui.drill.target = waypoint;
+                ui.drill.progress = 0.;
+            }
             game.say("正在规划至扫描点的路线");
         } else if (ScoutPilot::available(game) || offroad) {
             auto& scout = ui.scout;
@@ -3648,6 +3660,11 @@ struct Controller {
         }
         ui.streetPick = false;
         ui.road = std::move(plan);
+        if (ui.drill.kind == Exercise::SpotPark && ui.road.pinned && flat(ui.road.pin, ui.drill.target) < .02 &&
+            ui.drill.target != V{}) {
+            ui.drill.target = ui.road.line.back();
+            ui.drill.pinned = true;
+        }
         if (onMap && ui.map && (ui.layer(game) == 0 || (ui.road.pinned && ui.layer(game) == 1)))
             ui.frameRoute(game);
         if (requested && game.mode == Mode::Car)
@@ -3718,6 +3735,21 @@ struct Controller {
         if (chosen == int(Exercise::Roam) || chosen == int(Exercise::WorldPorts) ||
             chosen == int(Exercise::Backstreet) || chosen == int(Exercise::Country))
             ++visits;
+        ui.drill.begin(Exercise(chosen), game, ui.road);
+        if (chosen == int(Exercise::BusStop)) {
+            ui.streetPick = true;
+            ui.roadFailed = -100.;
+            roadSearch.submit(game.car.pos, forward(game.car.yaw), ui.drill.target, false, true, false, &game,
+                              true);
+        } else if (chosen == int(Exercise::CameraRun)) {
+            if (auto error = ui.scout.follow(game, {game.traffic.vehicle(3)}))
+                game.say(error);
+        } else if (chosen == int(Exercise::SpotPark)) {
+            game.kit.survey(++shutters);
+            game.kit.yaw = 0.;
+            game.kit.distance = 53.;
+            game.kit.tilt = .94;
+        }
         const bool pick = avenueDrive(Exercise(chosen));
         if ((previewGoal != V{} || pick) && game.roadSeat()) {
             ui.roadFailed = -100.;
@@ -4521,6 +4553,7 @@ struct Controller {
                     planJourney(ui.journey.target);
                 ui.lunarPractice = false;
                 runningExercise = -1;
+                ui.drill = {};
                 ui.titleItem = 0;
                 ui.keyFocus = fromPractice || fromTour;
                 game.say("已恢复原进度");
@@ -5009,6 +5042,27 @@ struct Controller {
             ui.drag = false;
             if (!game.factory)
                 cursor();
+            return;
+        }
+        if (ui.drill.active() && ui.trial && k == GLFW_KEY_HOME && game.phase == Phase::Ground &&
+            !game.atPanel() && !ui.guided && !tideJob.waiting()) {
+            const auto prior = ui.drill;
+            roadSearch.cancel();
+            ui.driver.release();
+            ui.scout.release();
+            ui.road = inherited = {};
+            sourceMotor = {};
+            focusMotor = {};
+            fixedReturn = 0;
+            ui.streetPick = false;
+            invalidateView();
+            openExercise(runningExercise);
+            ui.drill.best = prior.best;
+            ui.drill.record = prior.record;
+            ui.drill.laps = prior.laps;
+            ui.drill.previous = prior.previous;
+            ui.drill.previousAssisted = prior.previousAssisted;
+            cursor();
             return;
         }
         if (!game.sensing() && ui.trial && runningExercise == int(Exercise::Swell) &&
@@ -5863,6 +5917,7 @@ struct Controller {
         }
         if (game.sensing() && game.kit.hold)
             return;
+        const double before = game.proper;
         bool hadPanel = game.lookDown, hadPointer = pointer();
         auto phase = game.phase;
         if (ui.guided && (in.move || in.strafe || in.turn || in.tilt || in.lift))
@@ -5908,6 +5963,8 @@ struct Controller {
             }
         } else
             game.step(in);
+        if (ui.drill.active())
+            ui.drill.update(game, ui, std::clamp(game.proper - before, 0., 6. * tick));
         if (!game.powered() && (ui.plot.open || ui.plot.touched))
             ui.plot = {};
         if (hadPanel && (!game.atPanel() || phase != game.phase))
@@ -7716,6 +7773,19 @@ int main(int argc, char** argv) {
                     if (isStreetMap(i))
                         streetMapView(ui, g, i);
                     tourScene(ui, g, i);
+                    if (i >= 1749 && i <= 1755) {
+                        ui.exercise = int(Exercise::RelayDrive) + (i - 1749) % 5;
+                        ui.trial = i < 1754;
+                        ui.title = ui.practiceOpen = !ui.trial;
+                        ui.drill.begin(Exercise(ui.exercise), g, ui.road);
+                        if (i == 1752)
+                            ui.scout.follow(g, {g.traffic.vehicle(3)});
+                        if (i == 1753) {
+                            g.kit.yaw = 0.;
+                            g.kit.distance = 53.;
+                            g.kit.tilt = .94;
+                        }
+                    }
                     if (i >= 1740 && i <= 1748) {
                         ui.title = false;
                         ui.trial = true;

@@ -521,6 +521,27 @@ int main(int argc, char** argv) {
             move(240);
             check(g.velocity > .35, "red traverse");
             break;
+        case Exercise::RelayDrive:
+            check(g.freeDrive && g.mode == Mode::Foot && g.traffic.available(3), "relay start");
+            break;
+        case Exercise::CameraRun:
+            move(60);
+            check(g.freeDrive && g.mode == Mode::Drone && g.drone.pos.y > 8., "aerial starter");
+            break;
+        case Exercise::BusStop:
+        case Exercise::SpotPark:
+        case Exercise::TimeTrial: {
+            check(g.freeDrive && g.roadSeat(), "trial driver");
+            if (e == Exercise::BusStop)
+                check(g.roadSkin().key.source == MotorSource::Terminal, "bus starter");
+            if (e == Exercise::TimeTrial)
+                check(!g.traffic.available(0), "closed road");
+            V p = g.car.pos;
+            c.move = 1.;
+            move(240);
+            check(flat(g.car.pos, p) > 2., "trial manual control");
+            break;
+        }
         case Exercise::EchoStrand:
             move(240);
             check(g.system == 1 && g.swim.wet < .05 && g.body.pitch > .1, "shore lookout");

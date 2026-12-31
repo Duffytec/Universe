@@ -193,6 +193,12 @@ MotorTarget Game::aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray,
     const auto& fleet = traffic.fleet;
     const auto origin = active().pos;
     double best = 1.e9;
+    // The chase camera looks down at the player's own roof. Traffic ahead
+    // is above the centre ray, even when the cars are perfectly aligned.
+    // Use a narrow horizontal lane on screen, never a wider cone for depth
+    // picks. Prefer an exact crosshair hit over a vehicle high in the frame.
+    const bool boom = !sample && roadSeat() && following() && ray.y > -.8;
+    const V screenUp = boom ? unit(V{0., 1., 0.} - ray * ray.y) : V{};
     auto offer = [&](const StreetMotor& a, int lane = -1) {
         const V rel = a.centre() - eye;
         const double z = rel.Dot(ray), d2 = rel.Dot(rel);
@@ -221,9 +227,16 @@ MotorTarget Game::aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray,
         const double width = a.skin.bicycle() ? .446 : a.skin.key.source == MotorSource::Terminal ? 2.3 : 1.04;
         const double lateral2 = std::max(0., d2 - z * z);
         const double cone = width + std::clamp(.054 * z, 0., 6.75);
-        if (!near && (z < .32 || lateral2 > cone * cone))
-            return;
         double rank = (z < .32 ? 2. : lateral2 / (cone * cone)) + .0016 * z;
+        if (!near && (z < .32 || lateral2 > cone * cone)) {
+            if (!boom || z < .32 || z > 86.)
+                return;
+            const double rise = rel.Dot(screenUp);
+            const double miss = std::max(0., lateral2 - rise * rise);
+            if (rise < 0. || rise > z * .32 || miss > cone * cone)
+                return;
+            rank = 1.5 + miss / (cone * cone) + .012 * z + .6 * rise / z;
+        }
         if (near)
             rank = std::min(rank, .65 + .017 * length(a.pos - origin));
         if (rank >= best)

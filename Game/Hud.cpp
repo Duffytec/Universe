@@ -333,7 +333,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         return fmt("%.0f km", dist);
     };
     const bool intoField = !g.site() && g.phase == Phase::Ground && flat(g.active().pos, initial) > 420.;
-    bool track = !g.sailing() && (!car || g.system || ui.expanded()) &&
+    bool track = !ui.drill.active() && !g.sailing() && (!car || g.system || ui.expanded()) &&
                  (!drone || !ui.trial || ui.expanded()) &&
                  (!ui.trial || g.system || !g.returned || ui.expanded());
     auto goal = track ? g.goal() : Goal{Target::None, {}, ""};
@@ -686,7 +686,10 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
         drawLaunchPlot(g, ui);
         drawLaunch(g, ui);
     } else {
-        drawPlay(g, View(g, w, h), ui, stats);
+        const View v(g, w, h);
+        drawPlay(g, v, ui, stats);
+        if (ui.drill.active() && g.phase == Phase::Ground)
+            drawDrill(g, v, ui);
         const auto& s = ui.stick;
         if (s.enabled && !s.ready && (g.mode != Mode::Foot || s.device.mapped)) {
             auto hint = s.absolute ? fmt("油门  %.0f%% → %.0f%%    其余杆回中",

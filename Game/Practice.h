@@ -65,12 +65,18 @@ enum class Exercise {
     RedRover,
     RedDark,
     EchoStrand,
+    RelayDrive,
+    BusStop,
+    TimeTrial,
+    CameraRun,
+    SpotPark,
     Count
 };
 constexpr bool avenueDrive(Exercise e) {
     return e >= Exercise::AvenueDay && e <= Exercise::AvenueNight;
 }
 constexpr int exerciseCount = int(Exercise::Count), exercisesPerGroup = 5;
+static_assert(exerciseCount % exercisesPerGroup == 0);
 constexpr int exerciseGroups = exerciseCount / exercisesPerGroup;
 struct Activity {
     const char* name;
