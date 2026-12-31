@@ -31,6 +31,8 @@ DriveSpec MotorSkin::drive() const {
     return tuning[model];
 }
 V MotorSkin::size() const {
+    if (survey())
+        return {2.125, 1.997, 4.505};
     if (bicycle())
         return {.625, 1.148, 1.871};
     if (bus())

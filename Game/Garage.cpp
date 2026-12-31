@@ -56,6 +56,8 @@ MotorSkin MotorSkin::fitted(int type, V colour) const {
     constexpr int service[] = {1, 4, 5, 6, 8};
     out.model = type < Inspection ? type : service[type - Inspection];
     out.finish = colour;
+    if (out.finish == V{} && type == Inspection)
+        out.finish = {.142, .307, .48};
     if (out.finish == V{} && type == Shuttle)
         out.finish = {.73, .902, .81};
     return out;

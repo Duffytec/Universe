@@ -152,7 +152,9 @@ struct GarageMenu {
     double spin = 2.24, tilt = .272, magnify = 1.;
     std::string notice;
     int group() const { return selected >= MotorSkin::Count ? 2 : selected >= MotorSkin::Inspection ? 1 : 0; }
-    bool tintable() const { return group() == 0 || selected == MotorSkin::Shuttle; }
+    bool tintable() const {
+        return group() == 0 || selected == MotorSkin::Inspection || selected == MotorSkin::Shuttle;
+    }
     V finish() const;
     void begin(const Game&);
     void select(int);

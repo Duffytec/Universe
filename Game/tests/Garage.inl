@@ -87,6 +87,43 @@
             require(app.ui.driver.state == RoadPilot::Arrived && std::abs(g.velocity) < .23, "bridge stop");
         app.clearDrive();
     }
+    g = Game{};
+    equipTrial(g);
+    g.setFreeDrive(true);
+    press(GLFW_KEY_2);
+    clickAction(vehicleGroup + 1);
+    clickAction(vehicleChoice + MotorSkin::Inspection);
+    clickAction(vehiclePaint + 4);
+    clickAction(GLFW_KEY_ENTER);
+    require(g.roadSkin().survey() && !g.roadSkin().sealed() && g.roadSkin().paint() == tint,
+            "operational survey body and tint");
+    g.roadPitch = .132;
+    g.roadBank = -.091;
+    g.motion.pitch = .054;
+    g.motion.roll = .031;
+    g.motion.heave = .041;
+    paint();
+    V axis = right(g.car.yaw);
+    V up = axis.Cross(forward(g.car.yaw, g.roadPitch + g.motion.pitch)) * cos(g.roadBank + g.motion.roll) -
+           axis * sin(g.roadBank + g.motion.roll);
+    V aperture = g.car.pos + V{0., g.motion.heave, 0.} + up * 1.892;
+    auto& batch = r.scenes[0].moving;
+    auto nearLens = [&]() {
+        for (const auto& item : batch[Tube]) {
+            auto v = item.center;
+            V center = V{v.x, v.y, v.z} + batch.origin;
+            if (length(center - aperture) < .001)
+                return true;
+        }
+        return false;
+    };
+    require(nearLens(), "lidar housing follows suspension");
+    press(GLFW_KEY_5);
+    press(GLFW_KEY_7);
+    require(length(View(g, width, height).pos - aperture) < .001 && !nearLens(),
+            "lidar lens has no self occlusion");
+    press(GLFW_KEY_ESCAPE);
+    app.clearDrive();
     log << "Garage 17 live previews, paint, cancel, automatic flight, rolling exchange and manual override "
            "OK\n";
 }

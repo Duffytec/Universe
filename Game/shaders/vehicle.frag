@@ -155,7 +155,38 @@ void main(){
     vec3 env=environment(ray,rough,space,daylight);
     float blur=length(fwidth(ray));
     // The hybrid is a baked paint atlas without an explicit finish id.
-    bool lacquer=effect==0&&layer==4&&lamps>=22&&lamps<=25;
+    bool lacquer=effect==0&&layer==4;
+    if(lacquer){
+        // The OSRF atlas packs lenses, chassis, badges and silver paint
+        // together. Select the neutral body panels using the original UVs,
+        // retaining the baked seams. Reverse/brake use the same material.
+        vec2 uv=texCoord;
+        bool panelUV=uv.x<.434 || (uv.x>.644 && uv.y>.814) ||
+                     (uv.x>.645 && uv.y>.272 && uv.y<.325);
+        vec2 p=930.*uv;
+        // Bound the swept-back lens profiles, not their bounding boxes:
+        // the fender and quarter panel fold into the same atlas islands.
+        bool lamp=false;
+        if(p.x>=250.&&p.x<333.&&p.y>=744.&&p.y<847.) {
+            float rise=max(0.,p.y-739.);
+            float high=261.+.0081*rise*rise;
+            float low=251.+.0019*(p.y-763.)*(p.y-763.);
+            float edge=clamp(275.+4.57*(p.y-826.),275.,332.);
+            lamp=p.x>=min(low,257.) && p.x<min(high,edge) &&
+                 (p.y<=826. || p.x<=269.+.43*(p.y-826.) || p.y<826.+.212*(p.x-275.));
+        }
+        if(p.y<=108.&&p.x>=118.&&p.x<=216.)
+            lamp=p.y>=max(18.,21.+.0074*(p.x-175.)*(p.x-175.)-.124*(p.x-166.)) &&
+                 p.x<=219.-.191*p.y &&
+                 (p.y<39.+.0026*(p.x-162.)*(p.x-162.) || p.x>180.+.248*(p.y-39.));
+        if(p.y>850.&&p.x>586.&&p.x<643.)
+            lamp=p.x<min(640.,597.+.74*(p.y-850.));
+        float lo=min(albedo.r,min(albedo.g,albedo.b));
+        float hi=max(albedo.r,max(albedo.g,albedo.b));
+        float mask=smoothstep(.115,.281,lo)*(1.-smoothstep(.115,.27,hi-lo));
+        if(panelUV&&!lamp)
+            paint*=mix(vec3(1.),1.047*paintedSurface.rgb,mask);
+    }
     bool roadCoat=world==0&&pass==0&&(glass||effect==1||effect==16||lacquer);
     float sheen=roadCoat?1.-smoothstep(21.,59.,dist):0.;
     // Approximate GGX normal distribution, correlated visibility and Schlick

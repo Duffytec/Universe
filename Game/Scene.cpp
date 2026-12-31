@@ -2253,6 +2253,60 @@ void utilityCab(Model m, const Game& g) {
     interior(Bevel, firstCurve);
     interior(Tube, firstTube);
 }
+
+// The workshop's survey conversion reuses a complete road car, leaving
+// the damaged salvage model and its material bill untouched. Both camera
+// and scanner sit on the roof centreline in the same suspension frame.
+void surveyPod(Model rig, const Game* live, double distance) {
+    if (distance > 95.)
+        return;
+    if (live) {
+        auto base = rig;
+        V f = forward(0., live->roadPitch + live->motion.pitch);
+        double roll = live->roadBank + live->motion.roll;
+        V x = X * cos(roll) + X.Cross(f) * sin(roll);
+        rig.u = base.axis(x);
+        rig.v = base.axis(x.Cross(f));
+        rig.w = base.axis(-f);
+        rig.p += base.v * live->motion.heave;
+    }
+    V rubber(.033, .054, .067), alloy(.56, .615, .644), enamel(.923, .938, .93);
+    for (double z : {-.254, .312}) {
+        for (int s : {-1, 1})
+            rig.gem({.536 * s, 1.545, z}, {.107, .184, .11}, rubber);
+        rig.gem({0., 1.63, z}, {1.225, .044, .085}, alloy);
+    }
+    rig.gem({0., 1.682, .027}, {.779, .085, .705}, rubber);
+    rig.gem({0., 1.736, .027}, {.694, .067, .622}, enamel);
+    // Suppress just the scanner's housing when looking out through its aperture.
+    if (!live || !live->sensing() || !live->kit.mount) {
+        rig.rod(Y * 1.762, Y * 1.805, .153, rubber);
+        rig.rod(Y * 1.805, Y * 1.832, .133, alloy);
+        rig.rod(Y * 1.832, Y * 1.953, .129, black, Glass);
+        rig.rod(Y * 1.953, Y * 1.967, .133, blue, Light);
+        rig.rod(Y * 1.967, Y * 1.997, .132, enamel);
+        if (distance < 34.) {
+            double t = live ? std::remainder(live->proper, 1.) * 2. * pi * 10. : .18;
+            rig.box(Y * 1.892 + forward(t) * .129, {.048, .077, .011}, glass, Light, Box, t);
+            rig.box(Y * 1.892 + forward(t) * .135, {.026, .053, .004}, cyan, Light, Box, t);
+        }
+    }
+    if (distance > 56.)
+        return;
+    // Four oblique camera pods, rubber feet, and GNSS patches on the crossbar.
+    for (int side : {-1, 1}) {
+        rig.rod({side * .465, 1.646, .311}, {side * .465, 1.701, .311}, .073, enamel);
+        rig.gem({side * .48, 1.651, -.244}, {.196, .055, .098}, amber);
+        for (int end : {-1, 1}) {
+            V p{side * .267, 1.704, .028 + end * .273};
+            V face = unit(V{.55 * side, 0., double(end)});
+            rig.box(p, {.116, .101, .165}, rubber, Metal, Bevel, azimuth(face));
+            rig.rod(p + face * .064, p + face * .102, .041, ink);
+            rig.rod(p + face * .102, p + face * .109, .027, glass, Glass);
+        }
+    }
+}
+
 // The same skin is used by a parked instance, a moving agent, the car in
 // front of the camera and its inspection mesh. No model swap on transfer.
 void roadVehicle(Model frame, MotorSkin skin, const Game* live, double spin, double steer, bool brake,
@@ -2261,8 +2315,10 @@ void roadVehicle(Model frame, MotorSkin skin, const Game* live, double spin, dou
         frame.stockPart(StreetCycle);
         return;
     }
-    if (!skin.special()) {
+    if (!skin.sealed()) {
         courierEV(frame, live, spin, steer, skin.paint(), brake, lamps, skin.model, distance);
+        if (skin.survey())
+            surveyPod(frame, live, distance);
         return;
     }
     if (live) {
@@ -4520,7 +4576,7 @@ void Scene::landingShadow(const Game& g) {
 }
 std::array<Scene::CarPart, 2> Scene::shell(MotorSkin skin) const {
     std::array<CarPart, 2> parts{};
-    if (skin.special()) {
+    if (skin.sealed()) {
         Shape body = skin.bus()                          ? LowFloorBus
                      : skin.plant()                      ? EarthMover
                      : skin.body() == MotorSkin::Flatbed ? FlatTruck
@@ -4744,14 +4800,14 @@ void Scene::update(const Game& g, bool exterior) {
                 car.v = unit(car.w.Cross(car.u + Y * camber));
                 car.u = car.v.Cross(car.w);
             }
-            if (!live || exterior || !g.roadSkin().special())
+            if (!live || exterior || !g.roadSkin().sealed())
                 noteDamage(g);
             if (live && !g.cycling() && g.motion.signals.lit())
                 blinker = shell(g.roadSkin())[0];
             // Some one-piece utility meshes have no transparent cabin.
             if (live && g.cycling())
                 rideCycle(car, cycle, g, exterior);
-            else if (live && !exterior && g.roadSkin().special())
+            else if (live && !exterior && g.roadSkin().sealed())
                 utilityCab(car, g);
             else
                 roadVehicle(car, g.roadSkin(), live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0.,

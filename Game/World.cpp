@@ -173,7 +173,7 @@ V Game::driverEye() const {
                               {-.5268, 1.6738, -.5703}, {-.4142, 1.1864, .6648}, {-.4142, 1.2096, .5383}};
     static_assert(std::size(seats) == coachCount);
     auto p = seats[coach];
-    if (roadSkin().special()) {
+    if (roadSkin().sealed()) {
         auto box = roadSkin().size();
         bool plant = roadSkin().plant();
         p = {plant ? 0. : -.22 * box.x, .78 * box.y,
@@ -274,7 +274,7 @@ Pilot Game::observer() const {
     if (!following() && mode == Mode::Car) {
         return {eye(), wrap(a.yaw + panSurface),
                 std::clamp(a.pitch + tiltSurface + roadPitch * .83 + motion.pitch * .89 -
-                               (roadSeat() && roadSkin().special() ? .07 : 0.),
+                               (roadSeat() && roadSkin().sealed() ? .07 : 0.),
                            -1.28, 1.28)};
     }
     if (!following() && mode == Mode::Foot && ski.on)

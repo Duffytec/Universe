@@ -73,7 +73,9 @@ struct MotorSkin {
     bool bus() const { return body() == Shuttle; }
     bool plant() const { return body() == Plant; }
     int donor() const;
+    bool survey() const { return replacement == Inspection; }
     bool special() const { return body() >= Inspection && body() <= Shuttle; }
+    bool sealed() const { return special() && !survey(); }
     V size() const;
     V paint() const;
     DriveSpec drive() const;

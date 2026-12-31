@@ -471,6 +471,12 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
             if (g.roadSeat()) {
                 auto size = g.roadSkin().size();
                 pos = a.pos + V{0., std::max(2.05, size.y + .24) + g.motion.heave, 0.};
+                if (g.roadSkin().survey()) {
+                    V head = forward(a.yaw, g.roadPitch + g.motion.pitch), axle = right(a.yaw);
+                    double roll = g.roadBank + g.motion.roll;
+                    V up = axle.Cross(head) * cos(roll) - axle * sin(roll);
+                    pos = a.pos + up * 1.892 + V{0., g.motion.heave, 0.};
+                }
                 reach = size.z * .54 + .18;
                 pitch += g.roadPitch;
             } else if (g.mode == Mode::Car) {
