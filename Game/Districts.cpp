@@ -1,3 +1,4 @@
+#include "ArtInput.h"
 #include "Roads.h"
 #include "Corridors.h"
 #include "Signs.h"
@@ -436,7 +437,7 @@ void loadPlaces(const std::filesystem::path& directory) {
     if (f.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Trailing data in settlement table");
     // Terrain-only survey tools can build the city seed before artwork exists.
-    if (std::ifstream stores(directory / "shops.bin", std::ios::binary); stores) {
+    if (ArtInput stores(directory / "shops.bin", ArtInput::Optional); stores) {
         if (Signs::header(stores) != count)
             throw std::runtime_error("Incompatible shop lettering");
         for (auto& entry : result.places)
@@ -454,7 +455,7 @@ void loadPlaces(const std::filesystem::path& directory) {
             throw std::runtime_error("Bad city height record");
     if (data.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Trailing city height data");
-    std::ifstream layers(directory / "built.bin", std::ios::binary);
+    ArtInput layers(directory / "built.bin");
     uint32_t n = 0;
     if (!layers.read(tag, 8) || std::string(tag, 8) != "FTGRID01" ||
         !layers.read(reinterpret_cast<char*>(&n), 4) ||
@@ -2408,7 +2409,7 @@ void loadParkland(const std::filesystem::path& root, bool surveying) {
     allowParks = surveying || loadExceptions(root / "trails.bin", "FTWALK01", steepParks, false);
 }
 void loadFrontages(const std::filesystem::path& root) {
-    std::ifstream in(root / "lanes.bin", std::ios::binary);
+    ArtInput in(root / "lanes.bin", ArtInput::Optional);
     if (!in)
         return;
     auto read = [&](void* p, size_t n) {

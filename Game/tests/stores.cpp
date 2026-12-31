@@ -177,7 +177,7 @@ int main(int argc, char** argv) {
     checkStock(root);
     checkWalls(root);
     checkRoofs(root);
-    std::ifstream input(root / "shops.bin", std::ios::binary);
+    ArtInput input(root / "shops.bin");
     auto count = Signs::header(input);
     require(count == townSites().size(), "lettering order");
     unsigned mask = 0, checked = 0;

@@ -1,3 +1,4 @@
+#include "ArtInput.h"
 #include "Render.h"
 #include <fstream>
 #include <cstring>
@@ -11,7 +12,7 @@
 
 namespace tide {
 GLuint Render::packedMap(const fs::path& path, int w, int h, int levels, bool repeat, int layers) {
-    std::ifstream input(path, std::ios::binary);
+    ArtInput input(path);
     const auto expect = [&](bool valid) {
         if (!valid)
             throw std::runtime_error("Invalid surface data: " + path.filename().string());

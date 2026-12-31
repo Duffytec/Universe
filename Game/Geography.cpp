@@ -1,3 +1,4 @@
+#include "ArtInput.h"
 #include "Geography.h"
 #include "Corridors.h"
 #include "Wayfinding.h"
@@ -21,11 +22,10 @@ std::vector<unsigned char> unpackRelief(const std::filesystem::path& path) {
     constexpr size_t total = width * height, control = total / 16;
     static_assert(width % 16 == 0);
     constexpr char error[] = "Bad Earth relief grid";
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    auto size = file.tellg();
+    ArtInput file(path);
+    auto size = file.logicalSize();
     if (!file || size < std::streamoff(8 + control) || size > std::streamoff(8 + control + total))
         throw std::runtime_error(error);
-    file.seekg(0);
     char head[8];
     // Pad the last group so the unaligned read is valid for all widths.
     std::vector<unsigned char> bytes(size_t(size), 0);
@@ -73,11 +73,10 @@ template <int cols, int rows, int bandWidth, int last, int missing> struct Categ
     std::vector<uint8_t> runs;
     std::vector<uint32_t> starts;
     void load(const std::filesystem::path& file, const char* signature, const char* error) {
-        std::ifstream input(file, std::ios::binary | std::ios::ate);
-        auto size = input.tellg();
+        ArtInput input(file);
+        auto size = input.logicalSize();
         if (!input || size < 9 || size > cols * rows + 8)
             throw std::runtime_error(error);
-        input.seekg(0);
         char tag[8];
         runs.resize(size_t(size) - 8);
         if (!input.read(tag, 8) || std::string(tag, 8) != signature ||

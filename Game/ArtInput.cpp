@@ -5,9 +5,11 @@
 #include <stdexcept>
 
 namespace tide {
-ArtInput::ArtInput(const std::filesystem::path& path) : std::istream(nullptr) {
+ArtInput::ArtInput(const std::filesystem::path& path, Requirement requirement) : std::istream(nullptr) {
     auto& file = data.file;
     file.open(path, std::ios::binary);
+    if (!file && requirement == Optional)
+        return;
     char tag[8];
     if (!file.read(tag, 8))
         throw std::runtime_error("Missing or short art file: " + path.filename().string());
@@ -21,6 +23,17 @@ ArtInput::ArtInput(const std::filesystem::path& path) : std::istream(nullptr) {
         rdbuf(&data);
     }
     exceptions(std::ios::badbit);
+}
+std::streamoff ArtInput::logicalSize() {
+    if (packed())
+        return data.size;
+    if (!*this)
+        return -1;
+    auto at = tellg();
+    seekg(0, std::ios::end);
+    auto size = tellg();
+    seekg(at);
+    return size;
 }
 void ArtInput::Blocks::decode(char* to, uint32_t count) {
     // The caller chooses the output extent. A packet can never allocate

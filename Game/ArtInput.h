@@ -5,9 +5,9 @@
 #include <vector>
 
 namespace tide {
-// Sequential artwork only. Spatially indexed terrain, physics tables and
-// saves stay in their original formats. The raw outputs of the offline
-// artist tools can also be opened directly, before distribution packing.
+// Sequential art and startup map streams only. Random-access altimeters
+// and saves stay in their original formats. The raw offline outputs remain
+// directly readable in the editor, tests and uncompressed installations.
 class ArtInput final : public std::istream {
     struct Blocks final : std::streambuf {
         static constexpr uint32_t capacity = 65536;
@@ -21,7 +21,9 @@ class ArtInput final : public std::istream {
     } data;
 
   public:
-    explicit ArtInput(const std::filesystem::path& path);
+    enum Requirement { Required, Optional };
+    explicit ArtInput(const std::filesystem::path& path, Requirement requirement = Required);
+    std::streamoff logicalSize();
     size_t scratch() const { return data.source.capacity() + data.partial.capacity(); }
     bool packed() const { return data.size != 0; }
 };

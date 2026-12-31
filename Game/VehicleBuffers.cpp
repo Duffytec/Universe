@@ -16,7 +16,7 @@ void Render::loadWalls(const fs::path& assets) {
         !input.read(reinterpret_cast<char*>(header), 12) || header[0] != 18 || header[1] != 512 ||
         header[2] != 256)
         throw std::runtime_error("Missing or invalid walls.bin");
-    std::ifstream board(assets / "data" / "shops.bin", std::ios::binary);
+    ArtInput board(assets / "data" / "shops.bin");
     // Eight shop elevations use the same two samplers and mip layout.
     // Appending both arrays keeps the lettering index relative to wallColor.
     ArtInput shops(assets / "data" / "arcades.bin");
@@ -29,7 +29,7 @@ void Render::loadWalls(const fs::path& assets) {
         throw std::runtime_error("Missing or invalid roofing.bin");
     constexpr unsigned finishes = 4;
     const auto places = Signs::header(board);
-    board.seekg(places, std::ios_base::cur);
+    board.ignore(places);
     constexpr GLenum array = GL_TEXTURE_2D_ARRAY;
     glGenTextures(2, masonry);
     TextureUpload upload;

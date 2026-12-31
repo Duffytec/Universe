@@ -1,3 +1,4 @@
+#include "ArtInput.h"
 #include "Coast.h"
 #include "Districts.h"
 #include "Uplands.h"
@@ -96,7 +97,7 @@ struct Lowlands {
         return q.indices;
     }
     void load(const std::filesystem::path& root, const TidalMap& details) {
-        std::ifstream in(root / "lowlands.bin", std::ios::binary);
+        ArtInput in(root / "lowlands.bin", ArtInput::Optional);
         if (!in)
             return;
         auto issue = "Damaged plains survey";
@@ -176,7 +177,7 @@ const std::vector<uint16_t>* chartAt(double x, double z) {
 } // namespace
 
 void loadCoast(const std::filesystem::path& root) {
-    std::ifstream f(root / "tidal.bin", std::ios::binary);
+    ArtInput f(root / "tidal.bin");
     constexpr char issue[] = "Damaged coastal survey data";
     auto read = [&](void* p, size_t n) {
         if (!f.read(static_cast<char*>(p), std::streamsize(n)))

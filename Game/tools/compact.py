@@ -1,7 +1,8 @@
 """Pack sequential artwork in independent 64 KiB blocks, never at game startup.
 
 Usage after regenerating artwork: python Game/tools/compact.py [glyphs vehicles ...]
-The untouched output of every artist tool remains directly readable in development.
+For maps run python Game/tools/compact.py --maps --data <installation>/data
+Only run that step on a staged copy. The terrain generation tools use the raw source maps.
 Use imagecodecs 2026.11.11 (LZ4 high compression). No Python dependency in the player.
 """
 
@@ -14,6 +15,10 @@ from struct import pack, unpack_from
 import imagecodecs as codec
 
 NAMES = ["arcades", "fleet", "glyphs", "grove", "milky", "night", "planets", "roofing", "vehicles", "walls"]
+MAPS = [
+    "built", "climate", "earth.bc7", "landcover", "lanes", "lowlands",
+    "overflight", "range.bc7", "relief", "shops", "tidal",
+]
 ROOT = Path(__file__).resolve().parents[1] / "data"
 TAG = b"FTLZ4B01"
 STEP = 65536
@@ -62,9 +67,11 @@ def decode(packed):
 
 
 def convert(directory, name, check=False, source=None):
-    if name not in NAMES:
+    if name in MAPS and not check and directory.resolve() == ROOT.resolve():
+        raise ValueError("Use --data on the installation copy. Survey tools read the raw source grids.")
+    if name not in NAMES and name not in MAPS:
         raise ValueError(f"No streaming reader for {name}")
-    path = directory / (name + ".bin")
+    path = directory / (name if "." in name else name + ".bin")
     original = path.read_bytes()
     packed = original.startswith(TAG)
     if check and not packed:
@@ -95,6 +102,10 @@ if __name__ == "__main__":
     parser.add_argument("--data", type=Path, default=ROOT)
     parser.add_argument("--compare", type=Path, help="Directory of byte-exact uncompressed originals")
     parser.add_argument("--check", action="store_true", help="Only read and verify existing packages")
+    parser.add_argument("--maps", action="store_true", help="Pack the startup maps in a staged release")
     options = parser.parse_args()
-    stats = [convert(options.data, n, options.check, options.compare) for n in options.names or NAMES]
+    if options.maps and options.names:
+        parser.error("--maps selects the map group. Omit individual names.")
+    names = MAPS if options.maps else options.names or NAMES
+    stats = [convert(options.data, n, options.check, options.compare) for n in names]
     print("Totals", *map(sum, zip(*stats)))

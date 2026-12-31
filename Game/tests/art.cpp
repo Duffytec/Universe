@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <optional>
 #include <cstring>
 #include <stdexcept>
 namespace fs = std::filesystem;
@@ -51,7 +52,9 @@ void packets() {
     write(tag + u32(65543) + u32(0) + u32(7) + literal);
     {
         ArtInput in(file.path);
-        require(in.packed() && in.scratch() == 0 && in.peek() == 0 && in.tellg() == 0, "eager art allocation");
+        require(in.packed() && in.logicalSize() == 65543 && in.scratch() == 0 && in.peek() == 0 &&
+                    in.tellg() == 0,
+                "eager art allocation");
         in.ignore(65533);
         char tail[10];
         require(in.tellg() == 65533 && in.read(tail, 10) &&
@@ -63,24 +66,31 @@ void packets() {
     write("FTTEST01" + literal);
     ArtInput in(file.path);
     char original[15];
-    require(!in.packed() && in.read(original, 15) && std::string(original, 15) == "FTTEST01" + literal &&
-                in.scratch() == 0 && in.peek() == EOF,
+    require(!in.packed() && in.logicalSize() == 15 && in.read(original, 15) &&
+                std::string(original, 15) == "FTTEST01" + literal && in.scratch() == 0 && in.peek() == EOF,
             "raw art reader");
 }
 } // namespace
 int main(int argc, char** argv) {
     packets();
+    {
+        ArtInput missing(fs::path(argv[0]) / "missing.bin", ArtInput::Optional);
+        require(!missing && missing.logicalSize() < 0 && !missing.packed(), "optional file");
+    }
     fs::path root = argc > 1 ? argv[1] : "Game/data";
     size_t disk = 0, logical = 0, peak = 0, count = 0;
     auto start = std::chrono::steady_clock::now();
-    for (auto asset : {"arcades.bin", "fleet.bin", "glyphs.bin", "grove.bin", "milky.bin", "night.bin",
-                       "planets.bin", "roofing.bin", "vehicles.bin", "walls.bin"}) {
+    for (auto asset :
+         {"arcades.bin", "fleet.bin",     "glyphs.bin",   "grove.bin",    "milky.bin",      "night.bin",
+          "planets.bin", "roofing.bin",   "vehicles.bin", "walls.bin",    "built.bin",      "climate.bin",
+          "earth.bc7",   "landcover.bin", "lanes.bin",    "lowlands.bin", "overflight.bin", "range.bc7",
+          "relief.bin",  "shops.bin",     "tidal.bin"}) {
         ArtInput input(root / asset);
-        std::ifstream reference;
-        if (argc > 2) {
-            reference.open(fs::path(argv[2]) / asset, std::ios::binary);
-            require(bool(reference), "missing reference");
-        }
+        std::optional<ArtInput> reference;
+        if (argc > 2)
+            reference.emplace(fs::path(argv[2]) / asset);
+        const auto bytes = input.logicalSize();
+        require(bytes > 0 && (!reference || reference->logicalSize() == bytes), "art size mismatch");
         std::vector<char> a(196781), b(a.size());
         size_t offset = 0;
         uint32_t state = 341015;
@@ -90,12 +100,12 @@ int main(int argc, char** argv) {
             require(size_t(input.tellg()) == offset, "logical stream position");
             auto n = input.read(a.data(), std::streamsize(size)).gcount();
             require(n > 0, "empty stream packet");
-            if (argc > 2)
-                require(reference.read(b.data(), n) && !std::memcmp(a.data(), b.data(), size_t(n)),
+            if (reference)
+                require(reference->read(b.data(), n) && !std::memcmp(a.data(), b.data(), size_t(n)),
                         "packed data changed");
             offset += size_t(n);
         }
-        require(offset && (argc < 3 || reference.peek() == EOF), "incomplete art stream");
+        require(offset == size_t(bytes) && (!reference || reference->peek() == EOF), "incomplete art stream");
         peak = std::max(peak, input.scratch());
         require(input.scratch() <= 131072, "excessive scratch");
         logical += offset;
