@@ -157,7 +157,7 @@ struct Display {
     bool moonWaypoint(const Game& g) const { return moonNormal({angle, incline}).Dot(g.luna.anchor) > .05; }
     V scoutPoint(const Game& g) const {
         if (g.luna.landed) {
-            MoonGround ground(g.luna.anchor);
+            MoonGround ground(g.luna.anchor, g.luna.mars);
             V t = ground.frame.local(moonNormal({angle, incline}));
             if (t.y <= .05)
                 return g.active().pos;
@@ -343,8 +343,19 @@ struct Display {
         return !g.system || g.satellites[g.system] >= scanTime * (Mapper::firstImage(g.location()) + .00001);
     }
     double moonScale() const { return canvasY * .393 * (zoom <= 1. ? zoom : std::pow(zoom, 8.55)); }
+    bool rockChart(const Game& g) const {
+        return g.onRock() || (surveying && !planning && (g.flight.martian || g.flight.lunar));
+    }
+    Geo surveyCenter(const Game& g) const {
+        if (!g.onRock() && (g.flight.martian || g.flight.lunar))
+            return moonGeo(
+                rockFrame(g.earth, g.flight.martian)
+                    .local(unit(g.flight.martian ? g.orbitState().r
+                                                 : earthFrame(g.parkingEpoch()).global(g.orbitState().r))));
+        return g.location();
+    }
     int layer(const Game& g) const {
-        if (g.onRock())
+        if (rockChart(g))
             return 10;
         if (planning)
             return 8;
@@ -372,9 +383,9 @@ struct Display {
         starMatch = -1;
         pointAway = false;
         refusedAt = -100.;
-        Geo place = g.location();
-        angle = g.orbit() ? .37 : place.lon;
-        incline = g.orbit() ? .74 : place.lat;
+        Geo place = rockChart(g) ? surveyCenter(g) : g.location();
+        angle = g.orbit() && !rockChart(g) ? .37 : place.lon;
+        incline = g.orbit() && !rockChart(g) ? .74 : place.lat;
         if (layer(g) == 6) {
             angle = .38;
             incline = 0.;

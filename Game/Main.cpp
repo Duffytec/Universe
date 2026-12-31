@@ -24,7 +24,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1775;
+constexpr int lastScene = 1786;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -213,6 +213,15 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1776 && n <= 1786) {
+        g = scene(n == 1785 ? 1763 : (n <= 1779 || n == 1786) ? 1762 : 1765);
+        g.marsSurvey = n == 1776 ? -1. : n == 1777 ? scanTime * .35 : scanTime;
+        if (n == 1785) {
+            g.external = false;
+            g.lookDown = true;
+        }
+        return g;
+    }
     if (n >= 1762 && n <= 1775) {
         int slot = n < 1767 ? n - 1762 : n <= 1771 ? 3 : n == 1772 ? 4 : n == 1773 ? 0 : 1;
         startExercise(g, Exercise(int(Exercise::MarsOrbit) + slot));
@@ -4695,8 +4704,10 @@ struct Controller {
         }
         if (ui.map) {
             int layer = ui.layer(game);
-            if (game.onRock()) {
-                if (k == GLFW_KEY_J && ui.scoutMap(game))
+            if (ui.rockChart(game)) {
+                if (ui.surveying && (k == GLFW_KEY_TAB || k == GLFW_KEY_G || k == switchA))
+                    refreshMap();
+                else if (k == GLFW_KEY_J && ui.scoutMap(game))
                     toggleScout(true);
                 else if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_M)
                     closeMap();
@@ -4766,6 +4777,13 @@ struct Controller {
             if (layer == 7 && k == GLFW_KEY_ENTER && game.mode == Mode::Foot && ui.fraction > 0.) {
                 waitTide(game.ocean().period * ui.fraction);
                 closeMap();
+                return;
+            }
+            if ((game.flight.martian && (k == GLFW_KEY_G || k == GLFW_KEY_H)) ||
+                (game.flight.lunar && k == GLFW_KEY_H)) {
+                refreshMap();
+                ui.surveying = true;
+                ui.resetView(game);
                 return;
             }
             if (game.orbit() && !game.system && k == GLFW_KEY_G) {
@@ -5235,8 +5253,8 @@ struct Controller {
                 game.say("进入月球或火星引力区后可切换下降引擎");
             return;
         }
-        if (game.onRock() &&
-            (k == GLFW_KEY_I || k == GLFW_KEY_U || k == GLFW_KEY_P || k == GLFW_KEY_J || k == GLFW_KEY_L)) {
+        if (game.onRock() && (k == GLFW_KEY_I || k == GLFW_KEY_U || k == GLFW_KEY_P ||
+                              (k == GLFW_KEY_J && game.mode != Mode::Car) || k == GLFW_KEY_L)) {
             game.say("探测车   C     取样   K     登船   E");
             return;
         }
@@ -5695,7 +5713,7 @@ struct Controller {
                 ui.drag = false;
                 ui.wheel = 0.;
                 double x = ui.pointerX * ui.canvasX, y = ui.pointerY * ui.canvasY;
-                if (game.onRock()) {
+                if (ui.rockChart(game)) {
                     double a = (x - ui.canvasX * .5) / ui.moonScale(),
                            b = (y - ui.canvasY * .5) / ui.moonScale();
                     double r = 1. - a * a - b * b;
@@ -5904,7 +5922,7 @@ struct Controller {
                     else if (ui.layer(game) == 7)
                         ui.pickTime();
                     else if (!game.orbit() &&
-                             (game.onRock() || ui.layer(game) == 1 || ui.layer(game) == 0 ||
+                             (ui.rockChart(game) || ui.layer(game) == 1 || ui.layer(game) == 0 ||
                               (ui.layer(game) == 5 && ui.siteKnown(game))) &&
                              (dx || dy))
                         ui.slideChart(game, -dx * ui.canvasX / ui.canvasY, -dy);
@@ -6310,9 +6328,9 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
                 app.ui.updateChart(app.game, dt);
                 if (app.ui.layer(app.game) == 7)
                     app.ui.fraction = saturate(app.ui.fraction + dt * in.turn * .23);
-                else if (!app.game.orbit() &&
-                         (app.game.onRock() || app.ui.layer(app.game) == 1 || app.ui.layer(app.game) == 0 ||
-                          (app.ui.layer(app.game) == 5 && app.ui.siteKnown(app.game)))) {
+                else if (!app.game.orbit() && (app.ui.rockChart(app.game) || app.ui.layer(app.game) == 1 ||
+                                               app.ui.layer(app.game) == 0 ||
+                                               (app.ui.layer(app.game) == 5 && app.ui.siteKnown(app.game)))) {
                     if (in.turn || in.tilt)
                         app.ui.slideChart(app.game, dt * in.turn * .57, -dt * in.tilt * .57);
                 } else {
@@ -7384,6 +7402,15 @@ int main(int argc, char** argv) {
                     }
                     if (i >= 354 && i <= 365)
                         ui.hidden = true;
+                    if (i >= 1776 && i <= 1786 && i != 1785) {
+                        ui.map = true;
+                        ui.surveying = i < 1779;
+                        ui.resetView(g);
+                        if (i >= 1781 && i <= 1784)
+                            ui.zoom = i == 1781 ? 1.42 : i == 1782 ? 2.2 : i == 1783 ? 3.08 : 4.12;
+                        if (i == 1786)
+                            ui.beginPlan(g, false);
+                    }
                     if (i >= 431 && i <= 438) {
                         ui.map = true;
                         ui.resetView(g);
@@ -7881,8 +7908,10 @@ int main(int argc, char** argv) {
                             ui.alternate = !g.onRock();
                             ui.zoom = g.onRock() ? 3.04 : 2.78;
                             V focus = (goal + g.car.pos) * .5;
-                            auto q = g.onRock() ? moonGeo(MoonGround(g.luna.anchor).normal(focus.x, focus.z))
-                                                : g.mapGeo(focus);
+                            auto q =
+                                g.onRock()
+                                    ? moonGeo(MoonGround(g.luna.anchor, g.luna.mars).normal(focus.x, focus.z))
+                                    : g.mapGeo(focus);
                             ui.angle = q.lon;
                             ui.incline = q.lat;
                             ui.pointAway = true;

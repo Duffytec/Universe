@@ -130,6 +130,20 @@ void pilot() {
     CHECK(go(g, false, 1) && g.flight.martian && g.mapped());
     auto q = elements(g.orbitState(), marsMu);
     CHECK(q.closed && q.low > marsM * .001 + 204. && q.high < marsM * .001 + 216.);
+    for (bool finite : {false, true}) {
+        g.marsPractice(0);
+        g.planReturn();
+        CHECK(g.flight.plan.count == 1 && g.flight.plan.cost() > 72. && g.flight.plan.cost() < 117.);
+        CHECK(g.armPlan(finite));
+        for (int j = 0; j < 1900 && g.flight.plan.armed && !g.onMars(); ++j)
+            g.step({});
+        auto entry = elements(g.orbitState(), marsMu);
+        CHECK(g.flight.martian && !g.flight.plan.armed && fabs(entry.low - bodies[4].radiusKm + 43.5) < 2.);
+        g.flight.warp = 5;
+        for (int j = 0; j < 2000 && !g.landingRock(); ++j)
+            g.step({});
+        CHECK(g.onMars() && fabs(g.luna.radar.height - marsFloor * 1000.) < .4 && g.luna.radar.speed.y < 0.);
+    }
     // Cross the swept interface from a coast with the lowest approach
     // between ticks. Keep the original tank and velocity vector.
     g.marsPractice(0);

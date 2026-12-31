@@ -718,7 +718,7 @@ void Display::frameRoute(const Game& g) {
     }
 }
 void Display::slideChart(const Game& g, double dx, double dy) {
-    if (g.onRock()) {
+    if (rockChart(g)) {
         double factor = canvasY / moonScale();
         angle = wrap(angle + dx * factor / std::max(.0001, cos(incline)));
         incline = std::clamp(incline - dy * factor, -pi * .5 + 1.e-6, pi * .5 - 1.e-6);
@@ -765,7 +765,7 @@ void Display::updateChart(const Game& g, double dt) {
     zoomChart(g, delta);
 }
 void Display::zoomChart(const Game& g, double steps) {
-    if (g.onRock()) {
+    if (rockChart(g)) {
         zoom = std::clamp(zoom * exp(.071 * steps), .72, 4.22);
         return;
     }
@@ -1469,16 +1469,19 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         double q = 56.;
         if (!g.system || (!g.orbit() && g.system == 1)) {
             mapLink(q, 36, 131,
-                    g.orbit()   ? "G   地月系"
-                    : g.system  ? u.forecast ? "G   地表" : "G   潮汐预报"
-                    : u.flatMap ? "G   地球仪"
-                                : "G   平面地图",
+                    g.flight.martian ? "G   火星测绘"
+                    : g.orbit()      ? "G   地月系"
+                    : g.system       ? u.forecast ? "G   地表" : "G   潮汐预报"
+                    : u.flatMap      ? "G   地球仪"
+                                     : "G   平面地图",
                     GLFW_KEY_G, g.orbit() ? u.lunar : u.flatMap || u.forecast);
             q += 147.;
         }
         if (g.orbit()) {
             mapLink(q, 36, 108, "行星系", switchA, !u.alternate && !u.lunar);
             mapLink(q + 116., 36, 114., "邻近恒星", switchB, u.alternate);
+            if (g.flight.lunar)
+                mapLink(q + 238., 36, 121., "H   月面测绘", GLFW_KEY_H);
         } else if (u.flatMap || u.forecast)
             mapLink(q, 36, 102., "地表", switchA);
         else if (!g.mapped() && u.alternate)
@@ -1533,10 +1536,12 @@ void Hud::lunarMap(const Game& g, const Display& u) {
     auto& mesh = engine->moonMesh;
     auto& pr = mesh.map;
     auto& tiles = engine->lunarTiles;
-    double radius = u.moonScale(), step = seleneM / radius;
-    double progress = g.lunarSurvey / scanTime;
-    mesh.prepare(true, synchronous);
-    bool detail = tiles.update(true, synchronous) && mesh.rows == lolaRows;
+    const bool mars = g.nearMars();
+    double radius = u.moonScale(), step = rockRadius(mars) / radius;
+    double progress = g.surveyClock(g.surveyBody()) / scanTime;
+    mesh.prepare(true, synchronous, mars);
+    const bool albedo = tiles.update(!mars, synchronous);
+    bool detail = mesh.ready() && (mars || albedo);
     Geo cursor{u.angle, u.incline};
     V target = moonNormal(cursor);
     auto frame = moonTangent(target);
@@ -1548,9 +1553,10 @@ void Hud::lunarMap(const Game& g, const Display& u) {
     pr.set("screen", float(width), float(height));
     pr.set("radius", float(radius));
     pr.set("survey", float(progress));
-    pr.set("layer", detail ? tiles.level + 1 : -1);
-    pr.set("sun", moonFrame(g.earth).local(unit(-positionOf(moonId, g.earth))));
-    anchorElevation(pr, target);
+    pr.set("layer", detail ? (mars ? 0 : tiles.level + 1) : -1);
+    pr.set("sun", rockFrame(g.earth, mars).local(unit(-positionOf(mars ? 4 : moonId, g.earth))));
+    anchorElevation(pr, target, mars);
+    PlanetMaps::assign(pr);
     pr.set("sourceTex", 15);
     pr.set("terrain", 7);
     pr.frame("basis", frame.x, -frame.z, frame.y);
@@ -1597,9 +1603,9 @@ void Hud::lunarMap(const Game& g, const Display& u) {
         }
     }
     auto a = g.active().pos;
-    auto actor = moonNormal(g.location());
+    auto actor = moonNormal(u.surveyCenter(g));
     if (g.luna.landed) {
-        MoonGround land(g.luna.anchor);
+        MoonGround land(g.luna.anchor, mars);
         if (u.scoutMap(g) && progress >= 0.) {
             bool live = u.scout.current(g);
             V goal = live ? u.scout.target : u.scoutPoint(g);
@@ -1625,19 +1631,19 @@ void Hud::lunarMap(const Game& g, const Display& u) {
         if (flat(a, {}) / step > 67.)
             name(g.luna.anchor, "着陆器", gold, -23.);
         if (flat(a, g.car.pos) / step > 57.)
-            name(land.normal(g.car.pos.x, g.car.pos.z), "月球车", mint, 25.);
+            name(land.normal(g.car.pos.x, g.car.pos.z), mars ? "火星车" : "月球车", mint, 25.);
     }
-    name(actor, g.landingRock() ? "星下点" : "当前位置", gold, 25.);
+    name(actor, !g.luna.landed ? "星下点" : "当前位置", gold, 25.);
     marker(42., 40., 9., mint);
-    text("月球", 65., 38., 21., paper);
+    text(mars ? "火星" : "月球", 65., 38., 21., paper);
     text(f("%.4f° %c    %.4f° %c", fabs(u.incline) * 180. / pi, u.incline >= 0. ? 'N' : 'S',
            fabs(u.angle) * 180. / pi, u.angle >= 0. ? 'E' : 'W'),
          65., 67., 15., muted);
     if (progress >= Mapper::firstImage(cursor) && detail) {
-        text(f("中心高程  %+.1f m", moonHeight(target)), width - 36., 69., 15., mint, 1.);
+        text(f("中心高程  %+.1f m", rockHeight(target, mars)), width - 36., 69., 15., mint, 1.);
     }
     text(progress < 0.    ? "暂无测绘数据"
-         : progress >= 1. ? "全月覆盖"
+         : progress >= 1. ? "全域覆盖"
                           : "卫星过境",
          width - 36., 38., 18., progress < 0. ? gold : mint, 1.);
     if (progress < 0.) {
@@ -1655,7 +1661,9 @@ void Hud::lunarMap(const Game& g, const Display& u) {
     line(37., y - 5., 37., y + 2., 1.6, paper);
     line(37. + widthM, y - 5., 37. + widthM, y + 2., 1.6, paper);
     text(m >= 1000. ? f("%.0f km", m / 1000.) : f("%.0f m", m), 37., y - 21., 14., paper);
-    text("滚轮   缩放      拖动   移动      Home   定位", width * .5, y - 3., 15., paper, .5);
+    text(u.surveying ? "滚轮   缩放     Home   定位     Tab   星图"
+                     : "滚轮   缩放      拖动   移动      Home   定位",
+         width * .5, y - 3., 15., paper, .5);
     mapLink(width - 150., y - 19., 115., "M    返回", GLFW_KEY_M, false);
 }
 } // namespace tide

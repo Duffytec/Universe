@@ -474,7 +474,15 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
             keycap(721., 293., 313., 51., "硬着陆    /    重试", GLFW_KEY_R, false, red);
         else if (m.seated)
             keycap(721., 293., 313., 51., "离开着陆器", GLFW_KEY_R);
-        else if (!g.lowFlight() && m.safe())
+        else if (g.onMars()) {
+            keycap(721., 293., 153., 51., m.inflate ? "收回罩    B" : "展开罩    B", GLFW_KEY_B, m.inflate);
+            if (m.safe())
+                keycap(881., 293., 153., 51., "回到轨道    L", GLFW_KEY_L);
+            else {
+                label(958., 306., val("动压 %.2f kPa", radar.q * .001), 15., bright, .5);
+                label(958., 331., val("减速 %.2f g", m.decel / 9.80665), 15., cyan, .5);
+            }
+        } else if (!g.lowFlight() && m.safe())
             keycap(721., 293., 313., 51., "接入月球轨道", GLFW_KEY_L);
         else {
             rect(722., 289., 311., 1., grid);
@@ -518,11 +526,15 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
                                 : cyan);
             }
             keycap(721., 307., 153., 42.,
-                   g.flight.lunar ? (g.toGate ? "目标  地球" : "目标  月球")
-                   : g.toGate     ? "目标  虫洞"
-                                  : "目标  着陆区",
-                   GLFW_KEY_G);
-            keycap(881., 307., 153., 42., g.system && !g.toGate ? "手动进近" : "自动接驳",
+                   g.flight.martian ? "手动下降    L"
+                   : g.flight.lunar ? (g.toGate ? "目标  地球" : "目标  月球")
+                   : g.toGate       ? "目标  虫洞"
+                                    : "目标  着陆区",
+                   g.flight.martian ? GLFW_KEY_L : GLFW_KEY_G);
+            keycap(881., 307., 153., 42.,
+                   g.flight.martian        ? "辅助下降"
+                   : g.system && !g.toGate ? "手动进近"
+                                           : "自动接驳",
                    g.system && !g.toGate ? GLFW_KEY_L : GLFW_KEY_F);
         } else {
             bool jets = ui.deck.bank == 1;
@@ -624,12 +636,12 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
             keycap(0., y, 150., 40., "地形    M", GLFW_KEY_M);
             label(238., y + 19., val("%.2f m/s²", radar.gravity), 17., cyan, .5);
         } else {
-            keycap(0., y, 150., 40., "月图    M", GLFW_KEY_M);
+            keycap(0., y, 150., 40., g.onMars() ? "火星    M" : "月图    M", GLFW_KEY_M);
             keycap(158., y, 160., 40.,
-                   g.mapped()            ? "测绘完成"
-                   : g.lunarSurvey >= 0. ? "测绘中"
-                                         : "发射卫星",
-                   GLFW_KEY_H, g.lunarSurvey >= 0.);
+                   g.mapped()                            ? "测绘完成"
+                   : g.surveyClock(g.surveyBody()) >= 0. ? "测绘中"
+                                                         : "发射卫星",
+                   GLFW_KEY_H, g.surveyClock(g.surveyBody()) >= 0.);
         }
     } else if (orbit || deep) {
         keycap(0., y, 150., 40., "星图    M", GLFW_KEY_M);

@@ -782,7 +782,9 @@ void Game::boardRock(Command c) {
             l.setProgram(Lander::Hand);
         l.inflate = next;
         l.warp = 0;
-        say(next ? "减速罩展开   /   G 保持逆速姿态" : "正在收回减速罩");
+        say(next ? (l.program == Lander::Retrograde ? "减速罩展开   /   逆速锁定"
+                                                    : "减速罩展开   /   G 保持逆速姿态")
+                 : "正在收回减速罩");
         return;
     }
     if (c == Command::Battery) {

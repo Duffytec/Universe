@@ -688,7 +688,9 @@ void Hud::lunarDeck(const Game& g, const View& v, const Display& ui) {
             label("生命维持", 36., height - 80., 14.4, white);
             battery(126., height - 51., g.charge * .01, false);
             if (far < 6.8)
-                controls("E   登船      C   月球车      K   取样", height * .5 + 92.);
+                controls(g.onMars() ? "E   登船      C   火星车      K   取样"
+                                    : "E   登船      C   月球车      K   取样",
+                         height * .5 + 92.);
             else if (ui.expanded())
                 controls("K   取样     R   返回着陆器", height - 73.);
             if (ui.expanded() || delta < 1800.)
@@ -714,7 +716,8 @@ void Hud::lunarDeck(const Game& g, const View& v, const Display& ui) {
     if (ui.lunarPractice && ui.expanded())
         label("1  低月轨     2  进近     3  接地", 35., 95., 14., ice);
 
-    const char* steps[] = {"轨道接入", "降低近月点", "无动力滑行", "制动", "上升", "滑向远月点", "修圆"};
+    const char* steps[] = {"轨道接入", l.mars ? "降低近火点" : "降低近月点", "无动力滑行", "制动",
+                           "上升",     l.mars ? "滑向远火点" : "滑向远月点", "修圆"};
     const char* label = guide ? (local && l.leg < Lander::Rise ? "辅助着陆" : steps[int(l.leg)])
                         : l.program == Lander::Retrograde ? (local ? "水平制动" : "逆速锁定")
                                                           : "手动";
@@ -723,6 +726,17 @@ void Hud::lunarDeck(const Game& g, const View& v, const Display& ui) {
     text(fmt("%.0f ×", l.rate), rightEdge, 37., 19., l.rate > 1. ? amber : white, 1.);
     if (ui.expanded())
         text("T   快进      ,  .   倍速", rightEdge, 66., 14., muted, 1.);
+    if (g.onMars() && !l.seated && !l.crash &&
+        (ui.expanded() || r.height < 135000. || l.skirt > 0. || l.inflate)) {
+        const double y = ui.expanded() ? 99. : 70.;
+        std::string shield = l.skirt > .997   ? "已展开"
+                             : l.skirt < .003 ? "收起"
+                                              : fmt("%.0f %%", l.skirt * 100.);
+        text(std::string("B    减速罩    ") + shield, rightEdge, y, 16., l.inflate ? ice : white, 1.);
+        if (r.q > .5 || ui.expanded())
+            text(fmt("动压   %.2f kPa     气动减速   %.2f g", r.q * .001, l.decel / 9.80665), rightEdge,
+                 y + 26., 14., l.decel > 49. ? amber : muted, 1.);
+    }
     auto vel = r.speed;
     V up{0., 1., 0.};
     drawAttitude(97., b - 2., g.vessel(), up, vel, {0., 0., -1.}, -unit(vel), true, 55.);
@@ -740,9 +754,12 @@ void Hud::lunarDeck(const Game& g, const View& v, const Display& ui) {
                  acos(std::clamp(cos(l.pitch) * cos(l.bank), -1., 1.)) * 180. / pi),
              37., b - 104., 15., r.grade > .39 ? alarm : white);
     } else {
-        auto e = elements(l.p, lunarMu);
-        text(fmt("近月点   %.1f km", e.low - 1737.4), 36., b - 104., 15., e.low < 1748.4 ? amber : ice);
-        text(e.closed ? fmt("远月点   %.1f km", e.high - 1737.4) : "逃逸轨道", 204., b - 104., 15., white);
+        auto e = elements(l.p, l.muKm());
+        double datum = l.datum() * .001;
+        text(fmt(l.mars ? "近火点   %.1f km" : "近月点   %.1f km", e.low - datum), 36., b - 104., 15.,
+             e.low < datum + (l.mars ? 126. : 11.) ? amber : ice);
+        text(e.closed ? fmt(l.mars ? "远火点   %.1f km" : "远月点   %.1f km", e.high - datum) : "逃逸轨道",
+             204., b - 104., 15., white);
     }
     if (local && !l.crash) {
         const auto& field = g.approach;

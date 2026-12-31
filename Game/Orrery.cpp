@@ -452,7 +452,7 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
         bool active = j == selected;
         double r = extent[j], hit = std::max(12., r + 7.);
         bool hot = hotspot(a.x - hit, a.y - hit, 2 * hit, 2 * hit, pickBody + body) || hover == body;
-        bool here = (g.flight.lunar ? moonId : home(g.system)) == body && !g.deep() && !future;
+        bool here = (home(g.attractor())) == body && !g.deep() && !future;
         auto c = active ? ice : here ? amber : hot ? white : Tint{.807f, .864f, .904f, 1.f};
         if (active || hot) {
             circle(a.x, a.y, r + 5., fade(c, .45), 1., 52);
@@ -502,7 +502,11 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
          64, 34, 20., white);
     double x = 157;
     if (!g.system) {
-        mapLink(x, 35, 101, u.lunar ? "G  太阳系" : "G  地月系", GLFW_KEY_G, u.lunar);
+        mapLink(x, 35, 101,
+                g.flight.martian ? "G  火星测绘"
+                : u.lunar        ? "G  太阳系"
+                                 : "G  地月系",
+                GLFW_KEY_G, u.lunar);
         x += 111;
     }
     mapLink(x, 35, 92, "Tab  恒星", switchB);
@@ -513,7 +517,9 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
     }
     if (u.solarChart(g))
         mapLink(x, 35, 120, "K  土星虫洞", GLFW_KEY_K, portal);
-    if (!g.system && !g.deep()) {
+    if (g.flight.lunar) {
+        mapLink(width - 329., 35, 193., "H  月面测绘", GLFW_KEY_H, true);
+    } else if (!g.system && !g.deep() && !g.flight.martian) {
         mapLink(width - 392., 35, 94, "1  夜海", GLFW_KEY_1, g.route == 1);
         if (g.returned || u.trial)
             mapLink(width - 284., 35, 126., "2  比邻星 b", GLFW_KEY_2, g.route == 2);

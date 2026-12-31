@@ -458,11 +458,11 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
     V separation;
     bool canFollow = g.phase == Phase::Space && g.drop.orbital && g.surveyPosition(separation);
     const bool surveyStrip =
-        canFollow ||
-        ((g.system || g.flight.lunar) && (g.phase == Phase::Ground || g.phase == Phase::Space) && !g.mapped() &&
-         !g.sailing() && (ui.expanded() || (g.flight.lunar ? g.lunarSurvey : g.satellites[g.system]) >= 0.));
+        canFollow || ((g.system || g.flight.lunar || g.flight.martian) &&
+                      (g.phase == Phase::Ground || g.phase == Phase::Space) && !g.mapped() && !g.sailing() &&
+                      (ui.expanded() || (g.surveyClock(g.surveyBody())) >= 0.));
     if (surveyStrip) {
-        double age = g.flight.lunar ? g.lunarSurvey : g.satellites[g.system];
+        double age = g.surveyClock(g.surveyBody());
         double bar = height - (space ? 195. : car ? 266. : 189.) - (g.system == 1 && !space ? 82. : 0.);
         shadeEdge(width - 415, bar, 415, 34, fade(solid, 0.), fade(solid, .86));
         std::string msg = age < 0. ? "H    发射测绘卫星   /   暂无地形图"
@@ -470,7 +470,10 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                               ? "舱门开启中    /    卫星待分离"
                               : fmt("M    查看测绘轨迹     剩余 %.1f s", scanTime - age);
         if (canFollow)
-            msg = fmt("%s    %.1f m     H %s    M 星图", g.flight.lunar ? "月面测绘" : "测绘卫星",
+            msg = fmt("%s    %.1f m     H %s    M 星图",
+                      g.flight.martian ? "火星测绘"
+                      : g.flight.lunar ? "月面测绘"
+                                       : "测绘卫星",
                       length(separation), g.dropView ? "返回飞船" : "跟拍");
         text(msg, width - 35, bar + 17, 14, aqua, 1.);
     }
@@ -509,7 +512,8 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         double tx = xx, label = yy - 31;
         if (space) {
             distance =
-                (g.flight.lunar || g.toMoon() || g.toEarth())
+                g.flight.martian ? std::max(0., distance * g.orbitScale() - bodies[4].radiusKm)
+                : (g.flight.lunar || g.toMoon() || g.toEarth())
                     ? std::max(0.,
                                distance * orbitalScale(0) -
                                    bodies[g.toEarth() || (g.flight.lunar && g.toGate) ? 3 : moonId].radiusKm)
@@ -640,7 +644,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
 void Hud::drawMap(const Game& g, const Catalog& c, const Display& d) {
     if (g.system == 1)
         engine->loadSky(1, true);
-    if (g.onRock()) {
+    if (d.rockChart(g)) {
         lunarMap(g, d);
         return;
     }

@@ -10,7 +10,7 @@ int main(int argc, char** argv) {
     int arrivals = 0, attempts = 0, exact = 0;
     double worstTick = 0., mean = 0.;
     int ticks = 0;
-    for (auto type : {Exercise::Rover, Exercise::RedRover, Exercise::Ski}) {
+    for (auto type : {Exercise::Rover, Exercise::RedRover, Exercise::MarsRover, Exercise::Ski}) {
         Game start;
         startExercise(start, type);
         if (type == Exercise::Ski) {
@@ -77,5 +77,5 @@ int main(int argc, char** argv) {
     }
     std::cout << arrivals << "/" << attempts << " trail trips, original goals " << exact << " fallback "
               << arrivals - exact << " controller us mean " << mean / ticks << " peak " << worstTick << "\n";
-    return arrivals == attempts && attempts == 15 && exact >= 10 ? 0 : 1;
+    return arrivals == attempts && attempts == 20 && exact >= 13 ? 0 : 1;
 }

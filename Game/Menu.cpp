@@ -14,17 +14,19 @@ using palette::white;
 using Color = Hud::Color;
 
 std::string lastPlace(const Game& g) {
-    const char* location = g.onRock()       ? "月面"
-                           : g.entering()   ? "大气再入"
-                           : g.powered()    ? "发射场"
-                           : g.transit()    ? "虫洞内部"
-                           : g.deep()       ? "深空"
-                           : g.flight.lunar ? "月球轨道"
-                           : g.orbit()      ? "近轨"
-                           : g.system == 1  ? "夜海"
-                           : g.system == 2  ? "赤原"
-                           : g.alpine       ? "雪岭"
-                                            : "昼岸港";
+    const char* location = g.onMars()         ? "火星地表"
+                           : g.onRock()       ? "月面"
+                           : g.entering()     ? "大气再入"
+                           : g.powered()      ? "发射场"
+                           : g.transit()      ? "虫洞内部"
+                           : g.deep()         ? "深空"
+                           : g.flight.martian ? "火星轨道"
+                           : g.flight.lunar   ? "月球轨道"
+                           : g.orbit()        ? "近轨"
+                           : g.system == 1    ? "夜海"
+                           : g.system == 2    ? "赤原"
+                           : g.alpine         ? "雪岭"
+                                              : "昼岸港";
     long long t = static_cast<long long>(g.proper);
     char buf[100];
     std::snprintf(buf, sizeof(buf), "%s      %02lld:%02lld:%02lld", location, t / 3600, t / 60 % 60, t % 60);
@@ -560,7 +562,7 @@ void Hud::drawPause(const Display& u, const Game& game) {
             button(x + 155., middle(9) - 18., 143., 36., "F9    读档", GLFW_KEY_F9);
     }
     command(u.trial && !u.exploring ? 9 : 10, GLFW_KEY_Q, u.title || u.trial ? "退出游戏" : "保存并退出", "Q");
-    constexpr const char* groups[] = {"探索", "载具", "制造", "发射", "轨道", "深空", "月面", "摇杆"};
+    constexpr const char* groups[] = {"探索", "载具", "制造", "发射", "轨道", "深空", "着陆", "摇杆"};
     tile(l, y + 53., w, 1., rule);
     for (int j = 0; j < 8; ++j) {
         double px = l + w * j / 8.;
@@ -628,14 +630,14 @@ void Hud::drawPause(const Display& u, const Game& game) {
                                              {"W/S   A/D", "虫洞推进或反推、横移。空格上移，Ctrl 下移"},
                                              {"F    PgUp/Dn    H", "虫洞稳定辅助、在回声调轨道半径、追踪黑洞"},
                                              {"Z   Ctrl   O", "巡航瞄准、按住修正航迹、接入本地轨道"}},
-                                            {{"L    Tab    V", "低月轨与下降模式、驾驶舱、舷外视角"},
+                                            {{"L    Tab    V", "切换下降模式、驾驶舱、舷外视角"},
                                              {"W / S    Z / X", "加减推力、满推或关机，按住 Shift 微调"},
                                              {"↑ ↓    A D    Q E", "俯仰、侧倾、航向，低头向前加速"},
                                              {"G    空格", "逆速朝向、重力配平，配平会保留下降速度"},
                                              {"F    T", "切换辅助下降或上升、按住加速时间"},
                                              {"接地速度上限", "下降 2.7 m/s，横移 1.8 m/s，倾角约 18°"},
-                                             {"K   C   E   R", "取样、月球车、登船、召回或重试"},
-                                             {"H   M   B", "发射测绘卫星、查看地形、开关工作灯"}}};
+                                             {"K   C   E   R", "取样、探测车、登船、召回或重试"},
+                                             {"H   M   B", "发射卫星、查看地形、工作灯或火星减速罩"}}};
     int group = std::clamp(u.guide, 0, 6);
     for (int j = 0; j < 8; j++) {
         auto& a = lessons[group][j];

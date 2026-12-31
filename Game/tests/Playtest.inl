@@ -705,35 +705,38 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     {
         auto previous=std::make_unique<Game>(g);
         auto before=std::make_unique<Display>(app.ui);
-        for(auto exercise:{Exercise::Rover,Exercise::RedRover}){
+        for (auto exercise : {Exercise::Rover, Exercise::RedRover, Exercise::MarsRover}) {
             g=Game{};
             app.ui.title=app.ui.paused=app.ui.map=false;
             app.ui.trial=true;
             startExercise(g,exercise);
             auto origin=g.car.pos;
             auto target=origin+forward(g.car.yaw+.63)*138.;
-            if(g.onMoon()){
-                g.lunarSurvey=-1.;
+            if (g.onRock()) {
+                (g.onMars() ? g.marsSurvey : g.lunarSurvey) = -1.;
                 press(GLFW_KEY_M);
                 press(GLFW_KEY_J);
                 require(app.ui.map&&!app.ui.scout.engaged(),"unmapped lunar route");
                 press(GLFW_KEY_M);
-                g.lunarSurvey=scanTime;
-            }else g.satellites[g.system]=scanTime;
+                (g.onMars() ? g.marsSurvey : g.lunarSurvey) = scanTime;
+            } else
+                g.satellites[g.system] = scanTime;
             press(GLFW_KEY_M);
-            if(!g.onMoon())app.ui.alternate=true;
-            auto goal=g.onMoon()?moonGeo(MoonGround(g.luna.anchor).normal(target.x,target.z)):g.mapGeo(target);
+            if (!g.onRock())
+                app.ui.alternate = true;
+            auto goal = g.onRock() ? moonGeo(MoonGround(g.luna.anchor, g.luna.mars).normal(target.x, target.z))
+                                   : g.mapGeo(target);
             auto& display=app.ui;
-            display.zoom=g.onMoon()?2.72:.91;
+            display.zoom = g.onRock() ? 2.72 : .91;
             display.panX=display.panZ=0.;
             paint();
             double px,py;
-            if(g.onMoon()){
+            if (g.onRock()) {
                 auto basis=moonTangent(moonNormal({display.angle,display.incline}));
                 auto pos=basis.local(moonNormal(goal));
                 px=display.canvasX*.5+pos.x*display.moonScale();
                 py=display.canvasY*.5+pos.z*display.moonScale();
-            }else{
+            } else {
                 auto v=target-display.scoutPoint(g);
                 px=(display.canvasX-318.)*.5+v.x*display.canvasY/display.globeSpan(g);
                 py=display.canvasY*.513+v.z*display.canvasY/display.globeSpan(g);
@@ -757,7 +760,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         }
         g=std::move(*previous);
         app.ui=std::move(*before);
-        log<<"Terrain route selection on lunar and red charts, motion and driver takeover OK\n";
+        log << "Terrain route selection on Moon, Mars and Red Plain charts, motion and driver takeover OK\n";
     }
     {
         auto previous=std::make_unique<Game>(g);
@@ -1043,6 +1046,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                     "launch exercise");
             advance(3);
 #include "Drill.inl"
+#include "Mars.inl"
             if (avenueDrive(Exercise(which))) {
                 auto& u = app.ui;
                 finishRoad();

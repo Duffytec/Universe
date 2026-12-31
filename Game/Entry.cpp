@@ -334,7 +334,7 @@ bool interceptHeight(KeplerState p, double mu, double edge, double span, double&
     return true;
 }
 void Game::planReturn() {
-    if (flight.lunar || flight.martian)
+    if (flight.lunar)
         return;
     auto& plan = flight.plan;
     plan.reset();
@@ -342,7 +342,10 @@ void Game::planReturn() {
         plan.insert(15., {-430., 0., 0.});
         return;
     }
-    double mu = gravityKm(0), target = bodies[3].radiusKm + 48.;
+    // The Martian entry corridor is steeper. Intercept the thin air
+    // over a sub-datum osculating periapsis as in assisted descent.
+    const double mu = gravityKm(attractor());
+    const double target = flight.martian ? bodies[4].radiusKm - 43.5 : bodies[3].radiusKm + 48.;
     double delay = 20.;
     for (int i = 0; i < 3; i++) {
         auto p = kepler(orbitState(), delay, mu);
@@ -353,7 +356,7 @@ void Game::planReturn() {
                         std::max(1.e-9, r * r / (target * target) - 1.));
         plan.reset();
         plan.insert(delay, {std::min(0., 1000. * (v - vt)), 0., 0.});
-        double lead = flight.project(orbitState(), 0, boost).earliest;
+        double lead = flight.project(orbitState(), attractor(), boost).earliest;
         if (lead + 3. <= delay)
             return;
         delay = ceil(lead) + 6.;

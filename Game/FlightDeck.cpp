@@ -53,7 +53,7 @@ void Display::homePreset(Game& g) {
 void Display::lunarPreset(Game& g) {
     earthCourse = false;
     lunarCourse = true;
-    if (g.system)
+    if (g.system || g.flight.martian)
         return;
     Orbit trial = g.flight;
     MoonPass pass;
@@ -158,7 +158,7 @@ void Display::planAction(Game& g, int k) {
         homePreset(g);
         return;
     }
-    if (k == GLFW_KEY_5 && !g.system) {
+    if (k == GLFW_KEY_5 && !g.system && !g.flight.martian) {
         lunarPreset(g);
         return;
     }
@@ -332,7 +332,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
     auto& encounterMoon = cache.moon;
     bool realistic = cache.finite, valid = cache.valid, nearMoon = ship.lunar;
     auto now = elements(p, mu), then = valid && route.count ? elements(out[route.count - 1], mu) : now;
-    bool transit = !nearMoon && !g.system && (encounterMoon.patch.found || u.lunarCourse);
+    bool transit = !nearMoon && !g.system && !ship.martian && (encounterMoon.patch.found || u.lunarCourse);
     double size = std::max(length(p.r), rad * 1.3);
     if (now.closed)
         size = std::max(size, std::min(now.high, rad * 7.));
@@ -355,7 +355,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
                            : std::min(pane * .43, height * .377) / size * u.zoom;
     V ex(0., sin(u.angle), -cos(u.angle));
     V ey(sin(u.incline), cos(u.incline) * cos(u.angle), cos(u.incline) * sin(u.angle));
-    if (systemView || nearMoon) {
+    if (systemView || nearMoon || ship.martian) {
         V face, across;
         if (systemView) {
             auto q =
@@ -406,6 +406,15 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
             return p;
         };
         chart.frame("basis", basis(ex), basis(ey), basis(front));
+    } else if (ship.martian) {
+        const auto spin = marsFrame(g.earth);
+        auto basis = [&](V d) {
+            auto q = spin.local(d);
+            q.z = -q.z;
+            return q;
+        };
+        chart.frame("basis", basis(ex), basis(ey), basis(front));
+        chart.set("noon", basis(unit(-positionOf(4, g.earth))));
     } else if (!g.attractor() || escape) {
         EarthFrame e = earthFrame(g.earth), q = earthFrame(g.parkingEpoch());
         chart.frame("basis", e.geographic(q.global(ex)), e.geographic(q.global(ey)),
@@ -837,7 +846,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
     if (!g.attractor())
         button(pane - 252, 22, 121, 33, track ? "G   三维轨道" : "G   地面航迹", GLFW_KEY_G, track);
 
-    if (!g.system)
+    if (!g.system && !ship.martian)
         button(pane - (nearMoon ? 257. : 390.), 22, 130., 33., nearMoon ? "5   近月制动" : "5   地月转移",
                GLFW_KEY_5, u.lunarCourse);
     button(pane - 119, 22, 98, 33, "O   返回", GLFW_KEY_O);
@@ -982,8 +991,8 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
         text("进入月球引力区", x0, 94., 14., quiet);
         text("+" + deltaTime(encounterMoon.event()), r, 94., 14., quiet, 1.);
     } else {
-        text(nearMoon ? "近月点" : "近地点", x0, 34, 13, quiet);
-        text(nearMoon ? "远月点" : "远地点", x0 + 139., 34, 13, quiet);
+        text(ship.martian ? "近火点" : nearMoon ? "近月点" : "近地点", x0, 34, 13, quiet);
+        text(ship.martian ? "远火点" : nearMoon ? "远月点" : "远地点", x0 + 139., 34, 13, quiet);
         text(number("%.0f km", then.low - rad), x0, 61., 21, then.low < cutoff ? danger : ivory);
         text(then.closed ? number("%.0f km", then.high - rad) : "逃逸", x0 + 139., 61., 21, ivory);
         text(number("倾角  %.2f°", g.tiltToPrimary(then.normal) * 180 / pi), x0, 94., 14., quiet);
@@ -1144,6 +1153,7 @@ void Hud::drawPilot(const Game& g, const View& view, const Display& u) {
                                   : "Tab 驾驶舱    W/S 油门    空格切断    V 视角",
              rightX + 16, y + 66, 14., quiet);
         text(g.autoNav                                  ? "O 轨道    M 星图"
+             : drive.martian                            ? "L 手动下降   F 辅助   O 轨道   M 星图"
              : g.flight.kit.orbiter() && !g.rack.dorsal ? (g.hatchOpen ? "Y 关舱    O 轨道    J 巡航    M 星图"
                                                                        : "Y 开舱    O 轨道    J 巡航    M 星图")
              : g.system                                 ? "L 手动着陆   F 接驳   O 轨道   G 目标   M 星图"

@@ -350,7 +350,11 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
         haze(x + 52, y + 3, 219., 137., .9);
         double force = std::hypot(g.lateralG, g.longG);
         if (truck || !road) {
-            label(truck ? (g.luna.landed ? "月球车" : "勘探车") : g.coachName(), x - 34., y - 55., 16., white);
+            label(truck ? (g.onMars()      ? "火星车"
+                           : g.luna.landed ? "月球车"
+                                           : "勘探车")
+                        : g.coachName(),
+                  x - 34., y - 55., 16., white);
         }
         tile(x - .75, y - 25., 1.5, 50., fade(white, .5));
         for (int i = 0; i < (truck ? 6 : 4); i++) {
