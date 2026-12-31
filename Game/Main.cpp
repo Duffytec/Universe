@@ -7422,6 +7422,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
 } // namespace
 namespace {
 #include "tests/Playtest.inl"
+#include "tests/BeamMask.inl"
 #include "tests/Trace.inl"
 double pct(std::vector<double> samples, double p) {
     if (samples.empty())
@@ -7910,6 +7911,7 @@ int main(int argc, char** argv) {
     std::string testDesign;
     std::vector<int> captureList;
     bool instrumentShot = false;
+    bool beamTest = false, sparse = true;
     bool shots = false, bench = false, clean = false, selftest = false, noSwap = false, fullMeshes = false,
          fullMirrors = false, unpackMaps = false, directStreets = false, unpackSurfaces = false,
          syncStreets = false, fullStreets = false;
@@ -7966,6 +7968,10 @@ int main(int argc, char** argv) {
             fullMeshes = true;
         if (arg == "--offscreen")
             noSwap = true;
+        if (arg == "--full-scan")
+            sparse = false;
+        if (arg == "--check-beams")
+            selftest = beamTest = true;
         if (arg == "--verify")
             selftest = true;
         if (arg == "--instruments")
@@ -8087,6 +8093,10 @@ int main(int argc, char** argv) {
             r.useSight = !fullStreets;
             r.streamStreets = !syncStreets && !shots && !selftest && !recordFlight;
             r.land.synchronous = shots || recordFlight;
+            GLfloat pointLimits[2]{};
+            glGetFloatv(GL_ALIASED_POINT_SIZE_RANGE, pointLimits);
+            r.sensor.sparse = sparse && pointLimits[0] <= 2.f && pointLimits[1] >= 2.f;
+            log << "Survey depth gate " << (r.sensor.sparse ? "2x2" : "disabled") << "\n";
             r.cityDraw.enabled = !directStreets && (GLEW_VERSION_4_3 || GLEW_ARB_multi_draw_indirect) &&
                                  (GLEW_VERSION_4_2 || GLEW_ARB_base_instance) && glMultiDrawArraysIndirect;
             r.quayDraw.enabled = r.cityDraw.enabled;
@@ -8108,6 +8118,8 @@ int main(int argc, char** argv) {
                     << r.world.initTime << "\n";
             if (recordFlight)
                 traceFlight(window, r, hud, cat, width, height, log, clean, quality);
+            else if (beamTest)
+                checkBeams(r, width, height, quality, log);
             else if (selftest)
                 verify(window, r, hud, cat, width, height, log, base);
             else if (shots) {

@@ -122,7 +122,11 @@ struct Grove {
 };
 struct Render {
     struct Sensor {
-        Program scan, cloud, lens, meter;
+        Program scan, cloud, lens, meter, guard;
+        bool sparse = true;
+        void prepare(const Game&, const View&, const TargetBuffer&, Stats&);
+        void projection(const Game&, const View&, const Program&) const;
+        void mask(const Game&, const View&, Stats&, GLuint) const;
         fs::path folder;
         struct Frame {
             V pos, right, up, forward;

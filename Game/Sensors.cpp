@@ -456,6 +456,96 @@ void Render::Sensor::sample(const Game& g, const View& v, const TargetBuffer& sr
         stats.vehicle = {};
     stats.sensor.metres = range;
 }
+// Reserve the next station before drawing its scene. Both shader stages
+// receive the same slot and optics, even across a rollover or lens change.
+void Render::Sensor::prepare(const Game& g, const View& v, const TargetBuffer& src, Stats& stats) {
+    const auto& k = g.kit;
+    if (!k.lidar() && (!k.capture || k.capture == sequence))
+        return;
+    const int faces = (g.airborneCamera() || g.mode == Mode::Drone) ? 5 : 4;
+    int beams = stats.quality == 2 ? 640 : stats.quality ? 512 : 384;
+    int rings = stats.quality == 2 ? 128 : stats.quality ? 96 : 64;
+    if (k.panorama) {
+        // Bound a full parked survey to 2 MiB on the high preset.
+        beams = stats.quality == 2 ? 512 : stats.quality ? 384 : 256;
+        if (points && frame.panorama == k.panorama) {
+            beams = frame.beams;
+            rings = frame.rings;
+        }
+    }
+    if (k.path) {
+        beams = ScanTrail::beams(stats.quality);
+        rings = ScanTrail::rings(stats.quality);
+    }
+    if (!points || frame.beams != beams || frame.panorama != k.panorama || trail.session != k.path ||
+        (k.path && frame.site != g.site()) || (k.rotary && trail.sectors != faces)) {
+        release();
+        glGenFramebuffers(1, &fb);
+        glGenTextures(1, &points);
+        bindSensor(2, points);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16UI, beams,
+                     rings * (k.rotary     ? ScanTrail::ringSlots(stats.quality, faces)
+                              : k.path     ? ScanTrail::capacity(stats.quality)
+                              : k.panorama ? 4
+                                           : 1),
+                     0, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, fb);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, points, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            throw std::runtime_error("Scan target");
+        bindSensor(2, 0);
+        glActiveTexture(GL_TEXTURE0);
+    }
+    if (!k.panorama || !frame.captured)
+        frame = {v.pos,      v.x,      v.y,
+                 v.z,        v.sx,     v.sy,
+                 g.earth,    g.proper, std::max(.25, v.pos.y - g.floorAt(v.pos)),
+                 src.w,      src.h,    beams,
+                 rings,      g.site(), k.mount,
+                 k.panorama, 0};
+    if (k.path) {
+        ScanTrail::Pose pose{v.pos, v.x, v.y, v.z, v.sx, v.sy, g.proper, src.w, src.h, k.mount};
+        if (k.rotary)
+            trail.expose(k.path, stats.quality, pose, faces);
+        else
+            trail.sample(k.path, stats.quality, pose, (g.airborneCamera() ? g.drone.yaw : g.active().yaw));
+        frame.right = trail.base.x;
+        frame.up = trail.base.y;
+        frame.forward = trail.base.z;
+    }
+}
+void Render::Sensor::projection(const Game& g, const View& v, const Program& shader) const {
+    const auto& k = g.kit;
+    shader.set("slope", float(v.sx), float(v.sy));
+    shader.set("panorama", k.rotary ? (v.z.y < -.99 ? 3 : 2) : int(k.panorama != 0));
+    shader.set("trail", k.path ? trail.head + 1 : 0);
+    if (k.path)
+        shader.set("rowPitch", float((k.rotary ? pi / 3. : 2. * atan(v.sy)) / frame.rings));
+}
+// Leave depth closed outside the angular grid, so early Z skips material
+// work there. A 2x2 footprint covers subpixel raster rounding at a pixel
+// boundary. Include any potential alternate ray rejected by the bonnet.
+void Render::Sensor::mask(const Game& g, const View& v, Stats& stats, GLuint blank) const {
+    glClearDepth(0.);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glClearDepth(1.);
+    guard.use();
+    projection(g, v, guard);
+    guard.set("grid", float(frame.beams), float(frame.rings));
+    const bool bonnet = g.kit.path && !g.kit.rotary && g.mode == Mode::Car && !g.airborneCamera() &&
+                        (g.kit.mount == 1 || g.kit.mount == 2);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glDepthFunc(GL_ALWAYS);
+    glEnable(GL_PROGRAM_POINT_SIZE);
+    glBindVertexArray(blank);
+    glDrawArraysInstanced(GL_POINTS, 0, frame.beams * frame.rings, bonnet ? 2 : 1);
+    ++stats.calls;
+    glDisable(GL_PROGRAM_POINT_SIZE);
+    glDepthFunc(GL_LEQUAL);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+}
 void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src, Stats& stats, int w, int h,
                           GLuint blank, bool replay) {
     const auto& k = g.kit;
@@ -464,59 +554,8 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
         disarm();
     const bool save = k.capture && k.capture != sequence;
     if (k.lidar() || save) {
-        const int faces = (g.airborneCamera() || g.mode == Mode::Drone) ? 5 : 4;
-        int beams = stats.quality == 2 ? 640 : stats.quality ? 512 : 384;
-        int rings = stats.quality == 2 ? 128 : stats.quality ? 96 : 64;
         if (!held && !replay) {
-            if (k.panorama) {
-                // Bound a full parked survey to 2 MiB on the high preset.
-                beams = stats.quality == 2 ? 512 : stats.quality ? 384 : 256;
-                if (points && frame.panorama == k.panorama) {
-                    beams = frame.beams;
-                    rings = frame.rings;
-                }
-            }
-            if (k.path) {
-                beams = ScanTrail::beams(stats.quality);
-                rings = ScanTrail::rings(stats.quality);
-            }
-            if (!points || frame.beams != beams || frame.panorama != k.panorama || trail.session != k.path ||
-                (k.path && frame.site != g.site()) || (k.rotary && trail.sectors != faces)) {
-                release();
-                glGenFramebuffers(1, &fb);
-                glGenTextures(1, &points);
-                bindSensor(2, points);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16UI, beams,
-                             rings * (k.rotary     ? ScanTrail::ringSlots(stats.quality, faces)
-                                      : k.path     ? ScanTrail::capacity(stats.quality)
-                                      : k.panorama ? 4
-                                                   : 1),
-                             0, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, nullptr);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-                glBindFramebuffer(GL_FRAMEBUFFER, fb);
-                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, points, 0);
-                if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-                    throw std::runtime_error("Scan target");
-            }
-            if (!k.panorama || !frame.captured)
-                frame = {v.pos,      v.x,      v.y,
-                         v.z,        v.sx,     v.sy,
-                         g.earth,    g.proper, std::max(.25, v.pos.y - g.floorAt(v.pos)),
-                         src.w,      src.h,    beams,
-                         rings,      g.site(), k.mount,
-                         k.panorama, 0};
-            if (k.path) {
-                ScanTrail::Pose pose{v.pos, v.x, v.y, v.z, v.sx, v.sy, g.proper, src.w, src.h, k.mount};
-                if (k.rotary)
-                    trail.expose(k.path, stats.quality, pose, faces);
-                else
-                    trail.sample(k.path, stats.quality, pose,
-                                 (g.airborneCamera() ? g.drone.yaw : g.active().yaw));
-                frame.right = trail.base.x;
-                frame.up = trail.base.y;
-                frame.forward = trail.base.z;
-            }
+            int rings = frame.rings, beams = frame.beams;
             glBindFramebuffer(GL_FRAMEBUFFER, fb);
             glViewport(0, rings * (k.path ? trail.head : frame.captured), beams, rings);
             scan.use();
@@ -525,11 +564,8 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
             scan.set("image", 0);
             scan.set("depthMap", 1);
             optics(scan, g, v);
-            scan.set("slope", float(v.sx), float(v.sy));
-            scan.set("panorama", k.rotary ? (v.z.y < -.99 ? 3 : 2) : int(k.panorama != 0));
-            scan.set("trail", k.path ? trail.head + 1 : 0);
+            projection(g, v, scan);
             if (k.path) {
-                scan.set("rowPitch", float((k.rotary ? pi / 3. : 2. * atan(v.sy)) / rings));
                 if (k.rotary) {
                     const auto side = right(g.car.yaw);
                     scan.set("sideAxis", float(side.Dot(v.x)), float(side.Dot(v.z)));

@@ -63,11 +63,11 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
         if (type == GL_FRAGMENT_SHADER && std::string(vs) == "water.vert")
             s.insert(s.find('\n') + 1, "#define TIDAL_GRID\n");
         for (const std::string include :
-             {"stellar.glsl",   "planet_color.glsl", "mars.glsl",   "optics.glsl",      "waves.glsl",
-              "swash.glsl",     "ocean.glsl",        "air.glsl",    "throat.glsl",      "lola.glsl",
-              "altimeter.glsl", "survey.glsl",       "facade.glsl", "lettering.glsl",   "avenue.glsl",
-              "skyline.glsl",   "lamps.glsl",        "depth.glsl",  "measurement.glsl", "horizon.glsl",
-              "gantry.glsl",    "rain.glsl",         "parking.glsl"}) {
+             {"beam.glsl",    "stellar.glsl",   "planet_color.glsl", "mars.glsl",   "optics.glsl",
+              "waves.glsl",   "swash.glsl",     "ocean.glsl",        "air.glsl",    "throat.glsl",
+              "lola.glsl",    "altimeter.glsl", "survey.glsl",       "facade.glsl", "lettering.glsl",
+              "avenue.glsl",  "skyline.glsl",   "lamps.glsl",        "depth.glsl",  "measurement.glsl",
+              "horizon.glsl", "gantry.glsl",    "rain.glsl",         "parking.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -744,6 +744,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     glints.submit(path, "glints.vert", "glints.frag");
     sensor.meter.submit(path, "meter.vert", "depth.frag");
     sensor.scan.submit(path, "screen.vert", "scan.frag");
+    sensor.guard.submit(path, "guard.vert", "depth.frag");
     sensor.lens.submit(path, "screen.vert", "field.frag");
     sensor.cloud.submit(path, "returns.vert", "returns.frag");
     terrainProgram.submit(path, "world.vert", "world.frag", true);
@@ -962,7 +963,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
                        &vehicle,      &press.shader,      &shadow,         &shore,       &post,
                        &mist,         &dome.program,      &sensor.scan,    &sensor.lens, &sensor.cloud,
                        &sensor.meter, &lightPaths.shader, &wetPost,        &showers,     &glints,
-                       &rear.glass})
+                       &rear.glass,   &sensor.guard})
         link(*p);
     for (auto& shader : background.programs)
         link(shader);
@@ -2861,8 +2862,14 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     } else if (background.hemisphere && glfwGetTime() - background.seen > 6.)
         background.release();
     rear.capture(*this, g, v);
+    if (instruments)
+        sensor.prepare(g, v, primary, stats);
     primary.bind();
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    bool survey = instruments && (g.kit.path || g.kit.panorama);
+    if (sensor.sparse && survey)
+        sensor.mask(g, v, stats, blank);
+    else
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (ground) {
         geometry(g, v, 0);
         rear.display(*this, v);
@@ -3487,12 +3494,16 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }
     glDisable(GL_DEPTH_TEST);
-    if (ground && g.streaming() && (!g.site() || g.alpine) && g.phase == Phase::Ground && !v.spherical)
+    // A registered survey colours actual surfaces. Lens flares are a
+    // screen-space optical effect. Their centroids can also be outside
+    // the footprint of the sampled beams. Keep them on optical views.
+    if (ground && g.streaming() && (!g.site() || g.alpine) && g.phase == Phase::Ground && !v.spherical &&
+        !survey)
         runningLights(g, v, smooth((groundLight.y + .096) / .29));
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, width, height);
     mark(GpuMarkers::Overlay);
-    if (!instruments || (!g.kit.panorama && !spin))
+    if (!survey)
         sensor.sample(g, v, primary, stats, instruments, blank);
     if (instruments) {
         sensor.draw(g, v, primary, stats, width, height, blank, false);
