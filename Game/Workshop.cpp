@@ -196,7 +196,7 @@ Matter Plan::bill(bool boost) const {
 const char* const fittings[] = {"放置", "锚固", "货架", "顶面", "左侧", "右侧", "前端", "尾端", "底面"};
 bool Blueprint::valid() const {
     if (!mesh || !faces || name.empty() || name.size() > 128 || name.find('\0') != std::string::npos ||
-        faces > 1000000 || mesh->indices.size() % 3 || mesh->indices.size() > 3 * maxFacets ||
+        faces > maxSourceFacets || mesh->indices.size() % 3 || mesh->indices.size() > 3 * maxFacets ||
         mesh->vertices.size() > 3 * maxFacets || mesh->indices.size() < 12 || mesh->vertices.size() < 4)
         return false;
     for (int i = 0; i < 3; ++i)

@@ -102,6 +102,7 @@ struct Geometry {
     std::vector<uint16_t> indices;
 };
 constexpr int maxBlueprints = 8, maxObjects = 256, maxFacets = 16000;
+constexpr uint32_t maxSourceFacets = 2000000;
 struct Blueprint {
     std::string name;
     V size{};

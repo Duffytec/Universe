@@ -4,7 +4,7 @@ import struct
 import sys
 from pathlib import Path
 
-MAX_FACES = 500000
+MAX_FACES = 2000000
 src, dest = map(Path, sys.argv[-2:])
 record = struct.Struct('<9f')
 
@@ -33,7 +33,7 @@ def blender(stream):
         if obj.modifiers:
             raise ValueError('apply modifiers first')
         mesh = obj.data
-        if len(mesh.polygons) > MAX_FACES or len(mesh.vertices) > 750000:
+        if len(mesh.polygons) > MAX_FACES or len(mesh.vertices) > 1500000:
             raise ValueError('mesh too large')
         transform = obj.matrix_basis.copy()
         p = obj
