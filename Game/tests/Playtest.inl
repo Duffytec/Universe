@@ -3392,6 +3392,8 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     require(g.takeWheel({g.traffic.vehicle(2)}),"transfer before exploration save");
     auto key=g.traffic.fleet.current.key;
     advance(19);
+#include "MapMove.inl"
+    auto placed=g.car.pos;
     double at=g.earth;
     press(GLFW_KEY_ESCAPE);
     clickAction(GLFW_KEY_F5);
@@ -3405,7 +3407,8 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     press(GLFW_KEY_ESCAPE);
     clickAction(GLFW_KEY_F9);
     require(!app.ui.paused && g.mode==Mode::Car && g.traffic.fleet.aboard && g.freeDrive &&
-            g.traffic.fleet.current.key==key && g.earth==at, "reopen exact free vehicle");
+            g.traffic.fleet.current.key==key && g.earth==at && length(g.car.pos-placed)<.02,
+            "reopen exact free vehicle");
     require(restored.load(app.path)&&restored.earth==clockBefore&&restored.trips==4,"free mode changed voyage");
     fs::remove(exploration);
     log<<"Exploration slot, ride, manual resume and survival isolation OK\n";

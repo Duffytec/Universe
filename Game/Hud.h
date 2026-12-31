@@ -2,6 +2,7 @@
 #include <future>
 #include "Render.h"
 #include "Roads.h"
+#include "MapMove.h"
 #include "RoadPilot.h"
 #include "ScoutPilot.h"
 #include "Survey.h"
@@ -283,6 +284,15 @@ struct Display {
     bool expanded() const { return glance || detailed; }
     bool title = false, hasSave = false, guided = false;
     bool exploring = false, hasExploration = false;
+    bool movePending = false;
+    const char* moveIssue = nullptr;
+    double moveFailed = -100.;
+    bool canRelocate(const Game& g) const {
+        if (!map || !exploring || title || search || !MapMove::allowed(g))
+            return false;
+        int view = layer(g);
+        return view == 0 || view == 1 || view == 6;
+    }
     static constexpr std::array<int, 7> startKeys = {GLFW_KEY_ENTER, GLFW_KEY_E,  GLFW_KEY_TAB, GLFW_KEY_R,
                                                      GLFW_KEY_F10,   GLFW_KEY_F1, GLFW_KEY_Q};
     bool practiceOpen = false, roaming = false;

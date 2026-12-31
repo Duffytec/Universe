@@ -1318,7 +1318,8 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                 text("地形为推想，使用本地测绘数据。", x0, 466, 14, muted);
             } else {
                 bool can = g.mode == Mode::Foot && g.stage >= 2;
-                if ((can || u.roadMode(g)) && (layer == 6 || u.pointAway)) {
+                if ((can || u.roadMode(g) || (u.canRelocate(g) && !u.scoutMap(g))) &&
+                    (layer == 6 || u.pointAway)) {
                     for (double k : {-1., 1.}) {
                         line(cx + 7. * k, cy, cx + 19. * k, cy, 1.6, paper);
                         line(cx, cy + 7. * k, cx, cy + 19. * k, 1.6, paper);
@@ -1526,9 +1527,31 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                 text(f("%.2f   %.2f", town.location.lat * 180. / pi, town.location.lon * 180. / pi), sx + 373.,
                      y, 13., muted, 1.);
             }
-            text(choices.empty() ? "未找到，试试英文拼写" : "Enter 定位    L 接驳    Esc 取消", sx + 18.,
-                 sy + 75. + 48. * choices.size(), 14., muted);
+            text(choices.empty()                                       ? "未找到，试试英文拼写"
+                 : u.exploring && g.freeDrive && g.roadSeat()          ? "Enter 定位    L 落车    V 空中查看"
+                 : u.exploring && g.freeDrive && g.mode == Mode::Drone ? "Enter 定位    L 前往上空"
+                                                                       : "Enter 定位    L 接驳    Esc 取消",
+                 sx + 18., sy + 75. + 48. * choices.size(), 14., muted);
         }
+    }
+    if (u.canRelocate(g)) {
+        const bool car = g.roadSeat(), quad = g.mode == Mode::Drone;
+        const double w = car ? 306. : 211., x = cx - w * .5, y = height - 125.;
+        bool warning = u.moveIssue && u.uiTime - u.moveFailed < 3.2;
+        if (warning) {
+            double width = measure(u.moveIssue, 15.) + 36.;
+            tile(cx - width * .5, y - 43., width, 34., alpha(navy, .95));
+            text(u.moveIssue, cx, y - 26., 15., gold, .5);
+        }
+        tile(x - 5., y - 5., w + 10., 51., alpha(navy, .964));
+        if (u.movePending)
+            button(x, y, w, 41, "Esc    取消转运", GLFW_KEY_ESCAPE);
+        else if (car) {
+            button(x, y, 148, 41, "L    就近落车", GLFW_KEY_L);
+            button(x + 156., y, 150, 41, "V    空中查看", GLFW_KEY_V);
+        } else
+            button(x, y, w, 41, quad ? "L    转到准星上空" : "V    无人机空中查看",
+                   quad ? GLFW_KEY_L : GLFW_KEY_V);
     }
     mapLink(width - 121., 36, 99., "M   返回", GLFW_KEY_M);
     std::string note = layer == 7    ? "拖动曲线或滚轮调整时间"

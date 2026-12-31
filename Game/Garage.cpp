@@ -1,5 +1,6 @@
 #include "World.h"
 #include "Landscape.h"
+#include "MapMove.h"
 #include "Roads.h"
 #include "RangeDeck.h"
 #include "Wharf.h"
@@ -329,6 +330,79 @@ bool delivery(const Game& g, V centre, double heading, V size, Pilot& spot) {
     return false;
 }
 } // namespace
+
+const char* MapMove::place(Game& g, Geo destination, bool fly) {
+    if (!allowed(g) || (!fly && (!g.roadSeat() || g.work.stripped)) ||
+        !std::isfinite(destination.lon + destination.lat) || std::abs(destination.lat) > pi * .5)
+        return "此处无法转运";
+    V cursor = groundPoint(destination);
+    if (!std::isfinite(cursor.x + cursor.z))
+        return "请在地球表面选点";
+    g.recallCamera();
+    g.kit.close();
+    g.panSurface = g.tiltSurface = 0.;
+    if (fly) {
+        // Move the flying camera, not the operator or the previous car.
+        // A high support probe includes roof tops and bridge decks.
+        bool launched = g.mode == Mode::Drone;
+        const double above =
+            launched ? std::clamp(g.drone.pos.y - std::max(g.floorAt(g.drone.pos), g.waterAt(g.drone.pos)), 12.,
+                                  320.)
+                     : 43.;
+        double pitch = launched ? std::clamp(g.drone.pitch, -1.49, -.08) : -.51;
+        if (!launched)
+            g.switchSeat(false, false, nullptr);
+        cursor.y = 18000.;
+        cursor.y = std::max(g.floorAt(cursor), g.waterAt(cursor)) + above;
+        bool clear = false;
+        for (int i = 0; i < 12; ++i, cursor.y += 12.) {
+            if (g.clearSurface(cursor, cursor, Mode::Drone)) {
+                clear = true;
+                break;
+            }
+        }
+        if (!clear)
+            return "上空有障碍，请移动准星";
+        g.drone = {cursor, gridNorth(cursor), pitch};
+        auto& drone = g.quad;
+        int tilt = drone.uptilt;
+        bool fpv = launched && drone.fpv;
+        drone.start(g.drone);
+        drone.uptilt = tilt;
+        drone.fpv = fpv;
+        g.droneCharge = 100.;
+        g.traffic.neighbourhood(0., g.earth, cursor, g.body.pos, g.car.pos, g.streetSpeed, g.car.yaw, {});
+        g.say("已到选点上空    定高    J 自动飞行");
+        return nullptr;
+    }
+    // Populate traffic around the target before testing the lane. Include
+    // parked cars and the swept positions of oncoming vehicles. Preserve
+    // the driver's specific body, paint, damage and withdrawn traffic ID.
+    cursor.y = surfaceHeight(0, cursor.x, cursor.z);
+    g.traffic.neighbourhood(0., g.earth, cursor, cursor, cursor, {}, g.car.yaw, {});
+    Pilot seat;
+    const auto size = g.roadSkin().size();
+    if (!delivery(g, cursor, gridNorth(cursor), size, seat) || !gapFree(g.traffic, seat, size) ||
+        flat(seat.pos, cursor) > deliveryRadius + .01)
+        return "无安全落车点    V 前往上空";
+    g.car = seat;
+    g.body = g.car;
+    g.traffic.fleet.aboard = true;
+    g.streetSpeed = {};
+    g.velocity = g.vertical = g.steering = g.wheelAngle = g.wheelSpin = g.turnRate = g.lateralG = g.longG = 0.;
+    g.roadPitch = g.roadBank = 0.;
+    bool assist = g.motion.assist;
+    g.motion = {};
+    g.motion.assist = assist;
+    g.swim = {};
+    g.ski = {};
+    g.water = {};
+    g.ripples.stop();
+    g.charge = 100.;
+    g.say(roadSample(seat.pos).paved() ? "已到选点附近    W 起步    J 自动驾驶"
+                                       : "已到选点附近    W 起步    J 地形巡航");
+    return nullptr;
+}
 
 RoadPlan garageCruise(const Game& g) {
     if (!g.roadSeat() || g.site() || g.roadSkin().replacement < 0)

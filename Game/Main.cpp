@@ -27,7 +27,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 2180;
+constexpr int lastScene = 2188;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -232,6 +232,16 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 2181 && n <= 2188) {
+        g = scene(n == 2184 ? 1648 : 1564);
+        g.kit.close();
+        g.setFreeDrive(true);
+        if (n == 2184 && g.mode != Mode::Drone)
+            g.switchSeat(false, false, nullptr);
+        if (n == 2185)
+            g.switchSeat(false, true, nullptr);
+        return g;
+    }
     if (n >= 2165 && n <= 2180) {
         constexpr int drives[] = {1564, 1566, 1867, 1868, 1987, 1988, 1983, 1984,
                                   1893, 1899, 1903, 1935, 1836, 1837, 1987, 1987};
@@ -4172,6 +4182,57 @@ struct Controller {
         roadSearch.submit(car.pos, forward(car.yaw), townSites().at(local ? t.place : goal).pos, local, false,
                           true);
     }
+    struct MoveResult {
+        std::unique_ptr<Game> state;
+        const char* issue = nullptr;
+    };
+    std::future<MoveResult> moveJob;
+    void beginMove(bool fly) {
+        if (!ui.canRelocate(game) || moveJob.valid())
+            return;
+        ui.drag = ui.mapTap = false;
+        ui.actions.clear();
+        ui.moveIssue = nullptr;
+        ui.wheel = 0.;
+        const auto point = ui.destination(game);
+        try {
+            auto state = std::make_unique<Game>(game);
+            moveJob = std::async(std::launch::async, [copy = std::move(state), point, fly]() mutable {
+                const auto issue = MapMove::place(*copy, point, fly);
+                return MoveResult{std::move(copy), issue};
+            });
+            ui.movePending = true;
+        } catch (...) {
+            ui.moveIssue = "转运暂不可用";
+            ui.moveFailed = ui.uiTime;
+        }
+    }
+    void pollMove() {
+        if (!moveJob.valid() || moveJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        const bool accept = ui.movePending && ui.canRelocate(game);
+        ui.movePending = false;
+        MoveResult result;
+        try {
+            result = moveJob.get();
+        } catch (...) {
+            result.issue = "转运暂不可用";
+        }
+        if (!accept)
+            return;
+        if (result.issue) {
+            ui.moveIssue = result.issue;
+            ui.moveFailed = ui.uiTime;
+            return;
+        }
+        clearDrive();
+        game = std::move(*result.state);
+        ui.roadFocus = {1.e9, 0., 1.e9};
+        ui.roadPins.clear();
+        ui.refusedAt = -100.;
+        closeMap();
+        first = true;
+    }
     void pollRoad() {
         RoadPlan plan;
         RouteChart chart;
@@ -4815,6 +4876,8 @@ struct Controller {
         ui.actions.clear();
     }
     void closeMap() {
+        ui.movePending = false;
+        ui.moveIssue = nullptr;
         ui.surveying = false;
         ui.planning = false;
         ui.handle = -1;
@@ -5042,6 +5105,13 @@ struct Controller {
         return true;
     }
     void key(int k) {
+        if (ui.movePending) {
+            if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_M || k == GLFW_KEY_BACKSPACE) {
+                ui.movePending = false;
+                ui.actions.clear();
+            }
+            return;
+        }
         if (!ui.title && (game.relay.connected || k == GLFW_KEY_Q) && yardKey(k))
             return;
         if (ui.vehicles.active) {
@@ -5713,6 +5783,10 @@ struct Controller {
             }
             if (k == GLFW_KEY_N && (layer == 0 || layer == 1) && ui.roadMode(game)) {
                 selectRoad(true);
+                return;
+            }
+            if (ui.canRelocate(game) && (k == GLFW_KEY_V || (k == GLFW_KEY_L && game.mode != Mode::Foot))) {
+                beginMove(k == GLFW_KEY_V || game.mode == Mode::Drone);
                 return;
             }
             if (k == GLFW_KEY_L && !game.system && !game.orbit() && game.mode == Mode::Foot &&
@@ -6632,6 +6706,11 @@ struct Controller {
         }
     }
     void click(int action) {
+        if (ui.movePending) {
+            if (action == GLFW_PRESS && ui.hit() == GLFW_KEY_ESCAPE)
+                key(GLFW_KEY_ESCAPE);
+            return;
+        }
         if (ui.vehicles.active) {
             if (action != GLFW_PRESS)
                 return;
@@ -7139,7 +7218,7 @@ struct Controller {
         glfwSetScrollCallback(win, [](GLFWwindow* w, double, double y) {
             auto& ctl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
             auto& ui = ctl.ui;
-            if (ctl.game.relay.connected)
+            if (ui.movePending || ctl.game.relay.connected)
                 return;
             if (ui.vehicles.active) {
                 if (y)
@@ -7322,7 +7401,8 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         else
             glfwPollEvents();
         app.pollDesign();
-        if (!app.ui.choosing())
+        app.pollMove();
+        if (!app.ui.choosing() && !app.ui.movePending)
             app.pollRoad();
         app.tideJob.poll(app.game, glfwGetTime());
         int width, height;
@@ -8519,6 +8599,27 @@ int main(int argc, char** argv) {
                             for (int k = 0; k < (i == 1848 ? 132 : 1067); ++k)
                                 g.step(ui.driver.update(g, ui.road));
                         }
+                    }
+                    if (i >= 2181 && i <= 2188) {
+                        ui.title = ui.roaming = ui.practiceOpen = ui.search = ui.flatMap = ui.alternate = false;
+                        ui.exploring = ui.trial = ui.map = true;
+                        ui.driver = {};
+                        ui.scout = {};
+                        ui.road = {};
+                        ui.streetPick = false;
+                        ui.resetView(g);
+                        ui.flatMap = i == 2186;
+                        ui.movePending = i == 2187;
+                        ui.pointAway = i != 2188;
+                        Geo p = i == 2183 || i == 2184 ? Geo{-2.7, .05}
+                                                       : townSites()[matchPlace("Shanghai").at(0)].location;
+                        if (ui.pointAway) {
+                            ui.angle = p.lon;
+                            ui.incline = p.lat;
+                        }
+                        ui.zoom = (i == 2181 || i == 2186) ? 1. : 2.85;
+                        ui.moveIssue = i == 2183 ? "无安全落车点    V 前往上空" : nullptr;
+                        ui.moveFailed = ui.uiTime;
                     }
                     if (i >= 1687 && i <= 1692) {
                         ui.title = ui.roaming = ui.practiceOpen = ui.search = ui.flatMap = ui.alternate = false;
