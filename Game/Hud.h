@@ -143,9 +143,39 @@ struct Drill {
     void begin(Exercise, const Game&, RoadPlan&);
     void update(const Game&, const Display&, double dt);
 };
+struct VehiclePick {
+    static constexpr int side = 16;
+    struct Mark {
+        MotorTarget motor;
+        double x0 = 1., y0 = 1., x1 = 0., y1 = 0.;
+        double x = .5, y = .5;
+        uint16_t mask[side]{};
+    };
+    std::vector<Mark> marks;
+    bool active = false, dirty = false;
+    int width = 0, height = 0, index = -1;
+    void open() {
+        marks.clear();
+        width = height = 0;
+        index = -1;
+        active = dirty = true;
+    }
+    void close() {
+        active = false;
+        index = -1;
+        marks.clear();
+    }
+    void sampleRoad(Render&, const Game&, int w, int h, MotorID preferred = {});
+    const Mark* selected() const { return index >= 0 && index < int(marks.size()) ? &marks[index] : nullptr; }
+    int hit(double x, double y) const;
+    void point(double x, double y);
+    void cycle(int step);
+};
 struct Display {
     Drill drill;
     QuickWheel wheelMenu;
+    VehiclePick vehicles;
+    bool choosing() const { return wheelMenu.active || vehicles.active; }
     RoadPlan road;
     RoadPilot driver;
     ScoutPilot scout;
@@ -601,6 +631,7 @@ struct Hud {
     void render(const Game& g, const Catalog& stars, const Display& ui, const Stats& stats, int w, int h);
     void drawMap(const Game& g, const Catalog& stars, const Display& ui);
     void drawWheel(const Game&, const Display&);
+    void drawVehicles(const Game&, const Display&);
     void drawField(const Game&, const View&, const Display&, const Stats&);
     void drawDrill(const Game&, const View&, const Display&);
     void drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats);

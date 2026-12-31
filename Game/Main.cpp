@@ -24,7 +24,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1786;
+constexpr int lastScene = 1795;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -213,6 +213,10 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1787 && n <= 1795) {
+        const int views[] = {1635, 1637, 1662, 1730, 1735, 1564, 1566, 1407, 0};
+        return scene(views[n - 1787]);
+    }
     if (n >= 1776 && n <= 1786) {
         g = scene(n == 1785 ? 1763 : (n <= 1779 || n == 1786) ? 1762 : 1765);
         g.marsSurvey = n == 1776 ? -1. : n == 1777 ? scanTime * .35 : scanTime;
@@ -3382,7 +3386,7 @@ struct Controller {
     uint64_t fixedReturn = 0;
     V waypoint;
     void readView(Render& r) {
-        if (ui.wheelMenu.active)
+        if (ui.choosing())
             return;
         auto& measured = r.stats.sensor;
         if (menu() || !measured.picked) {
@@ -3842,8 +3846,8 @@ struct Controller {
         }
     }
     bool menu() const {
-        return ui.hangar.active || ui.curve.active || ui.printer.active || ui.title || ui.map || ui.paused ||
-               game.factory;
+        return ui.vehicles.active || ui.hangar.active || ui.curve.active || ui.printer.active || ui.title ||
+               ui.map || ui.paused || game.factory;
     }
     void loadDesign(const fs::path& file) {
         if (tideJob.waiting()) {
@@ -4218,11 +4222,51 @@ struct Controller {
         } else
             key(choice);
     }
+    // The transfer key uses the original MotorID, even if the angular
+    // reticle or a following drone was pointing at a different vehicle.
+    void finishPick(int k) {
+        auto& pick = ui.vehicles;
+        const auto* selected = pick.selected();
+        if (k && !selected)
+            return;
+        if (k == GLFW_KEY_V && !ScoutPilot::canTrack(game, selected->motor))
+            return;
+        auto target = selected ? selected->motor : MotorTarget{};
+        pick.close();
+        if (k) {
+            focusMotor = target;
+            if (k == GLFW_KEY_V)
+                chase();
+            else {
+                transfer(true);
+                if (k == GLFW_KEY_J && game.roadSeat() && game.roadSkin().key == target.unit.skin.key)
+                    toggleDriver(false);
+            }
+        }
+        cursor();
+    }
     bool stillWheel(int width, int height) const {
+        auto& pick = ui.vehicles;
+        if (pick.active)
+            return !pick.dirty && pick.width == width && pick.height == height;
         const auto& a = ui.wheelMenu;
         return a.active && !a.dirty && width == a.width && height == a.height;
     }
     void drawWheelScene(Render& r, int width, int height) {
+        auto& p = ui.vehicles;
+        if (p.active) {
+            if (p.width == width && p.height == height)
+                r.repeatSurface(game, width, height);
+            else {
+                auto key = p.selected() ? p.selected()->motor.unit.skin.key : focusMotor.unit.skin.key;
+                r.draw(game, width, height);
+                if (key.source == MotorSource::None)
+                    key = r.stats.vehicle.unit.skin.key;
+                p.sampleRoad(r, game, width, height, key);
+            }
+            p.dirty = false;
+            return;
+        }
         auto& a = ui.wheelMenu;
         if (width == a.width && height == a.height)
             r.repeatSurface(game, width, height);
@@ -4246,6 +4290,17 @@ struct Controller {
         }
     }
     void key(int k) {
+        if (ui.vehicles.active) {
+            if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_BACKSPACE || k == GLFW_KEY_1)
+                finishPick(0);
+            else if (k == GLFW_KEY_F || k == GLFW_KEY_O || k == GLFW_KEY_ENTER || k == GLFW_KEY_J ||
+                     k == GLFW_KEY_V)
+                finishPick(k);
+            else if (k == GLFW_KEY_LEFT || k == GLFW_KEY_UP || k == GLFW_KEY_RIGHT || k == GLFW_KEY_DOWN ||
+                     k == GLFW_KEY_TAB)
+                ui.vehicles.cycle(k == GLFW_KEY_LEFT || k == GLFW_KEY_UP ? -1 : 1);
+            return;
+        }
         if (k == GLFW_KEY_LEFT_ALT && wheel(k, true))
             return;
         if (ui.wheelMenu.active) {
@@ -5143,6 +5198,10 @@ struct Controller {
             cursor();
             return;
         }
+        if (k == GLFW_KEY_1 && !game.sensing() && !ui.guided && game.canTransfer()) {
+            ui.vehicles.open();
+            return;
+        }
         if (game.fieldView() && !ui.guided) {
             auto& kit = game.kit;
             if (k == GLFW_KEY_4) {
@@ -5696,6 +5755,26 @@ struct Controller {
         }
     }
     void click(int action) {
+        if (ui.vehicles.active) {
+            if (action != GLFW_PRESS)
+                return;
+            double dx = (1. - ui.pointerX) * ui.canvasX, y = ui.pointerY * ui.canvasY;
+            auto* target = ui.vehicles.selected();
+            if (dx < 111. && y < 61.)
+                finishPick(0);
+            else if (target && std::abs(ui.canvasY - y - 47.) < 23. && dx > 25. && dx <= 150.)
+                finishPick(GLFW_KEY_F);
+            else if (target && std::abs(ui.canvasY - y - 47.) < 23. && dx > 151. && dx <= 268.)
+                finishPick(GLFW_KEY_J);
+            else if (target && std::abs(ui.canvasY - y - 47.) < 23. && dx > 280. && dx <= 407. &&
+                     ScoutPilot::canTrack(game, target->motor))
+                finishPick(GLFW_KEY_V);
+            else if (ui.vehicles.hit(ui.pointerX, ui.pointerY) >= 0) {
+                ui.vehicles.point(ui.pointerX, ui.pointerY);
+                finishPick(GLFW_KEY_F);
+            }
+            return;
+        }
         if (!pointer())
             return;
         if (measuring()) {
@@ -5845,6 +5924,10 @@ struct Controller {
                 int lastHit = tourOpen() ? ui.hit() : 0;
                 ui.pointerX = x / w;
                 ui.pointerY = y / h;
+                if (ui.vehicles.active) {
+                    ui.vehicles.point(ui.pointerX, ui.pointerY);
+                    return;
+                }
                 if (measuring() && ui.drag) {
                     double dx = x - ui.dragX, dy = y - ui.dragY;
                     if (rotated || std::hypot(dx, dy) > 3.) {
@@ -5970,7 +6053,7 @@ struct Controller {
         first = false;
     }
     void advance(const Control& in) {
-        if (ui.wheelMenu.active)
+        if (ui.choosing())
             return;
         if (tideJob.waiting())
             return;
@@ -6096,6 +6179,11 @@ struct Controller {
         });
         glfwSetMouseButtonCallback(win, [](GLFWwindow* w, int key, int action, int) {
             auto& wheelControl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
+            if (key == GLFW_MOUSE_BUTTON_RIGHT && wheelControl.ui.vehicles.active) {
+                if (action == GLFW_PRESS)
+                    wheelControl.finishPick(0);
+                return;
+            }
             if (key == GLFW_MOUSE_BUTTON_RIGHT && wheelControl.wheel(key, action == GLFW_PRESS))
                 return;
             if (wheelControl.ui.wheelMenu.active) {
@@ -6127,6 +6215,8 @@ struct Controller {
         });
         glfwSetDropCallback(win, [](GLFWwindow* w, int count, const char** names) {
             auto& c = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
+            if (c.ui.vehicles.active)
+                c.finishPick(0);
             if (c.ui.wheelMenu.active)
                 c.endWheel(false);
             if (count == 1)
@@ -6140,6 +6230,11 @@ struct Controller {
         glfwSetScrollCallback(win, [](GLFWwindow* w, double, double y) {
             auto& ctl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
             auto& ui = ctl.ui;
+            if (ui.vehicles.active) {
+                if (y)
+                    ui.vehicles.cycle(y > 0. ? -1 : 1);
+                return;
+            }
             if (ui.wheelMenu.active) {
                 auto& a = ui.wheelMenu;
                 if (y != 0.)
@@ -6209,6 +6304,8 @@ struct Controller {
             if (ctl.tourOpen())
                 ctl.ui.drag = false;
             if (!focused) {
+                if (ctl.ui.vehicles.active)
+                    ctl.finishPick(0);
                 if (ctl.ui.wheelMenu.active)
                     ctl.endWheel(false);
                 ctl.store(false);
@@ -6286,7 +6383,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             last = glfwGetTime();
             continue;
         }
-        const bool choosing = app.ui.wheelMenu.active;
+        const bool choosing = app.ui.choosing();
         if (choosing)
             glfwWaitEventsTimeout(.063);
         else if (!app.menu() && app.game.sensing() && r.sensor.frozen(app.game) && !app.ui.stick.enabled)
@@ -6302,7 +6399,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         else
             glfwPollEvents();
         app.pollDesign();
-        if (!app.ui.wheelMenu.active)
+        if (!app.ui.choosing())
             app.pollRoad();
         app.tideJob.poll(app.game, glfwGetTime());
         int width, height;
@@ -6313,12 +6410,12 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             continue;
         if (choosing)
             dt = 0.;
-        if (!app.ui.wheelMenu.active)
+        if (!app.ui.choosing())
             app.pollStick(t, dt);
         auto in = app.input();
         if (!app.game.fieldView())
             app.game.kit.close();
-        const bool inspecting = app.ui.wheelMenu.active || (app.game.sensing() && app.game.kit.hold);
+        const bool inspecting = app.ui.choosing() || (app.game.sensing() && app.game.kit.hold);
         if (!app.menu() && !inspecting) {
             acc += dt;
             while (acc >= tick) {
@@ -6365,7 +6462,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         r.begin();
         if (r.sensor.photo.fence || r.sensor.writer.valid())
             r.sensor.pump();
-        if (app.ui.wheelMenu.active)
+        if (app.ui.choosing())
             app.drawWheelScene(r, width, height);
         else if (app.tourOpen())
             app.drawTour(r, width, height);
@@ -8017,6 +8114,12 @@ int main(int argc, char** argv) {
                         }
                     }
                     r.draw(g, width, height, home ? &opening : nullptr);
+                    if (i >= 1787 && i <= 1795) {
+                        ui.title = false;
+                        ui.vehicles.open();
+                        ui.vehicles.sampleRoad(r, g, width, height, r.stats.vehicle.unit.skin.key);
+                        log << "Pick marks " << ui.vehicles.marks.size() << "\n";
+                    }
                     hud.synchronous = true;
                     hud.render(g, cat, ui, r.stats, width, height);
                     r.finish();

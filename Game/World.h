@@ -749,6 +749,7 @@ struct Game {
     // vehicles are resolved against the live simulation again at transfer.
     bool canTransfer() const;
     MotorTarget aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray, const V* sample = nullptr) const;
+    std::vector<MotorTarget> streetTargets(const std::vector<StreetMotor>& bays, V eye) const;
     bool takeWheel(const MotorTarget&);
     void leaveVehicle();
     void settleVehicles(double dt);

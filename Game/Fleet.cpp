@@ -186,11 +186,50 @@ bool Game::canTransfer() const {
     return phase == Phase::Ground && !site() &&
            (mode == Mode::Foot || mode == Mode::Drone || mode == Mode::Car) && !factory;
 }
+// Both direct handoff and the depth-resolved picker use the same roster.
+// Keep the hot reticle path allocation-free. Resolve velocity only for
+// the accepted target, or once for a paused picker session.
+template <class Offer>
+static void eachStreetTarget(const Game& g, const std::vector<StreetMotor>& bays, V eye, Offer offer) {
+    const auto& traffic = g.traffic;
+    const auto& fleet = traffic.fleet;
+    for (int i = flat(eye, initial) < 607. ? 0 : Traffic::count; i < traffic.total(); ++i) {
+        if (!traffic.available(i))
+            continue;
+        auto a = traffic.vehicle(i);
+        const auto range = i < Traffic::count ? 318. : 378.;
+        if ((eye - a.pos).GetSquaredLength() < range * range)
+            offer(a, i);
+    }
+    for (const auto& b : bays)
+        if (!fleet.has(b.skin.key))
+            offer(b);
+    if (flat(eye, initial) < 600.)
+        for (int id = 2; id <= 11; ++id)
+            if (motorDonor(id) && !(g.taken & (1u << id)))
+                offer(salvageMotor(id));
+    for (const auto& parked : fleet.rest)
+        if ((parked.car.pos - eye).GetSquaredLength() < 376. * 376.)
+            offer(parked.car);
+    if ((g.mode != Mode::Car || g.work.pilot) && !g.work.stripped) {
+        const auto& p = g.work.pilot ? g.roadCar : g.car;
+        offer({g.roadSkin(), p.pos, p.yaw});
+    }
+}
+std::vector<MotorTarget> Game::streetTargets(const std::vector<StreetMotor>& bays, V eye) const {
+    std::vector<MotorTarget> all;
+    if (canTransfer())
+        eachStreetTarget(*this, bays, eye, [&](const StreetMotor& a, int lane = -1) {
+            const double d = (a.centre() - eye).GetSquaredLength();
+            if (d < 2500. * 2500.)
+                all.push_back({a, std::sqrt(d), lane >= 0 ? traffic.speed(lane) : 0.});
+        });
+    return all;
+}
 MotorTarget Game::aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray, const V* sample) const {
     MotorTarget choice;
     if (!canTransfer())
         return choice;
-    const auto& fleet = traffic.fleet;
     const auto origin = active().pos;
     double best = 1.e9;
     // The chase camera looks down at the player's own roof. Traffic ahead
@@ -244,30 +283,7 @@ MotorTarget Game::aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray,
         best = rank;
         choice = {a, std::sqrt(d2), lane >= 0 ? traffic.speed(lane) : 0.};
     };
-    for (int i = flat(eye, initial) < 607. ? 0 : Traffic::count; i < traffic.total(); ++i) {
-        if (!traffic.available(i))
-            continue;
-        auto a = traffic.vehicle(i);
-        if (i < Traffic::count && (eye - a.pos).GetSquaredLength() > 318. * 318.)
-            continue;
-        if (i >= Traffic::count && (eye - a.pos).GetSquaredLength() > 378. * 378.)
-            continue;
-        offer(a, i);
-    }
-    for (const auto& b : bays)
-        if (!fleet.has(b.skin.key))
-            offer(b);
-    if (flat(eye, initial) < 600.)
-        for (int id = 2; id <= 11; ++id)
-            if (motorDonor(id) && !(taken & (1u << id)))
-                offer(salvageMotor(id));
-    for (const auto& parked : fleet.rest)
-        if ((parked.car.pos - eye).GetSquaredLength() < 376. * 376.)
-            offer(parked.car);
-    if ((mode != Mode::Car || work.pilot) && !work.stripped) {
-        const auto& p = work.pilot ? roadCar : car;
-        offer({roadSkin(), p.pos, p.yaw});
-    }
+    eachStreetTarget(*this, bays, eye, offer);
     return choice;
 }
 bool Game::takeWheel(const MotorTarget& target) {

@@ -592,6 +592,8 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
                                             : fmt("%s   %.0f m", a.skin.name(), pick.distance);
             if (ScoutPilot::canTrack(g, pick) && !ui.scout.tracking())
                 name += "     J   跟拍";
+            if (ui.expanded())
+                name += "     1   选车";
             const double w = measure(name, 13.) + 47.;
             double x0 = std::clamp(cx - .5 * w, 26., width - w - 26.);
             for (int i : {-1, 1})
@@ -659,7 +661,7 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
     ui.roadPins.clear();
     if (ui.title && ui.roaming && ui.hidden && !ui.paused && !ui.search)
         return;
-    if (ui.hidden && !ui.wheelMenu.active && !ui.livePlot(g) && !ui.hangar.active && !ui.curve.active &&
+    if (ui.hidden && !ui.choosing() && !ui.livePlot(g) && !ui.hangar.active && !ui.curve.active &&
         !g.atPanel() && !ui.printer.active && !ui.title && !ui.paused && !ui.map && !g.factory)
         return;
     scale = std::min(h / 720., w / 1160.);
@@ -668,7 +670,9 @@ void Hud::render(const Game& g, const Catalog& cat, const Display& ui, const Sta
     ui.canvasX = width;
     ui.canvasY = height;
     points.clear();
-    if (ui.wheelMenu.active)
+    if (ui.vehicles.active)
+        drawVehicles(g, ui);
+    else if (ui.wheelMenu.active)
         drawWheel(g, ui);
     else if (ui.hangar.active)
         drawHangar(g, ui);

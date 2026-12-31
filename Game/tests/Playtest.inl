@@ -313,7 +313,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
     auto paint = [&]() {
         r.begin();
         auto offset = r.lunarTiles.offset;
-        if (app.ui.wheelMenu.active)
+        if (app.ui.choosing())
             app.drawWheelScene(r, width, height);
         else if (app.tourOpen())
             app.drawTour(r, width, height);
@@ -624,6 +624,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         require(g.proper==waveTime+tick*3600. && flat(g.pad(),landing)>4. && g.body.yaw==.714,
                 "publish background surge and preserve camera");
         log<<"Async shoreline, cancel / resume and camera OK\n";
+#include "Pick.inl"
         g=scene(1635);
         paint();
         auto selected=app.focusMotor;

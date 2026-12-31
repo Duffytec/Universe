@@ -673,6 +673,7 @@ size_t Render::design(int k, const Game& g, size_t groups) {
 }
 void Render::init(const fs::path& assets, const Catalog& catalog, const std::function<void(int)>& progress) {
     fs::path path = assets / "shaders";
+    shaderPath = path;
     // Finish the weather tables before requesting the home sky so the
     // shader compiler has at most one other CPU job to contend with.
     const auto policy = std::thread::hardware_concurrency() >= 4 ? std::launch::async | std::launch::deferred

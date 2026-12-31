@@ -486,6 +486,9 @@ struct Render {
     void init(const fs::path& assets, const Catalog& catalog, const std::function<void(int)>& progress);
     void begin();
     void finish();
+    // Built lazily, on the first explicit vehicle selection.
+    Program pickProgram;
+    fs::path shaderPath;
     void repeatSurface(const Game&, int w, int h);
     void draw(const Game& g, int width, int height, const Pilot* camera = nullptr, bool still = false);
     void geometry(const Game& g, const View& v, int pass);
