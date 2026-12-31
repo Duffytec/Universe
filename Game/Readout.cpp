@@ -267,7 +267,7 @@ void Hud::legend(const Game& g, const Display& ui, double y) {
         s = "W 撑杖    S 制动    A D 压刃    Shift 收身    空格 起跳    G 卸板";
     else if (g.swim.wet > .32)
         s = "WASD 划水    空格 上浮    Ctrl 下潜    Shift 加速    R 回收";
-    else if (g.onMoon())
+    else if (g.onRock())
         s = "WASD 移动    空格 跳跃    C 月球车    M 地图";
     else if (g.alpine)
         s = "1 雪脊    2 中站    3 主峰    G 滑雪    P 返回";

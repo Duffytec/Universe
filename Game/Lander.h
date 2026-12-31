@@ -19,7 +19,7 @@ struct Lander {
     int warp = 0;
     Program program = Hand;
     Leg leg = Approach;
-    bool landed = false, seated = false, crash = false;
+    bool landed = false, seated = false, crash = false, mars = false;
     V anchor{1., 0., 0.}, target{};
     double ridge = 0.;
     // A folded buggy belongs to this lander only. Surface positions are

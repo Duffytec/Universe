@@ -315,7 +315,7 @@ Game::Rack Game::rackFor(const std::vector<Piece>& parts) const {
 }
 void Game::placeRig(std::vector<Piece>& parts, const Rack& rack) const {
     int site = this->site();
-    V anchor = rack.deck + V(0., lunarCabin(), onMoon() ? 0. : -.094);
+    V anchor = rack.deck + V(0., lunarCabin(), onRock() ? 0. : -.094);
     for (auto& p : parts) {
         if (p.root())
             continue;

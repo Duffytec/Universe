@@ -418,7 +418,7 @@ Game scene(int n) {
             g.changeSkis(false);
             g.command(Command::Car);
         }
-        if (g.onMoon())
+        if (g.onRock())
             g.lunarSurvey = scanTime;
         else
             g.satellites[g.system] = scanTime;
@@ -1540,7 +1540,7 @@ Game scene(int n) {
             Control c;
             c.wait = true;
             double goal = n == 407 ? 30000. : n == 408 ? 1300. : n == 409 ? 38. : n == 410 ? 8. : -1.;
-            for (int i = 0; i < 18000 && g.landingMoon() && !g.luna.crash && g.luna.radar.clearance > goal; i++)
+            for (int i = 0; i < 18000 && g.landingRock() && !g.luna.crash && g.luna.radar.clearance > goal; i++)
                 g.step(c);
         }
         if (n == 412 || n == 413) {
@@ -1572,7 +1572,7 @@ Game scene(int n) {
             g.command(Command::Pilot);
             Control c;
             c.wait = true;
-            for (int i = 0; i < 3000 && g.landingMoon() &&
+            for (int i = 0; i < 3000 && g.landingRock() &&
                             g.luna.time < (n == 417   ? 8.
                                            : n == 418 ? 42.
                                                       : 173.);
@@ -2361,7 +2361,7 @@ Game scene(int n) {
         } else if (n < 846) {
             g = Game();
             g.moonTrial();
-            if (!g.orbitMoon())
+            if (!g.exitLander())
                 throw std::runtime_error("lunar imager");
         } else {
             g = scene(14);
@@ -4664,7 +4664,7 @@ struct Controller {
         }
         if (ui.map) {
             int layer = ui.layer(game);
-            if (game.onMoon()) {
+            if (game.onRock()) {
                 if (k == GLFW_KEY_J && ui.scoutMap(game))
                     toggleScout(true);
                 else if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_M)
@@ -5161,7 +5161,7 @@ struct Controller {
             game.changeSkis(true, k - GLFW_KEY_1);
             return;
         }
-        if (ui.lunarPractice && game.onMoon() && k >= GLFW_KEY_1 && k <= GLFW_KEY_3) {
+        if (ui.lunarPractice && game.onRock() && k >= GLFW_KEY_1 && k <= GLFW_KEY_3) {
             seat(false);
             game.moonPractice(k - GLFW_KEY_1);
             return;
@@ -5178,7 +5178,7 @@ struct Controller {
                 if (game.lowFlight())
                     game.say("上升到 1200 m 接入停泊轨道");
                 else
-                    game.orbitMoon();
+                    game.exitLander();
                 return;
             }
             if (k == GLFW_KEY_G) {
@@ -5199,11 +5199,11 @@ struct Controller {
             }
         }
         if (k == GLFW_KEY_L && (game.deep() || game.phase == Phase::Space) && !game.system) {
-            if (!game.descendMoon() && !game.flight.lunar)
+            if (!game.descendRock() && !game.flight.lunar)
                 game.say("进入月球引力区后可切换下降引擎");
             return;
         }
-        if (game.onMoon() &&
+        if (game.onRock() &&
             (k == GLFW_KEY_I || k == GLFW_KEY_U || k == GLFW_KEY_P || k == GLFW_KEY_J || k == GLFW_KEY_L)) {
             game.say("月球车   C     取样   K     登船   E");
             return;
@@ -5582,7 +5582,7 @@ struct Controller {
                 game.command(Command::Pilot);
             break;
         case GLFW_KEY_G:
-            if (game.mode == Mode::Car && !game.onMoon()) {
+            if (game.mode == Mode::Car && !game.onRock()) {
                 ui.comfort = !ui.comfort;
                 game.say(ui.comfort ? "舒适响应    G 切换" : "直接响应    G 切换");
             } else if (game.mode == Mode::Drone) {
@@ -5663,7 +5663,7 @@ struct Controller {
                 ui.drag = false;
                 ui.wheel = 0.;
                 double x = ui.pointerX * ui.canvasX, y = ui.pointerY * ui.canvasY;
-                if (game.onMoon()) {
+                if (game.onRock()) {
                     double a = (x - ui.canvasX * .5) / ui.moonScale(),
                            b = (y - ui.canvasY * .5) / ui.moonScale();
                     double r = 1. - a * a - b * b;
@@ -5872,7 +5872,7 @@ struct Controller {
                     else if (ui.layer(game) == 7)
                         ui.pickTime();
                     else if (!game.orbit() &&
-                             (game.onMoon() || ui.layer(game) == 1 || ui.layer(game) == 0 ||
+                             (game.onRock() || ui.layer(game) == 1 || ui.layer(game) == 0 ||
                               (ui.layer(game) == 5 && ui.siteKnown(game))) &&
                              (dx || dy))
                         ui.slideChart(game, -dx * ui.canvasX / ui.canvasY, -dy);
@@ -6279,7 +6279,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
                 if (app.ui.layer(app.game) == 7)
                     app.ui.fraction = saturate(app.ui.fraction + dt * in.turn * .23);
                 else if (!app.game.orbit() &&
-                         (app.game.onMoon() || app.ui.layer(app.game) == 1 || app.ui.layer(app.game) == 0 ||
+                         (app.game.onRock() || app.ui.layer(app.game) == 1 || app.ui.layer(app.game) == 0 ||
                           (app.ui.layer(app.game) == 5 && app.ui.siteKnown(app.game)))) {
                     if (in.turn || in.tilt)
                         app.ui.slideChart(app.game, dt * in.turn * .57, -dt * in.tilt * .57);
@@ -6429,7 +6429,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         if (isStreetMap(n))
             streetMapView(ui, g, n);
         tourScene(ui, g, n);
-        if (g.onMoon()) {
+        if (g.onRock()) {
             r.moonMesh.prepare(true, true);
             r.lunarTiles.update(true, true);
             ui.zoom = n == 435 ? 1.51 : n == 438 ? 4.11 : 1.;
@@ -6515,7 +6515,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
                 ui.hangar.spin = unitTime * 2. * pi;
             else if (ui.curve.active)
                 ui.curve.index = int(unitTime * TurnProgram::count);
-            else if (g.onMoon() && !ui.map) {
+            else if (g.onRock() && !ui.map) {
                 Control in;
                 if (g.luna.landed) {
                     in.move = g.mode == Mode::Car ? .756 : n == 413 ? -.768 : 0.;
@@ -7846,10 +7846,10 @@ int main(int argc, char** argv) {
                         ui.map = i == 1657 || i == 1659;
                         if (ui.map) {
                             ui.resetView(g);
-                            ui.alternate = !g.onMoon();
-                            ui.zoom = g.onMoon() ? 3.04 : 2.78;
+                            ui.alternate = !g.onRock();
+                            ui.zoom = g.onRock() ? 3.04 : 2.78;
                             V focus = (goal + g.car.pos) * .5;
-                            auto q = g.onMoon() ? moonGeo(MoonGround(g.luna.anchor).normal(focus.x, focus.z))
+                            auto q = g.onRock() ? moonGeo(MoonGround(g.luna.anchor).normal(focus.x, focus.z))
                                                 : g.mapGeo(focus);
                             ui.angle = q.lon;
                             ui.incline = q.lat;
@@ -7922,9 +7922,9 @@ int main(int argc, char** argv) {
                     ui.automatic = false;
                     Adaptive{}.update(r.stats, ui);
                     r.begin();
-                    if (g.onMoon())
+                    if (g.onRock())
                         r.moonMesh.prepare(true, true);
-                    if (g.onMoon() || g.flight.lunar || i == 269)
+                    if (g.onRock() || g.flight.lunar || i == 269)
                         r.lunarTiles.update(true, true);
                     if (g.kit.panorama)
                         for (int step = 0; step < 4 && !r.sensor.frozen(g); ++step)

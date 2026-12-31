@@ -268,7 +268,7 @@ struct Display {
     bool preferencesDirty = false;
     bool screenFull = false, soundAvailable = true;
     int guideFor(const Game& g) const {
-        return g.onMoon()                    ? 6
+        return g.onRock()                    ? 6
                : g.powered() || g.entering() ? 3
                : g.deep() || g.transit()     ? 5
                : g.orbit()                   ? 4
@@ -344,7 +344,7 @@ struct Display {
     }
     double moonScale() const { return canvasY * .393 * (zoom <= 1. ? zoom : std::pow(zoom, 8.55)); }
     int layer(const Game& g) const {
-        if (g.onMoon())
+        if (g.onRock())
             return 10;
         if (planning)
             return 8;

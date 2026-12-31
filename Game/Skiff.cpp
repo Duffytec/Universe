@@ -13,7 +13,7 @@ void Game::waterTrial() {
 void Game::boardSkiff(int station) {
     auto* p = work.find(station);
     if (!p || p->order.product != JetPod || p->base < 0 || p->site != site() || mode != Mode::Foot ||
-        phase != Phase::Ground || onMoon() || site() > 1 || length(body.pos - p->p) > 5.3)
+        phase != Phase::Ground || onRock() || site() > 1 || length(body.pos - p->p) > 5.3)
         return;
     if (p->obstructed) {
         say("座位被挡住   /   I 调整安装点");

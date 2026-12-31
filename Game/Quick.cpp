@@ -21,7 +21,7 @@ void QuickWheel::start(const Game& g, const Display& ui, MotorTarget motor) {
     auto& slot = choices;
     // Keep instrument positions fixed across all ground vehicles.
     slot[0] = chart;
-    slot[1] = foot ? (g.onMoon() ? Option{GLFW_KEY_K, "取样", "采集月面样本"} : aircraft) : steering;
+    slot[1] = foot ? (g.onRock() ? Option{GLFW_KEY_K, "取样", "采集月面样本"} : aircraft) : steering;
     slot[2] = g.sailing() ? Option{GLFW_KEY_E, "离艇", "切换到步行或游泳"} : ride;
     slot[3] = camera;
     slot[4] = {GLFW_KEY_4, "环扫", "定格并采集一周"};
@@ -38,14 +38,14 @@ void QuickWheel::start(const Game& g, const Display& ui, MotorTarget motor) {
             slot[2] = {GLFW_KEY_F, g.quad.fpv ? "侦察镜头" : "固定广角", "切换飞行镜头"};
         slot[3] = {GLFW_KEY_Z, "飞行模式", Quad::label(Quad::Mode((int(g.quad.mode) + 1) % 3))};
     } else if (g.mode == Mode::Car) {
-        slot[7] = g.onMoon() ? Option{GLFW_KEY_B, "工作灯", g.moonBeacon ? "关闭车灯" : "开启车灯"}
+        slot[7] = g.onRock() ? Option{GLFW_KEY_B, "工作灯", g.moonBeacon ? "关闭车灯" : "开启车灯"}
                              : Option{GLFW_KEY_G, ui.comfort ? "直接响应" : "舒适响应", "切换驾驶响应"};
     } else if (g.alpine) {
         slot[7] = {GLFW_KEY_G, g.ski.on ? "收起雪板" : "穿上雪板", "切换滑行与步行"};
-    } else if (g.site() && !g.onMoon()) {
+    } else if (g.site() && !g.onRock()) {
         slot[2] = {GLFW_KEY_E, "互动", "使用附近设备"};
     }
-    if (foot && g.onMoon())
+    if (foot && g.onRock())
         slot[7] = {GLFW_KEY_B, "工作灯", g.moonBeacon ? "关闭照明" : "开启照明"};
     if (g.sensing()) {
         auto& k = g.kit;
@@ -217,7 +217,7 @@ void Hud::drawWheel(const Game& g, const Display& ui) {
                             : g.mode == Mode::Drone ? g.quad.spec().name
                             : g.sailing()           ? "双喷艇"
                             : g.roadSeat()          ? g.coachName()
-                            : g.mode == Mode::Car   ? (g.onMoon() ? "月球车" : "勘探车")
+                            : g.mode == Mode::Car   ? (g.onRock() ? "月球车" : "勘探车")
                             : g.ski.on              ? "滑雪"
                                                     : "步行";
         text(title, cx, cy, std::min(24., 171. * 22. / std::max(1., measure(title, 22.))), white, .5);

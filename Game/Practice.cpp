@@ -1264,7 +1264,7 @@ void startExercise(Game& g, Exercise e, unsigned visit, V* roadGoal) {
         return;
     case Exercise::Rover:
         g.moonPractice(2);
-        g.parkMoon();
+        g.parkRock();
         g.command(Command::Car);
         g.thirdPerson = true;
         g.panSurface = -.45;

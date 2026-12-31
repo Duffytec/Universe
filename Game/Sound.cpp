@@ -57,11 +57,11 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent, double
         air = .08 + (g.system == 1 ? .32 : .12) * saturate(g.velocity / .071);
         freq = std::sqrt(g.luna.nozzle) * 72.;
     }
-    if (g.onMoon()) {
+    if (g.onRock()) {
         // No surf or air rush in vacuum. The pilot hears vibration
         // conducted through the hull, drivetrain or suit.
         air = 0.;
-        if (g.landingMoon())
+        if (g.landingRock())
             freq = std::sqrt(g.luna.nozzle) * 72.;
         else if (g.mode == Mode::Car)
             freq = std::min(100., speed * 5.8);
@@ -69,7 +69,7 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent, double
             freq = 0.;
     }
     double slip = 0.;
-    if (g.mode == Mode::Car && !g.onMoon()) {
+    if (g.mode == Mode::Car && !g.onRock()) {
         const auto& d = g.motion;
         impact = std::max(impact, .49 * d.shock * d.shock);
         double surface = 0.;
@@ -107,7 +107,7 @@ void Mixer::fill(int16_t* samples, int count, const Game& g, bool silent, double
         tyre += .002 * (slip - tyre);
         double contact = tyre * (mid - .7 * low) + impact * (low * .64 + mid * .24 + sin(clock * 577) * .038) +
                          n * .135 * pow(impact, 7.);
-        if (g.onMoon())
+        if (g.onRock())
             contact *= .41;
         // Inside a pressure hull the pilot hears structural vibration, not an
         // exterior shock. The two damped modes have a smooth, phase-locked envelope.

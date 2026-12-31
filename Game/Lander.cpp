@@ -323,7 +323,7 @@ void Game::moonTrial(double altitude) {
     ship.pos = core + (moon.r + axes.local(n) * r) / orbitalScale(0);
     flight.velocity = axes.local(d) * sqrt(lunarMu / r);
     flight.valid = flight.lunar = true;
-    descendMoon();
+    descendRock();
 }
 void Game::moonPractice(int preset) {
     // Called only by the title-screen training session. A reset never
@@ -347,7 +347,7 @@ void Game::moonPractice(int preset) {
                     : "接地   /   下沉 1.35 m/s    空格 保持推重比");
 }
 
-bool Game::descendMoon() {
+bool Game::descendRock() {
     if (deep() && localOrbit().primary == moonGravity)
         resumeOrbit();
     if (phase != Phase::Space || !flight.valid || !flight.lunar)
@@ -380,7 +380,7 @@ bool Game::descendMoon() {
     return true;
 }
 void Game::syncLander() {
-    if (!landingMoon())
+    if (!landingRock())
         return;
     auto& a = luna.radar;
     if (!luna.seated)
@@ -389,8 +389,8 @@ void Game::syncLander() {
     velocity = length(luna.p.v);
     flight.attitude = luna.attitude();
 }
-bool Game::orbitMoon() {
-    if (!landingMoon() || luna.crash || luna.seated)
+bool Game::exitLander() {
+    if (!landingRock() || luna.crash || luna.seated)
         return false;
     if (!luna.safe() && length(luna.p.r) < lunarBoundary - 1.) {
         say("抬高近月点到 11 km 以上再切换");
@@ -436,7 +436,7 @@ void Game::landerControl(Lander::Program which) {
                                       : "手动接管   /   X 关机");
 }
 void Game::retryTouchdown() {
-    if (!landingMoon() || !luna.crash)
+    if (!landingRock() || !luna.crash)
         return;
     auto old = moonFrame(luna.epoch);
     auto now = moonFrame(earth);
@@ -453,7 +453,7 @@ void Game::retryTouchdown() {
     syncLander();
     say("已恢复本次点火前状态");
 }
-void Game::approachMoon(const Control& in, double dt) {
+void Game::approachRock(const Control& in, double dt) {
     auto& l = luna;
     flash = std::max(0., flash - dt);
     toastTime = std::max(0., toastTime - dt);
@@ -497,17 +497,17 @@ void Game::approachMoon(const Control& in, double dt) {
                 syncLander();
                 return;
             }
-            parkMoon();
+            parkRock();
             return;
         }
         if (length(l.p.r) >= lunarBoundary - 1.) {
-            orbitMoon();
+            exitLander();
             return;
         }
         if (l.program == Lander::Guide && l.leg == Lander::Insert && std::abs(r.speed.y) < .16 && l.safe()) {
             auto e = elements(l.p, lunarMu);
             if (e.closed && e.eccentricity < .00019) {
-                orbitMoon();
+                exitLander();
                 return;
             }
         }
@@ -517,7 +517,7 @@ void Game::approachMoon(const Control& in, double dt) {
 } // namespace tide
 
 namespace tide {
-void Game::parkMoon() {
+void Game::parkRock() {
     auto& l = luna;
     auto& r = l.radar;
     lookDown = l.seated = false;
@@ -548,7 +548,7 @@ void Game::parkMoon() {
     snowField.clear();
     say("接地   /   C 月球车   K 取样   E 登船");
 }
-void Game::exploreMoon(const Control& in, double dt) {
+void Game::exploreRock(const Control& in, double dt) {
     if (factory)
         return;
     auto& l = luna;
@@ -564,7 +564,7 @@ void Game::exploreMoon(const Control& in, double dt) {
     if (!freeDrive)
         charge = std::max(0., charge - dt * (in.sprint ? .29 : .132));
     if (charge <= 0.) {
-        boardMoon(Command::Recall);
+        boardRock(Command::Recall);
         return;
     }
     V start = body.pos, old = car.pos;
@@ -609,20 +609,20 @@ void Game::exploreMoon(const Control& in, double dt) {
     }
     snowStep(start, old, dt);
 }
-void Game::boardMoon(Command c) {
+void Game::boardRock(Command c) {
     auto& l = luna;
     if (c == Command::Battery) {
         moonBeacon = !moonBeacon;
         say(moonBeacon ? "工作灯已开启" : "工作灯已关闭");
         return;
     }
-    if (landingMoon()) {
+    if (landingRock()) {
         if (c == Command::Recall) {
             if (l.seated && !l.crash) {
                 if (l.nozzle > .0001 || l.throttle > .0001)
                     say("关机后才能离座   X");
                 else
-                    parkMoon();
+                    parkRock();
             } else
                 retryTouchdown();
         }

@@ -718,7 +718,7 @@ void Display::frameRoute(const Game& g) {
     }
 }
 void Display::slideChart(const Game& g, double dx, double dy) {
-    if (g.onMoon()) {
+    if (g.onRock()) {
         double factor = canvasY / moonScale();
         angle = wrap(angle + dx * factor / std::max(.0001, cos(incline)));
         incline = std::clamp(incline - dy * factor, -pi * .5 + 1.e-6, pi * .5 - 1.e-6);
@@ -765,7 +765,7 @@ void Display::updateChart(const Game& g, double dt) {
     zoomChart(g, delta);
 }
 void Display::zoomChart(const Game& g, double steps) {
-    if (g.onMoon()) {
+    if (g.onRock()) {
         zoom = std::clamp(zoom * exp(.071 * steps), .72, 4.22);
         return;
     }
@@ -1627,7 +1627,7 @@ void Hud::lunarMap(const Game& g, const Display& u) {
         if (flat(a, g.car.pos) / step > 57.)
             name(land.normal(g.car.pos.x, g.car.pos.z), "月球车", mint, 25.);
     }
-    name(actor, g.landingMoon() ? "星下点" : "当前位置", gold, 25.);
+    name(actor, g.landingRock() ? "星下点" : "当前位置", gold, 25.);
     marker(42., 40., 9., mint);
     text("月球", 65., 38., 21., paper);
     text(f("%.4f° %c    %.4f° %c", fabs(u.incline) * 180. / pi, u.incline >= 0. ? 'N' : 'S',

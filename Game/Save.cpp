@@ -38,7 +38,7 @@ bool Game::save(const fs::path& path, bool verify) const {
       << ' ' << entrySpeed << '\n'
       << cruisePos.x << ' ' << cruisePos.y << ' ' << cruisePos.z << '\n';
     f << "LUNA " << luna.landed << " " << lunarSurvey << "\n";
-    if (onMoon())
+    if (onRock())
         luna.save(f);
     for (auto i : flight.kit.pick)
         f << i << " ";
@@ -565,11 +565,11 @@ bool Game::load(const fs::path& path) {
         g.external = true;
         g.syncVertical();
     }
-    if (g.onMoon()) {
+    if (g.onRock()) {
         if (g.flight.valid || g.flight.plan.count || g.work.pilot || g.ski.on || g.outpost() ||
             g.luna.fuel > g.flight.kit.capacity() + 1.e-6 || g.flight.propellant > g.luna.fuel + 1.e-6)
             return false;
-        if (g.landingMoon()) {
+        if (g.landingRock()) {
             g.external = true;
             g.syncLander();
         }
@@ -594,7 +594,7 @@ bool Game::load(const fs::path& path) {
         g.flight.cargo = std::max(cargo, g.flight.cargo);
     }
     if (g.sailing()) {
-        if (g.onMoon() || g.ski.on || g.phase != Phase::Ground || g.factory || !g.helmPod())
+        if (g.onRock() || g.ski.on || g.phase != Phase::Ground || g.factory || !g.helmPod())
             return false;
         g.rideSkiff();
         if (g.helmPod()->obstructed)

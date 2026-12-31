@@ -599,7 +599,7 @@ Probe skiffMotion(Game& g, const Sea& sea, Piece& hull, const Control& keys, dou
 }
 } // namespace
 V Game::localLight() const {
-    if (onMoon())
+    if (onRock())
         return moonTangent(luna.anchor).local(moonFrame(earth).local(unit(-positionOf(moonId, earth))));
     if (system == 2 && !orbit())
         return surveyTangent(skyLocation()).local(redDwarf);
@@ -621,7 +621,7 @@ double Game::panelFlux(const Piece& p, V light) const {
     return power * smooth(light.y / .09) * (.21 + .79 * exposure);
 }
 double Game::waterAt(V p) const {
-    if (onMoon())
+    if (onRock())
         return -1.e7;
     return Sea(*this).level(p.x, p.z);
 }

@@ -347,7 +347,7 @@ struct Game {
     } rack;
     Rack rackFor(const std::vector<Piece>& parts) const;
     void placeRig(std::vector<Piece>& parts, const Rack& r) const;
-    double hullYaw() const { return onMoon() ? luna.heading : system ? approach.yaw : 0.; }
+    double hullYaw() const { return onRock() ? luna.heading : system ? approach.yaw : 0.; }
     bool hullBlocks(V v, double margin) const;
     void attach();
     void collect();
@@ -371,9 +371,9 @@ struct Game {
     Lander luna;
     bool moonBeacon = true;
     double lunarCabin() const { return flight.kit.body().span.y * .5 + .04; }
-    bool landingMoon() const { return phase == Phase::Lander; }
+    bool landingRock() const { return phase == Phase::Lander; }
     bool lowFlight() const { return phase == Phase::Vertical; }
-    bool onThrusters() const { return landingMoon() || lowFlight(); }
+    bool onThrusters() const { return landingRock() || lowFlight(); }
     // Non-lunar powered flight in the local surface frame, SI units.
     // The moon and low-altitude modes share the same four-axis cockpit.
     struct Approach {
@@ -406,21 +406,24 @@ struct Game {
     void finishVertical();
     V landingGround(V p, double yaw, double& grade, bool& unstable) const;
     void parkVertical();
-    bool onMoon() const { return landingMoon() || luna.landed; }
+    bool onRock() const { return landingRock() || luna.landed; }
+    bool onMoon() const { return onRock() && !luna.mars; }
+    bool landingMoon() const { return landingRock() && !luna.mars; }
+    bool onMars() const { return onRock() && luna.mars; }
     void moonTrial(double altitude = 100.);
     void moonPractice(int preset);
-    void parkMoon();
-    bool descendMoon();
-    bool orbitMoon();
+    void parkRock();
+    bool descendRock();
+    bool exitLander();
     void syncLander();
-    void approachMoon(const Control&, double dt);
-    void exploreMoon(const Control&, double dt);
-    void boardMoon(Command);
+    void approachRock(const Control&, double dt);
+    void exploreRock(const Control&, double dt);
+    void boardRock(Command);
     void landerControl(Lander::Program);
     void retryTouchdown();
     V earthPad = pads[0];
-    V pad() const { return onMoon() ? V{} : system ? approach.parking : earthPad; }
-    bool outpost() const { return !onMoon() && !system && flat(earthPad, pads[0]) > 1.; }
+    V pad() const { return onRock() ? V{} : system ? approach.parking : earthPad; }
+    bool outpost() const { return !onRock() && !system && flat(earthPad, pads[0]) > 1.; }
     bool entering() const { return phase == Phase::Entry; }
     void planReturn();
     void startEntry(KeplerState);
@@ -602,9 +605,9 @@ struct Game {
     // A planet keeps orbiting while the player is travelling elsewhere.
     double nightTime() const { return earth / nightRatio; }
     Tide ocean() const { return tideAt(nightTime()); }
-    int site() const { return onMoon() ? 4 : alpine ? 3 : system; }
+    int site() const { return onRock() ? 4 : alpine ? 3 : system; }
     bool streaming() const { return site() == 0 || site() == 2 || site() == 3; }
-    bool mapped() const { return ((onMoon() || flight.lunar) ? lunarSurvey : satellites[system]) >= scanTime; }
+    bool mapped() const { return ((onRock() || flight.lunar) ? lunarSurvey : satellites[system]) >= scanTime; }
     bool transit() const { return phase == Phase::Transit; }
     bool deep() const { return phase == Phase::Cruise; }
     Passage passage;
@@ -667,8 +670,8 @@ struct Game {
     Geo location() const {
         if (powered())
             return launch.port().place;
-        if (onMoon())
-            return moonGeo(landingMoon() ? luna.radar.normal
+        if (onRock())
+            return moonGeo(landingRock() ? luna.radar.normal
                                          : MoonGround(luna.anchor).normal(active().pos.x, active().pos.z));
         return mapGeo(phase == Phase::Ground ? active().pos : (entering() || lowFlight()) ? ship.pos : initial);
     }
@@ -747,7 +750,7 @@ struct Game {
     }
     const char* coachName() const;
     V driverEye() const;
-    bool roadSeat() const { return mode == Mode::Car && !work.pilot && !system && !onMoon(); }
+    bool roadSeat() const { return mode == Mode::Car && !work.pilot && !system && !onRock(); }
     bool cycling() const { return !work.pilot && !luna.landed && traffic.fleet.current.bicycle(); }
     void changeCoach(int delta);
     double wheelAngle = 0., wheelSpin = 0., turnRate = 0., lateralG = 0., longG = 0., roadPitch = 0.,

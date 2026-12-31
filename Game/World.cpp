@@ -405,7 +405,7 @@ double Game::ratio() const {
     return gravity(system) * gammaOf(beta());
 }
 Goal Game::goal() const {
-    if (onMoon())
+    if (onRock())
         return {Target::Ship, {}, "月球着陆器"};
     if (alpine)
         return {Target::None, {}, "雪岭"};
@@ -468,7 +468,7 @@ Goal Game::goal() const {
     return {Target::Station, fabricator, "制造台"};
 }
 Goal Game::interact() const {
-    if (onMoon())
+    if (onRock())
         return mode == Mode::Foot && flat(body.pos, V{}) < 6.8 ? Goal{Target::Ship, {}, "月球着陆器"}
                                                                : Goal{Target::None, {}, ""};
     Goal result{Target::None, {}, ""};
@@ -616,7 +616,7 @@ void Game::setFreeDrive(bool enabled) {
         }
         if (auto* pod = work.find(work.skipper))
             pod->drive.energy = 1.;
-    } else if (phase == Phase::Ground && !system && !onMoon()) {
+    } else if (phase == Phase::Ground && !system && !onRock()) {
         // A personal vehicle borrowed before the first craft unlock must
         // disconnect at the ski station as well as on the main world map.
         if (mode == Mode::Drone && stage < 2)
@@ -662,7 +662,7 @@ void Game::command(Command c) {
             return;
         }
     }
-    if (c == Command::Satellite && (onMoon() || flight.lunar)) {
+    if (c == Command::Satellite && (onRock() || flight.lunar)) {
         if (lunarSurvey < 0.) {
             sendSurvey(moonGravity);
         } else
@@ -673,8 +673,8 @@ void Game::command(Command c) {
         verticalCommand(c);
         return;
     }
-    if (onMoon()) {
-        boardMoon(c);
+    if (onRock()) {
+        boardRock(c);
         return;
     }
     if (entering()) {
@@ -1095,8 +1095,8 @@ bool Game::hullBlocks(V v, double margin) const {
     V rel{d.Dot(right(yaw)), d.y, -d.Dot(forward(yaw))};
     const auto& kit = flight.kit;
     if (!kit.imported())
-        return inside({{}, onMoon() ? V(2.07, 0., 3.12) : V(2., 0., 3.2)}, rel, margin);
-    rel.z += onMoon() ? 0. : .094;
+        return inside({{}, onRock() ? V(2.07, 0., 3.12) : V(2., 0., 3.2)}, rel, margin);
+    rel.z += onRock() ? 0. : .094;
     double width = kit.body().span.x * .5 + .102;
     if (kit.orbiter()) {
         // A tapered footprint for the nose, delta wing and engine pod.
@@ -1285,12 +1285,12 @@ void Game::step(const Control& in, double dt) {
             touchdownHold = true;
         return;
     }
-    if (landingMoon()) {
-        approachMoon(in, dt);
+    if (landingRock()) {
+        approachRock(in, dt);
         return;
     }
     if (luna.landed) {
-        exploreMoon(in, dt);
+        exploreRock(in, dt);
         return;
     }
     if (entering()) {

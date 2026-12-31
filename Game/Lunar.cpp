@@ -392,7 +392,7 @@ bool Game::applyPatch(KeplerState p) {
     velocity = length(p.v);
     if (length(p.r) <= bodies[moonId].radiusKm + lunarFloor + 1.) {
         flight.plan.reset();
-        descendMoon();
+        descendRock();
     }
     return true;
 }

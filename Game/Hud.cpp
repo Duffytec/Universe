@@ -242,7 +242,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
         drawField(g, v, ui, stats);
         return;
     }
-    if (g.onMoon() || g.lowFlight()) {
+    if (g.onRock() || g.lowFlight()) {
         lunarDeck(g, v, ui);
         return;
     }
@@ -640,7 +640,7 @@ void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats&
 void Hud::drawMap(const Game& g, const Catalog& c, const Display& d) {
     if (g.system == 1)
         engine->loadSky(1, true);
-    if (g.onMoon()) {
+    if (g.onRock()) {
         lunarMap(g, d);
         return;
     }

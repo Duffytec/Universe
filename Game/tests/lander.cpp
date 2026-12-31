@@ -90,7 +90,7 @@ void roundTrip(int n) {
     for (int k = 0; k < 50000 && g.flight.plan.armed; k++)
         g.step({});
     std::cout << "LOI available " << g.flight.budget(g.boost) << " m/s ";
-    check(g.descendMoon() && fly(g, false), "descent");
+    check(g.descendRock() && fly(g, false), "descent");
     std::cout << "surface available " << g.flight.budget(g.boost) << " m/s ";
     g.command(Command::Collect);
     g.command(Command::Use);
@@ -132,8 +132,8 @@ void hand() {
     Game g;
     g.moonTrial();
     auto launch = g.luna.p;
-    check(g.orbitMoon(), "abort to orbit");
-    check(g.descendMoon() && length(launch.r - g.luna.p.r) < .000001 && length(launch.v - g.luna.p.v) < 1.e-9,
+    check(g.exitLander(), "abort to orbit");
+    check(g.descendRock() && length(launch.r - g.luna.p.r) < .000001 && length(launch.v - g.luna.p.v) < 1.e-9,
           "resume descent without state jump");
     checkSave(g);
     Control control;

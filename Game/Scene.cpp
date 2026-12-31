@@ -4536,7 +4536,7 @@ void Scene::update(const Game& g, bool exterior) {
     moving.origin = g.streaming() ? V(round(eye.x / 4096.) * 4096., 0., round(eye.z / 4096.) * 4096.) : V{};
     for (auto& l : moving)
         l.clear();
-    if (g.onMoon()) {
+    if (g.onRock()) {
         if (g.luna.landed) {
             if (flat(eye, {}) < 500.) {
                 Model hull(moving, {0., g.lunarCabin(), 0.}, g.luna.heading);
@@ -5074,7 +5074,7 @@ void Scene::vehicleView(const Game& g) {
             m.rod(Z * 1.962, Z * 3.151, 1.391, ink);
     }
     hull(crew);
-    if (g.phase == Phase::Space || g.landingMoon())
+    if (g.phase == Phase::Space || g.landingRock())
         surveyor(crew, g);
     if (g.entering() && g.descent.canopy > .002) {
         // Each of the three reefing canopies shares one curved cloth panel.

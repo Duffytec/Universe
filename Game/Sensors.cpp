@@ -13,7 +13,7 @@ void bindSensor(int slot, GLuint tex) {
     glBindTexture(GL_TEXTURE_2D, tex);
 }
 void optics(const Program& pr, const Game& g, const View& v) {
-    pr.set("lunarProjection", int(g.onMoon()));
+    pr.set("lunarProjection", int(g.onRock()));
     pr.set("rayHeight", V{v.x.y * v.sx, v.y.y * v.sy, v.z.y});
     pr.set("seaDrop", float(g.site() == 0 ? v.pos.y + 2. : g.site() == 1 ? v.pos.y - g.ocean().height : -1.));
 }

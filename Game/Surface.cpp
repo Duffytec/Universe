@@ -287,7 +287,7 @@ const Scenery& siteScenery(int site) {
     return coast;
 }
 double Game::floorAt(V p) const {
-    if (onMoon())
+    if (onRock())
         return MoonGround(luna.anchor).floor(p.x, p.z);
     if (!site()) {
         if (p.x < -7. && p.x >= -22. && fabs(p.z - 16.) <= 2. &&
@@ -432,7 +432,7 @@ void Game::releaseSurvey() {
     say(drop.primary == moonGravity ? "月面测绘已启动   /   M 查看覆盖" : "测绘卫星已释放   /   M 查看覆盖");
 }
 bool Game::surveyPosition(V& relative) const {
-    if (!drop.primary || (onMoon() ? moonGravity : attractor()) != drop.primary)
+    if (!drop.primary || (onRock() ? moonGravity : attractor()) != drop.primary)
         return false;
     if (drop.age < 0.) {
         relative = rack.deck + V(0., .458, -.17);
@@ -444,7 +444,7 @@ bool Game::surveyPosition(V& relative) const {
         const auto state = kepler(drop.seed, drop.age, gravityKm(drop.primary));
         relative = vessel().local((state.r - orbitState().r) * 1000.);
     } else {
-        if (phase != Phase::Ground && !landingMoon())
+        if (phase != Phase::Ground && !landingRock())
             return false;
         // Short launch assist for the miniature surface probe. The 18 s
         // survey is compressed independently of the local flight clocks.

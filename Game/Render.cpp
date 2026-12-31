@@ -1782,7 +1782,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                     glUniform4fv(pos, footprints * 2, contacts);
             }
             pr.set("world", g.site());
-            if (g.onMoon() && pass == 0)
+            if (g.onRock() && pass == 0)
                 lunarLamps(pr, g, shift);
             if (pr.uniforms.count("subsea"))
                 pr.set("subsea", int(pass == 0 && eyeDepth > .035 && !g.site()));
@@ -2395,7 +2395,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         shade.resize(dim, dim, true);
         lastSystem = -1;
     }
-    double level = (g.onMoon() || g.lowFlight())          ? 0.
+    double level = (g.onRock() || g.lowFlight())          ? 0.
                    : g.entering()                         ? smooth((g.descent.clearance - 105.) / 610.)
                    : g.powered()                          ? smooth((g.launch.altitude() - .08) / .65)
                    : (!g.orbit() && g.mode == Mode::Ship) ? smooth((v.pos.y - 160) / 4800.)
@@ -2424,14 +2424,14 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         earth.y = inertial.y;
         earth.z = inertial.z;
     }
-    if (g.onMoon()) {
+    if (g.onRock()) {
         auto rot = moonFrame(g.earth);
         auto local = moonTangent(g.luna.anchor);
         earth.x = rot.global(local.x);
         earth.y = rot.global(local.y);
         earth.z = rot.global(local.z);
     }
-    V localSun = g.onMoon() ? g.localLight() : earthView ? earth.local(unit(-positionOf(3, g.earth))) : V{};
+    V localSun = g.onRock() ? g.localLight() : earthView ? earth.local(unit(-positionOf(3, g.earth))) : V{};
     groundLight = g.system ? g.localLight() : localSun;
     weather = ground && g.site() == 0 ? planets.cloudsAbove.site(v.pos, g.earth) : Weather{};
     Tide tide = g.system == 1 ? g.ocean() : Tide{};
@@ -2450,7 +2450,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
                             portDeck(v.pos.x, v.pos.z);
     if (queryWater)
         mirrored = waterfront.needed(v, w, h);
-    bool lunarDraw = g.onMoon() && v.pos.y < 240000.;
+    bool lunarDraw = g.onRock() && v.pos.y < 240000.;
     moonMesh.prepare(lunarDraw || (g.flight.lunar && length(g.orbitState().r) < 6000.),
                      lunarDraw && v.pos.y < 18000.);
     if (ground) {
@@ -2531,7 +2531,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         // does not sample the depth texture until it has been refreshed.
         checkpoint(4);
         const V shadowTarget = g.padStack() ? g.ship.pos + V(0., 27., 0.) : v.pos;
-        if ((!g.system && groundLight.y <= -.151) || (g.onMoon() && v.pos.y > 254.))
+        if ((!g.system && groundLight.y <= -.151) || (g.onRock() && v.pos.y > 254.))
             lastSystem = -1;
         else if (lastSystem != g.site() || length(lightCenter - shadowTarget) > 14 ||
                  std::abs(g.proper - lastShadow) > .08) {
@@ -2592,7 +2592,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     bindRays(g.system == 1 && g.deep() ? nullOrbits : tex[3]);
     // Water reflections and the orbital optical finder are mutually exclusive.
     sample(4, mirrored                                                   ? reflection.tex
-              : (g.onMoon() || (g.orbit() && !g.system && !g.transit())) ? tex[6]
+              : (g.onRock() || (g.orbit() && !g.system && !g.transit())) ? tex[6]
                                                                          : 0);
     sample(5, tex[4]);
     sample(6, tex[5]);
@@ -2605,7 +2605,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         (g.flight.lunar || ((g.ship.pos - core).GetSquaredLength() > 1.6e8 &&
                             length(moonOffset(g.earth) - earth.global((g.ship.pos - core) * orbitalScale(0))) <
                                 (lunarTiles.handle ? 182000. : 156000.)));
-    bool detail = lunarTiles.update(nearby || g.onMoon());
+    bool detail = lunarTiles.update(nearby || g.onRock());
     glActiveTexture(GL_TEXTURE15);
     glBindTexture(GL_TEXTURE_2D_ARRAY, detail ? lunarTiles.handle : overflight);
     glActiveTexture(GL_TEXTURE0);
@@ -2780,7 +2780,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
                       : g.orbit() ? (v.pos - core) * (bodies[3].radiusKm / radius)
                                   : V(0, bodies[3].radiusKm + v.pos.y * .001, 0);
             V offset = moonOffset(g.earth);
-            if (g.onMoon()) {
+            if (g.onRock()) {
                 V radial = v.pos + V(0., seleneM + moonHeight(g.luna.anchor), 0.);
                 eyeKm = earth.local(offset) + radial * .001;
                 sky.set("earthDisc", -eyeKm / orbitalScale(0));
@@ -2836,9 +2836,9 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     const V beta = g.course() * g.beta();
     sky.set("boostVelocity", beta);
     sky.set("wideFinder", int(v.spherical));
-    if (!g.system && !g.transit() && (!ground || level > .001 || g.entering() || g.onMoon())) {
+    if (!g.system && !g.transit() && (!ground || level > .001 || g.entering() || g.onRock())) {
         V eyeKm = ((g.orbit() ? v.pos : localCamera) - core) * orbitalScale(0);
-        if (g.onMoon())
+        if (g.onRock())
             eyeKm = earth.local(moonOffset(g.earth)) +
                     (v.pos + V(0., seleneM + moonHeight(g.luna.anchor), 0.)) * .001;
         auto m = meterSun(g, earth, eyeKm, v.x, v.y, v.z, v.sx, v.sy, beta);

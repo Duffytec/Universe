@@ -14,7 +14,7 @@ using palette::white;
 using Color = Hud::Color;
 
 std::string lastPlace(const Game& g) {
-    const char* location = g.onMoon()       ? "月面"
+    const char* location = g.onRock()       ? "月面"
                            : g.entering()   ? "大气再入"
                            : g.powered()    ? "发射场"
                            : g.transit()    ? "虫洞内部"

@@ -183,7 +183,7 @@ struct Render {
         Program& screen(const Game& g) {
             return programs[g.transit()                 ? Tunnel
                             : g.deep()                  ? Cruise
-                            : (g.orbit() || g.onMoon()) ? Orbit
+                            : (g.orbit() || g.onRock()) ? Orbit
                             : g.system == 1             ? Night
                             : g.system == 2             ? Red
                                                         : Earth];

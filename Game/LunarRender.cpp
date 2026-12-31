@@ -71,7 +71,7 @@ void anchorElevation(const Program& pr, V n) {
 }
 void lunarLamps(const Program& pr, const Game& g, V shift) {
     V origin, axis, filter, fire{0., -1.e6, 0.};
-    if (g.landingMoon()) {
+    if (g.landingRock()) {
         auto q = g.vessel();
         origin = g.ship.pos + V(0., g.lunarCabin(), 0.);
         axis = q.turn({0., -.957826285, -.287347885});

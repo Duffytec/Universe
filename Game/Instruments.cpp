@@ -28,7 +28,7 @@ void Hud::edgeLights(double hi, double lo) {
 void Hud::drawCompass(const Game& g, const View& v, bool regional) {
     double x = width * .5;
     double d = azimuth(v.z);
-    if (!g.orbit() && !g.system && !g.onMoon())
+    if (!g.orbit() && !g.system && !g.onRock())
         d -= g.alpine ? gridNorth(valleyOrigin() + v.pos) : regional ? gridNorth(v.pos) : gridAngle;
     double deg = fmod(d * 180. / pi + 1080., 360.);
     // Azimuth graduations scroll beneath a fixed line of sight.
@@ -64,7 +64,7 @@ void Hud::clockPanel(const Game& g, const Display& ui) {
     // piloting a drone on Night Sea, keep the two clocks below the battery.
     if (!ship && g.mode == Mode::Car)
         return;
-    if (g.system == 0 && !ship && !g.onMoon()) {
+    if (g.system == 0 && !ship && !g.onRock()) {
         int minutes = int(std::fmod(g.earth + (31.5 + g.location().lon * 12. / pi) * 3600., 86400.) / 60.);
         double y = g.mode == Mode::Drone || g.sailing() ? 111. : 55.;
         ribbon(Symbol::Time, fmt("%02d:%02d", minutes / 60, minutes % 60), "当地时间", width - 34., y, ice,
