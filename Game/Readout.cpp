@@ -256,7 +256,7 @@ void Hud::legend(const Game& g, const Display& ui, double y) {
     if (g.sailing())
         s = "W S 推进    A D 操舵    空格 制动    B 电芯    M 地图    J 自动    E 离座";
     else if (g.mode == Mode::Car)
-        s = ui.roadMode(g) ? "W S 驱动    空格 制动    M 地图    N 路线    J 自动    Z 防滑    C 下车"
+        s = ui.roadMode(g) ? "W S 驱动    空格 刹车    M 地图    J 自动    Y 伴飞    Z 防滑    C 下车"
                            : "W S 驱动    A D 转向    空格 制动    Z 防滑    C 步行";
     else if (g.mode == Mode::Drone)
         s = g.quad.stopped ? "G 启动    [ ] 换机    J 自动    M 地图    V 返回"

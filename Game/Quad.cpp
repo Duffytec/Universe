@@ -64,6 +64,9 @@ V clip(V a, double maximum) {
 const char* Quad::label(Mode mode) {
     return mode == Rates ? "角速率" : mode == Angle ? "自稳" : "定高";
 }
+double QuadProfile::dash() const {
+    return sprint * (measured ? 1.5 : mass > 2. ? 1.91 : 2.7);
+}
 void Quad::start(const Pilot& drone) {
     const auto model = type;
     *this = {};
@@ -204,13 +207,13 @@ void Quad::servo(const Control& in, const Pilot& drone, double dt, double now, d
         target = {-stick.x * rate, limit(-3.1 * (in.turn + in.roll) - wrap(heading - drone.yaw) * 6., 3.45),
                   -stick.z * rate};
     } else {
-        double lean = in.direct ? (in.sprint ? .89 : .641) : in.sprint ? .689 : .383;
+        double lean = in.direct ? (in.sprint ? (craft.measured ? .89 : 1.064) : .641) : in.sprint ? .689 : .383;
         V slope = stick * (-lean);
         if (mode == Height) {
             // X2 targets its published 40 km/h maximum, while heavier
             // and lighter frames have separate drag feed-forward. Motors
             // tilt the craft and brake it. Angle and Rates bypass this loop.
-            V targetVelocity = stick * (in.direct   ? (in.sprint ? 1.5 * craft.sprint : craft.sprint)
+            V targetVelocity = stick * (in.direct   ? (in.sprint ? craft.dash() : craft.sprint)
                                         : in.sprint ? craft.sprint
                                                     : craft.cruise);
             V current = {velocity.Dot(forward(heading)), 0., velocity.Dot(right(heading))};
@@ -558,7 +561,7 @@ void Game::flyQuad(const Control& in, double dt) {
     d.frame(in.subject, drone, dt);
     if (chargingQuad())
         droneCharge = std::min(100., droneCharge + dt * 7.2);
-    if (!droneCharge)
+    if (!droneCharge && mode == Mode::Drone)
         command(Command::Drone);
 }
 void Quad::save(std::ostream& out) const {

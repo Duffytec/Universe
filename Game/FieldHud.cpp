@@ -33,7 +33,10 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
     if (k.panorama)
         label(format("%d°", info.panels * 90), left + 110., 45., 15., accent);
     else
-        label(k.hold ? "已定格" : mounts[k.mount], left + 110., 45., 14., accent);
+        label(k.hold                               ? "已定格"
+              : g.airborneCamera() && k.mount == 0 ? (g.flyingCamera() ? "手飞" : "跟拍")
+                                                   : mounts[k.mount],
+              left + 110., 45., 14., accent);
     if (k.path) {
         label(format("%.1f m", info.travel), width - left, 42., 18., white, 1.);
         label(format("%d  帧", info.keyframes), width - left, 65., 13., accent, 1.);
@@ -189,8 +192,10 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
         double speed = g.mode == Mode::Drone ? length(g.quad.velocity)
                        : g.sailing()         ? length(g.helmPod()->v)
                                              : std::hypot(g.velocity, g.motion.lateral);
-        label(k.hold                                                 ? "已暂停"
-              : ui.scout.tracking()                                  ? "跟车航拍   J   接管"
+        label(k.hold                ? "已暂停"
+              : g.flyingCamera()    ? (autoDrive ? "手飞    汽车自动" : "手飞    汽车制动")
+              : g.airborneCamera()  ? (autoDrive ? "跟拍    汽车自动" : "跟拍    手动驾车")
+              : ui.scout.tracking() ? "跟车航拍   J   接管"
               : !autoDrive && ScoutPilot::canTrack(g, stats.vehicle) ? "O   接管    J   跟拍"
               : autoDrive                                            ? "自动驾驶   J   接管"
                                                                      : "手动驾驶   J   自动",

@@ -5113,7 +5113,7 @@ void Scene::update(const Game& g, bool exterior) {
         if (length(g.body.pos - eye) < 86.)
             explorer(person, g);
     }
-    if (exterior && g.mode == Mode::Drone) {
+    if ((exterior && g.mode == Mode::Drone) || (g.paired() && !g.airborneCamera())) {
         Model flyer(moving, g.drone.pos, g.drone.yaw);
         auto& q = g.quad;
         if (q.live) {

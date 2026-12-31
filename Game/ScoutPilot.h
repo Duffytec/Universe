@@ -23,6 +23,8 @@ struct ScoutPilot {
         return state == Climb || state == Cruise || state == Brake || state == Yield || state == Plotting;
     }
     bool current(const Game& g) const {
+        if (chaseOwn)
+            return engaged() && g.paired() && g.roadSkin().key == subject.unit.skin.key;
         return engaged() && g.phase == Phase::Ground && carrier == g.mode &&
                (available(g) || carrier == Mode::Car);
     }
@@ -43,6 +45,12 @@ struct ScoutPilot {
         return g.mode == Mode::Drone && m.unit.skin.key.traffic() && m.distance <= 292.;
     }
     const char* follow(Game&, const MotorTarget&);
+    // A car-mounted launch uses a second controller, never a second
+    // simulation step or camera pass. The wheel pilot remains independent.
+    bool chaseOwn = false;
+    const char* film(Game&);
+    void alongside(Game&, const Control& wheels, const Control& sticks = {}, double dt = tick);
+    static Control split(const Game&, Control input, bool driving);
     Control update(const Game&, Control manual = {}, double dt = tick);
 
   private:

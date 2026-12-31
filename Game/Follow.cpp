@@ -44,29 +44,126 @@ const char* ScoutPilot::follow(Game& g, const MotorTarget& pick) {
     return nullptr;
 }
 
+// A roof launch and a gimbal lock are separate states. Do not switch the
+// driver to a rear-facing lens until the quad has climbed out of the body.
+const char* ScoutPilot::film(Game& g) {
+    if (!g.roadSeat() || g.phase != Phase::Ground)
+        return "请先进入地面车辆";
+    if (!g.freeDrive && g.stage < 2)
+        return "请先解锁无人机    或开启自由驾驶";
+    if (!g.freeDrive && g.droneCharge < 4.)
+        return "无人机电量低";
+    if (!g.paired()) {
+        const V size = g.roadSkin().size();
+        V launch =
+            g.car.pos + V{0., std::max(size.y, g.cycling() ? 1.84 : 1.03) + .46 + std::abs(g.motion.heave), 0.};
+        if (!g.clearSurface(launch, launch, Mode::Drone) || launch.y < g.waterAt(launch) + .49)
+            return "车顶空间不足    驶至开阔处再试";
+        for (int i = 1; i <= 12; ++i) {
+            V probe = launch + V{0., .62 * i, 0.};
+            if (!g.clearSurface(probe, probe, Mode::Drone))
+                return "上方有遮挡    驶至开阔处再试";
+        }
+        if (g.freeDrive)
+            g.droneCharge = 100.;
+        g.drone = {launch, g.car.yaw, -.37};
+        g.quad.start(g.drone);
+        V speed = forward(g.car.yaw) * g.velocity + right(g.car.yaw) * g.motion.lateral;
+        g.quad.velocity = speed * std::min(1., 59. / std::max(.1, length(speed)));
+        g.wing = Game::Wing::Launch;
+    } else {
+        if (g.quad.stopped || g.quad.top().y < .44)
+            return "暂时无法跟拍    Y 收回";
+        g.quad.select(Quad::Height, g.drone);
+        g.wing = Game::Wing::Tracking;
+    }
+    release();
+    chaseOwn = true;
+    carrier = Mode::Drone;
+    state = Climb;
+    start = g.drone.pos;
+    altitude = start.y;
+    StreetMotor car{g.roadSkin(), g.car.pos, g.car.yaw};
+    target = requested = car.centre();
+    distance = length(target - start);
+    subject = {car, distance, g.velocity};
+    bearing = g.car.yaw;
+    travel = forward(bearing) * g.velocity + right(bearing) * g.motion.lateral;
+    course = g.quad.heading;
+    reference = {g.quad.velocity.x, 0., g.quad.velocity.z};
+    return nullptr;
+}
+// In manual camera flight the road controller remains in charge. Without
+// a route the vehicle brakes to a stop, including on a slope.
+Control ScoutPilot::split(const Game& g, Control input, bool driving) {
+    if (!g.flyingCamera())
+        return input;
+    Control coast{};
+    coast.wait = driving && input.wait;
+    if (!driving)
+        coast.brake = 1.;
+    return coast;
+}
+void ScoutPilot::alongside(Game& g, const Control& wheels, const Control& sticks, double dt) {
+    if (!g.paired() || !current(g)) {
+        g.recallCamera();
+        release();
+        g.step(wheels, dt);
+        return;
+    }
+    auto air = g.flyingCamera() ? sticks : update(g, {}, dt);
+    g.step(wheels, dt);
+    if (!g.paired()) {
+        g.recallCamera();
+        release();
+        return;
+    }
+    g.flyQuad(air, dt);
+    auto d = g.drone.pos - g.car.pos;
+    double gap = length(d);
+    bool flat = !g.freeDrive && g.droneCharge <= 2.;
+    bool contact = g.quad.impact > .2 || g.quad.top().y < .34;
+    bool lost = !moving() || gap > 300. || (g.wing == Game::Wing::Launch && age > 10.);
+    if (flat || contact || lost) {
+        g.recallCamera();
+        release();
+        g.say(flat      ? "无人机电量低    切回驾驶视角"
+              : contact ? "飞行受阻    切回驾驶视角"
+                        : "跟拍超出范围    切回驾驶视角");
+        return;
+    }
+    if (g.wing == Game::Wing::Launch && d.y > 6. && gap > 8. && g.quad.blend > .95) {
+        g.wing = Game::Wing::Tracking;
+        g.say("伴飞    鼠标环绕    滚轮调距    V 手飞    Y 收回");
+    }
+}
 void ScoutPilot::pursuit(const Game& g, bool scan) {
     const auto& t = g.traffic;
     auto& q = g.quad;
     auto& spec = q.spec();
     auto p = g.drone.pos;
-    index = resolve(t, subject.unit.skin.key, index);
-    if (index < 0) {
-        state = Lost;
-        return;
+    if (!chaseOwn) {
+        index = resolve(t, subject.unit.skin.key, index);
+        if (index < 0) {
+            state = Lost;
+            return;
+        }
     }
-    const auto a = t.vehicle(index);
+    const auto a = chaseOwn ? StreetMotor{g.roadSkin(), g.car.pos, g.car.yaw} : t.vehicle(index);
     double range = length(a.centre() - p);
-    if (range > 302. || (a.pos - subject.unit.pos).GetSquaredLength() > 7. * 7.) {
+    if (range > 302. || (!chaseOwn && (a.pos - subject.unit.pos).GetSquaredLength() > 7. * 7.)) {
         state = Lost;
         return;
     }
-    subject = {a, range, t.speed(index)};
+    subject = {a, range, chaseOwn ? g.velocity : t.speed(index)};
     distance = range;
     target = requested = a.centre();
     // Velocity feed-forward on straights. Round the follow offset through
     // turns instead of swinging the reference across an entire junction.
     const V tangent = forward(a.yaw);
     travel = tangent * subject.speed;
+    if (chaseOwn)
+        travel += right(a.yaw) * g.motion.lateral;
     // Slew the camera boom around the subject even for a sudden half-turn.
     // Bound reference acceleration separately from the rotor controller.
     // Obstacle braking below always has priority over this smoothing.
@@ -95,7 +192,7 @@ void ScoutPilot::pursuit(const Game& g, bool scan) {
         return;
     input.direct = true;
     input.sprint = true;
-    double full = spec.sprint * 1.5;
+    double full = spec.dash();
     speed = std::min({request, full, cap});
     reference = direction * speed;
     state = cap < std::min(request, full) ? Climb : Cruise;

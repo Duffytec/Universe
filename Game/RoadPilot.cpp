@@ -281,6 +281,32 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
         V face = forward(b.yaw);
         double z = delta.Dot(f), x = delta.Dot(r), dv = flow.speed(i);
         double align = face.Dot(f);
+        // A parallel vehicle can sweep this lane on the next bend before
+        // its current lateral velocity is appreciable. Follow its existing
+        // curve for a few short arcs. No second simulation or pair table.
+        if (state != Manoeuvre && align > .38 && !backing && std::abs(x) > 1.86 && std::abs(x) < 10.2 &&
+            z > (nose > 2. ? -5. : 1.8) && z < 41. && std::abs(delta.y) < 4. && dv > .47 &&
+            z < std::max(10., (speed + .91) * 3.47) + nose && (speed > 1.8 || nose > 2.)) {
+            double s0 = flow.travel(i);
+            for (int h = 1; h <= 8; ++h) {
+                double t = h * .375;
+                auto future = flow.along(i, s0 + t * dv);
+                V rel = future.pos - pos;
+                double across = rel.Dot(r);
+                if (std::abs(across) >= std::abs(x) - .16)
+                    continue;
+                V dir = forward(future.yaw);
+                double extent = std::abs(dir.Dot(f)) * 1.04 + std::abs(dir.Dot(r)) * 2.32;
+                if (std::abs(across) > extent + 1.27 + sideGap)
+                    continue;
+                double ahead = rel.Dot(f);
+                if (ahead > speed * t + 10. + nose || ahead < speed * t - 5. - nose)
+                    continue;
+                double room = ahead - 6.62 - nose - .34 * speed;
+                restrict(stopSpeed(room, 0., 3.23), Crossing);
+                break;
+            }
+        }
         // On an avenue the navigation lane is next to the median.
         // Let parallel lanes empty before crossing them. A green light
         // releases every queue at once, even the one in the blind spot.

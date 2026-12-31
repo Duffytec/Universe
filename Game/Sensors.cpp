@@ -472,7 +472,7 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
                          k.panorama, 0};
             if (k.path) {
                 ScanTrail::Pose pose{v.pos, v.x, v.y, v.z, v.sx, v.sy, g.proper, src.w, src.h, k.mount};
-                trail.sample(k.path, stats.quality, pose, g.active().yaw);
+                trail.sample(k.path, stats.quality, pose, (g.airborneCamera() ? g.drone.yaw : g.active().yaw));
                 frame.right = trail.base.x;
                 frame.up = trail.base.y;
                 frame.forward = trail.base.z;
@@ -491,7 +491,7 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
             if (k.path) {
                 scan.set("rowPitch", float(2. * atan(v.sy) / rings));
                 V footprint{};
-                if (g.mode == Mode::Car && (k.mount == 1 || k.mount == 2)) {
+                if (g.mode == Mode::Car && !g.airborneCamera() && (k.mount == 1 || k.mount == 2)) {
                     footprint =
                         (g.roadSeat() ? g.roadSkin().size() : stock(g.luna.landed ? Sev : Prospector).span) *
                             .5 +
@@ -549,7 +549,8 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
         };
         for (int i = 0; i < trail.count; ++i)
             info.route[i] = project(trail.samples[trail.source(i)].centre);
-        info.route[trail.count] = project(trail.base.centre + forward(g.active().yaw) * 2.);
+        info.route[trail.count] =
+            project(trail.base.centre + forward((g.airborneCamera() ? g.drone.yaw : g.active().yaw)) * 2.);
     }
     auto camera = [&](const Program& shader) {
         shader.frame("view", right, up, ahead);

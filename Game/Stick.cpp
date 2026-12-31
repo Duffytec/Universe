@@ -51,10 +51,10 @@ bool Stick::usable() const {
     return true;
 }
 int Stick::mode(const Game& g) const {
-    int m = (int(g.mode) * 20 + int(g.phase)) * 4;
+    int m = (int(g.flyingCamera() ? Mode::Drone : g.mode) * 20 + int(g.phase)) * 4;
     if (!absolute)
         return m;
-    if (g.mode == Mode::Drone && g.quad.mode == Quad::Height)
+    if ((g.mode == Mode::Drone || g.flyingCamera()) && g.quad.mode == Quad::Height)
         ++m;
     if (g.mode == Mode::Ship && (g.autoNav || g.flight.plan.armed || (g.powered() && g.launch.guided) ||
                                  (g.onThrusters() && g.luna.program == Lander::Guide)))
@@ -64,7 +64,7 @@ int Stick::mode(const Game& g) const {
 double Stick::pickUp(const Game& g) const {
     if (!absolute)
         return .5;
-    if (g.mode == Mode::Drone)
+    if ((g.mode == Mode::Drone || g.flyingCamera()))
         return g.quad.mode == Quad::Height ? .5 : g.quad.collective;
     if (g.mode == Mode::Ship) {
         if (g.entering() || g.transit())
@@ -205,7 +205,7 @@ void Stick::mix(Control& c, const Game& g) const {
         set(c.lift, double(down(A)) - down(B));
         return;
     }
-    if (g.mode == Mode::Drone) {
+    if ((g.mode == Mode::Drone || g.flyingCamera())) {
         set(c.move, pitch);
         set(c.strafe, roll);
         set(c.turn, yaw);

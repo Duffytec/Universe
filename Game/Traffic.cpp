@@ -166,6 +166,13 @@ double Traffic::steer(int i) const {
     }
     return atan(2.79 * wrap(roadAt(s + 1.56).yaw - roadAt(s - 1.56).yaw) / 3.12);
 }
+Pilot Traffic::along(int i, double s) const {
+    if (i < count)
+        return roadAt(s);
+    if (i < localEnd())
+        return routes[circuit(i)].plan(s);
+    return motors[i - localEnd()].path->at(s);
+}
 Pilot Traffic::pose(int i) const {
     if (i >= localEnd()) {
         auto& car = motors[i - localEnd()];
@@ -359,7 +366,7 @@ void populate(Traffic::Lane& lane, V walker, V remote, uint32_t seed) {
 }
 template <size_t N>
 void follow(std::array<Traffic::Vehicle, N>& cars, Traffic::Lane* lane, V walker, V remote, V remoteVel,
-            double yaw, V walkerVel, const Traffic* highway) {
+            double yaw, V walkerVel, const Traffic* highway, bool enteringLane = false) {
     const int count = lane ? lane->active : int(N);
     constexpr double period = Traffic::period;
     const auto empty = lane ? lane->withdrawn : highway->withdrawn;
@@ -435,11 +442,46 @@ void follow(std::array<Traffic::Vehicle, N>& cars, Traffic::Lane* lane, V walker
             V delta = point - here.pos;
             if (delta.y > 2.32 || delta.y < -2. || delta.Dot(delta) > 42. * 42. || gap < 0.)
                 return;
+            bool reserve = player && enteringLane;
             for (double d = 0.; d < std::min(36., gap + 6.); d += 2.) {
                 auto at = atDistance(s + d);
                 V f = forward(at.yaw), r = right(at.yaw);
                 double a = std::abs(sin(heading - at.yaw)), b = std::abs(cos(heading - at.yaw));
                 V predicted = point - at.pos;
+                // Open one gap before the bend for a driver that has
+                // reached the crossing. A car already committed clears it.
+                if (reserve && a > .39) {
+                    double ahead = -predicted.Dot(forward(heading));
+                    if (ahead > -length && ahead < length + 8.4 &&
+                        std::abs(predicted.Dot(right(heading))) < width + 1.91) {
+                        reserve = false;
+                        if (d > 3.86 + .109 * v * v) {
+                            double free = d - 5.87;
+                            if (free < gap) {
+                                gap = free;
+                                front = 0.;
+                            }
+                            break;
+                        }
+                    }
+                }
+                // A coach can straddle the tangent to a bend even when
+                // its centre is behind the nearest lane sample. Test the
+                // swept overhang on both local axes before culling by centre.
+                if (length > 2.69 && a > .048 && d < gap + 2.) {
+                    V rel = predicted + velocity * std::clamp(d / std::max(4., v), 0., 1.);
+                    if (std::abs(rel.Dot(r)) < 1.19 + width * b + length * a &&
+                        std::abs(rel.Dot(f)) < 2.49 + length * b + width * a &&
+                        std::abs(rel.Dot(right(heading))) < width + 1.19 * b + 2.49 * a &&
+                        std::abs(rel.Dot(forward(heading))) < length + 2.49 * b + 1.19 * a) {
+                        double free = d - 1.17;
+                        if (free < gap) {
+                            gap = free;
+                            front = 0.;
+                        }
+                        break;
+                    }
+                }
                 double longitudinal = predicted.Dot(f);
                 if (fabs(longitudinal) > 1.32)
                     continue;
@@ -826,13 +868,13 @@ void Traffic::neighbourhood(double dt, double epoch, V eye, V walker, V remote, 
         }
     }
 }
-void Traffic::update(double dt, V walker, V remote, V remoteVel, double yaw, V walkerVel) {
+void Traffic::update(double dt, V walker, V remote, V remoteVel, double yaw, V walkerVel, bool enteringLane) {
     // Smooth constant-acceleration interpolation between controller ticks.
     // Longitudinal control uses relative speed and a dynamic bumper gap (IDM).
     accumulator += dt;
     while (accumulator >= period - 1.e-12) {
         accumulator = std::max(0., accumulator - period);
-        follow(cars, nullptr, walker, remote, remoteVel, yaw, walkerVel, this);
+        follow(cars, nullptr, walker, remote, remoteVel, yaw, walkerVel, this, enteringLane);
         refresh();
     }
 }

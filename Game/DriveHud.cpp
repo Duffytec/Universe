@@ -440,6 +440,19 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
         if (!ui.expanded())
             label("C   下车", x - 34., y + 56., 14., white);
     }
+    if (g.paired()) {
+        const bool fly = g.flyingCamera();
+        double x = width * .5, y = height - 71., h = g.drone.pos.y - g.car.pos.y,
+               gap = length(g.drone.pos - g.car.pos);
+        haze(x, y, 371., 63., .9);
+        auto status = fly ? "手飞" : g.airborneCamera() ? "跟拍" : "起飞";
+        label(status, x - 92., y, 15., fly ? amber : ice, 1.);
+        label(fmt("高差 %+.0f m    距车 %.0f m", h, gap), x - 70., y, 14., gap > 218. ? amber : white);
+        if (!g.freeDrive)
+            battery(x + 186., y, g.droneCharge * .01, false);
+        controls(fly ? "WASD  手飞    V  恢复跟拍    Y  收回" : "V  手飞    鼠标  环绕    Y  收回",
+                 height - 36.);
+    }
     if (ui.expanded()) {
         double py = height - 121., px = width - 238.;
         haze(px - 83., py, 274., 172.);
@@ -454,11 +467,11 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
                   py + 42., 14., white, 1.);
     } else if (!road && rest && g.toastTime <= 0. && !ui.scout.current(g)) {
         controls("J   地形巡航     M   地图     右 Shift   低速挡", height - 40.);
-    } else if (road && rest && g.toastTime <= 0. && !ui.driver.queued) {
+    } else if (road && rest && g.toastTime <= 0. && !ui.driver.queued && !g.paired()) {
         controls(ui.driver.engaged() ? "J   手动驾驶     M   地图"
                  : crawler           ? "A / D   原地转向     2   车库     J   自动驾驶     C   下车"
                  : g.freeDrive && !g.alpine
-                     ? "1   选车      2   车库      J   自动驾驶      M   地图      C   下车"
+                     ? "1  选车     2  车库     J  自动驾驶     Y  伴飞     M  地图     C  下车"
                  : g.traffic.fleet.aboard ? "J   自动驾驶       M   地图       F   换车       C   下车"
                                           : "J   自动驾驶       M   地图       [  ]   换车身",
                  height - 40.);

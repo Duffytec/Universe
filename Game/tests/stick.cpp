@@ -63,6 +63,20 @@ int main(int argc, char** argv) {
     Control overrideKey;
     overrideKey.move = -1.;
     test(inject(g, s, f, overrideKey).move == -1., "Keyboard wins");
+    {
+        Game filming = g;
+        filming.wing = Game::Wing::Free;
+        auto pad = s;
+        auto flight = inject(filming, pad, f);
+        test(!pad.ready && !flight.move, "car throttle carried to camera");
+        auto neutral = centre();
+        inject(filming, pad, neutral);
+        neutral.axes[1] = -.9;
+        flight = inject(filming, pad, neutral);
+        test(pad.ready && flight.lift > .72 && !flight.move, "camera stick layout");
+        filming.wing = Game::Wing::Tracking;
+        test(!inject(filming, pad, neutral).lift && !pad.ready, "air stick carried to vehicle");
+    }
     Game clone = g;
     run(g, inject(g, s, f), 240);
     Control key;

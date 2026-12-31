@@ -1075,6 +1075,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                 clickAction(GLFW_KEY_J);
                 require(!u.map && u.driver.moving(), "avenue drive action");
                 advance(324);
+#include "Wing.inl"
                 Control take;
                 take.strafe = .3;
                 advance(1, take);

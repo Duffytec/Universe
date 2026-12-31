@@ -390,8 +390,8 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
     pos = p.pos;
     // The pilot eye is also the fallback when the camera boom hits a wall.
     // A micro quad's entire tracking boom is shorter than half a metre.
-    exterior =
-        g.relay.connected || (g.following() && length(pos - g.eye()) > (g.mode == Mode::Drone ? .001 : .45));
+    exterior = g.airborneCamera() || g.relay.connected ||
+               (g.following() && length(pos - g.eye()) > (g.mode == Mode::Drone ? .001 : .45));
     x = right(p.yaw);
     z = forward(p.yaw, p.pitch);
     y = x.Cross(z);
@@ -402,7 +402,7 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
         y = side.Cross(z);
         x = side;
     }
-    if (g.mode == Mode::Drone && g.quad.live && !exterior) {
+    if (((g.mode == Mode::Drone && !exterior) || g.airborneCamera()) && g.quad.live) {
         auto& d = g.quad;
         double a = d.fpv ? d.cameraPitch() : g.drone.pitch;
         auto q = d.optics(a);
@@ -450,7 +450,8 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
         ground = 43.;
     double orbit = g.orbit() ? 1. : g.mode == Mode::Ship ? smooth((pos.y - 160.) / 4800.) : 0.;
     sy = tan(pi / 180. * (ground + (35. - ground) * orbit));
-    if (!camera && g.mode == Mode::Drone && !exterior && g.quad.blend > 0. && !g.quad.fpv && !g.sensing())
+    if (!camera && ((g.mode == Mode::Drone && !exterior) || g.airborneCamera()) && g.quad.blend > 0. &&
+        !g.quad.fpv && (!g.sensing() || (g.airborneCamera() && !g.kit.mount)))
         sy /= 1. + (g.quad.focal - 1.) * smooth(g.quad.blend);
     // The finder can contain a shadow larger than a cockpit window.
     // Stereographic projection preserves circles even beyond a 180° field.
@@ -466,10 +467,12 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
         if (g.kit.mount) {
             // Stabilized roof, rear and downward lenses share the actual
             // view and visibility pass. No hidden second camera render.
-            auto& a = g.active();
+            const auto& a = g.airborneCamera() ? g.drone : g.active();
             pos = g.eye();
             double pitch = -.11, reach = 1.03;
-            if (g.roadSeat()) {
+            if (g.airborneCamera())
+                pitch = g.drone.pitch;
+            else if (g.roadSeat()) {
                 auto size = g.roadSkin().size();
                 pos = a.pos + V{0., std::max(2.05, size.y + .24) + g.motion.heave, 0.};
                 if (g.roadSkin().survey()) {
@@ -493,7 +496,7 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
                 pos.y += .86;
             else
                 pitch = a.pitch;
-            if (g.kit.mount != 3 && g.mode == Mode::Car) {
+            if (g.kit.mount != 3 && g.mode == Mode::Car && !g.airborneCamera()) {
                 // The same wide lens is available in RGB and mobile scans.
                 double wide = g.kit.path ? 1. : saturate((1. - g.kit.zoom) * 4.);
                 pitch -= .169 * wide;
@@ -503,7 +506,7 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
             const double yaw = a.yaw + (g.kit.mount == 2 ? pi : 0.);
             if (g.kit.mount == 3) {
                 pitch = -pi * .5;
-                if (g.mode != Mode::Drone)
+                if (g.mode != Mode::Drone && !g.airborneCamera())
                     pos += forward(a.yaw) * reach;
             }
             x = right(yaw);
@@ -2539,7 +2542,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         if (seen.panorama != g.kit.panorama || seen.width != w || seen.height != h || seen.proper != g.proper ||
             seen.site != g.site())
             sensor.release();
-        double yaw = g.active().yaw + seen.captured * (pi * .5);
+        double yaw = (g.airborneCamera() ? g.drone.yaw : g.active().yaw) + seen.captured * (pi * .5);
         v.x = right(yaw);
         v.z = forward(yaw);
         v.y = {0., 1., 0.};

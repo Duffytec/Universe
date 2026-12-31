@@ -226,6 +226,8 @@ void Game::changeCoach(int delta) {
     say(coachName());
 }
 V Game::eye() const {
+    if (airborneCamera())
+        return drone.pos;
     if (onThrusters()) {
         auto rig = trackingView();
         V cabin = ship.pos + V(0., lunarCabin(), 0.);
@@ -268,6 +270,8 @@ V Game::eye() const {
     return body.pos + V(0, 1.7 + .035 * sin(bob), 0);
 }
 Pilot Game::observer() const {
+    if (airborneCamera())
+        return drone;
     if (relay.connected) {
         V c = V{1.65 + .99 * relay.u(), .28, -8. - relay.v()};
         if (relay.chase)
@@ -584,6 +588,7 @@ void Game::board() {
     say("升空序列启动   /   已锁定虫洞坐标");
 }
 void Game::dock() {
+    recallCamera();
     wash = {};
     flight.lunar = false;
     flight.transferWarp = 0.;
@@ -605,6 +610,7 @@ void Game::dock() {
                     : "昼岸   /   已返回太阳系");
 }
 void Game::switchSeat(bool wantCar, bool leaving, const Piece* rover) {
+    recallCamera();
     // Free exploration follows the vehicle even for a tour or an
     // older remote-drive save. Starting the drone should not put the
     // player back in the town where the drive began.
@@ -667,6 +673,8 @@ void Game::switchSeat(bool wantCar, bool leaving, const Piece* rover) {
                 : "无人机在线   /   空格上升   Ctrl 下降");
 }
 void Game::setFreeDrive(bool enabled) {
+    if (!enabled && stage < 2)
+        recallCamera();
     freeDrive = enabled;
     if (enabled) {
         charge = droneCharge = 100.;
@@ -1085,6 +1093,13 @@ void Game::look(double dx, double dy) {
         }
         return;
     }
+    if (flyingCamera()) {
+        quad.heading = wrap(quad.heading + dx);
+        drone.pitch = std::clamp(drone.pitch + dy, -1.51, 1.32);
+        return;
+    }
+    if (paired())
+        return;
     if (mode == Mode::Car || sailing() || (ski.on && mode == Mode::Foot)) {
         panSurface = following() ? wrap(panSurface + dx) : std::clamp(panSurface + dx, -1.37, 1.37);
         tiltSurface = std::clamp(tiltSurface + dy, -1.02, .95);
@@ -1437,7 +1452,8 @@ void Game::step(const Control& sampled, double dt) {
                      : V{};
         V remote = work.stripped && !work.pilot ? V(1.e6) : ev.pos;
         if (flat(active().pos, initial) < 650. || flat(body.pos, initial) < 650.)
-            traffic.update(dt, body.pos, remote, speed, ev.yaw, pace);
+            traffic.update(dt, body.pos, remote, speed, ev.yaw, pace,
+                           mode == Mode::Car && (in.move > .02 || in.brake > .02 || velocity > .2));
         traffic.neighbourhood(dt, earth, active().pos, body.pos, remote, speed, ev.yaw, pace);
         patrol.update(dt, earth, active().pos, body.pos, remote);
     }
@@ -1450,7 +1466,7 @@ void Game::step(const Control& sampled, double dt) {
         say("生命维持耗尽   /   已紧急回收");
         return;
     }
-    if (mode != Mode::Drone)
+    if (mode != Mode::Drone && !paired())
         droneCharge = std::min(100., droneCharge + dt * 3.);
     V startFoot = body.pos, startCar = car.pos;
     groundForces(in, dt);

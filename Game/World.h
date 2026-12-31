@@ -214,7 +214,8 @@ struct Traffic {
     StreetMotor vehicle(int index) const;
     void excludeClaimed();
     int leader(int index) const;
-    void update(double dt, V walker, V remote, V remoteVel = {}, double yaw = 0., V walkerVel = {});
+    void update(double dt, V walker, V remote, V remoteVel = {}, double yaw = 0., V walkerVel = {},
+                bool enteringLane = false);
     // Delivery circuits around the observer share steering, gaps and impact response.
     // A distant district has no agents and consumes no simulation steps.
     struct Lane {
@@ -291,6 +292,7 @@ struct Traffic {
     double steer(int i) const;
     bool braking(int i) const;
     Pilot pose(int i) const;
+    Pilot along(int i, double s) const;
     double clearView(V pivot, double yaw, double pitch, double reach) const;
     // Harbour broad phase reads a 12 m cell. Other towns test only nearby street edges.
     double contact(V& p, double yaw, double width, double depth, double height, double mass, V& velocity,
@@ -739,6 +741,24 @@ struct Game {
     double ratio() const;
     bool orbit() const { return phase == Phase::Space || deep() || transit(); }
     V eye() const;
+    // A live car and quad share one viewpoint. The link and both
+    // controllers are transient. A save always restores manual driving.
+    enum class Wing { Off, Launch, Tracking, Free };
+    Wing wing = Wing::Off;
+    bool paired() const { return wing != Wing::Off && roadSeat() && phase == Phase::Ground; }
+    bool airborneCamera() const { return paired() && wing != Wing::Launch; }
+    bool flyingCamera() const { return airborneCamera() && wing == Wing::Free; }
+    void recallCamera() {
+        if (wing == Wing::Off)
+            return;
+        wing = Wing::Off;
+        // A scan strip must never fuse the two different instruments,
+        // including on a radio dropout or a depleted flight battery.
+        if (kit.path)
+            kit.close();
+        quad.live = quad.stopped = false;
+        quad.blend = 0.;
+    }
     bool thirdPerson = false;
     FieldKit kit;
     bool fieldView() const { return phase == Phase::Ground && mode != Mode::Ship && !factory; }

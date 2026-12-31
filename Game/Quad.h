@@ -27,6 +27,9 @@ struct QuadProfile {
     V leg(int i) const { return {i >= 2 ? skidX : -skidX, -skids, i & 1 ? skidRear : skidFront}; }
     double thrust(double omega) const;
     double motor(double newtons) const;
+    // Fully deflected direct stick. This is a speed request for the flight
+    // controller. Drag, available thrust and tilt still set the actual speed.
+    double dash() const;
     V momentum(V velocity) const {
         return {velocity.x * inertia.x, velocity.y * inertia.y, velocity.z * inertia.z};
     }

@@ -443,6 +443,7 @@ bool Game::takeWheel(const MotorTarget& target) {
     }
     if (key.source == MotorSource::Salvage)
         taken |= 1u << key.id;
+    recallCamera();
     work.stripped = false;
     fleet.current = next.skin;
     fleet.aboard = true;

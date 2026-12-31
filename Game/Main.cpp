@@ -24,7 +24,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1858;
+constexpr int lastScene = 1866;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -213,6 +213,40 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1859 && n <= 1866) {
+        startExercise(g, n == 1860   ? Exercise::Lakes
+                         : n == 1861 ? Exercise::AvenueDay
+                         : n == 1862 ? Exercise::AvenueNight
+                         : n == 1865 ? Exercise::AvenueWest
+                         : n == 1866 ? Exercise::Pass
+                                     : Exercise::Drive);
+        g.setFreeDrive(true);
+        auto road = garageCruise(g);
+        if (!road.active())
+            road = planRoad(g.car.pos, forward(g.car.yaw), g.car.pos, true);
+        RoadPilot pilot;
+        ScoutPilot camera;
+        if (!pilot.engage(g, road))
+            throw std::runtime_error("camera road");
+        if (auto message = camera.film(g))
+            throw std::runtime_error(message);
+        if (n == 1861 || n == 1865)
+            camera.orbit(.66, .031);
+        if (n == 1866)
+            camera.orbit(-1.56, .28);
+        for (int i = 0; i < (n == 1859 ? 69 : 1240); ++i)
+            camera.alongside(g, pilot.update(g, road));
+        if (!g.paired())
+            throw std::runtime_error(g.message);
+        if (n == 1862)
+            g.kit.mode = FieldKit::LowLight;
+        if (n == 1863)
+            g.kit.mode = FieldKit::Depth;
+        if (n == 1864)
+            g.kit.trail(94938, 3, g.drone.pos.y - g.car.pos.y);
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 1850 && n <= 1858) {
         startExercise(g, Exercise(int(Exercise::CourierYard) + std::max(0, n - 1854)));
         g.toastTime = 0.;
@@ -3588,6 +3622,45 @@ struct Controller {
         }
         r.stats.vehicle = focusMotor;
     }
+    ScoutPilot cameraPilot;
+    bool cameraWasFree = false, returnToNeutral = false, cameraStickHeld = false;
+    void endFlightCamera() {
+        if (game.wing == Game::Wing::Off)
+            return;
+        game.recallCamera();
+        cameraPilot.release();
+    }
+    void flyCamera() {
+        if (game.paired()) {
+            endFlightCamera();
+            game.say("返回车辆    Y 伴飞");
+        } else if (auto error = cameraPilot.film(game))
+            game.say(error);
+        else {
+            if (game.kit.path)
+                game.kit.close();
+            game.say("无人机起飞    保持驾驶");
+        }
+    }
+    void changeFlightCamera() {
+        if (game.flyingCamera()) {
+            if (auto error = cameraPilot.film(game))
+                game.say(error);
+            else
+                game.say("伴飞    WASD 驾车    V 手飞");
+        } else {
+            if (game.wing == Game::Wing::Launch) {
+                game.say("正在起飞    画面切换后按 V 手飞");
+                return;
+            }
+            game.wing = Game::Wing::Free;
+            game.drone.pitch = std::clamp(game.quad.lensTilt, -1.51, 1.32);
+            game.quad.heading = game.drone.yaw;
+            game.quad.altitude = game.drone.pos.y;
+            game.say(ui.driver.engaged() ? "手飞    汽车继续自动驾驶    V 跟拍    Y 收回"
+                                         : "手飞    汽车制动    J 自动驾驶    V 跟拍");
+        }
+    }
     uint64_t shutters = 0;
     RoadPlan inherited;
     MotorID sourceMotor;
@@ -4199,7 +4272,16 @@ struct Controller {
             cmd = GLFW_KEY_ESCAPE;
         else if (fire(Stick::Y))
             cmd = game.mode == Mode::Ship ? GLFW_KEY_V : GLFW_KEY_TAB;
-        else if (game.mode == Mode::Drone) {
+        else if (game.roadSeat() && fire(Stick::North))
+            cmd = GLFW_KEY_Y;
+        else if (game.paired() && fire(Stick::South))
+            cmd = GLFW_KEY_V;
+        else if (game.roadSeat() && fire(Stick::West))
+            cmd = GLFW_KEY_J;
+        else if (game.flyingCamera()) {
+            if (fire(Stick::B))
+                cmd = GLFW_KEY_V;
+        } else if (game.mode == Mode::Drone) {
             if (fire(Stick::A))
                 cmd = GLFW_KEY_X;
             else if (fire(Stick::X))
@@ -4250,7 +4332,10 @@ struct Controller {
                 s.block();
             return;
         }
-        if ((game.mode == Mode::Foot || game.mode == Mode::Car) && !ui.guided)
+        if (game.paired()) {
+            if (!game.flyingCamera())
+                cameraPilot.orbit(s.value[Stick::Roll] * dt * 2.42, s.value[Stick::Pitch] * dt * 1.25);
+        } else if ((game.mode == Mode::Foot || game.mode == Mode::Car) && !ui.guided)
             game.look(s.value[Stick::Roll] * dt * 2.6, s.value[Stick::Pitch] * dt * 1.9);
     }
     void pollStick(double now, double dt) {
@@ -4287,6 +4372,7 @@ struct Controller {
         return separate;
     }
     void clearDrive() {
+        endFlightCamera();
         roadSearch.cancel();
         ui.driver.release();
         ui.scout.release();
@@ -4955,6 +5041,7 @@ struct Controller {
             ui.printer = Printer{};
             ui.actions.clear();
             ui.guided = false;
+            endFlightCamera();
             if (!suspended) {
                 store(false);
                 fromTitle = ui.title;
@@ -5576,12 +5663,14 @@ struct Controller {
                                                        !(ui.lunarPractice && game.onRock())))) {
                 if (kit.path)
                     kit.close();
-                else
+                else {
+                    const auto& a = game.airborneCamera() ? game.drone : game.active();
                     kit.trail(++shutters,
-                              kit.mount                  ? kit.mount
-                              : game.mode == Mode::Drone ? 3
-                                                         : 1,
-                              game.active().pos.y - game.floorAt(game.active().pos));
+                              kit.mount                                             ? kit.mount
+                              : (game.mode == Mode::Drone || game.airborneCamera()) ? 3
+                                                                                    : 1,
+                              a.pos.y - game.floorAt(a.pos));
+                }
                 cursor();
                 focusMotor = {};
                 return;
@@ -5924,6 +6013,8 @@ struct Controller {
                 game.command(Command::Satellite);
             break;
         case GLFW_KEY_TAB:
+            if (game.paired())
+                endFlightCamera();
             if (game.hasDeck())
                 seat(true);
             else if (game.phase == Phase::Ground) {
@@ -5934,6 +6025,10 @@ struct Controller {
             }
             break;
         case GLFW_KEY_Y:
+            if (game.roadSeat() && game.phase == Phase::Ground) {
+                flyCamera();
+                break;
+            }
             if (game.drop.interlock() && (game.phase == Phase::Space || game.system != 1))
                 game.say("卫星分离中   /   舱门联锁");
             else if (game.hatchAvailable() && (game.phase == Phase::Space || game.system != 1)) {
@@ -6028,7 +6123,7 @@ struct Controller {
                 game.command(Command::Drive);
             break;
         case GLFW_KEY_E:
-            if (game.mode == Mode::Drone)
+            if (game.mode == Mode::Drone || game.flyingCamera())
                 break;
             if (auto hit = game.interact(); hit.type == Target::Part) {
                 ui.printer.begin(game, hit.id);
@@ -6047,6 +6142,7 @@ struct Controller {
             }
             break;
         case GLFW_KEY_C:
+            endFlightCamera();
             ui.driver.release();
             ui.scout.release();
             game.command(Command::Car);
@@ -6055,6 +6151,10 @@ struct Controller {
             game.command(Command::Battery);
             break;
         case GLFW_KEY_V:
+            if (game.paired()) {
+                changeFlightCamera();
+                break;
+            }
             ui.driver.release();
             ui.scout.release();
             if (game.mode == Mode::Ship && (game.onThrusters() || game.powered() || game.entering() ||
@@ -6103,6 +6203,7 @@ struct Controller {
             }
             break;
         case GLFW_KEY_R:
+            endFlightCamera();
             ui.driver.release();
             ui.scout.release();
             game.command(Command::Recall);
@@ -6424,6 +6525,8 @@ struct Controller {
             double factor = .1 * ui.sensitivity;
             if (game.sensing() && game.kit.mode == FieldKit::Cloud)
                 game.kit.turn((x - lastX) * .0047 * factor, (y - lastY) * .0047 * factor);
+            else if (game.paired() && !game.flyingCamera())
+                cameraPilot.orbit((x - lastX) * .0042 * factor, (lastY - y) * .0038 * factor);
             else if (ui.scout.current(game) && ui.scout.tracking() && !game.quad.fpv && !game.thirdPerson)
                 ui.scout.orbit((x - lastX) * .0042 * factor, (lastY - y) * .0038 * factor);
             else if (ui.livePlot(game) || game.tracking())
@@ -6436,7 +6539,29 @@ struct Controller {
         lastY = y;
         first = false;
     }
-    void advance(const Control& in) {
+    void advance(const Control& raw) {
+        // A held throttle must not become an aircraft pitch command, or
+        // vice versa, even if the radio drops out during a bend.
+        bool flying = game.flyingCamera();
+        if (cameraWasFree != flying) {
+            returnToNeutral = cameraStickHeld;
+            cameraWasFree = flying;
+        }
+        cameraStickHeld = RoadPilot::takeover(raw) || std::abs(raw.lift) > .022 || std::abs(raw.roll) > .022;
+        returnToNeutral &= cameraStickHeld;
+        const Control frame = returnToNeutral ? Control{} : raw;
+        const Control in = ScoutPilot::split(game, frame, ui.driver.engaged());
+        auto driveTick = [&](const Control& cmd) {
+            if (game.paired()) {
+                const bool launching = !game.airborneCamera();
+                cameraPilot.alongside(game, cmd, frame);
+                if (launching && game.airborneCamera() && game.kit.path) {
+                    V p = game.drone.pos;
+                    game.kit.trail(++shutters, 3, p.y - game.floorAt(p));
+                }
+            } else
+                game.step(cmd);
+        };
         if (ui.choosing())
             return;
         if (tideJob.waiting())
@@ -6458,7 +6583,7 @@ struct Controller {
         if (ui.guided && (in.move || in.strafe || in.turn || in.tilt || in.lift))
             ui.guided = false;
         auto& driver = ui.driver;
-        if (driver.queued && (RoadPilot::takeover(in) || game.mode != Mode::Car))
+        if (driver.queued && ((!game.flyingCamera() && RoadPilot::takeover(in)) || game.mode != Mode::Car))
             driver.release();
         if (ui.guided)
             ui.guided = demo.tickDemo(game);
@@ -6490,14 +6615,14 @@ struct Controller {
                     game.say("已接管    J 恢复自动驾驶");
                 else if (moving && !driver.moving())
                     game.say(driver.status());
-                game.step(action);
+                driveTick(action);
                 if (game.mode != Mode::Car)
                     driver.release();
                 if (!driver.moving())
                     break;
             }
         } else
-            game.step(in);
+            driveTick(in);
         if (ui.drill.active())
             ui.drill.update(game, ui, std::clamp(game.proper - before, 0., 6. * tick));
         if (!game.powered() && (ui.plot.open || ui.plot.touched))
@@ -6629,6 +6754,11 @@ struct Controller {
             }
             if (!ctl.menu() && ctl.game.sensing()) {
                 ctl.game.kit.magnify(y);
+                return;
+            }
+            if (!ctl.menu() && ctl.game.paired()) {
+                if (!ctl.game.flyingCamera())
+                    ctl.cameraPilot.dolly(y);
                 return;
             }
             if (!ctl.menu() && ui.scout.current(ctl.game) && ui.scout.tracking() && !ctl.game.quad.fpv &&
@@ -8387,6 +8517,13 @@ int main(int argc, char** argv) {
                     if (isStreetMap(i))
                         streetMapView(ui, g, i);
                     tourScene(ui, g, i);
+                    if (i >= 1859 && i <= 1866) {
+                        ui.road = garageCruise(g);
+                        if (!ui.road.active())
+                            ui.road = planRoad(g.car.pos, forward(g.car.yaw), g.car.pos, true);
+                        ui.driver.engage(g, ui.road);
+                        ui.driver.update(g, ui.road);
+                    }
                     if (i >= 1749 && i <= 1755) {
                         ui.exercise = int(Exercise::RelayDrive) + (i - 1749) % 5;
                         ui.trial = i < 1754;
