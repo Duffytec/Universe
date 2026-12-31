@@ -1,3 +1,4 @@
+#include "RoadPilot.h"
 #include "MapMove.h"
 #include "Practice.h"
 #include "Landscape.h"
@@ -31,6 +32,7 @@ int main(int argc, char** argv) {
     const Geo ocean{-2.7, .05};
     require(!MapMove::allowed(*start) && MapMove::place(*start, ocean, true), "campaign bypass");
     start->setFreeDrive(true);
+    int attempts = 0, miss = 0, redirects = 0, stops = 0;
     int moved = 0, paved = 0, flown = 0;
     double worst = 0., time = 0.;
     for (int i = 0; i < (extended ? int(std::size(cities)) : 6); ++i) {
@@ -74,6 +76,35 @@ int main(int argc, char** argv) {
                 worst = std::max(worst, d);
                 paved += roadSample(p).paved();
             }
+            if (!fly && (extended || (type == 0 && i < 3) || (i == 0 && type >= MotorSkin::Count - 4))) {
+                auto trial = std::make_unique<Game>(g);
+                auto& car = *trial;
+                auto plan = garageCruise(car);
+                bool custom = plan.active();
+                if (!custom)
+                    plan = planRoad(p, forward(car.car.yaw), p, true);
+                RoadPilot ai;
+                int contacts = 0, count = 0, wait = 0;
+                double range = 0.;
+                bool go = ai.engage(car, plan);
+                for (; count < 42 * 120 && ai.moving() && range < 60.; ++count) {
+                    auto ctrl = ai.update(car, plan);
+                    car.step(ctrl);
+                    contacts += car.water.contacts > 0;
+                    wait += std::abs(car.velocity) < .1;
+                    range = std::max(range, flat(p, car.car.pos));
+                }
+                if (!go || contacts || range <= 42. || ai.state == RoadPilot::Blocked ||
+                    ai.state == RoadPilot::Departing) {
+                    std::cerr << town << " " << type << " engaged " << go << " custom " << custom
+                              << " contacts " << contacts << " distance " << range << " state " << ai.state
+                              << " ticks " << count << " wait " << wait << "\n";
+                    ++miss;
+                }
+                redirects += custom;
+                stops = std::max(stops, wait);
+                ++attempts;
+            }
             Control gas;
             gas.move = 1.;
             gas.direct = true;
@@ -83,6 +114,9 @@ int main(int argc, char** argv) {
             ++moved;
         }
     }
+    std::cout << "Tour " << (attempts - miss) << "/" << attempts << " maximum stopped seconds " << stops / 120.
+              << " local " << redirects << "\n";
+    require(attempts && !miss, "automatic departure after relocation");
     require(paved + flown == moved, "selected city centre not on road");
     require(!start->chooseRide(0), "car");
     auto a = std::make_unique<Game>(*start);
