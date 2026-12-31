@@ -24,10 +24,10 @@ void writeSetups(std::ostream& f, const Game::Setups& bank) {
         f << '\n';
     }
 }
-bool readSetups(std::istream& f, Game::Setups& bank) {
+bool readSetups(std::istream& f, Game::Setups& bank, bool optional) {
     int count, id, prev = -1;
     std::string tag;
-    if (!(f >> tag >> count) || tag != "RESPONSE" || count < 1 || count > Game::garageCount)
+    if (!(f >> tag >> count) || tag != "RESPONSE" || count < (optional ? 0 : 1) || count > Game::garageCount)
         return false;
     for (int i = 0; i < count; ++i) {
         if (!(f >> id) || id <= prev || id >= Game::garageCount)
@@ -61,7 +61,11 @@ bool Game::save(const fs::path& path, bool verify) const {
     bool damaged =
         std::any_of(panels.begin(), panels.end(), [](const Bodywork& car) { return car.peak() != 0; });
     bool tuned = std::any_of(setups.begin(), setups.end(), [](const RideSetup& x) { return x.changed(); });
-    int version = tuned                              ? 44
+    auto& cars = traffic.fleet.rest;
+    int through =
+        int(std::count_if(cars.begin(), cars.end(), [](const auto& car) { return car.run.service != 0; }));
+    int version = through                            ? 45
+                  : tuned                            ? 44
                   : rain.active()                    ? 43
                   : relay.recorded()                 ? 42
                   : traffic.fleet.customized()       ? 41
@@ -154,6 +158,14 @@ bool Game::save(const fs::path& path, bool verify) const {
         rain.save(f);
     if (version >= 44)
         writeSetups(f, setups);
+    if (version >= 45) {
+        f << "THROUGH " << through << '\n';
+        for (size_t i = 0; i < cars.size(); ++i) {
+            auto& r = cars[i].run;
+            if (r.service)
+                f << i << ' ' << r.service << ' ' << r.s << ' ' << r.accel << '\n';
+        }
+    }
     traffic.save(f);
     f << "MOTORS " << quad.stopped << '\n';
     f << "FIELD ";
@@ -278,7 +290,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 44))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 45))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -531,8 +543,29 @@ bool Game::load(const fs::path& path) {
         return false;
     if (v >= 43 && !g.rain.load(f))
         return false;
-    if (v >= 44 && !readSetups(f, g.setups))
+    if (v >= 44 && !readSetups(f, g.setups, v >= 45))
         return false;
+    if (v >= 45) {
+        auto& cars = g.traffic.fleet.rest;
+        int count, index = -1;
+        if (!(f >> tag >> count) || tag != "THROUGH" || count < 1 || count > int(cars.size()))
+            return false;
+        for (int i = 0; i < count; ++i) {
+            int j;
+            long long key;
+            if (!(f >> j >> key) || j <= index || j >= int(cars.size()) || key < 1 || key > UINT32_MAX)
+                return false;
+            auto& car = cars[j];
+            auto& r = car.run;
+            if (car.car.skin.special() || car.car.skin.bicycle() || !(f >> r.s >> r.accel) ||
+                !(r.s >= 0. && r.s < 1.e8 && r.accel >= -10. && r.accel <= 3.) || !(length(car.coast) <= 29.) ||
+                std::abs(car.coast.y) > .001 || std::abs(car.coast.Dot(right(car.car.yaw))) > .001 ||
+                car.coast.Dot(forward(car.car.yaw)) < -.001)
+                return false;
+            r.service = uint32_t(key);
+            index = j;
+        }
+    }
     if (v >= 23 && !g.traffic.load(f))
         return false;
     if (v >= 24 && (!(f >> tag >> g.quad.stopped) || tag != "MOTORS" || (g.quad.stopped && !g.quad.live)))

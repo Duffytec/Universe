@@ -34,4 +34,7 @@ struct ServiceRoute {
     double redLight(double s, double velocity, double epoch) const;
     static std::shared_ptr<const ServiceRoute> make(const RoadNetwork&, const RoadArc&);
 };
+const std::shared_ptr<const ServiceRoute>* activeService(const Traffic&, uint32_t key);
+bool enterService(const Traffic&, ParkedMotor&);
+void carryService(const Traffic&, ParkedMotor&, V eye, double dt);
 } // namespace tide

@@ -298,7 +298,8 @@ struct Ahead {
 };
 Traffic::Vehicle command(const Motor& car, double clock, V walker, V walkerVel, V remote, V velocity,
                          double yaw, const Traffic& traffic,
-                         const std::array<Encounter, Traffic::localCars>& town) {
+                         const std::array<Encounter, Traffic::localCars>& town,
+                         const ParkedMotor* self = nullptr) {
     auto next = car.motion;
     const auto& path = *car.path;
     double s = next.arcLength, v = next.speed;
@@ -345,6 +346,9 @@ Traffic::Vehicle command(const Motor& car, double clock, V walker, V walkerVel, 
                 continue;
             reserve(m.station.pos, forward(m.station.yaw) * m.motion.speed, false);
         }
+        for (const auto& a : traffic.fleet.rest)
+            if (&a != self && a.run.service)
+                reserve(a.car.pos, a.coast, false);
     }
     auto sense = [&](const Encounter& q, bool priority) {
         V delta = q.at.pos - car.station.pos;
@@ -413,8 +417,14 @@ Traffic::Vehicle command(const Motor& car, double clock, V walker, V walkerVel, 
         if (traffic.available(j + Traffic::count))
             sense(town[j], true);
     for (const auto& a : traffic.fleet.rest) {
-        if ((a.car.pos - car.station.pos).GetSquaredLength() > 124. * 124.)
+        if (&a == self || (a.car.pos - car.station.pos).GetSquaredLength() > 124. * 124.)
             continue;
+        if (a.run.service && a.run.service == path.key) {
+            double gap = path.cycle(a.run.s - s);
+            ahead.consider(gap - 5.02, length(a.coast));
+            if (std::min(gap, path.lap - gap) < 104.)
+                continue;
+        }
         if (a.car.skin.special()) {
             auto box = a.car.skin.size();
             ahead.scan(a.car.pos, a.coast, .5 * box.x, .5 * box.z, a.car.yaw);
@@ -448,6 +458,86 @@ Traffic::Vehicle command(const Motor& car, double clock, V walker, V walkerVel, 
     return next;
 }
 } // namespace
+// Look up just the active pages. A previous car must never pin terrain or
+// whole road networks in memory while its owner explores another continent.
+const std::shared_ptr<const ServiceRoute>* activeService(const Traffic& t, uint32_t key) {
+    if (!key)
+        return nullptr;
+    for (const auto& path : t.services)
+        if (path && path->key == key)
+            return &path;
+    for (int i = 0; i < t.cruising; ++i)
+        if (t.motors[i].path && t.motors[i].path->key == key)
+            return &t.motors[i].path;
+    return nullptr;
+}
+bool enterService(const Traffic& t, ParkedMotor& a) {
+    const V heading = forward(a.car.yaw);
+    const double v = a.coast.Dot(heading);
+    if (a.car.skin.special() || a.car.skin.bicycle() || v < -.1 || v > 28. ||
+        std::abs(a.coast.Dot(right(a.car.yaw))) > 1. || std::abs(a.coast.y) > 2.)
+        return false;
+    double best = .75 * .75;
+    for (const auto& path : t.services) {
+        if (!path || !path->key)
+            continue;
+        for (size_t i = 1; i < path->nodes.size(); ++i) {
+            auto& from = path->nodes[i - 1];
+            auto& to = path->nodes[i];
+            V d = to.p - from.p;
+            V delta = a.car.pos - from.p;
+            d.y = delta.y = 0.;
+            double u = saturate(delta.Dot(d) / std::max(.001, d.Dot(d)));
+            double sq = (delta - d * u).GetSquaredLength();
+            if (sq >= best)
+                continue;
+            double s = from.s + (to.s - from.s) * u;
+            auto p = path->seated(s);
+            if (heading.Dot(forward(p.yaw)) < .99 || std::abs(a.car.pos.y - p.pos.y) > 1.2)
+                continue;
+            best = sq;
+            a.run.service = path->key;
+            a.run.s = path->cycle(s);
+        }
+    }
+    if (!a.run.service)
+        return false;
+    a.coast = heading * std::max(0., v);
+    return true;
+}
+void carryService(const Traffic& t, ParkedMotor& a, V eye, double dt) {
+    auto& run = a.run;
+    auto link = (a.car.pos - eye).GetSquaredLength() < limitSq ? activeService(t, run.service) : nullptr;
+    if (!link) {
+        a.coast = {};
+        run.accel = run.steer = 0.;
+        return;
+    }
+    const auto& path = **link;
+    Traffic::Vehicle motion{run.s, length(a.coast), run.accel};
+    double step = motion.shift(dt);
+    if (step <= 0.)
+        return;
+    const auto old = path.at(run.s);
+    V offset = a.car.pos - old.pos;
+    offset.y = 0.;
+    auto s = path.cycle(run.s + step);
+    auto next = path.seated(s);
+    // Quarantine incompatible geometry after map changes, even on load.
+    if (offset.GetSquaredLength() > 1. || std::abs(a.car.pos.y - next.pos.y) > 1.7 ||
+        std::abs(wrap(a.car.yaw - old.yaw)) > .2) {
+        run = {};
+        a.coast = {};
+        return;
+    }
+    double keep = std::max(0., 1. - step / 3.61);
+    run.s = s;
+    a.car.pos = next.pos + offset * keep;
+    a.car.yaw = wrap(next.yaw + wrap(a.car.yaw - old.yaw) * keep);
+    a.car.up = right(a.car.yaw).Cross(forward(a.car.yaw, next.pitch));
+    a.spin = wrap(a.spin + step / .344);
+    a.coast = forward(a.car.yaw) * std::max(0., motion.speed + dt * run.accel);
+}
 void Traffic::intercity(double dt, double epoch, V eye, V walker, V remote, V velocity, double yaw, V walking) {
     bool refill = (eye - serviceCentre).GetSquaredLength() > 193. * 193.;
     bool cold = (eye - serviceCentre).GetSquaredLength() > 527. * 527.;
@@ -564,7 +654,9 @@ void Traffic::intercity(double dt, double epoch, V eye, V walker, V remote, V ve
                 if ((pilot.pos - remote).GetSquaredLength() < 35. * 35. ||
                     (pilot.pos - walker).GetSquaredLength() < 22. * 22.)
                     continue;
-                bool safe = true;
+                bool safe = !std::any_of(fleet.rest.begin(), fleet.rest.end(), [&](const ParkedMotor& a) {
+                    return (a.car.pos - pilot.pos).GetSquaredLength() < 35. * 35.;
+                });
                 for (int j = 0; j < cruising && safe; ++j) {
                     auto& other = motors[j];
                     auto delta = pilot.pos - other.station.pos;
@@ -615,7 +707,8 @@ void Traffic::intercity(double dt, double epoch, V eye, V walker, V remote, V ve
             supply = 0;
             supplyTraffic(now, false);
         }
-        if (!cruising)
+        if (!cruising && std::none_of(fleet.rest.begin(), fleet.rest.end(),
+                                      [](const ParkedMotor& a) { return a.run.service != 0; }))
             continue;
         std::array<Encounter, localCars> town;
         for (int i = count; i < localEnd(); ++i) {
@@ -625,6 +718,22 @@ void Traffic::intercity(double dt, double epoch, V eye, V walker, V remote, V ve
         std::array<Vehicle, highwayLimit> chosen;
         for (int i = 0; i < cruising; ++i)
             chosen[i] = command(motors[i], now, walker, walking, remote, velocity, yaw, *this, town);
+        for (auto& a : fleet.rest) {
+            if (!a.run.service || (a.car.pos - eye).GetSquaredLength() >= limitSq)
+                continue;
+            auto link = activeService(*this, a.run.service);
+            if (!link)
+                continue;
+            Motor loan;
+            loan.path = *link;
+            loan.token = scramble(a.run.service ^ uint32_t(a.car.skin.key.id));
+            loan.station = {a.car.pos, a.car.yaw};
+            loan.motion = {a.run.s, length(a.coast), a.run.accel};
+            auto next = command(loan, now, walker, walking, remote, velocity, yaw, *this, town, &a);
+            a.run.accel = next.accel;
+            a.run.steer = float(loan.path->wheel(a.run.s));
+            a.coast = forward(a.car.yaw) * next.speed;
+        }
         for (int i = 0; i < cruising; ++i)
             motors[i].motion = chosen[i];
     }

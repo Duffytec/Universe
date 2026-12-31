@@ -5086,8 +5086,13 @@ void Scene::update(const Game& g, bool exterior) {
             noteNearby(a.skin, stored.damage, d);
             if (d < 128.)
                 contactCars.push_back(a);
-            if (d < 376.)
-                roadVehicle(Model(moving, a.pos, a.yaw), a.skin, nullptr, stored.spin, 0., false, false, d);
+            if (d < 376.) {
+                Model agent(moving, a.pos, a.yaw);
+                agent.v = a.up;
+                agent.w = agent.u.Cross(a.up);
+                roadVehicle(agent, a.skin, nullptr, stored.spin, stored.run.steer, stored.run.accel < -.7,
+                            stored.run.service != 0, d);
+            }
         }
         int first = flat(eye, initial) < 600. ? 0 : Traffic::count;
         for (int k = first; k < g.traffic.total(); ++k) {

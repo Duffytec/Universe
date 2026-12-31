@@ -106,6 +106,18 @@ RoadPlan harbourLane(V start) {
     return localRoad(std::move(lane), true);
 }
 RoadPlan convoyRoute(const Traffic& flow, MotorID id) {
+    auto service = [](const ServiceRoute& path) {
+        // Reuse the sparse graded knots including the return lane.
+        std::vector<V> line;
+        line.reserve(path.nodes.size());
+        for (const auto& node : path.nodes)
+            line.push_back(node.p);
+        return localRoad(std::move(line), true);
+    };
+    for (const auto& a : flow.fleet.rest)
+        if (a.run.service && a.car.skin.key == id)
+            if (auto link = activeService(flow, a.run.service))
+                return service(**link);
     if (!id.traffic())
         return {};
     for (int i = 0; i < flow.total(); ++i) {
@@ -113,18 +125,20 @@ RoadPlan convoyRoute(const Traffic& flow, MotorID id) {
             continue;
         const auto* lane = i >= Traffic::count && i < flow.localEnd() ? &flow.routes[flow.circuit(i)] : nullptr;
         const auto* road = i >= flow.localEnd() ? flow.motors[i - flow.localEnd()].path.get() : nullptr;
-        double s = flow.travel(i);
-        double lap = lane ? lane->lap() : road ? road->lap : loop;
-        // A single cruise never imports the rest of the road network.
-        double distance = std::min(lap, 2400.);
-        int count = int(std::ceil(distance / (road ? 3.1 : 1.82)));
+        if (road)
+            return service(*road);
+        // Join on a straight so no corner is split across the end of
+        // the cyclic look-ahead interval, even when picking up mid-turn.
+        double s = lane ? lane->z * .5 : flow.travel(i);
+        double lap = lane ? lane->lap() : loop;
+        int count = int(std::ceil(lap / 1.82));
         std::vector<V> line;
         line.reserve(count + 1);
         for (int j = 0; j <= count; ++j) {
-            double d = s + distance * j / count;
-            line.push_back((lane ? lane->plan(d) : road ? road->at(d) : roadAt(d)).pos);
+            double d = s + lap * j / count;
+            line.push_back((lane ? lane->plan(d) : roadAt(d)).pos);
         }
-        return localRoad(std::move(line), lap <= distance);
+        return localRoad(std::move(line), true);
     }
     return {};
 }

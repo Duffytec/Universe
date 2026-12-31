@@ -1,5 +1,6 @@
 #include "World.h"
 #include "Landscape.h"
+#include "Intercity.h"
 #include "Wharf.h"
 #include <cstdio>
 #include <istream>
@@ -246,7 +247,7 @@ static void eachStreetTarget(const Game& g, const std::vector<StreetMotor>& bays
                 offer(salvageMotor(id));
     for (const auto& parked : fleet.rest)
         if ((parked.car.pos - eye).GetSquaredLength() < 376. * 376.)
-            offer(parked.car);
+            offer(parked.car, -1, length(parked.coast));
     if ((g.mode != Mode::Car || g.work.pilot) && !g.work.stripped) {
         const auto& p = g.work.pilot ? g.roadCar : g.car;
         offer({g.roadSkin(), p.pos, p.yaw});
@@ -255,10 +256,10 @@ static void eachStreetTarget(const Game& g, const std::vector<StreetMotor>& bays
 std::vector<MotorTarget> Game::streetTargets(const std::vector<StreetMotor>& bays, V eye) const {
     std::vector<MotorTarget> all;
     if (canTransfer())
-        eachStreetTarget(*this, bays, eye, [&](const StreetMotor& a, int lane = -1) {
+        eachStreetTarget(*this, bays, eye, [&](const StreetMotor& a, int lane = -1, double drift = 0.) {
             const double d = (a.centre() - eye).GetSquaredLength();
             if (d < 2500. * 2500.) {
-                double speed = lane >= 0 ? traffic.speed(lane) : 0.;
+                double speed = lane >= 0 ? traffic.speed(lane) : drift;
                 if (a.skin.printed())
                     if (auto* p = work.find(int(a.skin.key.id)))
                         speed = std::hypot(p->v.x, p->v.z);
@@ -279,7 +280,7 @@ MotorTarget Game::aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray,
     // picks. Prefer an exact crosshair hit over a vehicle high in the frame.
     const bool boom = !sample && mode == Mode::Car && following() && ray.y > -.8;
     const V screenUp = boom ? unit(V{0., 1., 0.} - ray * ray.y) : V{};
-    auto offer = [&](const StreetMotor& a, int lane = -1) {
+    auto offer = [&](const StreetMotor& a, int lane = -1, double drift = 0.) {
         const V rel = a.centre() - eye;
         const double z = rel.Dot(ray), d2 = rel.Dot(rel);
         // A nearby door can be used without aiming down at the sill. At
@@ -299,7 +300,7 @@ MotorTarget Game::aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray,
             double cost = local.GetSquaredLength();
             if (cost < best) {
                 best = cost;
-                choice = {a, std::sqrt(d2), lane >= 0 ? traffic.speed(lane) : 0.};
+                choice = {a, std::sqrt(d2), lane >= 0 ? traffic.speed(lane) : drift};
             }
             return;
         }
@@ -322,7 +323,7 @@ MotorTarget Game::aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray,
         if (rank >= best)
             return;
         best = rank;
-        choice = {a, std::sqrt(d2), lane >= 0 ? traffic.speed(lane) : 0.};
+        choice = {a, std::sqrt(d2), lane >= 0 ? traffic.speed(lane) : drift};
     };
     eachStreetTarget(*this, bays, eye, offer);
     return choice;
@@ -364,6 +365,7 @@ bool Game::takeWheel(const MotorTarget& target) {
             where = i;
             break;
         }
+    bool resumingService = where < fleet.rest.size() && fleet.rest[where].run.service != 0;
     if (selected) {
         next = {roadSkin(), ev.pos, ev.yaw};
         dent = panels[coach];
@@ -374,6 +376,7 @@ bool Game::takeWheel(const MotorTarget& target) {
         next = stored.car;
         coast = stored.coast;
         spin = stored.spin;
+        angle = stored.run.steer;
         dent = stored.damage;
     } else if (key.traffic()) {
         int i = 0;
@@ -408,6 +411,7 @@ bool Game::takeWheel(const MotorTarget& target) {
     }
     if (where < fleet.rest.size())
         fleet.rest.erase(fleet.rest.begin() + where);
+    bool handedOver = false;
     if (!selected && !work.stripped) {
         if (fleet.rest.size() >= Fleet::limit) {
             // Recycle a remote, ordinary street vehicle first. Never drop
@@ -431,6 +435,9 @@ bool Game::takeWheel(const MotorTarget& target) {
         if (mode == Mode::Car && !printed)
             drift += forward(car.yaw) * velocity + right(car.yaw) * motion.lateral;
         fleet.rest.push_back({{roadSkin(), car.pos, car.yaw}, panels[coach], drift, wheelSpin});
+        if (mode == Mode::Car && !printed && !motion.handbrake &&
+            (key.source == MotorSource::Service || resumingService))
+            handedOver = enterService(traffic, fleet.rest.back());
         panels[coach] = {};
     }
     if (key.traffic()) {
@@ -473,7 +480,9 @@ bool Game::takeWheel(const MotorTarget& target) {
     thirdPerson = true;
     mode = Mode::Car;
     char text[164];
-    std::snprintf(text, sizeof(text), "%s    J 自动驾驶    C 下车", coachName());
+    std::snprintf(text, sizeof(text),
+                  handedOver ? "%s    原车继续行驶    J 自动驾驶    C 下车" : "%s    J 自动驾驶    C 下车",
+                  coachName());
     say(text);
     return true;
 }
@@ -515,6 +524,10 @@ void Game::leaveVehicle() {
 }
 void Game::settleVehicles(double dt) {
     for (auto& a : traffic.fleet.rest) {
+        if (a.run.service) {
+            carryService(traffic, a, active().pos, dt);
+            continue;
+        }
         if (a.coast == V{})
             continue;
         V& p = a.car.pos;

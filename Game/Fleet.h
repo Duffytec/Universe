@@ -119,10 +119,17 @@ struct ParkedMotor {
     Bodywork damage;
     V coast{};
     double spin = 0.;
+    // Only aligned vehicles released on a through lane have a live
+    // service. No path ownership, physics world or driver per parked car.
+    struct Run {
+        uint32_t service = 0;
+        float steer = 0.;
+        double s = 0., accel = 0.;
+    } run{};
 };
 struct Fleet {
     // Only cars actually used by the player have independent state. They
-    // sleep once stopped. An arbitrary city adds no persistent allocations.
+    // sleep when parked or outside the active district. An arbitrary city adds no persistent allocations.
     static constexpr int limit = 64;
     MotorSkin current{{MotorSource::Personal, 0}};
     std::vector<ParkedMotor> rest;

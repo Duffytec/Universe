@@ -387,6 +387,23 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
             double free = turnIn - 9.66;
             restrict(std::min(stopSpeed(free - speed * .33, 0., 3.17), std::max(0., free * 1.15)), Crossing);
         }
+        if (route.circuit && route.laneCentre && state != Manoeuvre && align < -.80 && z > 0. && z < 18. &&
+            x < 2.) {
+            // A turning car is initially pointed across the opposite
+            // pavement. Test against its actual exit, not that tangent.
+            V exit = tangent(route, progress + 6.15, 1.46);
+            if (face.Dot(exit) < -.981 && f.Dot(exit) > .81) {
+                const V across = normal(exit);
+                double space = .5 * hull.x + 1.028;
+                double marked = (route.sample(progress + 6.15) - b.pos).Dot(across);
+                double gap = (pos - b.pos).Dot(across);
+                if (marked > space + .35 && gap > space + .064) {
+                    if (gap < space + .38 || f.Dot(exit) < .97)
+                        restrict(2.9, Crossing);
+                    continue;
+                }
+            }
+        }
         // The exit lane is a better separation axis than the front
         // bumper while unwinding the last degrees of a right turn.
         if (state != Manoeuvre && align < -.77 && z > 0. && z < 14. && x < .3) {
@@ -440,6 +457,8 @@ void RoadPilot::follow(const Game& g, const RoadPlan& route, const RoadCue& cue)
             ahead = ds;
         }
         double safe = std::min(j->speed, (std::abs(j->angle) > .98 ? 4.03 : j->speed));
+        if (route.circuit && route.laneCentre && std::abs(j->angle) > .44)
+            safe = std::min(safe, 3.47);
         vmax = std::min(vmax, stopSpeed(ds - 6.7 - speed * .531, safe, 2.69));
     }
     V head = forward(g.car.yaw), side = right(g.car.yaw);
@@ -467,6 +486,18 @@ void RoadPilot::follow(const Game& g, const RoadPlan& route, const RoadCue& cue)
         }
         look = std::clamp(1.57 * base + .253 * speed, 2.75, 8.8);
     }
+    double pull = 0.;
+    if (route.laneCentre && route.circuit) {
+        V curved = tangent(route, progress + 3.28, 2.59);
+        V before = tangent(route, progress - 4.76, 2.59);
+        double yaw = wrap(azimuth(curved) - azimuth(before));
+        double turn = smooth((std::abs(yaw) - .09) / .34);
+        if (turn > 0.) {
+            look += (std::min(4.1, look) - look) * turn;
+            vmax = std::min(vmax, 3.47 + 6. * (1. - turn));
+            pull = std::copysign(0.42 * turn, yaw);
+        }
+    }
     if (crawler)
         look = std::clamp(2.68 + speed * .46, 2.68, 5.84);
     double back = rover || crawler ? 0. : .522 * base;
@@ -477,7 +508,7 @@ void RoadPilot::follow(const Game& g, const RoadPlan& route, const RoadCue& cue)
     // Widen the entry, finish braking before the arc and recover the
     // normal lane gradually. The same target remains valid when the
     // closest road segment jumps from one arm of the bend to the other.
-    double bendLane = lane, span = 19.;
+    double bendLane = lane + pull, span = 19.;
     auto hair = std::lower_bound(route.turns.begin(), route.turns.end(), progress - 47.,
                                  [](auto& t, double ds) { return t.offset < ds; });
     for (; hair != route.turns.end() && hair->offset < progress + 47.; ++hair) {
