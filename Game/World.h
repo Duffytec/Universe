@@ -3,6 +3,7 @@
 #include "Geography.h"
 #include "Orbit.h"
 #include "Drive.h"
+#include "Crawler.h"
 #include "Bodywork.h"
 #include "Fleet.h"
 #include "FieldKit.h"
@@ -802,7 +803,7 @@ struct Game {
         if (skin.bus())
             return {3.08, 1.02, .51, 0., 0.};
         if (skin.plant())
-            return {1.49, 1.04, .448, 0., 0.};
+            return {1.49, Crawler::gauge, .352, 0., 0.};
         return gearFor(false, false);
     }
     RunningGear runningGear() const {

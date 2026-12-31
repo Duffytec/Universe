@@ -1565,6 +1565,14 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             if (g.roadSkin().bicycle()) {
                 for (double end : {-.56, .56})
                     stamp(car.pos + forward(car.yaw) * end, car.yaw, .122, .271, .55);
+            } else if (g.roadSkin().plant()) {
+                // A single analytic pair of belt contacts in the same
+                // footprint slot as an ordinary car.
+                stamp(car.pos + forward(car.yaw) * .092, car.yaw, Crawler::gauge, 1.854, -2.);
+            } else if (g.roadSkin().bus()) {
+                stamp(car.pos + forward(car.yaw) * .30, car.yaw, 1.58, 6.0, -.66);
+            } else if (g.roadSkin().body() == MotorSkin::Flatbed) {
+                stamp(car.pos + forward(car.yaw) * .11, car.yaw, 1.14, 2.706, -.66);
             } else
                 stamp(car.pos, car.yaw, .65 * box.x, .603 * box.z, -.66);
         }
@@ -2161,6 +2169,18 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 continue;
             glBindVertexArray(d.array);
             if (!d.lod && k == s.axles.body.shape && d.index == s.axles.body.at) {
+                if (k == EarthMover) {
+                    if (shoeRanges[1]) {
+                        draw(d.item, 1, shoeRanges[0], 0);
+                        if (d.array != vao[k])
+                            glBindVertexArray(vao[k]);
+                        draw(s.axles.shoes.data(), s.axles.shoes.size(), shoeRanges[1],
+                             size_t(shoeRanges[0]) * 2);
+                        stats.fullFaces -= int(s.axles.shoes.size()) * (meshCount[k] / 3);
+                    } else
+                        draw(d.item, 1, meshCount[k], 0);
+                    continue;
+                }
                 // Dents apply to the body. The bearings and tyres stay
                 // round even if the corresponding wheel arch is crushed.
                 auto& ranges = axleRanges[Scene::AxleRig::index(k)];

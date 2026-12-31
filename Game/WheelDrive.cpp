@@ -99,6 +99,87 @@ Patch tyre(Game::RoadMotion& d, Game::Tyre& w, double command, double mu, double
     double x = fx * c - fy * s, y = fy * c + fx * s;
     return {x, y, y * alongX - x * sideX};
 }
+
+// Two continuous belts. The four suspension samples also approximate
+// ground pressure over the front and rear halves of each contact run.
+// Forces at those patches, including lateral scrub, are the only source
+// of chassis acceleration and yaw. No steering angle is applied to a shoe.
+Patch tracks(Game::RoadMotion& d, double total, double track, double halfLength, double mu, double u, double v,
+             double r, double yawGoal, double inertia, double demand, double cap, double motorPower, bool brake,
+             double dt) {
+    Patch net;
+    double capacity[2]{}, normal[2]{};
+    for (int i = 0; i < 4; ++i) {
+        auto& w = d.tyres[i];
+        w.steer = 0.;
+        w.normal *= total;
+        int side = i & 1;
+        double z = (i < 2 ? .5 : -.5) * halfLength;
+        double cross = v + z * r;
+        double grip = mu * w.normal;
+        // Soil is sheared sideways by the sliding length of each belt.
+        // A friction circle reserves only the remaining grip for drive.
+        double fy = -.63 * grip * std::tanh(2.37 * cross / (1. + .094 * std::abs(u)));
+        capacity[side] += sqrt(std::max(0., grip * grip - fy * fy));
+        normal[side] += w.normal;
+        net.lateral += fy;
+        net.moment += fy * z;
+        w.rub = smooth((std::abs(cross) - .14) / 1.1);
+    }
+    // Request opposite forces at the two final drives, countering the
+    // measured scrub torque. Prioritise steering over full acceleration.
+    double delta = ((yawGoal - r) * inertia * 7.64 - net.moment) * (.5 / track);
+    double differential = std::clamp(delta, -.5 * cap, .5 * cap);
+    double common =
+        brake ? demand * .5
+              : std::clamp(demand * .5, -.5 * cap + std::abs(differential), .5 * cap - std::abs(differential));
+    for (int i = 0; i < 2; ++i) {
+        auto& w = d.tyres[i];
+        auto& rear = d.tyres[i + 2];
+        double sign = i ? 1. : -1.;
+        double ground = u - r * track * sign;
+        double before = d.initialized ? w.surface : ground;
+        // Keep each motor within its half of the electrical power budget,
+        // even if an unloaded belt spins up while the vehicle stands still.
+        double limit = motorPower * .5 / std::max(1., std::abs(before));
+        double torque = std::clamp(common - sign * differential, -limit, limit);
+        if (brake) {
+            // Regenerative braking and an independent differential can
+            // turn at once. A service brake alone cannot reverse a belt.
+            double stopping = -std::copysign(std::abs(common), std::abs(before) > .012 ? before : ground);
+            torque = stopping + std::clamp(-sign * differential, -limit, limit);
+        }
+        constexpr double beltMass = 184.;
+        const double impulse = dt / beltMass;
+        double reserve = capacity[i];
+        double scale = std::max(1.5, std::abs(ground));
+        if (d.assist && !brake && std::abs(torque) > reserve) {
+            torque = std::clamp(torque, -reserve, reserve);
+            d.intervention = .17;
+        }
+        double free = before + impulse * torque;
+        double fx = reserve > .05
+                        ? std::clamp((free - ground) / (impulse + scale / (20. * reserve)), -reserve, reserve)
+                        : 0.;
+        double after = std::clamp(free - impulse * fx, -180., 180.);
+        if (brake && after * (std::abs(before) > .012 ? before : ground) < 0.)
+            after = 0.;
+        // Save phase as a full belt turn. The renderer only needs the
+        // fractional part of one pitch for all 42 identical links.
+        w.spin = rear.spin = wrap(w.spin + pi * dt * (after + before) / Crawler::length);
+        w.surface = rear.surface = after;
+        w.slip = rear.slip = (after - ground) / std::max(scale, std::abs(after));
+        if (normal[i] > 1.) {
+            d.sliding = std::max(d.sliding, std::abs(w.slip));
+            double skid = smooth((std::abs(after - ground) - .17) / 2.);
+            w.rub = rear.rub = std::max({w.rub, rear.rub, skid});
+            d.skid = std::max(d.skid, w.rub);
+        }
+        net.longitudinal += fx;
+        net.moment -= sign * track * fx;
+    }
+    return net;
+}
 } // namespace
 void Game::driveGround(Pilot& seat, const Control& in, double wet, double power, double dt) {
     auto& d = motion;
@@ -106,12 +187,14 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     const auto gear = runningGear();
     const auto spec = roadSkin().drive();
     const bool direct = in.direct;
+    const bool tracked = !rover && roadSkin().plant();
     const bool bike = cycling();
     const bool unrestricted = direct && !d.assist && !rover && !bike;
     d.handbrake = in.handbrake && !rover && !bike;
     const bool heavy = !rover && spec.kg > 3600.;
     double base = 2. * gear.halfBase, radius = gear.radius;
-    double a = base * .478, b = base - a;
+    // Centre the crawler mass between its two contact runs.
+    double a = base * (tracked ? .5 : .478), b = base - a;
     double mass = luna.landed ? 582. : rover ? work.find(work.pilot)->mass() : spec.kg;
     double inertia = mass * (luna.landed ? 2.31
                              : rover     ? .935
@@ -183,7 +266,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     // A driveline can pull forward during slow rollback on a grade.
     // Holding the brake until exactly zero traps the motor on a ramp.
     bool changing = u * in.move < -.039 && (lowGear == 0. || speed > .69);
-    double brake = in.jump ? 1. : saturate(in.brake);
+    double brake = (in.jump || (tracked && d.handbrake)) ? 1. : saturate(in.brake);
     bool braking = brake > 0. || changing;
     d.pedalBrake = braking || d.handbrake;
     bool coast = std::abs(in.move) < .001 && !braking;
@@ -257,23 +340,39 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     d.intervention = std::max(0., d.intervention - dt);
     d.skid = std::max(0., d.skid - dt * 4.);
     d.shock = std::max(0., d.shock - dt * 5.8);
-    for (int i = 0; i < n; i += stride) {
-        auto& w = d.tyres[i];
-        w.normal *= normal / std::max(1.e-6, total);
-        const V mount = gear.hub(i);
-        const double arm = (a - b) * .5 - mount.z;
-        const double sideArm = mount.x;
-        double split = rover ? 1. / 6. : (.5 * stride) * (i < 2 ? driveShare : 1. - driveShare);
-        double stiffness = mass * (i < 2 ? 53. : 57.) / double(n / (2 * stride));
-        auto f = tyre(d, w, traction * split, mu, arm, sideArm, u, v, r, stiffness,
-                      bike    ? 1.36
-                      : rover ? 6.4
-                              : 11.3,
-                      radius, retarding, dt);
-        sum.longitudinal += f.longitudinal;
-        sum.lateral += f.lateral;
-        sum.moment += f.moment;
-    }
+    const bool pivot = tracked && !braking && power > 0. && std::abs(steering) > .006 && speed < 1.91;
+    if (tracked) {
+        double aim = std::clamp(u * bend, -1.21, 1.21);
+        if (pivot && coast) {
+            double hold = smooth((1.91 - speed) / 1.46);
+            aim += (steering * (direct ? 1.19 : .894) - aim) * hold;
+            // Hold the average belt speed near zero during a neutral turn.
+            traction += hold * std::clamp(-mass * 4.1 * u, -.35 * normal, .35 * normal);
+            // The travel drive can use its low reduction in a neutral
+            // turn. Per-motor power and the contact limits still apply.
+            cap *= 1. + .45 * hold * (1. - lowGear);
+        }
+        sum = tracks(d, normal / std::max(1.e-6, total), track, .5 * base, mu, u, v, r, aim, inertia, traction,
+                     cap * power, kw * 1000. * overdrive * power, braking || (coast && !pivot && speed > .14),
+                     dt);
+    } else
+        for (int i = 0; i < n; i += stride) {
+            auto& w = d.tyres[i];
+            w.normal *= normal / std::max(1.e-6, total);
+            const V mount = gear.hub(i);
+            const double arm = (a - b) * .5 - mount.z;
+            const double sideArm = mount.x;
+            double split = rover ? 1. / 6. : (.5 * stride) * (i < 2 ? driveShare : 1. - driveShare);
+            double stiffness = mass * (i < 2 ? 53. : 57.) / double(n / (2 * stride));
+            auto f = tyre(d, w, traction * split, mu, arm, sideArm, u, v, r, stiffness,
+                          bike    ? 1.36
+                          : rover ? 6.4
+                                  : 11.3,
+                          radius, retarding, dt);
+            sum.longitudinal += f.longitudinal;
+            sum.lateral += f.lateral;
+            sum.moment += f.moment;
+        }
     d.initialized = true;
     double drag = (luna.landed ? (luna.mars ? 1.25 * luna.radar.density / mass : 0.)
                    : rover     ? .00132
@@ -297,7 +396,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     // Near parking pace the no-slip constraint is better conditioned
     // than dividing the contact-patch velocity by nearly zero.
     double k = std::clamp(bend, -grip / std::max(.02, u * u), grip / std::max(.02, u * u));
-    double low = smooth((speed - 1.85) / 2.6);
+    double low = tracked ? 1. : smooth((speed - 1.85) / 2.6);
     turnRate = (1. - low) * u * k + low * rate;
     d.lateral = ((1. - low) * u * (rover ? (b - base * .5) : b) * k + low * slipSpeed) * exp(-dt * wet * 2.);
     double measured = std::clamp(accel + r * v, -21., 21.);
@@ -312,7 +411,7 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
         velocity = (nextU * c + nextV * s) * exp(-dt * wet * 1.21);
         d.lateral = (nextV * c - nextU * s) * exp(-dt * wet * 2.);
     }
-    if (!d.drifting && (braking || coast || d.handbrake) &&
+    if (!pivot && !d.drifting && (braking || coast || d.handbrake) &&
         (velocity * u < 0. || speed < (braking ? .05 : .055)) && std::abs(tan(grade)) < mu * contact &&
         (brake <= 0. || std::abs(sin(grade)) * gravity < brake * 9.64)) {
         velocity = 0.;
@@ -399,6 +498,19 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     }
     double moved = flat(p, seat.pos);
     double progress = length(travel) > 1.e-6 ? saturate(moved / length(travel)) : 0.;
+    if (tracked && std::abs(turnRate) > .0001) {
+        // A neutral turn has no translational distance. Sweep the two
+        // overhangs before admitting rotation at a standstill or on ice.
+        progress = 1.;
+        V sweep = forward(seat.yaw + turnRate * dt);
+        for (double end : {-1.26, 1.26}) {
+            V a = seat.pos + dir * end, b = seat.pos + sweep * end;
+            if (!clearSurface(b, a, Mode::Car) && clearSurface(a, a, Mode::Car)) {
+                turnRate = 0.;
+                break;
+            }
+        }
+    }
     seat.yaw = wrap(seat.yaw + turnRate * dt * progress);
     if (bike && !coast && !braking)
         d.crank = wrap(d.crank + dt * std::clamp((u + velocity) * (.5 / .89), -5., 10.7));

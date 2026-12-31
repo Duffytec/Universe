@@ -357,6 +357,7 @@ struct Render {
     Detail reduced[Count][2];
     std::array<int, Scene::CycleRig::Parts> cycleRanges{};
     std::array<std::array<int, Scene::AxleRig::groups>, 2> axleRanges{};
+    std::array<int, 2> shoeRanges{};
     GLuint faces[Count]{};
     std::weak_ptr<const Geometry> cached[maxBlueprints];
     void installMesh(int index, const Geometry&);

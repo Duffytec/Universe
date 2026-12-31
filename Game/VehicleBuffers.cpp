@@ -161,6 +161,50 @@ void splitRunningGear(stockmesh::Reader& d, Shape shape, std::array<int, Scene::
     }
     std::copy(all.begin(), all.end(), idx.begin());
 }
+
+// At upload only, identify the source plate, cleat and two chain links by
+// their cross-sections. Preserve all source indices and every coarser LOD.
+// A different mesh or a missing shoe automatically keeps the static model.
+void splitShoes(stockmesh::Reader& d, std::array<int, 2>& ranges) {
+    using C = Crawler;
+    const auto total = d.current.close;
+    auto& shape = stock(EarthMover);
+    std::vector<unsigned char> kind(d.current.count);
+    for (unsigned i = 0; i < kind.size(); ++i) {
+        int16_t q[3];
+        std::memcpy(q, d.vertices.data() + stockmesh::stride * i, sizeof(q));
+        auto p = shape.centre + V(q[0] * shape.span.x, q[1] * shape.span.y, q[2] * shape.span.z) / 65534.;
+        double x = std::abs(std::abs(p.x) - .99);
+        if (std::min({std::abs(x - .28), std::abs(x - .2744), std::abs(x - .14), std::abs(x - .09)}) > .001)
+            continue;
+        double y = p.y - C::height, z = p.z - std::clamp(p.z, C::front, C::back);
+        double r2 = y * y + z * z;
+        if (r2 < .309 * .309 || r2 > .482 * .482)
+            continue;
+        kind[i] = (p.x > 0. && p.y < .15 && std::abs(p.z - C::sample) < .1) ? 2 : 1;
+    }
+    auto& idx = d.indices;
+    const int expected = 48 * 3;
+    std::array<unsigned, 3> size{};
+    auto segment = [&](unsigned i) {
+        int k = std::min({kind[idx[i]], kind[idx[i + 1]], kind[idx[i + 2]]});
+        return k == 2 ? 1 : k == 1 ? 2 : 0;
+    };
+    for (unsigned i = 0; i < total; i += 3)
+        size[segment(i)] += 3;
+    ranges = {};
+    if (size[1] != expected || size[1] + size[2] != 2 * C::links * expected)
+        return;
+    ranges = {int(size[0]), int(size[1])};
+    std::array<unsigned, 3> write{0, size[0], size[0] + size[1]};
+    std::vector<uint16_t> sorted(total);
+    for (unsigned i = 0; i < total; i += 3) {
+        auto& cursor = write[segment(i)];
+        std::copy_n(idx.begin() + i, 3, sorted.begin() + cursor);
+        cursor += 3;
+    }
+    std::copy(sorted.begin(), sorted.end(), idx.begin());
+}
 } // namespace
 void Render::loadVehicles(const fs::path& assets) {
     ArtInput input(assets / "data" / "vehicles.bin");
@@ -188,6 +232,8 @@ void Render::loadVehicles(const fs::path& assets) {
             splitRunningGear(depot, Shape(i), cycleRanges);
         else if (int kit = Scene::AxleRig::index(i); kit >= 0)
             splitRunningGear(depot, Shape(i), axleRanges[kit]);
+        else if (i == EarthMover)
+            splitShoes(depot, shoeRanges);
         glBindVertexArray(vao[i]);
         glBindBuffer(GL_ARRAY_BUFFER, mesh[i]);
         glBufferData(GL_ARRAY_BUFFER, buffer.size(), buffer.data(), GL_STATIC_DRAW);

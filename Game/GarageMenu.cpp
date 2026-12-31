@@ -140,12 +140,20 @@ void Hud::drawGarage(const Game& g, const Display& ui) {
             ellipse(floor, box.x * .935, box.z * .777, .9, 64);
             ellipse(floor, box.x * .708, box.z * .628, .97, 64);
             const auto gear = Game::roadGear(skin);
-            for (int k = 0; k < 4; k += skin.bicycle() ? 2 : 1) {
-                V hub = gear.hub(k);
-                hub.y = 0.;
-                ellipse(hub, gear.radius * (skin.bicycle() ? .46 : 1.22), gear.radius * 1.74, 1., 24);
-                ellipse(hub, gear.radius * (skin.bicycle() ? .21 : .76), gear.radius * 1.1, 1., 16);
-            }
+            if (skin.plant()) {
+                for (int sign : {-1, 1}) {
+                    V mid{sign * Crawler::gauge, 0., -.09};
+                    ellipse(mid, .459, 1.935, 1., 32);
+                    for (double end : {-.67, .67})
+                        ellipse(mid + V{0., 0., end}, .295, .974, 1., 24);
+                }
+            } else
+                for (int k = 0; k < 4; k += skin.bicycle() ? 2 : 1) {
+                    V hub = gear.hub(k);
+                    hub.y = 0.;
+                    ellipse(hub, gear.radius * (skin.bicycle() ? .46 : 1.22), gear.radius * 1.74, 1., 24);
+                    ellipse(hub, gear.radius * (skin.bicycle() ? .21 : .76), gear.radius * 1.1, 1., 16);
+                }
         }
     }
     tile(0., 0., left, height, {.023, .036, .049, .995});

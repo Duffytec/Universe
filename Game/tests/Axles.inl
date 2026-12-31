@@ -37,6 +37,31 @@
         paint();
         require(world.axles.body.shape < 0, "cabin drew exterior tyres");
     }
+    // A close-up stamp uses 84 rigid instances of the original link.
+    // This must use the same number of triangles as the original body.
+    g = scene(1824);
+    paint();
+    const auto& belt = world.axles;
+    require(belt.body.shape == EarthMover && belt.shoes.size() == 2 * Crawler::links &&
+                r.shoeRanges[1] == 3 * 48 &&
+                r.shoeRanges[0] + 2 * Crawler::links * r.shoeRanges[1] == r.meshCount[EarthMover],
+            "track and body partition");
+    V ahead = forward(g.car.yaw);
+    V fixed[2]{v(belt.shoes[7].center), v(belt.shoes[7 + Crawler::links].center)};
+    g.motion.tyres[0].spin = .026;
+    g.motion.tyres[1].spin = -.026;
+    paint();
+    for (int k = 0; k < 2; ++k) {
+        auto d = v(belt.shoes[7 + k * Crawler::links].center) - fixed[k];
+        // The negative phase wraps into the preceding pitch.
+        if (k)
+            d = v(belt.shoes[6 + Crawler::links].center) - fixed[k];
+        require(std::abs(d.Dot(ahead) - (k ? 1. : -1.) * .026 * Crawler::length / (2. * pi)) < .0005,
+                "belt drift");
+    }
+    g.panels[g.coach].strike(17., .3, 1., .1, 1.);
+    paint();
+    require(r.press.bytes && belt.body.shape == EarthMover, "dented crawler");
     g = std::move(*original);
     paint();
     require(world.axles.body.shape < 0, "stale wheel transforms");

@@ -24,7 +24,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1823;
+constexpr int lastScene = 1830;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -213,6 +213,50 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1828 && n <= 1830) {
+        if (n == 1828)
+            startExercise(g, Exercise::AvenueDay);
+        else
+            g.enterPeaks();
+        g.setFreeDrive(true);
+        if (auto note = g.chooseRide(MotorSkin::Plant))
+            throw std::runtime_error(note);
+        Control keys;
+        keys.direct = true;
+        keys.strafe = 1.;
+        keys.lowRange = true;
+        for (int i = 0; i < 620; ++i) {
+            if (i >= 270) {
+                keys.strafe = .03;
+                keys.move = 1.;
+            }
+            g.step(keys);
+        }
+        g.tiltSurface = n == 1829 ? -.483 : -.293;
+        g.distanceFactor = n == 1830 ? 1.45 : .964;
+        g.panSurface = n == 1829 ? -.21 : .279;
+        g.thirdPerson = true;
+        g.toastTime = 0.;
+        return g;
+    }
+    if (n >= 1824 && n <= 1827) {
+        startExercise(g, Exercise::AvenueDay);
+        g.setFreeDrive(true);
+        if (auto note = g.chooseRide(MotorSkin::Plant))
+            throw std::runtime_error(note);
+        Control cmd;
+        cmd.direct = true;
+        cmd.strafe = n == 1825 ? 1. : n == 1826 ? -.61 : 0.;
+        cmd.move = n == 1827 ? 1. : 0.;
+        for (int k = 0; k < (n == 1824 ? 0 : 169); ++k)
+            g.step(cmd);
+        g.panSurface = n == 1824 ? 1.47 : n == 1825 ? 2.22 : n == 1826 ? -1.27 : .65;
+        g.tiltSurface = .134;
+        g.distanceFactor = .651;
+        g.toastTime = 0.;
+        g.thirdPerson = true;
+        return g;
+    }
     if (n >= 1814 && n <= 1823) {
         startExercise(g, n >= 1822 ? Exercise::AvenueNight : Exercise::AvenueDay);
         g.setFreeDrive(true);

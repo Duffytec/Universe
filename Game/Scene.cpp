@@ -2682,6 +2682,48 @@ void explorer(Model& root, const Game& g, bool cycling = false) {
         sphere(body, hand, {.149, .192, .157}, pewter);
     }
 }
+
+// The source uses 42 identical shoes on each side. Draw a single shoe
+// instanced 84 times around the sprockets, advancing by measured belt
+// displacement. A stationary machine still uses its original single mesh.
+void driveBelts(Model frame, Scene::AxleRig& rig, Scene::CarPart slot, const Game& g) {
+    using C = Crawler;
+    auto& info = stock(EarthMover);
+    V extent = g.roadSkin().size();
+    V offset = info.centre - V{.99, C::height, C::sample};
+    auto scale = [&](V d) {
+        return V{d.x * extent.x / info.span.x, d.y * extent.y / info.span.y, d.z * extent.z / info.span.z};
+    };
+    auto base = frame;
+    V f = forward(0., g.roadPitch);
+    V x = X * cos(g.roadBank) + X.Cross(f) * sin(g.roadBank);
+    frame.u = base.axis(x);
+    frame.v = base.axis(x.Cross(f));
+    frame.w = base.axis(-f);
+    rig.body = slot;
+    rig.shoes.resize(C::links * 2);
+    F across = floats(frame.u * extent.x);
+    for (int s = 0; s < 2; ++s) {
+        double phase = g.motion.tyres[s].spin * (C::links / (2. * pi));
+        phase = (phase - floor(phase)) * C::pitch;
+        double sign = s ? 1. : -1.;
+        double sink = .5 * (g.motion.tyres[s].compression + g.motion.tyres[s + 2].compression);
+        for (int i = 0; i < C::links; ++i) {
+            auto pose = C::shoe(i * C::pitch + phase);
+            double cosine = pose.cosine, sine = pose.sine;
+            auto turn = [&](V v) { return scale({v.x, cosine * v.y + sine * v.z, cosine * v.z - sine * v.y}); };
+            V axle = {sign * .99, C::height, pose.z};
+            V centre = Y * (.5 * extent.y + sink) + scale(axle - info.centre) + turn(offset);
+            rig.shoes[s * C::links + i] = {floats(frame.p - frame.list.origin + frame.axis(centre)),
+                                           across,
+                                           floats(frame.axis(turn(Y * info.span.y))),
+                                           floats(frame.axis(turn(Z * info.span.z))),
+                                           F(1.f),
+                                           -1.f - float(Finish)};
+        }
+    }
+}
+
 void driveAxles(Model frame, Scene::AxleRig& rig, Scene::CarPart slot, const Game& g) {
     int type = slot.shape;
     auto& info = stock(Shape(type));
@@ -4839,6 +4881,8 @@ void Scene::update(const Game& g, bool exterior) {
                 blinker = shell(g.roadSkin())[0];
             if (live && exterior && (g.roadSkin().bus() || g.roadSkin().body() == MotorSkin::Flatbed))
                 driveAxles(car, axles, shell(g.roadSkin())[0], g);
+            if (live && exterior && g.roadSkin().plant())
+                driveBelts(car, axles, shell(g.roadSkin())[0], g);
             // Some one-piece utility meshes have no transparent cabin.
             if (live && g.cycling())
                 rideCycle(car, cycle, g, exterior);

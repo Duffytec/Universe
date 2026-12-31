@@ -61,7 +61,7 @@ double SnowField::cut(V p) const {
         j = std::clamp(int((p.z - 2. * z) * pitch), 0, side - 1);
     return t.cell[j * side + i] * (maxCut / 127.);
 }
-void SnowField::stamp(V p, double yaw, Contact type, double depth, double sweep) {
+void SnowField::stamp(V p, double yaw, Contact type, double depth, double sweep, double phase) {
     if (pages.empty() || depth <= 0.)
         return;
     double fx = sin(yaw), fz = -cos(yaw);
@@ -70,6 +70,10 @@ void SnowField::stamp(V p, double yaw, Contact type, double depth, double sweep)
     if (type == Rubber) {
         l = .088;
         w = .129;
+    }
+    if (type == Belt) {
+        l = 1.329;
+        w = .205;
     }
     l += .5 * std::clamp(sweep, 0., type == Rubber ? .98 : .43);
     double rx = fabs(fx) * l + fabs(fz) * w + .06, rz = fabs(fz) * l + fabs(fx) * w + .06;
@@ -113,6 +117,13 @@ void SnowField::stamp(V p, double yaw, Contact type, double depth, double sweep)
                             pattern = b > .045 && b < .067
                                           ? .61
                                           : .91 + .09 * cos(63. * (p.x * fx + p.z * fz + a - b * .6));
+                        if (type == Belt) {
+                            // Register ridges to the same 42-link phase as
+                            // the rendered drive. Wheelspin smears the print.
+                            double pitch = (a + phase) * (Crawler::links / Crawler::length);
+                            double pad = std::abs(pitch - std::round(pitch));
+                            pattern = .715 + .285 * (1. - smooth((pad - .077) / .171));
+                        }
                         if (type == Rubber)
                             pattern =
                                 (b > .039 && b < .065 ? .69 : 1.) * (.914 + .086 * cos(173.1 * dx + 71.7 * dz));
@@ -120,7 +131,7 @@ void SnowField::stamp(V p, double yaw, Contact type, double depth, double sweep)
                             pattern = .86 + .14 * smooth(b / .047);
                         int d = int(pressure * smooth(-dist / .046) * pattern + .5);
                         next = std::max(old, d);
-                    } else if (old <= 0 && type != Rubber) {
+                    } else if (old <= 0 && type != Rubber && !rubber) {
                         // Displaced powder piles up at the edges. The next pass
                         // can compact it, but overlapping stamps cannot fill a rut.
                         double rim = std::max(0., 1. - fabs(dist - .022) / .033);
@@ -253,6 +264,41 @@ void Game::snowStep(V start, V startCar, double dt) {
     // sliding against hard ground. No new scene geometry or decal list.
     const bool road = !site() && phase == Phase::Ground && mode == Mode::Car && !work.pilot && !cycling() &&
                       motion.paved && motion.initialized && motion.skid > .03;
+    const bool crawler = roadSeat() && motion.initialized && roadSkin().plant();
+    // A pivot leaves an arc even when centre speed is exactly zero.
+    auto belts = [&](bool hard) {
+        if (!crawler || car.pos.y > floorAt(car.pos) + .12 ||
+            (flat(car.pos, startCar) < .00001 && std::abs(turnRate) < .006 &&
+             std::max(std::abs(motion.tyres[0].surface), std::abs(motion.tyres[1].surface)) < .036))
+            return false;
+        if (field.marks && field.rubber == hard && proper - field.lastTrace < .049 &&
+            flat(field.prev, car.pos) < 1.18 && std::abs(wrap(car.yaw - field.angle)) < .033)
+            return true;
+        V f = forward(car.yaw), r = right(car.yaw);
+        bool made = false;
+        for (int side = 0; side < 2; ++side) {
+            const auto& belt = motion.tyres[side];
+            const auto& heel = motion.tyres[side + 2];
+            double rub = std::max(belt.rub, heel.rub);
+            if (belt.normal + heel.normal < 1. || (hard && rub < .11))
+                continue;
+            if (!made) {
+                if (hard && !field.rubber)
+                    field.clear();
+                field.follow(car.pos, site());
+                field.rubber = hard;
+                field.lastTrace = proper;
+                field.elevation = car.pos.y;
+                field.angle = car.yaw;
+                field.prev = car.pos;
+                made = true;
+            }
+            V mid = car.pos + f * .092 + r * (side ? Crawler::gauge : -Crawler::gauge);
+            field.stamp(mid, car.yaw, Field::Belt, hard ? .91 * rub : 1., 0.,
+                        belt.spin * Crawler::length / (2. * pi));
+        }
+        return made;
+    };
     if (field.rubber || road) {
         if (phase != Phase::Ground || site() || powder(a.pos)) {
             if (field.rubber)
@@ -261,7 +307,9 @@ void Game::snowStep(V start, V startCar, double dt) {
             double travel = flat(car.pos, startCar);
             bool moving = road && travel > .001 && travel < 1.15;
             bool trace = false;
-            if (moving) {
+            if (road && crawler)
+                trace = belts(true);
+            else if (moving) {
                 const double yaw = car.yaw - .5 * turnRate * dt;
                 const V mid = (startCar + car.pos) * .5;
                 const V dir = forward(yaw), side = right(yaw);
@@ -328,7 +376,9 @@ void Game::snowStep(V start, V startCar, double dt) {
                         pressure, amount);
         }
     };
-    if (drive || passive)
+    if (crawler && powder(car.pos))
+        belts(false);
+    else if (drive || passive)
         tread(startCar);
     if (mode != Mode::Foot || !powder(body.pos) || body.pos.y - floorAt(body.pos) > .067 ||
         (ski.on && ski.air > 0.)) {

@@ -288,14 +288,45 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
     if (road)
         roadInset(g, ui);
     double speed = std::hypot(g.velocity, d.lateral) * 3.6;
-    bool rest = speed < .8 && !ui.driver.moving();
+    bool crawler = g.roadSeat() && g.roadSkin().plant();
+    bool rest = speed < .8 && !ui.driver.moving() && (!crawler || std::abs(g.turnRate) < .023);
     const double fullScale = (truck || g.cycling()) ? std::max(60., 30. * std::ceil(speed / 30.))
                              : speed > 240.         ? std::max(320., 80. * std::ceil(speed / 80.))
                                                     : 240.;
     // The in-world cluster is readable in normal forward view.
-    bool onDash = road && !v.exterior && g.roadSkin().special() && std::abs(g.tiltSurface) < .152 &&
+    bool onDash = road && !v.exterior && g.roadSkin().sealed() && std::abs(g.tiltSurface) < .152 &&
                   std::abs(g.panSurface) < .27;
-    if (!onDash || ui.expanded())
+    if (crawler) {
+        // Two signed ribbon gauges. Neutral steering can have near-zero
+        // road speed while both belts are moving in opposite directions.
+        double cx = width - 116., cy = height - 106.;
+        haze(cx, cy, 216., 199., .94);
+        haze(cx, cy, 151., 130., .50);
+        bool turn = std::abs(g.turnRate) > .009;
+        auto colour = turn ? ice : white;
+        double gauge = std::max(1.25, std::max(std::abs(d.tyres[0].surface), std::abs(d.tyres[1].surface)));
+        for (int i = 0; i < 2; ++i) {
+            double vx = cx + (i ? 1. : -1.) * 68., mps = d.tyres[i].surface;
+            double active = std::clamp(mps / gauge, -1., 1.) * 5.;
+            circle(vx, cy - 55., 7., fade(white, .43), 1.4, 16);
+            circle(vx, cy + 55., 7., fade(white, .43), 1.4, 16);
+            for (int j = -5; j < 5; ++j) {
+                double f = saturate(j >= 0 ? active - j : j + 1. - active);
+                tile(vx - 7.5, cy - 9.1 * j - 8., 15., 6.8,
+                     fade(f > 0. ? (j >= 0 ? ice : amber) : white, .19 + .81 * f));
+            }
+            tile(vx - 11., cy - .5, 22., 1., fade(white, .86));
+            label(i ? "R" : "L", vx, cy + 76., 12., white, .5);
+        }
+        digits(fmt(speed < 10. ? "%.1f" : "%.0f", speed), cx, cy - 3., speed < 100. ? 34. : 31., white, .5);
+        label("km/h", cx, cy + 23., 13.5, white, .5);
+        label(fmt("%+.0f°/s", turn ? g.turnRate * 180. / pi : 0.), cx, cy + 54., 15., colour, .5);
+        double aim = std::clamp(g.turnRate, -1.34, 1.34);
+        arc(cx, cy - 7., 36., 1.12 * pi, .76 * pi, 1.6, fade(white, .5));
+        if (turn)
+            arc(cx, cy - 7., 36., 1.5 * pi + std::min(0., aim * .82), std::abs(aim) * .82, 2.9, ice);
+        dot(cx + sin(aim * .82) * 36., cy - 7. - cos(aim * .82) * 36., 2.75, colour, 13);
+    } else if (!onDash || ui.expanded())
         speedDial(speed, fullScale, d.drive * (g.velocity < -.1 ? -1. : 1.),
                   g.velocity < -.1  ? 'R'
                   : g.velocity > .1 ? 'D'
@@ -336,7 +367,7 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
     const double top = height - 214.;
     if (d.handbrake) {
         haze(width - 116., top, 114., 51.);
-        label("后轮制动", width - 116., top, 15., amber, .5);
+        label(crawler ? "履带制动" : "后轮制动", width - 116., top, 15., amber, .5);
     } else if (d.intervention > .005 || !d.assist || wear) {
         std::string a = d.intervention > .005 ? "防滑介入" : !d.assist ? "辅助关闭" : "";
         if (wear)
@@ -357,21 +388,43 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
                   x - 34., y - 55., 16., white);
         }
         tile(x - .75, y - 25., 1.5, 50., fade(white, .5));
-        for (int i = 0; i < (truck ? 6 : 4); i++) {
-            auto& t = d.tyres[i];
-            double sign = (i & 1) ? 1. : -1., row = y + (i < 2 ? -22. : i < 4 ? 22. : 0.);
-            if (sign < 0)
-                tile(x - 18., row - .6, 36, 1.2, fade(white, .49));
-            double col = x + sign * 16.;
-            double slip = saturate(std::abs(t.slip) * 4.6);
-            double dx = std::sin(t.steer) * 8.2, dy = -std::cos(t.steer) * 8.2;
-            line(col - dx, row - dy, col + dx, row + dy, 7.2, night);
-            line(col - dx, row - dy, col + dx, row + dy, 5.2,
-                 t.normal <= 1. ? muted
-                 : slip > .83   ? alarm
-                 : slip > .39   ? amber
-                                : ice);
-        }
+        if (crawler) {
+            for (double axle : {-19., 19.})
+                tile(x - 16., y + axle - .6, 32., 1.2, fade(white, .49));
+            for (int side = 0; side < 2; ++side) {
+                const auto& fore = d.tyres[side];
+                const auto& hind = d.tyres[side + 2];
+                double cx = x + (side ? 16. : -16.);
+                double slip = std::max(std::abs(fore.slip), std::abs(hind.slip));
+                auto ink = fore.normal + hind.normal <= 1. ? muted
+                           : slip > .18                    ? alarm
+                           : slip > .085                   ? amber
+                                                           : ice;
+                tile(cx - 5., y - 30., 10., 60., night);
+                // A full track revolution moves exactly 42 cleats.
+                double progress = fore.spin * Crawler::links / (2. * pi);
+                double offset = (progress - std::floor(progress)) * 5.;
+                for (int j = 0; j < 12; ++j) {
+                    double cy = y + 29. - j * 5. - offset;
+                    tile(cx - 4., cy - 1.65, 8., 3.3, fade(ink, saturate((30. - std::abs(y - cy)) / 5.)));
+                }
+            }
+        } else
+            for (int i = 0; i < (truck ? 6 : 4); i++) {
+                auto& t = d.tyres[i];
+                double sign = (i & 1) ? 1. : -1., row = y + (i < 2 ? -22. : i < 4 ? 22. : 0.);
+                if (sign < 0)
+                    tile(x - 18., row - .6, 36, 1.2, fade(white, .49));
+                double col = x + sign * 16.;
+                double slip = saturate(std::abs(t.slip) * 4.6);
+                double dx = std::sin(t.steer) * 8.2, dy = -std::cos(t.steer) * 8.2;
+                line(col - dx, row - dy, col + dx, row + dy, 7.2, night);
+                line(col - dx, row - dy, col + dx, row + dy, 5.2,
+                     t.normal <= 1. ? muted
+                     : slip > .83   ? alarm
+                     : slip > .39   ? amber
+                                    : ice);
+            }
         if (truck || !road) {
             label(fmt("坡度   %+.1f°", d.pitch * 180. / pi), x + 40., y - 14., 15., white);
             label(fmt("侧倾   %+.1f°", d.roll * 180. / pi), x + 40., y + 12., 15., ice);
@@ -393,12 +446,17 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
         label(road ? g.coachName() : v.exterior ? "外部视角" : "驾驶位", px, py - 39., 17., white, 1.);
         label(fmt("加速度    %+.1f m/s²", d.accel), px, py - 10., 14.5, white, 1.);
         label(fmt("加加速度    %+.1f m/s³", d.jerk), px, py + 16., 14.5, ice, 1.);
-        label(fmt("转向 %+.0f°    侧偏 %.1f°", g.wheelAngle * 180. / pi, d.tireSlip * 180. / pi), px, py + 42.,
-              14., white, 1.);
+        if (crawler)
+            label(fmt("左 %+.1f    右 %+.1f m/s", d.tyres[0].surface, d.tyres[1].surface), px, py + 42., 14.,
+                  white, 1.);
+        else
+            label(fmt("转向 %+.0f°    侧偏 %.1f°", g.wheelAngle * 180. / pi, d.tireSlip * 180. / pi), px,
+                  py + 42., 14., white, 1.);
     } else if (!road && rest && g.toastTime <= 0. && !ui.scout.current(g)) {
         controls("J   地形巡航     M   地图     右 Shift   低速挡", height - 40.);
     } else if (road && rest && g.toastTime <= 0. && !ui.driver.queued) {
         controls(ui.driver.engaged() ? "J   手动驾驶     M   地图"
+                 : crawler           ? "A / D   原地转向     2   车库     J   自动驾驶     C   下车"
                  : g.freeDrive && !g.alpine
                      ? "1   选车      2   车库      J   自动驾驶      M   地图      C   下车"
                  : g.traffic.fleet.aboard ? "J   自动驾驶       M   地图       F   换车       C   下车"

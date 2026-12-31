@@ -1394,7 +1394,15 @@ void main(){
             if(lift>.66)continue;
             vec4 axes=contacts[2*k+1];
             vec2 q=vec2(dot(d,axes.xy),dot(d,axes.zw));
-            if(c.w<0.) {
+            if(c.w< -1.) {
+                // Finite contact runs and soft ground clearance. This is
+                // one stamp for the pair; no per-link shadow decals.
+                vec2 a=abs(q);
+                float gap=1.-smoothstep(.23,.545,abs(a.x-1.));
+                float belt=gap*(1.-smoothstep(.636,.86,a.y));
+                float pan=(1.-smoothstep(.72,1.62,a.x))*(1.-smoothstep(.55,1.,a.y));
+                ao=max(ao,(1.-smoothstep(.15,.56,lift))*max(.48*pan,.907*belt));
+            } else if(c.w<0.) {
                 // A soft floor pan with four darker contact patches directly
                 // below the 1.678 m track and 2.79 m wheelbase.
                 vec2 a=abs(q);

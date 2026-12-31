@@ -230,6 +230,7 @@ struct Scene {
         }
         CarPart body;
         std::array<Instance, 4> wheels;
+        std::vector<Instance> shoes;
     } axles;
     struct NearbyDent {
         std::array<CarPart, 2> parts{};
