@@ -121,6 +121,22 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
             dot(a.x, a.y, 2., white);
             label(i ? "B" : "A", a.x + 12., a.y - 10., 15., color);
         }
+        if (info.picked && (stats.vehicle || g.mode != Mode::Foot)) {
+            auto key = info.marks == 2 ? "B" : "A";
+            double range = flat(g.active().pos, info.point);
+            bool onRoad = g.roadSeat() && !g.alpine && ui.roadMode(g);
+            double minRange = onRoad ? 8. : 3.;
+            auto action = stats.vehicle           ? format("F    接管 %s", stats.vehicle.unit.skin.name())
+                          : range < minRange      ? format("请选择 %.0f 米外的回波", minRange)
+                          : g.mode == Mode::Drone ? format("J    飞至 %s 上空", key)
+                          : g.sailing()           ? format("J    航向 %s", key)
+                                                  : format("J    导航至 %s 附近", key);
+            if (!stats.vehicle && range >= minRange)
+                action += format("    %.1f m", range);
+            double w = measure(action, 15.) + 32.;
+            tile(cx - .5 * w, bottom - 103., w, 29., fade(night, .87));
+            text(action, cx, bottom - 89., 15., stats.vehicle ? amber : ice, .5);
+        }
         if (info.missed)
             label("这里没有回波", cx, height - 100., 15., amber, .5);
     }
@@ -158,7 +174,7 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
     if (points)
         x = hint(x, "4", k.panorama ? "实时" : "环扫");
     x = hint(x, "8", "采集");
-    label(k.hold  ? "单击测距    拖动旋转    右键清除"
+    label(k.hold  ? "点选测距    拖动旋转    右键清除"
           : cloud ? "鼠标旋转    滚轮缩放"
                   : "滚轮变焦    Esc 返回",
           x, bottom, 13.5, muted);

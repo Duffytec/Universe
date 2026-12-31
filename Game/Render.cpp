@@ -459,13 +459,22 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
             // view and visibility pass. No hidden second camera render.
             auto& a = g.active();
             pos = g.eye();
-            double pitch = -.11;
+            double pitch = -.11, reach = 1.03;
             if (g.roadSeat()) {
-                pos = a.pos + V{0., g.roadSkin().size().y + .24 + g.motion.heave, 0.};
+                auto size = g.roadSkin().size();
+                pos = a.pos + V{0., std::max(2.05, size.y + .24) + g.motion.heave, 0.};
+                reach = size.z * .54 + .18;
                 pitch += g.roadPitch;
+            } else if (g.mode == Mode::Car) {
+                // The SEV roof is above a seated navigator. Put the stabilized
+                // head above the shell and the nadir lens beyond the bumper.
+                const auto& shell = stock(g.luna.landed ? Sev : Prospector);
+                double roof = shell.centre.y + .5 * shell.span.y;
+                pos = a.pos + V{0., std::max(2.18, roof + .34) + g.motion.heave, 0.};
+                reach = std::abs(shell.centre.z) + .5 * shell.span.z + .35;
             } else if (g.mode == Mode::Drone)
                 pitch = g.drone.pitch;
-            else if (g.mode == Mode::Car || g.sailing())
+            else if (g.sailing())
                 pos.y += .86;
             else
                 pitch = a.pitch;
@@ -473,7 +482,7 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
             if (g.kit.mount == 3) {
                 pitch = -pi * .5;
                 if (g.mode != Mode::Drone)
-                    pos += forward(a.yaw) * (g.roadSeat() ? g.roadSkin().size().z * .54 + .18 : 1.03);
+                    pos += forward(a.yaw) * reach;
             }
             x = right(yaw);
             z = forward(yaw, pitch);

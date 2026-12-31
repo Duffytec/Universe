@@ -76,6 +76,8 @@ struct View {
     bool project(V p, double& x, double& y) const;
 };
 struct Reading {
+    uint64_t picked = 0;
+    V point{};
     int beams = 0, rings = 0, panels = 0;
     double metres = -1.;
     V pins[2]{};

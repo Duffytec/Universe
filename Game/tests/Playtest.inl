@@ -317,7 +317,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             minTiles = std::min(minTiles, r.stats.terrainPatches);
             maxTiles = std::max(maxTiles, r.stats.terrainPatches);
         }
-        app.focusMotor=app.menu()?MotorTarget{}:r.stats.vehicle;
+        app.readView(r);
         hud.render(g, cat, app.ui, r.stats, width, height);
         r.finish();
         checkGL("playtest");

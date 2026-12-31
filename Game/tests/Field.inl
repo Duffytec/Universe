@@ -128,6 +128,14 @@
     require(r.stats.calls == 2 && r.stats.visible == 0, "frozen ring bypasses scene");
     log << ", total " << all << " in " << packed.size() * 2 << " bytes, held draw calls " << r.stats.calls
         << "\n";
+    auto vertex = [&](size_t j) {
+        const auto& f = r.sensor.frame;
+        double z = packed[j + 2] / 256.;
+        double x = ((packed[j] + .5) * 2. / f.width - 1.) * z;
+        double y = ((packed[j + 1] + .5) * 2. / f.height - 1.) * z;
+        auto face = j / (packed.size() / 4);
+        return face == 1 ? V{z, y, -x} : face == 2 ? V{-x, y, -z} : face == 3 ? V{-z, y, x} : V{x, y, z};
+    };
     {
         // Select two real angular samples through native window coordinates.
         // Verify that the GPU returns a member of the sampled point set, not
@@ -136,13 +144,6 @@
         double a = k.yaw, b = k.tilt;
         V rAxis{cos(a), 0., -sin(a)}, up{sin(a) * sin(b), cos(b), cos(a) * sin(b)};
         V ahead{sin(a) * cos(b), -sin(b), cos(a) * cos(b)};
-        auto vertex = [&](size_t j) {
-            double z = packed[j + 2] / 256.;
-            double x = ((packed[j] + .5) * 2. / scan.width - 1.) * z;
-            double y = ((packed[j + 1] + .5) * 2. / scan.height - 1.) * z;
-            auto face = j / (packed.size() / 4);
-            return face == 1 ? V{z, y, -x} : face == 2 ? V{-x, y, -z} : face == 3 ? V{-z, y, x} : V{x, y, z};
-        };
         int ww, hh;
         glfwGetWindowSize(w, &ww, &hh);
         auto aim = [&](double fx, double fy) {
@@ -235,6 +236,192 @@
     g = scene(1652);
     paint();
     require(g.sailing() && r.sensor.points, "skiff sensor");
+    {
+        auto select = [&](V target) {
+            auto& k = g.kit;
+            if (!k.panorama) {
+                press(GLFW_KEY_4);
+                for (int n = 0; n < 3; ++n)
+                    paint();
+            }
+            const auto& f = r.sensor.frame;
+            require(r.sensor.frozen(g) && f.captured == 4, "four frozen quadrants for selection");
+            k.distance = std::max(28., 2.3 * length(target - f.pos));
+            k.yaw = 0.;
+            k.tilt = .94;
+            V delta = target - f.pos;
+            V local{delta.Dot(f.right), delta.Dot(f.up), delta.Dot(f.forward)};
+            // Aim at a measured surface return. A cabin centre can be
+            // several dozen pixels behind its visible skin at high DPI.
+            glActiveTexture(GL_TEXTURE0);
+            packed.resize(size_t(f.beams) * f.rings * f.views() * 4);
+            glBindTexture(GL_TEXTURE_2D, r.sensor.points);
+            glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, packed.data());
+            glBindTexture(GL_TEXTURE_2D, 0);
+            V aim{};
+            double best = 1.e10;
+            for (size_t j = 0; j < packed.size(); j += 4) {
+                if (!packed[j + 2])
+                    continue;
+                auto v = vertex(j);
+                double d = (v - local).GetSquaredLength();
+                if (d < best) {
+                    best = d;
+                    aim = v;
+                }
+            }
+            require(best < 3.81 * 3.81, "visible surface near requested point");
+            local = aim;
+            V up{0., cos(k.tilt), sin(k.tilt)}, ahead{0., -sin(k.tilt), cos(k.tilt)};
+            double z = local.Dot(ahead) + k.distance;
+            double x = .5 + .5 * local.x * height / (z * .53 * width);
+            double y = .5 - .5 * local.Dot(up) / (z * .53);
+            paint();
+            int ww, hh;
+            glfwGetWindowSize(w, &ww, &hh);
+            app.mouse(x * ww, y * hh);
+            app.click(GLFW_PRESS);
+            app.click(GLFW_RELEASE);
+            auto before = g.proper;
+            app.key(GLFW_KEY_J);
+            require(g.sensing() && k.hold && !app.roadSearch.busy() && before == g.proper,
+                    "pending click cannot move");
+            paint();
+            glFinish();
+            paint();
+            auto& info = r.stats.sensor;
+            log << "Scan target " << int(g.mode) << " gap " << length(info.point - target) << " ID "
+                << info.picked << " vehicle " << int(bool(app.focusMotor)) << "\n";
+            require(info.picked && info.picked == k.click && app.fixedReturn == info.picked,
+                    "valid click becomes actionable");
+            require(length(info.point - target) < 3.81, "point converted into surface coordinates");
+            return info.point;
+        };
+        app.ui.scout.release();
+        app.ui.driver.release();
+        app.ui.road = {};
+        press(GLFW_KEY_0);
+        g = scene(1635);
+        auto key = g.traffic.key(3);
+        select(g.traffic.vehicle(3).centre());
+        require(app.focusMotor && app.focusMotor.unit.skin.key == key, "point belongs to moving van");
+        press(GLFW_KEY_F);
+        require(!g.sensing() && g.roadSeat() && g.traffic.fleet.current.key == key, "board from cloud");
+        app.inherited = {};
+        app.sourceMotor = {};
+        g = scene(1564);
+        auto p = g.car.pos + forward(g.car.yaw) * 24.;
+        p.y = g.floorAt(p);
+        V street = select(p);
+        g.kit.distance = 2.6;
+        g.kit.tilt = 1.52;
+        g.kit.sample(++app.shutters, .5, .5);
+        paint();
+        glFinish();
+        paint();
+        require(r.stats.sensor.missed && !app.fixedReturn, "empty space clears last destination");
+        press(GLFW_KEY_J);
+        require(!app.roadSearch.busy() && g.sensing() && !app.ui.driver.moving(), "empty point cannot drive");
+        select(p);
+        press(GLFW_KEY_BACKSPACE);
+        press(GLFW_KEY_J);
+        require(g.sensing() && !app.roadSearch.busy() && !app.fixedReturn, "erased point inactive");
+        street = select(p);
+        press(GLFW_KEY_J);
+        finishRoad();
+        require(!g.sensing() && app.ui.driver.moving() && app.ui.road.pinned &&
+                    flat(app.ui.road.pin, street) < .01,
+                "measured lane stop");
+        for (int i = 0; i < 120 * 22 && app.ui.driver.moving(); ++i)
+            app.advance({});
+        require(app.ui.driver.state == RoadPilot::Arrived, "drive to measured lane");
+        app.ui.driver.release();
+        app.ui.road = {};
+        g = scene(1564);
+        p = g.car.pos;
+        auto yaw = g.car.yaw;
+        g.setFreeDrive(true);
+        g.command(Command::Drone);
+        g.drone = {p + V(0., 6., 0.), yaw, 0.};
+        g.quad.start(g.drone);
+        auto site = select(p + forward(yaw) * 19.);
+        press(GLFW_KEY_J);
+        require(!g.sensing() && app.ui.scout.moving() && flat(app.ui.scout.target, site) < .001,
+                "drone waypoint from return");
+        for (int i = 0; i < 120 * 28 && app.ui.scout.moving(); ++i)
+            app.advance({});
+        require(app.ui.scout.state == ScoutPilot::Hold && flat(g.drone.pos, site) < 1.3,
+                "hover at measured point");
+        app.ui.scout.release();
+        g = Game{};
+        startExercise(g, Exercise::Skiff);
+        p = g.active().pos + forward(g.active().yaw + .55) * 28.;
+        p.y = g.waterAt(p);
+        auto water = select(p);
+        press(GLFW_KEY_J);
+        require(!g.sensing() && app.ui.scout.moving() && flat(app.ui.scout.target, water) < .001,
+                "ship waypoint from return");
+        for (int i = 0; i < 120 * 42 && app.ui.scout.moving(); ++i)
+            app.advance({});
+        require(app.ui.scout.state == ScoutPilot::Hold, "reach measured water");
+        app.ui.scout.release();
+        for (auto exercise : {Exercise::Rover, Exercise::RedRover}) {
+            g = Game{};
+            startExercise(g, exercise);
+            if (g.onMoon())
+                g.lunarSurvey = -1.;
+            else
+                g.satellites[g.system] = -1.;
+            p = g.car.pos + forward(g.car.yaw + .27) * 21.;
+            p.y = g.floorAt(p);
+            auto mark = select(p);
+            if (g.onMoon()) {
+                // The last 90-degree view and its sampled returns are still
+                // resident while the cloud is frozen. Lunar terrain uses a
+                // different near/far projection from a terrestrial street.
+                auto& frame = r.sensor.frame;
+                auto count = size_t(frame.beams) * frame.rings;
+                localDepth.resize(size_t(frame.width) * frame.height);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, r.primary.depth);
+                glGetTexImage(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, GL_FLOAT, localDepth.data());
+                glBindTexture(GL_TEXTURE_2D, 0);
+                double peak = 0., nearPeak = 0.;
+                int checked = 0;
+                for (size_t j = count * 12; j < packed.size(); j += 4) {
+                    double z = packed[j + 2] / 256.;
+                    if (z <= 0. || z > 126.)
+                        continue;
+                    int x = packed[j], y = packed[j + 1];
+                    require(x < frame.width && y < frame.height, "lunar beam address");
+                    double d = localDepth[size_t(y) * frame.width + x];
+                    // D24 sampling and conversion on readback can differ
+                    // by a least significant bit. The distance derivative
+                    // of the inverse projection is z*z / .08.
+                    double err = std::abs(z - .08 / ((1. - d) - .0000075));
+                    require(err < .0021 + .0000014 * z * z, "lunar projection");
+                    peak = std::max(peak, err);
+                    if (z < 32.)
+                        nearPeak = std::max(nearPeak, err);
+                    ++checked;
+                }
+                log << "Lunar depth " << checked << " samples, max " << peak << " m, near max " << nearPeak
+                    << " m\n";
+                require(checked > frame.beams * frame.rings / 6 && nearPeak < .0036,
+                        "unobstructed lunar instrument and local projection");
+            }
+            press(GLFW_KEY_J);
+            require(!g.sensing() && app.ui.scout.moving() && flat(app.ui.scout.requested, mark) < .001,
+                    "local rover point");
+            for (int i = 0; i < 120 * 30 && app.ui.scout.moving(); ++i)
+                app.advance({});
+            require(app.ui.scout.state == ScoutPilot::Hold, "measured point without orbital chart");
+            require((g.onMoon() ? g.lunarSurvey : g.satellites[g.system]) < 0.,
+                    "local scan does not map the planet");
+            app.ui.scout.release();
+        }
+        log << "Field point boarding, drive, hover, sail, lunar and red surfaces OK\n";
+    }
     checkGL("field kit");
     g = std::move(*state);
     app.ui = std::move(*ui);

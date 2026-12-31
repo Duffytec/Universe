@@ -13,6 +13,7 @@ void bindSensor(int slot, GLuint tex) {
     glBindTexture(GL_TEXTURE_2D, tex);
 }
 void optics(const Program& pr, const Game& g, const View& v) {
+    pr.set("lunarProjection", int(g.onMoon()));
     pr.set("rayHeight", V{v.x.y * v.sx, v.y.y * v.sy, v.z.y});
     pr.set("seaDrop", float(g.site() == 0 ? v.pos.y + 2. : g.site() == 1 ? v.pos.y - g.ocean().height : -1.));
 }
@@ -508,6 +509,14 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
             measure(k, stats, w, h);
             info.marks = pinned;
             info.missed = missed > glfwGetTime();
+            // Only a completed return from the latest click is eligible.
+            // Keep the point valid while orbiting the frozen data. A
+            // pending or missed sample must never steer to an older hit.
+            if (pinned && click == k.click && missed < 0. && !ruler.fence) {
+                V p = anchors[pinned - 1];
+                info.picked = click;
+                info.point = frame.pos + frame.right * p.x + frame.up * p.y + frame.forward * p.z;
+            }
             for (int i = 0; i < pinned; ++i) {
                 V rel = anchors[i] - pos;
                 double z = rel.Dot(ahead);

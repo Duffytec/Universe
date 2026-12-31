@@ -23,7 +23,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1724;
+constexpr int lastScene = 1729;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -212,6 +212,19 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1725 && n <= 1729) {
+        g = scene(n < 1727 ? 1657 : n < 1729 ? 1659 : 1635);
+        g.kit.survey(9000 + n);
+        g.kit.yaw = 0.;
+        g.kit.tilt = .94;
+        g.kit.distance = n == 1729 ? 28. : 49.;
+        if (n == 1726 || n == 1728) {
+            g.kit.close();
+            g.kit.mode = FieldKit::Depth;
+            g.kit.mount = 1;
+        }
+        return g;
+    }
     if (n >= 1719 && n <= 1724) {
         g = scene(n == 1723 ? 1566 : 1564);
         g.velocity = 21.;
@@ -3272,11 +3285,30 @@ struct Controller {
     Display ui;
     Game game;
     MotorTarget focusMotor;
+    uint64_t fixedReturn = 0;
+    V waypoint;
+    void readView(Render& r) {
+        auto& measured = r.stats.sensor;
+        if (menu() || !measured.picked) {
+            focusMotor = menu() ? MotorTarget{} : r.stats.vehicle;
+            fixedReturn = 0;
+            return;
+        }
+        // A frozen cloud can be rotated at display rate. Resolve the vehicle
+        // only once per new 3D point and retain its stable traffic identity.
+        if (fixedReturn != measured.picked) {
+            fixedReturn = measured.picked;
+            waypoint = measured.point;
+            V eye = r.sensor.frame.pos;
+            focusMotor = game.aimVehicle(r.scenes[0].urban.bays, eye, unit(waypoint - eye), &waypoint);
+        }
+        r.stats.vehicle = focusMotor;
+    }
     uint64_t shutters = 0;
     RoadPlan inherited;
     MotorID sourceMotor;
-    void transfer() {
-        if (game.sensing() && game.kit.mode == FieldKit::Cloud)
+    void transfer(bool fromPoint = false) {
+        if (!fromPoint && game.sensing() && game.kit.mode == FieldKit::Cloud)
             return;
         auto pick = focusMotor;
         focusMotor = {};
@@ -3310,6 +3342,60 @@ struct Controller {
         };
         if (!tideJob.begin(game, glfwGetTime(), action))
             action(game);
+    }
+    void pointCommand(bool drive) {
+        auto& kit = game.kit;
+        if (!fixedReturn || fixedReturn != kit.click || !kit.hold) {
+            game.say("请先选中一个有效回波");
+            return;
+        }
+        if (!drive) {
+            if (!focusMotor) {
+                game.say("请点选车身");
+                return;
+            }
+            transfer(true);
+            cursor();
+            return;
+        }
+        if (game.mode == Mode::Foot)
+            return;
+        const auto& pilot = game.active();
+        bool roads = game.roadSeat() && !game.alpine && ui.roadMode(game);
+        bool offroad = roads && !roadSample(pilot.pos).paved() && !roadSample(waypoint).paved();
+        if (roads && !offroad) {
+            if (flat(pilot.pos, waypoint) < 8.) {
+                game.say("请选择 8 米以外的街道");
+                return;
+            }
+            ui.scout.release();
+            ui.driver.release();
+            ui.road = {};
+            ui.streetPick = true;
+            ui.roadFailed = -100.;
+            ui.roadLimited = false;
+            // Explicit points never fall back to a random route ahead.
+            roadSearch.submit(pilot.pos, forward(pilot.yaw), waypoint, false, true, false, &game, true);
+            ui.driver.queued = true;
+            game.say("正在规划至扫描点的路线");
+        } else if (ScoutPilot::available(game) || offroad) {
+            auto& scout = ui.scout;
+            if (auto error = scout.engage(game, waypoint)) {
+                game.say(error);
+                return;
+            }
+            ui.driver.release();
+            roadSearch.cancel();
+            ui.road = {};
+            ui.streetPick = false;
+            game.say(game.mode == Mode::Drone ? "飞向扫描点上空" : "驶向扫描点");
+        } else
+            return;
+        ui.actions.clear();
+        kit.close();
+        focusMotor = {};
+        fixedReturn = 0;
+        cursor();
     }
     void toggleScout(bool map) {
         auto& s = ui.scout;
@@ -4864,6 +4950,10 @@ struct Controller {
                     kit.distance = 36.;
                     return;
                 }
+                if (kit.hold && (k == GLFW_KEY_J || k == GLFW_KEY_O || k == GLFW_KEY_F)) {
+                    pointCommand(k == GLFW_KEY_J);
+                    return;
+                }
                 if (kit.hold && k != GLFW_KEY_F1)
                     return;
                 if (k == GLFW_KEY_TAB)
@@ -5365,8 +5455,10 @@ struct Controller {
                 ui.dragX = lastX;
                 ui.dragY = lastY;
             } else {
-                if (ui.drag && !rotated)
+                if (ui.drag && !rotated) {
+                    game.toastTime = 0.;
                     game.kit.sample(++shutters, ui.pointerX, ui.pointerY);
+                }
                 ui.drag = false;
             }
             return;
@@ -5994,7 +6086,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             glViewport(0, 0, width, height);
             glClear(GL_COLOR_BUFFER_BIT);
         }
-        app.focusMotor = app.menu() ? MotorTarget{} : r.stats.vehicle;
+        app.readView(r);
         hud.render(app.game, cat, app.ui, r.stats, width, height);
         r.finish();
         r.stats.cpu = (glfwGetTime() - t) * 1000.;
@@ -7554,7 +7646,7 @@ int main(int argc, char** argv) {
                         // Verification fixture. Use the same small GPU pick
                         // surface as mouse clicks, waiting only in --shots.
                         for (int j = 0; j < 2; ++j) {
-                            g.kit.sample(1101 + j, j ? .596 : .413, j ? .55 : .569);
+                            g.kit.sample(1101 + j, j ? .686 : .413, j ? .55 : .569);
                             r.draw(g, width, height);
                             glFinish();
                             r.draw(g, width, height);

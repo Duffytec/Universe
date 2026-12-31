@@ -186,7 +186,7 @@ bool Game::canTransfer() const {
     return phase == Phase::Ground && !site() &&
            (mode == Mode::Foot || mode == Mode::Drone || mode == Mode::Car) && !factory;
 }
-MotorTarget Game::aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray) const {
+MotorTarget Game::aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray, const V* sample) const {
     MotorTarget choice;
     if (!canTransfer())
         return choice;
@@ -200,6 +200,23 @@ MotorTarget Game::aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray)
         // distance require a precise sightline. Prefer the frontmost roof.
         if (d2 > 2500. * 2500.)
             return;
+        if (sample) {
+            // The return is already depth resolved. Require it on the
+            // actual cabin or wheels, not a neighbouring road or lamppost.
+            V local = *sample - a.pos;
+            V f = unit(a.up.Cross(right(a.yaw))), side = unit(f.Cross(a.up));
+            V size = a.skin.size();
+            double h = local.Dot(a.up);
+            if (h < .134 || h > size.y + .24 || std::abs(local.Dot(side)) > size.x * .5 + .103 ||
+                std::abs(local.Dot(f)) > size.z * .5 + .204)
+                return;
+            double cost = local.GetSquaredLength();
+            if (cost < best) {
+                best = cost;
+                choice = {a, std::sqrt(d2), lane >= 0 ? traffic.speed(lane) : 0.};
+            }
+            return;
+        }
         const bool near = mode == Mode::Foot && (a.pos - origin).GetSquaredLength() < 36.;
         const double width = a.skin.bicycle() ? .446 : a.skin.key.source == MotorSource::Terminal ? 2.3 : 1.04;
         const double lateral2 = std::max(0., d2 - z * z);
