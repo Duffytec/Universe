@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1656;
+constexpr int lastScene = 1661;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -211,6 +211,18 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1657 && n <= 1661) {
+        startExercise(g, n < 1659 ? Exercise::Rover : n < 1661 ? Exercise::RedRover : Exercise::Ski);
+        if (n == 1661) {
+            g.changeSkis(false);
+            g.command(Command::Car);
+        }
+        if (g.onMoon())
+            g.lunarSurvey = scanTime;
+        else
+            g.satellites[g.system] = scanTime;
+        return g;
+    }
     if (n >= 1643 && n <= 1656) {
         static constexpr int base[] = {1564, 1564, 1564, 1566, 1564, 1419, 1419,
                                        1419, 0,    1421, 1484, 1635, 1566, 0};
@@ -3164,8 +3176,21 @@ struct Controller {
         auto& seat = game.active();
         V p = map ? ui.scoutPoint(game) : seat.pos;
         const char* error = nullptr;
-        if (flat(seat.pos, p) < 3.) {
-            if (!game.sailing())
+        if (map && game.luna.landed && game.lunarSurvey / scanTime < Mapper::firstImage({ui.angle, ui.incline}))
+            error = "该区域还没有测绘数据";
+        else if (map && game.system == 2 &&
+                 game.satellites[game.system] / scanTime < Mapper::firstImage(ui.destination(game)))
+            error = "该区域还没有测绘数据";
+        else if (map && game.luna.landed && !ui.moonWaypoint(game))
+            error = "航点在月面地平线外";
+        else if (flat(seat.pos, p) < 3.) {
+            if (game.mode == Mode::Car) {
+                for (double range : {game.alpine ? 53. : 138., 96., 65., 39., 24.}) {
+                    error = s.engage(game, seat.pos + forward(seat.yaw) * range);
+                    if (!error)
+                        break;
+                }
+            } else if (!game.sailing())
                 error = s.engage(game, seat.pos + forward(seat.yaw) * 280.);
             else {
                 for (double reach : {140., 103., 72., 44., 26.}) {
@@ -3185,7 +3210,12 @@ struct Controller {
             if (map)
                 closeMap();
             ui.refusedAt = -100.;
-            game.say(game.sailing() ? "航点已设置    操舵或刹车接管" : "航点已设置    推杆接管");
+            if (game.mode == Mode::Car) {
+                ui.driver.release();
+                roadSearch.cancel();
+                game.say("地形巡航    转向或刹车接管");
+            } else
+                game.say(game.sailing() ? "航点已设置    操舵或刹车接管" : "航点已设置    推杆接管");
         }
     }
     void startDriver() {
@@ -3287,6 +3317,10 @@ struct Controller {
         if (ui.title || !ui.roadMode(game) || flat(origin, pilot.pos) > 82.)
             return;
         if (!plan.active()) {
+            if (requested && !onMap && game.roadSeat() && !roadSample(pilot.pos).paved()) {
+                toggleScout(false);
+                return;
+            }
             ui.roadFailed = ui.uiTime;
             ui.roadLimited = plan.limit;
             game.say(plan.limit ? "路线搜索到达上限    M    请分段选点"
@@ -4129,7 +4163,9 @@ struct Controller {
         if (ui.map) {
             int layer = ui.layer(game);
             if (game.onMoon()) {
-                if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_M)
+                if (k == GLFW_KEY_J && ui.scoutMap(game))
+                    toggleScout(true);
+                else if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_M)
                     closeMap();
                 else if (k == GLFW_KEY_H)
                     game.command(Command::Satellite);
@@ -4788,7 +4824,9 @@ struct Controller {
             }
             ui.map = true;
             refreshMap();
-            if (game.mode == Mode::Car && ui.roadMode(game))
+            if (game.luna.landed && game.mode == Mode::Car)
+                ui.zoom = game.lunarSurvey >= 0. ? 3.08 : 1.;
+            else if (game.mode == Mode::Car && ui.roadMode(game))
                 ui.zoom = 2.079;
             else if (ScoutPilot::available(game) && ui.siteKnown(game)) {
                 ui.zoom = game.sailing() ? 2.81 : 2.68;
@@ -4910,7 +4948,7 @@ struct Controller {
             }
             break;
         case GLFW_KEY_J:
-            if (ScoutPilot::available(game))
+            if (ScoutPilot::available(game) || ui.scout.current(game))
                 toggleScout(false);
             else if (game.mode == Mode::Car && ui.roadMode(game))
                 toggleDriver(false);
@@ -5276,6 +5314,7 @@ struct Controller {
         input.roll = down(GLFW_KEY_E) - down(GLFW_KEY_Q);
         input.rcs = down(GLFW_KEY_LEFT_ALT);
         input.sprint = down(GLFW_KEY_LEFT_SHIFT);
+        input.lowRange = game.mode == Mode::Car && down(GLFW_KEY_RIGHT_SHIFT);
         input.wait = down(GLFW_KEY_T);
         input.jump = down(GLFW_KEY_SPACE);
         input.lift = down(GLFW_KEY_SPACE) - down(GLFW_KEY_LEFT_CONTROL);
@@ -6982,6 +7021,31 @@ int main(int argc, char** argv) {
                     if (isStreetMap(i))
                         streetMapView(ui, g, i);
                     tourScene(ui, g, i);
+                    if (i >= 1657 && i <= 1661) {
+                        ui.title = false;
+                        ui.trial = true;
+                        auto goal = g.car.pos + forward(g.car.yaw + (i == 1661                ? -1.13
+                                                                     : i == 1659 || i == 1660 ? 1.72
+                                                                                              : .63)) *
+                                                    (i == 1661 ? 53. : 138.);
+                        if (auto err = ui.scout.engage(g, goal))
+                            throw std::runtime_error(err);
+                        for (int j = 0; j < 764; ++j)
+                            g.step(ui.scout.update(g));
+                        ui.map = i == 1657 || i == 1659;
+                        if (ui.map) {
+                            ui.resetView(g);
+                            ui.alternate = !g.onMoon();
+                            ui.zoom = g.onMoon() ? 3.04 : 2.78;
+                            V focus = (goal + g.car.pos) * .5;
+                            auto q = g.onMoon() ? moonGeo(MoonGround(g.luna.anchor).normal(focus.x, focus.z))
+                                                : g.mapGeo(focus);
+                            ui.angle = q.lon;
+                            ui.incline = q.lat;
+                            ui.pointAway = true;
+                        }
+                        g.toastTime = 0.;
+                    }
                     if (i >= 1279 && i <= 1284) {
                         ui.title = ui.practiceOpen = false;
                         ui.keyFocus = ui.trial = true;

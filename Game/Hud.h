@@ -111,9 +111,20 @@ struct Display {
     ScoutPilot scout;
     const char* scoutNote = "";
     bool scoutMap(const Game& g) const {
-        return ScoutPilot::available(g) && (layer(g) == 1 || (layer(g) == 0 && g.streaming()));
+        return (ScoutPilot::available(g) || scout.current(g)) &&
+               (layer(g) == 10 || layer(g) == 1 || (layer(g) == 0 && g.streaming()));
     }
-    V scoutPoint(const Game& g) const { return g.streaming() ? g.mapPoint(destination(g)) : V{panX, 0., panZ}; }
+    bool moonWaypoint(const Game& g) const { return moonNormal({angle, incline}).Dot(g.luna.anchor) > .05; }
+    V scoutPoint(const Game& g) const {
+        if (g.luna.landed) {
+            MoonGround ground(g.luna.anchor);
+            V t = ground.frame.local(moonNormal({angle, incline}));
+            if (t.y <= .05)
+                return g.active().pos;
+            return V{t.x, 0., t.z} * (ground.centre / t.y);
+        }
+        return g.streaming() ? g.mapPoint(destination(g)) : V{panX, 0., panZ};
+    }
     mutable std::vector<V> roadPins;
     V roadFocus{1.e9, 0., 1.e9};
     bool cancelRoad(V p, V car) const {
@@ -124,7 +135,8 @@ struct Display {
     bool roadLimited = false;
     bool roadMode(const Game& g) const {
         return g.phase == Phase::Ground && !g.site() &&
-               (g.mode == Mode::Car || (g.mode == Mode::Foot && !g.sailing()));
+               ((g.mode == Mode::Car && !g.work.pilot && !scout.current(g)) ||
+                (g.mode == Mode::Foot && !g.sailing()));
     }
     Stick stick;
     Worktable table;

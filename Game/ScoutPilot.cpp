@@ -101,14 +101,20 @@ double skim(const Game& g, V p) {
 } // namespace
 const char* ScoutPilot::status() const {
     switch (state) {
+    case Plotting:
+        return carrier == Mode::Car ? "勘察坡度" : "检查水深";
     case Climb:
         return "自动爬升";
     case Cruise:
-        return carrier == Mode::Drone ? "自动飞行" : "自动航行";
+        return carrier == Mode::Drone ? "自动飞行" : carrier == Mode::Car ? "地形巡航" : "自动航行";
     case Brake:
         return "接近航点";
     case Hold:
-        return carrier == Mode::Drone ? "到达    悬停" : "到达    减速漂航";
+        if (carrier == Mode::Car && offset > 2.)
+            return "可达边界    驻车";
+        return carrier == Mode::Drone ? "到达    悬停"
+               : carrier == Mode::Car ? "到达    驻车"
+                                      : "到达    减速漂航";
     case Yield:
         return "礼让渡船";
     case Shoal:
@@ -127,9 +133,9 @@ const char* ScoutPilot::waterTarget(const Game& g, V point) {
     if (!(d > 3.) || !std::isfinite(d))
         return "请将准星移到前方";
     auto pod = g.helmPod();
-    if (!pod || pod->drive.energy < .006)
+    if (!pod || (!g.freeDrive && pod->drive.energy < .006))
         return "请先按 B 接入电芯";
-    if (d > pod->drive.energy * 4800.)
+    if (!g.freeDrive && d > pod->drive.energy * 4800.)
         return "电量有限    请选近处航点";
     point.y = g.waterAt(point);
     auto beam = std::clamp(g.work.pieces[pod->base].radius(), 1.18, 3.2);
@@ -142,21 +148,32 @@ const char* ScoutPilot::waterTarget(const Game& g, V point) {
     return nullptr;
 }
 const char* ScoutPilot::engage(Game& g, V point) {
-    if (!available(g))
+    if (!available(g) && !(g.mode == Mode::Car && g.phase == Phase::Ground))
         return "当前载具不可用";
     bool air = g.mode == Mode::Drone;
     auto p = g.active().pos;
     double d = flat(p, point);
     if (!(d > 3.) || !std::isfinite(d))
         return "请将准星移到前方";
-    if (air) {
+    V original = point;
+    if (g.mode == Mode::Car) {
+        point.y = g.floorAt(point);
+        if (!std::isfinite(point.y) || !g.clearSurface(point, point, Mode::Car) ||
+            g.waterAt(point) > point.y + .34)
+            return "航点受阻    请选择可通行的地面";
+        if (!parkingSpot(g, point))
+            return "坡面过陡    请在平缓处选点";
+        d = flat(point, p);
+        if (d < 2.)
+            return "停车点已在车旁";
+    } else if (air) {
         auto& q = g.quad;
-        if (g.droneCharge < 4.)
+        if (!g.freeDrive && g.droneCharge < 4.)
             return "电量低   B 补能";
         if (q.live && q.top().y < .44)
             return "先按 X 恢复定高";
         auto& spec = q.spec();
-        if (d > g.droneCharge * .01 * spec.minutes * 60. * spec.cruise * .78)
+        if (!g.freeDrive && d > g.droneCharge * .01 * spec.minutes * 60. * spec.cruise * .78)
             return "电量有限    请选近处航点";
         if (q.stopped)
             g.switchMotors();
@@ -170,11 +187,15 @@ const char* ScoutPilot::engage(Game& g, V point) {
     carrier = g.mode;
     state = air ? Climb : Cruise;
     start = p;
+    requested = original;
+    offset = flat(original, point);
     target = point;
-    target.y = air ? summit(g, point) + 10. : g.waterAt(point);
+    target.y = air ? summit(g, point) + 10. : carrier == Mode::Car ? point.y : g.waterAt(point);
     altitude = std::max(p.y, target.y);
     distance = d;
     course = azimuth(target - p);
+    if (carrier == Mode::Car)
+        surveyTrail(g);
     return nullptr;
 }
 void ScoutPilot::air(const Game& g, bool scan) {
@@ -211,7 +232,7 @@ void ScoutPilot::air(const Game& g, bool scan) {
     }
     if (q.impact > .14 || q.top().y < .34)
         state = Obstacle;
-    if (g.droneCharge <= 2.)
+    if (!g.freeDrive && g.droneCharge <= 2.)
         state = LowPower;
     if (state == Obstacle || state == LowPower)
         return;
@@ -245,7 +266,7 @@ void ScoutPilot::boat(const Game& g, bool scan) {
     auto p = pod.p;
     auto f = forward(pod.yaw), r = right(pod.yaw);
     double u = pod.v.Dot(f), side = pod.v.Dot(r);
-    if (jet.energy <= .003)
+    if (!g.freeDrive && jet.energy <= .003)
         state = LowPower;
     if (state == Hold || state == Shoal || state == Obstacle || state == LowPower) {
         input.brake = 1.;
@@ -328,6 +349,41 @@ void ScoutPilot::boat(const Game& g, bool scan) {
     state = speed < 4.8 ? Brake : Cruise;
 }
 Control ScoutPilot::update(const Game& g, Control manual, double dt) {
+    if (carrier == Mode::Car && engaged()) {
+        if (!current(g) || RoadPilot::takeover(manual)) {
+            release();
+            return manual;
+        }
+        if (state == Plotting) {
+            surveyTrail(g);
+            Control hold;
+            hold.brake = 1.;
+            hold.lowRange = true;
+            return hold;
+        }
+        survey -= dt;
+        clock -= dt;
+        age += dt;
+        if (clock <= 0.) {
+            distance = flat(g.car.pos, target);
+            input = {};
+            trail(g, survey <= 0.);
+            if (survey <= 0.)
+                survey += .125;
+            clock += 1. / 30.;
+        }
+        input.tilt = manual.tilt;
+        if (moving() && speed > 1. && std::abs(g.velocity) < .22 && age > gearTime + .6)
+            waiting += dt;
+        else
+            waiting = 0.;
+        if (waiting > 3.6) {
+            state = Obstacle;
+            input = {};
+            input.brake = 1.;
+        }
+        return input;
+    }
     bool airframe = carrier == Mode::Drone;
     if (!current(g) || (airframe && (g.quad.mode != Quad::Height || g.quad.stopped)) ||
         (!airframe && !g.helmPod()) || RoadPilot::takeover(manual) || std::abs(manual.lift) > .022 ||

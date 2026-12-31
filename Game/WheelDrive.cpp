@@ -128,11 +128,18 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
                               (p.x >= -6.9 && p.x < 129. && p.z > -114. && p.z < 88.) || hardstanding(p));
     bool snow = alpine || (!site() && !tarmac && y > regionAt(p.x, p.z).snow);
     double mu = tarmac ? .966 : snow ? (rover ? .44 : .33) : rover ? .818 : .643;
+    // Creeper reduction and snow chains. Engagement fades with wheel
+    // speed. Human and automatic drivers command the same running gear.
+    double lowGear = in.lowRange ? 1. - smooth((std::abs(velocity) - 5.) / 5.) : 0.;
+    if (snow)
+        mu += lowGear * .245;
     double gravity = luna.landed ? lunarMu * 1.e9 / std::pow(seleneM + luna.radar.ground, 2.) : 9.80665;
     double normal = mass * gravity * contact * cos(grade) * cos(bank);
     double u = velocity, v = d.lateral, r = turnRate;
     double speed = std::abs(u);
-    bool changing = u * in.move < -.039;
+    // A driveline can pull forward during slow rollback on a grade.
+    // Holding the brake until exactly zero traps the motor on a ramp.
+    bool changing = u * in.move < -.039 && (lowGear == 0. || speed > .69);
     double brake = in.jump ? 1. : saturate(in.brake);
     bool braking = brake > 0. || changing;
     d.pedalBrake = braking;
@@ -144,7 +151,8 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     const double torque = rover ? (luna.landed ? 142. : 101.) * 10.5 * .951 : spec.wheelTorque;
     double kw = rover ? 57. : spec.kW;
     const double overdrive = direct && in.sprint ? (rover ? 1.21 : 1.43) : 1.;
-    double cap = std::min(torque / radius, 1000. * kw / std::max(1., speed)) * overdrive;
+    double cap =
+        std::min(torque * (1. + lowGear * 1.18) / radius, 1000. * kw / std::max(1., speed)) * overdrive;
     double pedal = in.sprint ? 1. : direct ? .917 : .579;
     if (in.move < 0.)
         pedal *= direct ? .715 : .71;

@@ -137,6 +137,7 @@ struct Control {
     // Human input uses the direct pedal map. Route controllers request
     // a calibrated force instead, irrespective of the driver's preference.
     bool direct = false;
+    bool lowRange = false;
     bool bodyAxes = false; // pilot/joystick axes rotate with the rocket
 };
 enum class Mode { Foot, Car, Drone, Ship, Skiff };

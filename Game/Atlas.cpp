@@ -531,11 +531,21 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
         diamond(q.x, q.y, 4.3, mint);
     }
     auto a = pt(g.active().pos);
-    if (ScoutPilot::available(g)) {
+    if (ScoutPilot::available(g) || u.scout.current(g)) {
         V spot = u.scout.current(g) ? pt(u.scout.target) : V{cx, cy, 0.};
         auto v = spot - a;
         double dist = length(v);
-        if (dist > 22.) {
+        if (u.scout.current(g) && !u.scout.waypoints.empty()) {
+            V from = a;
+            for (size_t k = u.scout.next; k < u.scout.waypoints.size(); ++k) {
+                V to = pt(u.scout.waypoints[k]);
+                if (valid(from) && valid(to)) {
+                    line(from.x, from.y, to.x, to.y, 4., navy);
+                    line(from.x, from.y, to.x, to.y, 1.8, mint);
+                }
+                from = to;
+            }
+        } else if (dist > 22.) {
             V dir = v / dist;
             int count = std::min(100, int(dist / 15.));
             for (int k = 0; k < count; k++) {
@@ -547,6 +557,13 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
         if (u.scout.current(g) && valid(spot)) {
             diamond(spot.x, spot.y, 9., navy);
             diamond(spot.x, spot.y, 7., gold);
+            if (u.scout.offset > 2.) {
+                V original = pt(u.scout.requested);
+                if (valid(original)) {
+                    line(original.x, original.y, spot.x, spot.y, 1., gold);
+                    circle(original.x, original.y, 7., gold, 1.6);
+                }
+            }
         }
     }
     V station = !g.site() ? initial : g.alpine ? V{} : g.pad();
@@ -1345,16 +1362,19 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                                     : d > 3.  ? "准星为目标"
                                               : "拖动地图选航点";
                 text(label, x0, y0, 14, refused ? gold : muted);
-                if (!refused) {
+                if (!refused && g.mode == Mode::Car)
+                    text(f("%.0f m", off ? u.scout.distance : d), r, y0, 15., mint, 1.);
+                else if (!refused) {
                     double charge = g.sailing() ? g.helmPod()->drive.energy * 100. : g.droneCharge;
                     text(f("电量   %.0f %%", charge), r, y0, 15., charge < 14. ? gold : mint, 1.);
                 }
                 button(x0, y0 + 24., 269., 40.,
-                       off           ? "J    手动接管"
-                       : hazard      ? "拖动地图另选航点"
-                       : d <= 3.     ? "J    沿当前航向"
-                       : g.sailing() ? "J    航行到这里"
-                                     : "J    飞到这里",
+                       off                   ? "J    手动接管"
+                       : hazard              ? "拖动地图另选航点"
+                       : d <= 3.             ? "J    沿当前航向"
+                       : g.mode == Mode::Car ? "J    驶向目标"
+                       : g.sailing()         ? "J    航行到这里"
+                                             : "J    飞到这里",
                        GLFW_KEY_J, !off && !hazard);
                 if (g.sailing() && !g.site() && span < 635. &&
                     flat(origin, {ShuttleBoat::trackX, 0., ShuttleBoat::trackZ}) < 162. + span &&
@@ -1538,6 +1558,28 @@ void Hud::lunarMap(const Game& g, const Display& u) {
     auto actor = moonNormal(g.location());
     if (g.luna.landed) {
         MoonGround land(g.luna.anchor);
+        if (u.scoutMap(g) && progress >= 0.) {
+            bool live = u.scout.current(g);
+            V goal = live ? u.scout.target : u.scoutPoint(g);
+            double d = flat(a, goal);
+            auto p = project(actor), q = project(land.normal(goal.x, goal.z));
+            if (live && shown(q)) {
+                diamond(q.x, q.y, 7., mint);
+                if (shown(p))
+                    line(p.x, p.y, q.x, q.y, 1.7, mint);
+            }
+            bool available = live || (progress >= Mapper::firstImage(cursor) && u.moonWaypoint(g));
+            auto prompt = live                 ? "J    手动接管"
+                          : !u.moonWaypoint(g) ? "地平线以外"
+                          : !available         ? "等待本区测绘"
+                          : d < 3.             ? "J    沿当前航向"
+                                               : "J    地形巡航";
+            button(width - 346., height - 63., 176., 38., prompt, GLFW_KEY_J, available);
+            if (u.uiTime - u.refusedAt < 3. && u.scoutNote[0])
+                text(u.scoutNote, width - 170., height - 85., 15., gold, 1.);
+            else if (d > 3. && available)
+                text(f("%.0f m", d), width - 170., height - 85., 16., mint, 1.);
+        }
         if (flat(a, {}) / step > 67.)
             name(g.luna.anchor, "着陆器", gold, -23.);
         if (flat(a, g.car.pos) / step > 57.)

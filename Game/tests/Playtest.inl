@@ -478,6 +478,48 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         log<<"Transfer from rendered street and terminal, manual override and local exit OK\n";
     }
 #include "Field.inl"
+    {
+        auto previous=std::make_unique<Game>(g);
+        auto before=std::make_unique<Display>(app.ui);
+        for(auto exercise:{Exercise::Rover,Exercise::RedRover}){
+            g=Game{};
+            app.ui.title=app.ui.paused=app.ui.map=false;
+            app.ui.trial=true;
+            startExercise(g,exercise);
+            auto origin=g.car.pos;
+            auto target=origin+forward(g.car.yaw+.63)*138.;
+            if(g.onMoon()){
+                g.lunarSurvey=-1.;
+                press(GLFW_KEY_M);
+                press(GLFW_KEY_J);
+                require(app.ui.map&&!app.ui.scout.engaged(),"unmapped lunar route");
+                press(GLFW_KEY_M);
+                g.lunarSurvey=scanTime;
+            }else g.satellites[g.system]=scanTime;
+            press(GLFW_KEY_M);
+            if(!g.onMoon())app.ui.alternate=true;
+            auto goal=g.onMoon()?moonGeo(MoonGround(g.luna.anchor).normal(target.x,target.z)):g.mapGeo(target);
+            app.ui.angle=goal.lon;
+            app.ui.incline=goal.lat;
+            app.ui.panX=app.ui.panZ=0.;
+            app.ui.pointAway=true;
+            paint();
+            require(app.ui.scoutMap(g)&&flat(app.ui.scoutPoint(g),target)<.001,"rover waypoint inversion");
+            clickAction(GLFW_KEY_J);
+            require(!app.ui.map&&app.ui.scout.moving(),"rover route selected on map");
+            for(int j=0;j<860 && flat(origin,g.car.pos)<4.;++j)app.advance({});
+            require(flat(origin,g.car.pos)>3.9 && app.ui.scout.moving(),"rover starts automatically");
+            press(GLFW_KEY_M);
+            paint();
+            press(GLFW_KEY_M);
+            Control input;input.strafe=-.95;
+            app.advance(input);
+            require(!app.ui.scout.engaged(),"rover steering handoff");
+        }
+        g=std::move(*previous);
+        app.ui=std::move(*before);
+        log<<"Terrain route selection on lunar and red charts, motion and driver takeover OK\n";
+    }
     app.ui.title = true;
     paint();
     {

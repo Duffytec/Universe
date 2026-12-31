@@ -299,7 +299,13 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
               g.brakeLights());
     auto wear = g.roadSeat() && g.panels[g.coach].peak();
     const double edge = width - 35.;
-    if (road && ui.driver.engaged()) {
+    if (ui.scout.current(g)) {
+        const auto& nav = ui.scout;
+        auto where = nav.offset > 2. ? fmt("距原目标 %.0f m", flat(g.car.pos, nav.requested))
+                                     : fmt("距离 %.0f m", nav.distance);
+        ribbon(Symbol::Bearing, nav.status(), where, edge, 54,
+               nav.state == ScoutPilot::Obstacle || nav.offset > 2. ? amber : ice, true);
+    } else if (road && ui.driver.engaged()) {
         auto status = ui.driver.state;
         bool take = status == RoadPilot::Blocked;
         std::string sub = take ? "手动接管"
@@ -367,6 +373,8 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
         label(fmt("加加速度    %+.1f m/s³", d.jerk), px, py + 16., 14.5, ice, 1.);
         label(fmt("转向 %+.0f°    侧偏 %.1f°", g.wheelAngle * 180. / pi, d.tireSlip * 180. / pi), px, py + 42.,
               14., white, 1.);
+    } else if (!road && rest && g.toastTime <= 0. && !ui.scout.current(g)) {
+        controls("J   地形巡航     M   地图     右 Shift   低速挡", height - 40.);
     } else if (road && rest && g.toastTime <= 0. && !ui.driver.queued) {
         controls(ui.driver.engaged()      ? "J   手动驾驶     M   地图"
                  : g.traffic.fleet.aboard ? "J   自动驾驶       M   地图       F   换车       C   下车"

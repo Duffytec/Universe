@@ -1,20 +1,31 @@
 #pragma once
 #include "World.h"
+#include <memory>
 namespace tide {
-// Commands go through the same altitude controller or pair of impellers as
-// hand flying. Neither a destination nor an active controller is persisted.
+// Commands go through the same wheel, altitude and jet controllers as human
+// inputs. Neither a destination nor an active controller is persisted.
 struct ScoutPilot {
-    enum State { Manual, Climb, Cruise, Brake, Hold, Shoal, Obstacle, LowPower, Yield };
+    enum State { Manual, Climb, Cruise, Brake, Hold, Shoal, Obstacle, LowPower, Yield, Plotting };
     State state = Manual;
     Mode carrier = Mode::Foot;
-    V target{}, start{};
+    V target{}, start{}, requested{};
+    double offset = 0.;
+    std::vector<V> waypoints;
+    size_t next = 0;
+    static bool parkingSpot(const Game&, V&);
     double distance = 0., height = 0., speed = 0.;
+    static bool rover(const Game& g) { return g.mode == Mode::Car && (g.site() || g.work.pilot); }
     static bool available(const Game& g) {
-        return g.phase == Phase::Ground && (g.mode == Mode::Drone || g.sailing());
+        return g.phase == Phase::Ground && (g.mode == Mode::Drone || g.sailing() || rover(g));
     }
     bool engaged() const { return state != Manual; }
-    bool moving() const { return state == Climb || state == Cruise || state == Brake || state == Yield; }
-    bool current(const Game& g) const { return engaged() && available(g) && carrier == g.mode; }
+    bool moving() const {
+        return state == Climb || state == Cruise || state == Brake || state == Yield || state == Plotting;
+    }
+    bool current(const Game& g) const {
+        return engaged() && g.phase == Phase::Ground && carrier == g.mode &&
+               (available(g) || carrier == Mode::Car);
+    }
     void release() { *this = {}; }
     const char* status() const;
     static const char* waterTarget(const Game&, V);
@@ -28,5 +39,10 @@ struct ScoutPilot {
     Control input;
     void air(const Game&, bool survey);
     void boat(const Game&, bool survey);
+    double gearTime = 0., limit = 0.;
+    int gear = 1;
+    std::shared_ptr<struct TrailChart> chart;
+    void surveyTrail(const Game&);
+    void trail(const Game&, bool scan);
 };
 } // namespace tide
