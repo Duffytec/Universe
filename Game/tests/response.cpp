@@ -111,6 +111,25 @@ int main(int argc, char** argv) {
                   "invalid save replaced good checkpoint");
             std::filesystem::remove(file);
         }
+    for (int side : {-1, 1}) {
+        Indicators lamp;
+        lamp.toggle(side);
+        check(lamp.side() == side && lamp.lit(), "manual indicator");
+        lamp.advance(0., 0., 0, .38);
+        check(!lamp.lit() && lamp.side() == side, "indicator at red light");
+        lamp.advance(.32 * side, 5., 0, .38);
+        check(lamp.lit() && lamp.side() == side, "turn");
+        lamp.advance(.01 * side, 4., 0, tick);
+        check(!lamp.side(), "turn reset");
+        lamp.toggle(2);
+        lamp.advance(.23 * side, 4., side, .09);
+        lamp.advance(.0, 4., side, .09);
+        check(lamp.side() == 2, "hazard override");
+        lamp.toggle(2);
+        check(lamp.side() == side, "route resumed");
+        lamp.advance(.0, 3., 0, tick);
+        check(!lamp.side(), "manual takeover cleared planned turn");
+    }
     auto comfort = measure(false), drive = measure(true);
     check(drive.launch > comfort.launch * 1.6 && drive.steer > comfort.steer * 1.78 &&
               drive.time < comfort.time * .76,

@@ -108,6 +108,8 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
                    (1. + velocity * velocity * (direct ? .00347 : .0041));
     double rack = (direct ? (heavy ? 2.34 : 3.34) : 1.43) * dt;
     wheelAngle += std::clamp(steer - wheelAngle, -rack, rack);
+    if (!rover && !bike)
+        d.signals.advance(wheelAngle, velocity, in.indicator, dt);
     V dir = forward(seat.yaw), side = right(seat.yaw), p = seat.pos;
     const int n = rover ? 6 : 4;
     // Keep the same front/rear indices as larger vehicles. A bicycle

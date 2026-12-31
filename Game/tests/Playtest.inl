@@ -469,6 +469,48 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         auto ui=std::make_unique<Display>(app.ui);
         app.ui.title=app.ui.paused=false;
         {
+            g=scene(1566);
+            press(GLFW_KEY_COMMA);
+            require(g.motion.signals.side()==-1 && g.motion.signals.lit(),"left stalk");
+            press(GLFW_KEY_PERIOD);
+            require(g.motion.signals.side()==1 && g.motion.signals.lit(),"right stalk");
+            press(GLFW_KEY_SLASH);
+            require(g.motion.signals.side()==2 && r.stats.lightSources>1, "hazard switch");
+            press(GLFW_KEY_SLASH);
+            require(!g.motion.signals.side(),"release hazards");
+            std::vector<unsigned char> pixels(size_t(r.primary.w)*r.primary.h*4);
+            GLfloat clear[4];
+            glGetFloatv(GL_COLOR_CLEAR_VALUE,clear);
+            auto measure=[&](double depth) {
+                r.primary.bind();
+                glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+                glClearColor(0.,0.,0.,0.);
+                glDepthMask(GL_TRUE);
+                glClearDepth(depth);
+                glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+                auto calls=r.stats.calls;
+                r.stats.lightSources=0;
+                glDisable(GL_DEPTH_TEST);
+                r.runningLights(g,View(g,width,height),0.);
+                glReadPixels(0,0,r.primary.w,r.primary.h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+                int hits=0;
+                for (size_t i=0;i<pixels.size();i+=4)
+                    hits+=pixels[i]>0||pixels[i+1]>0||pixels[i+2]>0;
+                require(r.stats.calls==calls+1,"traffic bulbs failed to batch");
+                return hits;
+            };
+            int open=measure(1.);
+            int blocked=measure(.14);
+            glClearDepth(1.);
+            glClearColor(clear[0],clear[1],clear[2],clear[3]);
+            glBindFramebuffer(GL_FRAMEBUFFER,0);
+            glViewport(0,0,width,height);
+            checkGL("lamps");
+            log<<"Traffic lights "<<r.stats.lightSources<<" emitters, one batch; "<<open
+                <<" pixels exposed, "<<blocked<<" behind opaque depth\n";
+            require(open>60 && !blocked,"road lamp occlusion");
+        }
+        {
             StreetTour tour;
             tour.select(matchPlace("Shanghai").at(0),27);
             tour.ride=StreetTour::Drive;

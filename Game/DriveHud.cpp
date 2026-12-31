@@ -301,6 +301,17 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
                   : g.velocity > .1 ? 'D'
                                     : 'P',
                   g.brakeLights());
+    if (g.roadSeat() && d.signals.side() && !g.cycling()) {
+        for (int sign : {-1, 1}) {
+            if (d.signals.side() != 2 && d.signals.side() != sign)
+                continue;
+            double x = width - 116. + 35. * sign, y = height - 148.;
+            auto c = fade(d.signals.side() == 2 ? amber : ice, d.signals.lit() ? 1. : .22);
+            line(x - 5. * sign, y, x + 6. * sign, y, 2.45, c);
+            line(x + 6. * sign, y, x + 1. * sign, y - 5., 2.45, c);
+            line(x + 6. * sign, y, x + 1. * sign, y + 5., 2.45, c);
+        }
+    }
     auto wear = g.roadSeat() && g.panels[g.coach].peak();
     const double edge = width - 35.;
     if (ui.scout.current(g)) {

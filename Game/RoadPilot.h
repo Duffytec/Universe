@@ -11,7 +11,7 @@ struct RoadPilot {
     bool queued = false;
     double progress = 0., target = 0., error = 0.;
     double lateral = 0., heading = 0., senseIn = 0., steerIn = 0.;
-    int strokes = 0;
+    int strokes = 0, indicator = 0;
     static bool takeover(const Control& c);
     bool engaged() const { return state != Manual; }
     bool moving() const { return engaged() && state != Arrived && state != Blocked; }

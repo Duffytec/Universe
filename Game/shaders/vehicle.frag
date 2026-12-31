@@ -60,6 +60,58 @@ vec3 environment(vec3 d,float rough,float outside,float day) {
     }
     return result*(.16+.84*day);
 }
+// The city height field already used for sun shadows doubles as a tiny
+// reflection probe. Only near clearcoat and window samples walk the field.
+// No per-car cubemap, screen history, or dependency on the camera direction.
+vec3 roadReflection(vec3 ray,float day,float detail,float width) {
+    float up=max(0.,ray.y);
+    float warmth=(1.-smoothstep(.03,.39,abs(sun.y)))*day;
+    float mist=airMass.y*airMass.w;
+    vec3 sky=mix(vec3(.939,1.014,1.064),vec3(.222,.46,.751),sqrt(up));
+    sky=mix(sky,vec3(.932,.955,.99)-.332*up,mist);
+    sky=mix(sky,vec3(.99,.514,.232),warmth*exp(-7.*up)*.8);
+    vec3 radiance=mix(vec3(.079,.108,.184),sky,day);
+    vec3 asphalt=mix(vec3(.034,.037,.057),vec3(.147,.179,.205),day);
+    radiance=mix(asphalt,radiance,smoothstep(-.115,.038,ray.y));
+    if(detail>.005 && ray.y>-.22 && ray.y<.998){
+        // Rotate into district space. The first occupied roof selects
+        // a reflected band of rooms, with a filtered footprint at grazing
+        // angles so window strips do not sparkle when driving.
+        float inv=1./max(.03,length(ray.xz));
+        vec2 d=ray.xz*inv;
+        float slope=ray.y*inv;
+        float occ=0.,storeys=0.,range=0.;
+        const float arc[6]=float[6](5.4,10.,17.,26.,40.,66.);
+        for(int i=0;i<6;++i){
+            float r=arc[i];
+            float y=P.y-skylineOrigin.y+r*slope;
+            float h=roofAt(P.xz+d*r,.39*float(i));
+            float wall=smoothstep(1.,5.,h)*smoothstep(-1.2,1.,h-y)*smoothstep(-1.1,.75,y);
+            float weight=wall*(1.-occ);
+            range+=weight*r;
+            storeys+=weight*h;
+            occ+=weight;
+        }
+        if(occ>.01) {
+            float r=range/occ;
+            vec3 q=P-skylineOrigin+ray*(r*inv);
+            vec2 p=skylineAxis/max(.0000001,length(skylineAxis));
+            vec2 room=vec2(dot(q.xz,p+vec2(-p.y,p.x))*.38,q.y*.293);
+            float blur=clamp(width*r*inv*.5+.038,.053,.49);
+            float band=abs(fract(room.y)-.5);
+            float cell=abs(fract(room.x)-.5);
+            float pane=(1.-smoothstep(.28-blur,.28+blur,band))*(1.-smoothstep(.41-blur,.41+blur,cell));
+            vec2 id=floor(room);
+            float seed=fract(52.982*fract(dot(id,vec2(.0671,.00584))));
+            float albedo=.195+.201*fract(storeys*.163)+.081*smoothstep(2.,21.,q.y);
+            vec3 wall=vec3(albedo)*mix(vec3(.96,.91,.83),vec3(.31,.459,.61),pane);
+            float window=pane*mix(smoothstep(.62,.85,seed),.28,smoothstep(.16,.42,blur));
+            vec3 lit=vec3(.048,.057,.084)+vec3(.85,.654,.403)*window;
+            radiance=mix(radiance,mix(lit,wall,day),occ*detail);
+        }
+    }
+    return radiance;
+}
 void main(){
     int effect=int(channel.y+.5), layer=int(channel.x+.5);
     vec3 albedo=vec3(1.);
@@ -101,6 +153,11 @@ void main(){
     float daylight=showcase?1.:cabin?eclipse:terrestrial?smoothstep(-.15,.19,sun.y):world==4?smoothstep(-.021,.017,sun.y):1.;
     vec3 ray=reflect(-v,n);
     vec3 env=environment(ray,rough,space,daylight);
+    float blur=length(fwidth(ray));
+    // The hybrid is a baked paint atlas without an explicit finish id.
+    bool lacquer=effect==0&&layer==4&&lamps>=22&&lamps<=25;
+    bool roadCoat=world==0&&pass==0&&(glass||effect==1||effect==16||lacquer);
+    float sheen=roadCoat?1.-smoothstep(21.,59.,dist):0.;
     // Approximate GGX normal distribution, correlated visibility and Schlick
     // Fresnel on linear albedos. Bound the highlight for the 8-bit display.
     vec3 h=normalize(l+v);
@@ -155,6 +212,12 @@ void main(){
         ambient+=vec3(.174,.165,.151)*(.27*airMass.x+.73*obscured)*daylight*(.8+.2*n.y);
         env=mix(env,vec3(.747,.754,.771)*(.734+.266*ray.y),airMass.y*daylight*.69);
     }
+    if(sheen>.001){
+        float fine=streetDetail>0&&townVector.y!=0.&&insideSkyline(P.xz)?sheen:0.;
+        vec3 street=roadReflection(ray,daylight,fine,blur);
+        env=mix(env,street,sheen);
+        ambient*=mix(1.,glass?.81:.85,sheen);
+    }
     if(world==1)ambient+=vec3(.03,.055,.092);
     if(world==2){
         float warm=smoothstep(-.188,.154,sun.y);
@@ -180,15 +243,21 @@ void main(){
             float sq=dot(gap,gap);
             vec3 l=gap*inversesqrt(sq+.01);
             float irradiance=max(0.,dot(n,l));
-            float coat=pow(max(0.,dot(reflect(-l,n),normalize(E-P))),46.);
+            float focus=max(0.,dot(l,ray));
+            float coat=pow(focus,46.)*(1.-.57*sheen);
+            if(sheen>.002)coat+=sheen*4.8*pow(focus,318.);
             result+=vec3(1.,.797,.601)*(.58*base*irradiance+.371*coat)*lantern/(1.+.033*sq);
         }
     }
     if(yardLight[1].w>.5) result+=(base+.035)*yardPool(P,n)*(1.-daylight)*.94;
     result+=env*env*indirect*(1.-.58*rough);
+    if(sheen>.001){
+        float glaze=(glass?.158:lacquer?.019:.049)+.134*pow(max(0.,1.-nv),2.);
+        result+=env*env*glaze*sheen;
+    }
     if(effect==1||glass){
         float stripe=exp(-86.*abs(ray.y+.334*ray.x-.225))*(.37+.63*abs(ray.z));
-        result+=vec3(.721,.858,1.)*(.039+.249*edge)*stripe*daylight;
+        result+=vec3(.721,.858,1.)*(.039+.249*edge)*stripe*daylight*(1.-sheen);
         result+=.034*env*env;
     }
     if(showcase){

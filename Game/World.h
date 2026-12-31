@@ -139,6 +139,7 @@ struct Control {
     // a calibrated force instead, irrespective of the driver's preference.
     bool direct = false;
     bool lowRange = false;
+    int indicator = 0;
     bool bodyAxes = false; // pilot/joystick axes rotate with the rocket
 };
 enum class Mode { Foot, Car, Drone, Ship, Skiff };
@@ -782,6 +783,7 @@ struct Game {
         double surface = 0., spin = 0., steer = 0., compression = 0., normal = 0., slip = 0.;
     };
     struct RoadMotion {
+        Indicators signals;
         std::array<Tyre, 6> tyres{};
         bool initialized = false, assist = true, pedalBrake = false;
         double intervention = 0., sliding = 0., skid = 0., shock = 0.;

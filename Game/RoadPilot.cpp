@@ -314,10 +314,14 @@ void RoadPilot::follow(const Game& g, const RoadPlan& route, const RoadCue& cue)
     if (left < 4.)
         vmax = std::min(vmax, std::max(0., left * .98));
     double angle = 0., ahead = 1.e6;
+    indicator = 0;
+    double warn = std::clamp(3.1 * speed, 22., 53.);
     auto first = std::lower_bound(route.turns.begin(), route.turns.end(), progress - 3.6,
                                   [](auto& turn, double pos) { return turn.offset < pos; });
     for (auto j = first; j != route.turns.end() && j->offset - progress < 172.; ++j) {
         double ds = j->offset - progress;
+        if (!indicator && ds < warn && std::abs(j->angle) > .67)
+            indicator = j->angle > 0. ? 1 : -1;
         if (j == first) {
             angle = j->angle;
             ahead = ds;
@@ -461,6 +465,7 @@ Control RoadPilot::update(const Game& g, const RoadPlan& route, Control manual, 
         cmd.brake = 1.;
         return cmd;
     }
+    cmd.indicator = state == Manoeuvre ? (direction > 0. ? 1 : -1) : indicator;
     cmd.strafe = steer;
     double v = g.velocity;
     double sign = target < 0. ? -1. : 1.;

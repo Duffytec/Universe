@@ -55,7 +55,8 @@ struct PlanetMaps {
     ~PlanetMaps() { glDeleteTextures(4, resources); }
 };
 struct TargetBuffer {
-    GLuint fb = 0, tex = 0, depth = 0;
+    GLuint fb = 0, tex = 0, depth = 0, colorOnly = 0;
+    void bindColorOnly();
     int w = 0, h = 0;
     bool sampledDepth = false, coordinates = false;
     void resize(int width, int height, bool shadowOnly = false, bool readableDepth = false,
@@ -91,6 +92,7 @@ struct Stats {
     // Sum indexed triangle instances over all geometry passes, after culling.
     int selectedFaces = 0, fullFaces = 0;
     int clippedStreet = 0, occludedStreet = 0;
+    int lightSources = 0;
     V visibleDock{};
     MotorTarget vehicle;
 };
@@ -168,7 +170,9 @@ struct Render {
         void release();
         ~Sensor();
     } sensor;
-    Program world, vehicle, shadow, shore, post, terrainProgram, terrainShadow, mist, leaves, jet, rotor, spray;
+    Program world, vehicle, shadow, shore, post, terrainProgram, terrainShadow, mist, leaves, jet, rotor, spray,
+        running;
+    void runningLights(const Game&, const View&, double daylight);
     // Mutually exclusive skies share textures and uniform binding, but each
     // executable needs only the radiance paths visible in this view.
     struct Background {

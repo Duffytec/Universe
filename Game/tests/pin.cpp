@@ -9,7 +9,7 @@
 #include <iomanip>
 using namespace tide;
 namespace {
-int tried = 0, passed = 0, collided = 0;
+int tried = 0, passed = 0, collided = 0, leftSignals = 0, rightSignals = 0;
 double worst = 0., totalTime = 0.;
 struct Result {
     bool ok;
@@ -56,7 +56,16 @@ Result run(Game g, V goal, std::string name, bool verbose = false) {
         }
         if (g.mode != Mode::Car || !std::isfinite(g.velocity))
             throw std::runtime_error("driver left car");
+        const auto before = g.motion.signals.side();
         g.step(cmd);
+        if (g.motion.signals.side() != cmd.indicator)
+            throw std::runtime_error("road indicators lost route request");
+        if (cmd.indicator && !before) {
+            if (cmd.indicator > 0)
+                ++rightSignals;
+            else
+                ++leftSignals;
+        }
         if (g.water.contacts)
             ++hits;
         if (std::abs(g.velocity) < .14)
@@ -150,5 +159,8 @@ int main(int argc, char** argv) {
     }
     std::cout << passed << "/" << tried << " stopped, contacts " << collided << ", worst " << worst
               << " m. Mean planning " << totalTime / std::max(1, tried) << " ms\n";
+    std::cout << "Route indicators left " << leftSignals << ", right " << rightSignals << "\n";
+    if (trace.empty() && (!leftSignals || !rightSignals))
+        return 5;
     return passed == tried && tried > 0 ? 0 : 1;
 }

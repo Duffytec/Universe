@@ -319,6 +319,10 @@ void TargetBuffer::resize(int width, int height, bool shadowOnly, bool readableD
         return;
     w = width;
     h = height;
+    if (colorOnly) {
+        glDeleteFramebuffers(1, &colorOnly);
+        colorOnly = 0;
+    }
     if (!fb)
         glGenFramebuffers(1, &fb);
     bind();
@@ -354,7 +358,20 @@ void TargetBuffer::resize(int width, int height, bool shadowOnly, bool readableD
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         throw std::runtime_error("Incomplete render target");
 }
+// A second attachment for the same color texture. Lit pixels can consult
+// the resolved surface depth without sampling an active depth attachment.
+void TargetBuffer::bindColorOnly() {
+    if (!colorOnly) {
+        glGenFramebuffers(1, &colorOnly);
+        glBindFramebuffer(GL_FRAMEBUFFER, colorOnly);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            throw std::runtime_error("Incomplete light target");
+    } else
+        glBindFramebuffer(GL_FRAMEBUFFER, colorOnly);
+}
 TargetBuffer::~TargetBuffer() {
+    glDeleteFramebuffers(1, &colorOnly);
     glDeleteFramebuffers(1, &fb);
     if (sampledDepth)
         glDeleteTextures(1, &depth);
@@ -612,6 +629,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     moonMesh.map.submit(path, "screen.vert", "luna_map.frag");
     moonMesh.shader.submit(path, "regolith.vert", "regolith.frag");
     jet.submit(path, "exhaust.vert", "exhaust.frag");
+    running.submit(path, "running.vert", "running.frag");
     spray.submit(path, "spray.vert", "spray.frag");
     rotor.submit(path, "rotor.vert", "rotor.frag");
     world.submit(path, "world.vert", "world.frag");
@@ -835,10 +853,10 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         p.link();
     };
     double queueStart = glfwGetTime();
-    for (Program* p : {&moonMesh.map,  &moonMesh.shader, &rotor,       &jet,          &spray,
-                       &terrainShadow, &terrainProgram,  &leaves,      &world,        &vehicle,
-                       &press.shader,  &shadow,          &shore,       &post,         &mist,
-                       &dome.program,  &sensor.scan,     &sensor.lens, &sensor.cloud, &sensor.meter})
+    for (Program* p : {&moonMesh.map,  &moonMesh.shader, &rotor,       &jet,   &spray,        &running,
+                       &terrainShadow, &terrainProgram,  &leaves,      &world, &vehicle,      &press.shader,
+                       &shadow,        &shore,           &post,        &mist,  &dome.program, &sensor.scan,
+                       &sensor.lens,   &sensor.cloud,    &sensor.meter})
         link(*p);
     for (auto& shader : background.programs)
         link(shader);
@@ -2314,6 +2332,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     const bool instruments = !camera && g.sensing();
     sensor.pump();
     stats.sensor = {};
+    stats.lightSources = 0;
     if (!instruments) {
         if (sensor.points)
             sensor.release();
@@ -3100,9 +3119,11 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         glDepthRange(0., 1.);
         glDisable(GL_CULL_FACE);
     }
+    glDisable(GL_DEPTH_TEST);
+    if (ground && g.streaming() && (!g.site() || g.alpine) && g.phase == Phase::Ground && !v.spherical)
+        runningLights(g, v, smooth((groundLight.y + .096) / .29));
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, width, height);
-    glDisable(GL_DEPTH_TEST);
     mark(GpuMarkers::Overlay);
     if (!instruments || !g.kit.panorama)
         sensor.sample(g, v, primary, stats, instruments, blank);

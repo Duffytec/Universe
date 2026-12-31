@@ -20,6 +20,38 @@ struct MotorID {
         return {bus ? MotorSource::Terminal : MotorSource::Bay, (cell(p.x) << 32) | cell(p.z)};
     }
 };
+// Left / right are -1 / +1. Re-centering cancels a completed manual
+// turn. Hazards stay on. The automatic request comes from the route,
+// independent of the small steering corrections made between junctions.
+struct Indicators {
+    int manual = 0, planned = 0;
+    bool armed = false;
+    double phase = 0.;
+    int side() const { return manual ? manual : planned; }
+    bool lit() const { return side() && phase < .34; }
+    void toggle(int direction) {
+        manual = direction == manual ? 0 : direction;
+        armed = false;
+        phase = 0.;
+    }
+    void advance(double wheel, double speed, int request, double dt) {
+        int before = side();
+        planned = request;
+        if (manual == 1 || manual == -1) {
+            if (wheel * manual > .136 && std::abs(speed) > .43)
+                armed = true;
+            if (armed && wheel * manual < .039)
+                toggle(manual);
+        }
+        if (!side() || before != side())
+            phase = 0.;
+        else {
+            phase += dt;
+            if (phase >= .68)
+                phase = std::fmod(phase, .68);
+        }
+    }
+};
 struct DriveSpec {
     // Gameplay parameters for the converted EVs, not manufacturer ratings.
     double kg, kW, wheelTorque, aero;

@@ -2055,10 +2055,10 @@ constexpr CoachParts coaches[] = {
 static_assert(std::size(coaches) == Game::coachCount);
 void courierEV(Model frame, const Game* g, double advance, double angle, V shade, bool stopping, bool lamps,
                int index, double distance);
-void wreck(Model& m, int i, double distance = 0.) {
+void wreck(Model& m, int i, double distance = 0., Material state = Parked) {
     if (i == 2 || i == 7 || i == 11) {
         auto d = nodes[i].size;
-        m.box(Y * (d.y * .5), d, V(1.), Parked, i == 2 ? DonorEV : i == 7 ? EarthMover : FlatTruck);
+        m.box(Y * (d.y * .5), d, V(1.), state, i == 2 ? DonorEV : i == 7 ? EarthMover : FlatTruck);
         return;
     }
     if (i >= 8 && i <= 10) {
@@ -2084,6 +2084,14 @@ void wreck(Model& m, int i, double distance = 0.) {
             m.gem({sign * .85, .095, 2.36}, {.63, .19, .86}, ink);
         }
 }
+Material runningMaterial(const Game* g, bool stopping, bool lamps) {
+    if (!lamps)
+        return Parked;
+    bool brake = g ? g->brakeLights() : stopping;
+    if (g && g->velocity < -.15)
+        return brake ? ReverseBrake : Backing;
+    return brake ? StopLights : Finish;
+}
 // The reusable front/rear wheel instances remain separate from the body.
 void courierEV(Model frame, const Game* g, double advance, double angle, V shade, bool stopping, bool lamps,
                int index, double distance) {
@@ -2097,15 +2105,10 @@ void courierEV(Model frame, const Game* g, double advance, double angle, V shade
         a.v = frame.axis(x.Cross(f));
         a.w = frame.axis(-f);
     };
-    bool brake = g ? g->brakeLights() : stopping;
-    bool reversing = g && g->velocity < -.15;
     align(body, pitch + (g ? g->motion.pitch : 0.), bank + (g ? g->motion.roll : 0.));
     if (g)
         body.p += frame.axis(Y * g->motion.heave);
-    Material state = !lamps      ? Parked
-                     : reversing ? (brake ? ReverseBrake : Backing)
-                     : brake     ? StopLights
-                                 : Finish;
+    Material state = runningMaterial(g, stopping, lamps);
     body.stockPart(info.body, shade, state);
     body.stockPart(info.glass);
     if (distance < 23.) {
@@ -2274,9 +2277,9 @@ void roadVehicle(Model frame, MotorSkin skin, const Game* live, double spin, dou
         frame.p += Y * live->motion.heave;
     }
     if (skin.key.source == MotorSource::Terminal)
-        frame.stockPart(LowFloorBus, skin.finish);
+        frame.stockPart(LowFloorBus, skin.finish, runningMaterial(live, brake, lamps));
     else
-        wreck(frame, int(skin.key.id), distance);
+        wreck(frame, int(skin.key.id), distance, runningMaterial(live, brake, lamps));
 }
 void parkedCar(Scene::Urban& cache, Model item, const Fixture& f, double d) {
     cache.bays.push_back(bayMotor(item.p, azimuth(-item.w), item.v, f.variant));
@@ -4523,6 +4526,7 @@ void Scene::noteNearby(MotorSkin skin, const Bodywork& damage, double distance) 
 }
 void Scene::update(const Game& g, bool exterior) {
     bent = {};
+    blinker = {};
     nearbyCount = 0;
     cycle.active = false;
     plants.clear();
@@ -4715,6 +4719,8 @@ void Scene::update(const Game& g, bool exterior) {
             }
             if (!live || exterior || !g.roadSkin().special())
                 noteDamage(g);
+            if (live && !g.cycling() && g.motion.signals.lit())
+                blinker = shell(g.roadSkin())[0];
             // Some one-piece utility meshes have no transparent cabin.
             if (live && g.cycling())
                 rideCycle(car, cycle, g, exterior);
@@ -4722,7 +4728,7 @@ void Scene::update(const Game& g, bool exterior) {
                 utilityCab(car, g);
             else
                 roadVehicle(car, g.roadSkin(), live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0.,
-                            false, true, flat(ev.pos, eye));
+                            false, live, flat(ev.pos, eye));
         }
     }
     if (!system && g.streaming()) {

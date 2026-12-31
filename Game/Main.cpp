@@ -23,7 +23,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1704;
+constexpr int lastScene = 1718;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -212,6 +212,25 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1705 && n <= 1718) {
+        int k = n - 1705;
+        g = scene(k < 4 ? 1566 : k < 6 ? 1579 : 1638 + (k - 6) / 2);
+        if (k >= 4)
+            g.earth = scene(1566).earth;
+        if (k >= 2 && k < 4)
+            g.coach = 1;
+        if (k >= 2) {
+            g.panSurface = k & 1 ? pi - .14 : -.11;
+            g.tiltSurface = .04;
+            g.distanceFactor = .68;
+        }
+        g.motion.pedalBrake = k != 1 && !(k & 1);
+        if (!k)
+            g.panSurface = -.32;
+        if (k == 1)
+            g.motion.signals.toggle(1);
+        return g;
+    }
     if (n >= 1700 && n <= 1704) {
         g = scene(n == 1703 ? 1392 : n == 1704 ? 1401 : 1394);
         g.body = {{-6., 0., -12.}, pi - .14, .084};
@@ -5177,8 +5196,16 @@ struct Controller {
             } else if (game.phase == Phase::Space && !game.autoNav)
                 game.flight.hold = (game.flight.hold + 1) % Orbit::countModes;
             break;
+        case GLFW_KEY_SLASH:
+            if (game.roadSeat() && !game.cycling())
+                game.motion.signals.toggle(2);
+            break;
         case GLFW_KEY_COMMA:
         case GLFW_KEY_PERIOD:
+            if (game.roadSeat() && !game.cycling()) {
+                game.motion.signals.toggle(k == GLFW_KEY_COMMA ? -1 : 1);
+                break;
+            }
             if (game.deep()) {
                 game.drive.warp = std::clamp(game.drive.warp + (k == GLFW_KEY_COMMA ? -1 : 1), 0, 4);
                 break;

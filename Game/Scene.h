@@ -208,6 +208,7 @@ struct Scene {
         size_t at = 0;
     };
     std::array<CarPart, 2> bent{};
+    CarPart blinker;
     // One active rig. Parked cycles keep the shared static draw call.
     struct CycleRig {
         enum { Fixed, Bars, Front, Rear, Crank, Parts };
