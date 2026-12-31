@@ -1,5 +1,8 @@
 #include "World.h"
 #include "Landscape.h"
+#include "Roads.h"
+#include "RangeDeck.h"
+#include "Wharf.h"
 namespace tide {
 
 static_assert(Game::coachCount == MotorSkin::Inspection);
@@ -105,7 +108,187 @@ bool fits(const Game& g, V p, double yaw, V size, bool grounded) {
     }
     return true;
 }
+
+// Project a pickup onto a real street. All searches are bounded and run
+// only on a change of seat. Do not keep routes or car proxies per block.
+constexpr double deliveryRadius = 42.;
+struct Drop {
+    Pilot seat;
+    double score;
+};
+
+// Test the rear gap as well as the present location. A vehicle materialising
+// in the swept corridor of a fast follower would be struck before it can move.
+bool gapFree(const Traffic& t, Pilot seat, V size) {
+    V f = forward(seat.yaw), r = right(seat.yaw);
+    for (int i = 0; i < t.total(); ++i) {
+        if (!t.available(i))
+            continue;
+        auto car = t.pose(i);
+        V d = car.pos - seat.pos;
+        if (std::abs(d.y) > 3. || d.GetSquaredLength() > 2304.)
+            continue;
+        V v = forward(car.yaw) * t.speed(i);
+        double z = d.Dot(f), x = d.Dot(r);
+        if (std::abs(x) < 2.43 && z > 0. && z < size.z * .5 + 6.4)
+            return false;
+        for (double dt : {.35, .7, 1.05, 1.4})
+            if (std::abs(z + v.Dot(f) * dt) < size.z * .5 + 3.15 &&
+                std::abs(x + v.Dot(r) * dt) < size.x * .5 + 1.17)
+                return false;
+    }
+    return true;
+}
+// Centre the lane between the crane rail footings and the bus stand.
+// A 2.68 m coach still has a little over 0.20 m on either side.
+constexpr double apron = .5 * (Berth::railZ + 15.24 + 1.16 + Berth::coachZ - 1.34);
+double curb(double width) {
+    return width > 6. ? Avenue::offset(0) : std::clamp(width * .47, 1.31, 2.46);
+}
+// Work in the lane's tangent frame, never the world axes. A short probe
+// across a junction may return the crossing street; ignore that normal.
+bool streetAxis(V p, V& direction, V& centre, double& width) {
+    auto road = roadSample(p);
+    V normal{road.dx, 0., road.dz};
+    double r = length(normal);
+    if (!road.paved(.56) || r < .05)
+        return false;
+    centre = p - normal;
+    direction = {normal.z / r, 0., -normal.x / r};
+    width = road.width;
+    return true;
+}
+bool streetDelivery(const Game& g, V centre, double heading, V size, Pilot& out) {
+    if (g.site())
+        return false;
+    std::vector<Drop> choices;
+    choices.reserve(184);
+    const V face = forward(heading);
+    auto offer = [&](V p, V f, double penalty) {
+        const double distance = flat(centre, p);
+        if (distance > deliveryRadius)
+            return;
+        double score = distance + (1. - face.Dot(f)) * 5.2 + penalty;
+        choices.push_back({{p, azimuth(f)}, score});
+    };
+    // A sea launch deck has only one dry crossing. Keep the assigned
+    // vehicle on the service bridge and clear of the rocket and the ramp.
+    if (int k = RangeDeck::near(centre)) {
+        V deck = spaceport(k).deck;
+        double x = std::clamp(centre.x - deck.x, -5., 34.);
+        offer(deck + V{x, 0., RangeDeck::bridgeZ}, {x < 14. ? 1. : -1., 0., 0.}, -5.);
+    }
+    if (auto* port = nearbyBerth(centre)) {
+        V pos = port->local(centre);
+        for (double dx : {0., -6., 6., -14., 14.}) {
+            double x = std::clamp(pos.x + dx, -91., 91.);
+            for (double z : {apron, 72.})
+                for (int side : {1, -1})
+                    if (side * x < 31.)
+                        offer(port->point(x, z), port->u * double(side), 0.);
+        }
+    }
+    if (flat(centre, initial) < 201.) {
+        auto lane = harbourLane(centre);
+        auto cue = lane.cue(centre, face);
+        if (cue.off <= deliveryRadius)
+            for (int k = -20; k <= 20; ++k) {
+                auto s = cue.progress + k * 2.;
+                V f = unit(lane.sample(s + .41) - lane.sample(s - .41));
+                offer(lane.sample(s), f, -10.);
+            }
+    }
+    // The district traffic turns at 4.43 m. A long coach requires nearly
+    // 10 m at full lock. Use the through street for these vehicles.
+    // Pick the nearest straight part of each local traffic circuit. Its
+    // analytic path needs no road graph, vehicle or scene allocation.
+    for (int i = 0; !g.roadSkin().bus() && i < g.traffic.used; ++i) {
+        const auto& line = g.traffic.routes[i];
+        auto d = centre - line.p;
+        if (std::abs(d.Dot(line.u) - line.x * .5) > line.x * .5 + 55. ||
+            std::abs(d.Dot(line.v) + line.z * .5) > line.z * .5 + 55.)
+            continue;
+        const int count = int(std::ceil(line.lap() / 2.55));
+        for (int k = 0; k < count; ++k) {
+            double s = line.lap() * k / count;
+            auto p = line.plan(s);
+            if (flat(p.pos, centre) > deliveryRadius || line.nextTurn(s) < 13. || line.nextTurn(s - 8.) < 8.)
+                continue;
+            offer(p.pos, forward(p.yaw), -6.);
+        }
+    }
+    // Unserved side streets. A high viewpoint supplies only x/z and a
+    // bearing; fetch heights for finalists, not for all ray samples.
+    struct Axis {
+        V p, f;
+    };
+    std::vector<Axis> axes;
+    for (int i = 0; i < 12; ++i) {
+        V d = forward(heading + pi * i / 6.);
+        for (double t = i ? 2.5 : 0.; t <= deliveryRadius; t += 2.5) {
+            V f, p;
+            double width;
+            if (!streetAxis(centre + d * t, f, p, width))
+                continue;
+            p += f * (centre - p).Dot(f);
+            if (std::any_of(axes.begin(), axes.end(),
+                            [&](const Axis& a) { return flat(p, a.p) < 1.8 && std::abs(f.Dot(a.f)) > .965; }))
+                break;
+            axes.push_back({p, f});
+            for (int hand : {1, -1}) {
+                V along = f * double(hand), r{-along.z, 0., along.x};
+                V lane = p + r * curb(width);
+                for (double step : {0., -6., 6., -13., 13., -21., 21., -32., 32.}) {
+                    auto q = lane + along * step;
+                    auto bed = roadSample(q);
+                    if (!bed.paved(.03) || bed.junction < 7. || !roadSample(q + along * 13.).paved(.55))
+                        continue;
+                    offer(q, along, roadSample(q + along * 57.).paved(.54) ? 0. : 16.);
+                }
+            }
+            break;
+        }
+    }
+    std::sort(choices.begin(), choices.end(), [](const Drop& a, const Drop& b) { return a.score < b.score; });
+    int tested = 0;
+    for (auto& pick : choices) {
+        auto& car = pick.seat;
+        car.pos.y = g.floorAt(car.pos);
+        if (!gapFree(g.traffic, car, size))
+            continue;
+        if (++tested > 48)
+            break;
+        if (!fits(g, car.pos, car.yaw, size, true))
+            continue;
+        V f = forward(car.yaw);
+        bool ok = true;
+        auto last = car.pos;
+        for (double a = size.z * .5; a <= size.z * .5 + 10.; a += 1.55) {
+            V probe = car.pos + f * a;
+            probe.y = g.floorAt(probe);
+            if (std::abs(probe.y - last.y) > .32 * flat(probe, last) + .11 || probe.y < g.waterAt(probe) - .1 ||
+                !g.clearSurface(probe, last, Mode::Car)) {
+                ok = false;
+                break;
+            }
+            last = probe;
+        }
+        if (ok) {
+            out = car;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool delivery(const Game& g, V centre, double heading, V size, Pilot& spot) {
+    if (streetDelivery(g, centre, heading, size, spot))
+        return true;
+    // An aircraft can be surveying open sea, roofs or a steep slope.
+    // Try the pilot's actual launch street before any rough terrain.
+    if (g.mode == Mode::Drone && flat(g.body.pos, centre) > 6. && flat(g.body.pos, centre) < 530. &&
+        streetDelivery(g, g.body.pos, g.body.yaw, size, spot))
+        return true;
     // Limit the search even on a steep cliff or over open water. Keep the
     // pilot's chosen bearing unless a perpendicular street fits better.
     constexpr double angles[] = {0., pi * .5};
@@ -144,6 +327,95 @@ bool delivery(const Game& g, V centre, double heading, V size, Pilot& spot) {
     return false;
 }
 } // namespace
+
+RoadPlan garageCruise(const Game& g) {
+    if (!g.roadSeat() || g.site() || g.roadSkin().replacement < 0)
+        return {};
+    V p = g.car.pos, f = forward(g.car.yaw);
+    auto aligned = [&](const RoadPlan& lane) {
+        if (!lane.active())
+            return false;
+        auto c = lane.cue(p, f);
+        return c.off < 1.7 &&
+               unit(lane.sample(c.progress + 1.44) - lane.sample(c.progress - 1.44)).Dot(f) > .86;
+    };
+    if (int k = RangeDeck::near(p)) {
+        V deck = spaceport(k).deck;
+        auto q = p - deck;
+        if (q.x >= -8. && q.x <= 37. && std::abs(q.z - RangeDeck::bridgeZ) < .79 && std::abs(f.x) > .97) {
+            V west = deck + V{-6., 0., RangeDeck::bridgeZ}, east = deck + V{36., 0., RangeDeck::bridgeZ};
+            return localRoad(f.x > 0. ? std::vector<V>{west, east} : std::vector<V>{east, west}, false);
+        }
+    }
+    if (auto* b = nearbyBerth(p)) {
+        auto q = b->local(p);
+        for (double z : {apron, 72.})
+            if (std::abs(q.z - z) < 1.9 && std::abs(f.Dot(b->u)) > .94 && std::abs(q.x) <= 97.) {
+                double side = f.Dot(b->u) > 0. ? 1. : -1.;
+                if (side * q.x < 72.)
+                    return localRoad({b->point(-96. * side, z), b->point(96. * side, z)}, false);
+            }
+    }
+    if (flat(p, initial) < 201.) {
+        auto lane = harbourLane(p);
+        if (aligned(lane))
+            return lane;
+    }
+    for (int i = 0; !g.roadSkin().bus() && i < g.traffic.used; ++i) {
+        auto& line = g.traffic.routes[i];
+        auto d = p - line.p;
+        if (std::abs(d.Dot(line.u) - line.x * .5) > line.x * .5 + 16. ||
+            std::abs(d.Dot(line.v) + line.z * .5) > line.z * .5 + 16.)
+            continue;
+        int count = int(std::ceil(line.lap() / 4.));
+        for (int k = 0; k < count; ++k) {
+            auto a = line.plan(line.lap() * k / count);
+            if (flat(a.pos, p) > 2.75 || forward(a.yaw).Dot(f) < .75)
+                continue;
+            for (int j = line.first; j < line.first + line.active; ++j) {
+                if (!g.traffic.available(j))
+                    continue;
+                auto lane = convoyRoute(g.traffic, g.traffic.key(j));
+                if (aligned(lane))
+                    return lane;
+                break;
+            }
+            break;
+        }
+    }
+    // Reconstruct a local strip from the same signed offsets as the
+    // asphalt, including bends. Stop before diverging into a new street.
+    V axis, c;
+    double w;
+    if (!streetAxis(p, axis, c, w) || std::abs(axis.Dot(f)) < .83)
+        return {};
+    if (axis.Dot(f) < 0.)
+        axis = -axis;
+    V o = c + V{-axis.z, 0., axis.x} * curb(w);
+    if (flat(p, o) > 2.6)
+        return {};
+    std::vector<V> path{o - axis * 6., o};
+    path.reserve(122);
+    for (int k = 0; k < 120; ++k) {
+        V next = o + axis * 3., look, centre;
+        if (!roadSample(next).paved(.59))
+            break;
+        double span;
+        if (streetAxis(next, look, centre, span) && std::abs(look.Dot(axis)) > .94) {
+            if (look.Dot(axis) < 0.)
+                look = -look;
+            V snap = centre + V{-look.z, 0., look.x} * curb(span);
+            if (flat(next, snap) < .88) {
+                next = snap;
+                axis = look;
+            }
+        }
+        path.push_back(next);
+        o = next;
+    }
+    return path.size() >= 20 ? localRoad(std::move(path), false) : RoadPlan{};
+}
+
 const char* Game::chooseRide(int type, V colour) {
     if (!freeDrive)
         return "暂停时按 G 开启自由驾驶";

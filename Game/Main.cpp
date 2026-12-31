@@ -3611,6 +3611,8 @@ struct Controller {
             sourceMotor == game.traffic.fleet.current.key &&
             inherited.cue(game.car.pos, forward(game.car.yaw)).off < 5.7)
             ui.road = std::move(inherited);
+        if (!onMap && !roadSearch.busy() && !ui.road.active())
+            ui.road = garageCruise(game);
         if (roadSearch.busy() || !ui.road.active()) {
             if (!roadSearch.busy())
                 selectRoad(onMap);
@@ -3709,11 +3711,14 @@ struct Controller {
             ui.streetPick = false;
             return;
         }
+        // A distant city may have a valid route, but a vehicle deep in the
+        // countryside still needs the terrain controller to reach a road.
+        if (requested && !onMap && !ui.streetPick && game.roadSeat() && !roadSample(pilot.pos).paved() &&
+            (!plan.active() || (plan.departure.empty() && plan.cue(pilot.pos, forward(pilot.yaw)).off > 26.))) {
+            toggleScout(false);
+            return;
+        }
         if (!plan.active()) {
-            if (requested && !onMap && game.roadSeat() && !roadSample(pilot.pos).paved()) {
-                toggleScout(false);
-                return;
-            }
             ui.roadFailed = ui.uiTime;
             ui.roadLimited = plan.limit;
             game.say(ui.streetPick ? "没有通路    M    请点选车前 8 至 2500 米内的街道"

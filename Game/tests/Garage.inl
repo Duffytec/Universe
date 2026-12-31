@@ -58,6 +58,35 @@
     app.advance(manual);
     require(!app.ui.driver.engaged() && g.velocity > 7.7, "manual control resumes");
     app.clearDrive();
+    for (auto scene : {Exercise::Count, Exercise::ShopWalk, Exercise::RangeWalk}) {
+        g = Game{};
+        if (scene == Exercise::Count)
+            equipTrial(g);
+        else
+            startExercise(g, scene, 0);
+        g.setFreeDrive(true);
+        press(GLFW_KEY_2);
+        clickAction(vehicleGroup + 1);
+        clickAction(vehicleChoice + MotorSkin::Shuttle);
+        if (scene == Exercise::ShopWalk) {
+            clickAction(GLFW_KEY_ENTER);
+            require(g.roadSeat() && !app.ui.driver.engaged(), "manual delivery");
+            press(GLFW_KEY_J);
+        } else
+            clickAction(GLFW_KEY_J);
+        finishRoad();
+        require(!app.menu() && app.ui.driver.moving() && g.roadSkin().bus(), "depart by coach");
+        auto start = g.car.pos;
+        int impacts = 0;
+        for (int i = 0; i < 120 * 40 && app.ui.driver.moving() && flat(start, g.car.pos) < 47.; ++i) {
+            app.advance({});
+            impacts += g.water.contacts > 0;
+        }
+        require(!impacts && flat(start, g.car.pos) > 30., "garage route from the street");
+        if (scene == Exercise::RangeWalk)
+            require(app.ui.driver.state == RoadPilot::Arrived && std::abs(g.velocity) < .23, "bridge stop");
+        app.clearDrive();
+    }
     log << "Garage 17 live previews, paint, cancel, automatic flight, rolling exchange and manual override "
            "OK\n";
 }

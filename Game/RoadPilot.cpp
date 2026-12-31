@@ -217,20 +217,25 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
         if (j != route.turns.end() && route.pinned && !route.laneCentre && j->angle > .82 && j->angle < 2.14)
             turnOut = j->offset - progress;
     }
+    // Following distance is measured from bumper to bumper. Overhang
+    // matters especially when a coach replaces a shorter moving vehicle.
+    V hull = g.roadSeat() ? g.roadSkin().size() : V{};
+    double nose = std::max(0., hull.z * .5 - 2.314);
+    double sideGap = std::max(0., hull.x * .5 - 1.025);
     auto traffic = [&](V p, V v, double half, double width, bool other) {
         V delta = p - pos;
         double x = delta.Dot(r), z = delta.Dot(f);
         if (z < -.42 || z > 101. || std::abs(x) > 42. || std::abs(delta.y) > 3.5 + .055 * z)
             return;
         double vz = v.Dot(f), vx = v.Dot(r);
-        double t = std::clamp((z - 3.) / std::max(3., speed), .05, 3.4);
+        double t = std::clamp((z - 3. - nose) / std::max(3., speed), .05, 3.4);
         if (state == Manoeuvre && other) {
             // At walking speed reserve the flanks as well as the nose.
-            if (z > .22 && z < half + 2.77 && std::abs(x) < 1.31 + width)
+            if (z > .22 && z < half + 2.77 + nose && std::abs(x) < 1.31 + width + sideGap)
                 restrict(0., Crossing);
         }
-        if (std::abs(x) < 1.13 + width && z > 0. && (z < 9.5 || std::abs(vx) < 3.1)) {
-            double gap = z - (half + 2.55);
+        if (std::abs(x) < 1.13 + width + sideGap && z > 0. && (z < 9.5 + nose || std::abs(vx) < 3.1)) {
+            double gap = z - (half + 2.55 + nose);
             double cruise = std::max(0., vz);
             // Combine a time headway with the speed that still permits
             // coming to rest behind a braking lead car.
@@ -245,7 +250,7 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
                 return;
             double laneZ = z + vz * std::max(0., crossing);
             if (laneZ > 2. && laneZ < 66.)
-                restrict(stopSpeed(laneZ - 6.94 - .31 * speed, 0., 3.3), Crossing);
+                restrict(stopSpeed(laneZ - 6.94 - nose - .31 * speed, 0., 3.3), Crossing);
         }
     };
     auto& flow = g.traffic;
@@ -290,7 +295,7 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
         // unsignalled junction while we can still stop short of it.
         if (state != Manoeuvre && z > 5. && z < 42. && std::abs(align) < .61 && std::abs(x) < 7.1 &&
             face.Dot(r) * x < 0. && (dv > .51 || std::abs(x) < 4.29)) {
-            double free = z - 7.2;
+            double free = z - 7.2 - nose;
             if (dv * .99 / (std::max(.62, std::abs(x) - 3.5)) > .49 || std::abs(x) < 4.46)
                 restrict(std::min(stopSpeed(free - .32 * speed, 0., 3.65), std::max(0., free * 1.23)),
                          Crossing);

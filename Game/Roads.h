@@ -80,6 +80,7 @@ struct RoadPlan {
 // the fleet. J uses it until the driver explicitly selects a destination.
 RoadPlan convoyRoute(const struct Traffic&, struct MotorID);
 RoadPlan harbourLane(V start);
+RoadPlan garageCruise(const struct Game&);
 RoadPlan localRoad(std::vector<V> path, bool circuit);
 RoadPlan pinnedRoad(std::vector<V> path, V pin, bool lane = false);
 RoadPlan pinStreet(V vehicle, V facing, V pin, const std::atomic_bool* stop = nullptr);
