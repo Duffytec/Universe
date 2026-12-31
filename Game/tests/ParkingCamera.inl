@@ -100,6 +100,40 @@
     }
     require(clear == MotorSkin::Bike && !invalid, "rear obstacle reading");
     require(projected > 240 && located > .92 * projected, "steering prediction not on ground");
+    // Read the actual warning strips from both sides of the rendered
+    // car. The optical image behind these strips is outside the cabin.
+    int correct = 0;
+    for (int id : {2233, 2234, 2236, 2237, 2239, 2240, 2241}) {
+        g = scene(id);
+        int side = id == 2233 || id == 2236 || id == 2240 ? -1 : 1;
+        RearLens a(g);
+        auto result = hud.parkingScan.scan(g, a.halfWidth, a.length, a.bend);
+        require(result.swing == side, "incorrect front overhang warning");
+        r.begin();
+        r.draw(g, width, height);
+        hud.render(g, cat, app.ui, r.stats, width, height);
+        auto lit = [&](int sign) {
+            int x = int((118. + sign * 33.) * hud.scale), y = int(.48 * height + 19. * hud.scale);
+            int n = std::max(6, int(11 * hud.scale)), h = std::max(8, int(18. * hud.scale));
+            std::vector<uint8_t> pixels(n * h * 4);
+            glReadPixels(x - n / 2, y - h / 2, n, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+            int hits = 0;
+            for (int i = 0; i < n * h; ++i) {
+                auto* p = pixels.data() + i * 4;
+                hits += p[0] > 171 && p[0] > p[1] + 74 && p[0] > p[2] + 78;
+            }
+            return hits;
+        };
+        int on = lit(side), off = lit(-side);
+        if (on > 4 && on > off * 2)
+            ++correct;
+        else
+            log << "Unexpected clearance pixels " << id << " " << on << " / " << off << "\n";
+        r.finish();
+        ++frames;
+    }
+    log << "Reverse side and corner lights " << correct << "/7\n";
+    require(correct == 7, "side strip missing or reversed");
     g = std::move(*previous);
     paint();
     checkGL("rear view guidance");

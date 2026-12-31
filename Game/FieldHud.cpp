@@ -11,6 +11,107 @@ template <typename... Args> std::string format(const char* pattern, Args... args
     return line;
 }
 } // namespace
+void Hud::parkingClearance(const Game& g) {
+    using S = ParkingSense;
+    RearLens lens(g);
+    auto zone = parkingScan.scan(g, lens.halfWidth, lens.length, lens.bend);
+    int i = zone.closest();
+    if (i < 0 && !zone.swing)
+        return;
+    const double x = 118., y = height * .52;
+    const auto car = g.roadSkin();
+    const bool coach = car.bus(), truck = car.sealed() || car.model == 5 || car.model == 6;
+    const double w = coach ? 15. : truck ? 20. : 18.5, d = coach ? 57. : truck ? 44. : 41.;
+    auto tint = [](double gap) { return gap < .54 ? alarm : gap < 1.20 ? amber : ice; };
+    haze(x, y, 131., 216., .94);
+    haze(x, y, 102., 162., .68);
+    // The nose always points up. The arc directly beside the obstacle
+    // lights up; its radial offset decreases as clearance is used up.
+    for (int level = 0; level < 3; ++level) {
+        double reach = 13. + 8. * level;
+        auto mark = [&](int index, auto draw) {
+            double gap = zone.gap[index];
+            int band = gap < .54 ? 0 : gap < 1.2 ? 1 : gap < S::reach ? 2 : 3;
+            if (band == level) {
+                draw(fade(tint(gap), .18), 8.7);
+                draw(tint(gap), 4.1);
+            } else if (level == 1)
+                draw(fade(white, .24), 1.17);
+        };
+        for (int sign : {-1, 1}) {
+            for (int j = 0; j < 3; ++j) {
+                double u = x + (j - 1) * 2. * w / 3., v = y + sign * (d + reach);
+                mark((sign < 0 ? S::Nose : S::Tail) + j,
+                     [&](Color c, double h) { line(u - w / 3. + 1., v, u + w / 3. - 1., v, h, c); });
+            }
+            for (int j = 0; j < 4; ++j) {
+                double u = x + sign * (w + reach), v = y + (j - 1.5) * d * .5;
+                mark((sign < 0 ? S::Left : S::Right) + j,
+                     [&](Color c, double h) { line(u, v - d * .25 + 1.4, u, v + d * .25 - 1.4, h, c); });
+            }
+            for (int q : {-1, 1}) {
+                mark((sign < 0 ? S::LF : S::LR) + (q > 0), [&](Color c, double h) {
+                    double a = sign < 0 ? (q < 0 ? pi : 1.5 * pi) : (q < 0 ? .5 * pi : 0.);
+                    arc(x + q * w, y + sign * d, reach, a + .066, .5 * pi - .132, h, c, 9);
+                });
+            }
+        }
+    }
+    // A few flat facets replace a second model pass. Shape, front
+    // wheels, mirrors and stop lights make front/back unambiguous.
+    auto deck = [&](double a, double b, double c, double e, Color fill) {
+        Point p{float(x - w * c), float(y + d * a), -1, 0, fill},
+            q{float(x + w * c), float(y + d * a), -1, 0, fill};
+        Point r{float(x + w * e), float(y + d * b), -1, 0, fill},
+            s{float(x - w * e), float(y + d * b), -1, 0, fill};
+        points.insert(points.end(), {p, q, r, r, s, p});
+    };
+    Color shell{.796, .865, .888, 1.}, glazing{.064, .134, .162, 1.}, shadow{.345, .427, .476, 1.};
+    double tip = truck ? .88 : .68;
+    deck(-1., -.887, tip, .99, shell);
+    deck(-.887, .912, .99, .99, shell);
+    deck(.912, 1., .99, tip, shadow);
+    if (truck) {
+        deck(-.91, -.72, .89, .84, glazing);
+        deck(-.63, .87, .831, .831, shadow);
+        deck(-.584, .81, .757, .757, shell);
+        for (int j = -1; j <= 1; ++j)
+            line(x + j * w * .44, y - .5 * d, x + j * w * .44, y + .72 * d, 1.22, fade(shadow, .66));
+    } else {
+        deck(-.57, -.413, .73, .87, glazing);
+        deck(-.413, .458, .87, .87, glazing);
+        deck(.458, .692, .87, .653, glazing);
+        deck(-.217, .34, .699, .677, shell);
+        deck(.34, .419, .677, .624, shadow);
+    }
+    for (int q : {-1, 1}) {
+        auto xx = x + q * (w + 1.4);
+        auto a = g.wheelAngle;
+        line(xx - 5. * sin(a), y - d * .604 + 5. * cos(a), xx + 5. * sin(a), y - d * .604 - 5. * cos(a), 2.8,
+             shadow);
+        line(x + q * w * .94, y - d * .434, x + q * w * 1.263, y - d * .352, 2.66, shell);
+        line(x + q * w * .93, y + d * .88, x + q * w * .62, y + d * .945, 2.51, alarm);
+        line(x + q * w * .88, y - d * .862, x + q * w * .58, y - d * .951, 2.49, white);
+        line(x + q * 5., y - d - 3., x, y - d - 7., 1.8, ice);
+    }
+    if (zone.swing) {
+        label(zone.swing < 0 ? "左前外摆" : "右前外摆", x, y - d - 47., 15., alarm, .5);
+        int q = zone.swing;
+        line(x + q * (w + 22.), y - d - 14., x + q * (w + 30.), y - d - 6., 2.1, alarm);
+        line(x + q * (w + 30.), y - d - 6., x + q * (w + 30.), y - d - 14., 2.1, alarm);
+        line(x + q * (w + 30.), y - d - 6., x + q * (w + 22.), y - d - 6., 2.1, alarm);
+    }
+    if (i >= 0 && (i < S::Tail || (i >= S::Left && i < S::LR))) {
+        auto c = tint(zone.gap[i]);
+        auto side = i < S::Tail         ? "前方"
+                    : i <= S::Left + 3  ? "左侧"
+                    : i <= S::Right + 3 ? "右侧"
+                    : i == S::LF        ? "左前"
+                                        : "右前";
+        auto gap = format("%s   %.1f m", side, zone.gap[i]);
+        label(gap, x, y + d + 47., 15., c, .5);
+    }
+}
 void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats& stats) {
     const auto& k = g.kit;
     const bool parking = RearLens::live(g);
@@ -63,6 +164,7 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
         label(format("水平视角  %.1f°", atan(v.sx) * 360. / pi), width - left, 68., 13., accent, 1.);
     }
     if (parking) {
+        parkingClearance(g);
         if (info.metres > 0.) {
             auto text = format("%.2f m", info.metres);
             auto color = info.metres < 1. ? alarm : info.metres < 2.5 ? amber : white;

@@ -4,6 +4,7 @@
 #include "Roads.h"
 #include "MapMove.h"
 #include "RoadPilot.h"
+#include "ParkingSense.h"
 #include "ScoutPilot.h"
 #include "Survey.h"
 #include "Preview.h"
@@ -681,6 +682,8 @@ struct Hud {
     void drawVehicles(const Game&, const Display&);
     void drawGarage(const Game&, const Display&);
     void tuningPanel(const GarageMenu&, const MotorSkin&, const QuadProfile&);
+    ParkingSense parkingScan;
+    void parkingClearance(const Game&);
     void drawField(const Game&, const View&, const Display&, const Stats&);
     void drawDrill(const Game&, const View&, const Display&);
     void drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats);

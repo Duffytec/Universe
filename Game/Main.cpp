@@ -27,7 +27,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 2232;
+constexpr int lastScene = 2242;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -232,6 +232,25 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 2233 && n <= 2242) {
+        int i = n - 2233;
+        g = scene(i == 3 ? 1976 : i == 4 ? 1978 : i == 6 ? 1974 : i == 7 ? 1975 : i == 8 ? 1982 : 1967);
+        RearLens lens(g);
+        int sign = (i == 1 || i == 4 || i == 6 || i == 8) ? 1 : -1;
+        double gap = i == 2 ? 1.773 : i == 5 ? .91 : i == 8 ? .241 : .49;
+        auto place = [&](double x, double z, double yaw = 0.) {
+            V p = g.car.pos + forward(g.car.yaw) * z + right(g.car.yaw) * x;
+            auto car = bayMotor(p, g.car.yaw + yaw, {0., 1., 0.}, 3);
+            g.traffic.fleet.rest.push_back({car, {}});
+        };
+        g.wheelAngle = sign * (i == 2 ? .11 : -.465);
+        if (i == 9)
+            place(.24, lens.length + 3., .117);
+        else
+            place(sign * (lens.halfWidth + gap + 1.025), i == 5 ? -1.831 : lens.length - 1.41,
+                  i == 4 ? .061 : .0);
+        return g;
+    }
     if (n >= 2221 && n <= 2232) {
         int angle = n - 2221;
         g = scene(angle >= 9 ? 925 : 919);
