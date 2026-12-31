@@ -1,5 +1,43 @@
 {
-    int shown = 0, exact = 0, occluded = 0;
+    int shown = 0, exact = 0, occluded = 0, rounded = 0, shifted = 0;
+    // A full batch of vehicles aligned along one sight line. Every ring must
+    // be reachable at a real pixel, even along the edge of a small canvas.
+    int stress = 0;
+    for (auto size : {std::pair{800, 450}, {1024, 768}, {1920, 1080}, {3440, 1440}}) {
+        VehiclePick stack;
+        stack.width = size.first;
+        stack.height = size.second;
+        for (int k = 0; k < 128; ++k) {
+            VehiclePick::Mark m;
+            m.motor.distance = 100. + k;
+            m.x0 = m.y0 = 0.;
+            m.x1 = m.y1 = 1.;
+            for (auto& row : m.mask)
+                row = 0xffff;
+            if (k >= 96) {
+                m.x = .997;
+                m.y = .988;
+            }
+            stack.marks.push_back(m);
+        }
+        stack.placeMarkers();
+        require(stack.hit(.5, .5, false) == 0, "initial reticle chose a displaced mark");
+        double unit = std::min(stack.width / 1160., stack.height / 720.);
+        for (int k = 0; k < int(stack.marks.size()); ++k) {
+            auto& m = stack.marks[k];
+            int px = int(std::round(m.x * stack.width)), py = int(std::round(m.y * stack.height));
+            for (int dx = -1; dx <= 1; ++dx)
+                for (int dy = -1; dy <= 1; ++dy) {
+                    require(stack.hit(double(px + dx) / stack.width, double(py + dy) / stack.height) == k,
+                            "overlapping vehicle rings");
+                    ++stress;
+                }
+            require(py >= 64 * unit && py <= stack.height - 87 * unit, "marker under command bar");
+        }
+        require(stack.hit(1. - 88. * unit / stack.width, 1. - 47. * unit / stack.height) < 0,
+                "hover through transfer button");
+    }
+    log << "Vehicle pick stress " << stress << " pointer samples OK\n";
     double seconds = 0.;
     for (int number : {1635, 1637, 1662, 1730, 1735, 1564, 1566}) {
         g = scene(number);
@@ -33,6 +71,11 @@
             int hit = p.hit(a.x, a.y);
             if (hit >= 0 && p.marks[hit].motor.unit.skin.key == a.motor.unit.skin.key)
                 ++exact;
+            int pixel = p.hit(std::round(a.x * width) / width, std::round(a.y * height) / height);
+            if (pixel >= 0 && p.marks[pixel].motor.unit.skin.key == a.motor.unit.skin.key)
+                ++rounded;
+            if (std::hypot((a.x - a.anchorX) * width, (a.y - a.anchorY) * height) > 1.)
+                ++shifted;
             auto copy = std::make_unique<Game>(g);
             require(copy->takeWheel(a.motor) && copy->roadSeat() &&
                         copy->roadSkin().key == a.motor.unit.skin.key,
@@ -77,7 +120,7 @@
             int ww, hh;
             glfwGetWindowSize(w, &ww, &hh);
             auto x = p.selected()->x, y = p.selected()->y;
-            app.mouse(ww * x, hh * y);
+            app.mouse(std::round(ww * x), std::round(hh * y));
             app.click(GLFW_PRESS);
             app.click(GLFW_RELEASE);
             paint();
@@ -90,7 +133,8 @@
         require(!p.active && !app.menu(), "close picker");
     }
     app.clearDrive();
-    log << "Vehicle visibility tests " << shown << " handed off, marker centres " << exact << ", hides "
-        << occluded << " van, query ms " << seconds * 1000. / 30. << "\n";
-    require(shown > 8 && exact > shown * .87, "readable transfer targets");
+    log << "Vehicle visibility tests " << shown << " handed off, marker centres " << exact
+        << ", integer clicks " << rounded << ", moved " << shifted << ", hides " << occluded
+        << " van, query ms " << seconds * 1000. / 30. << "\n";
+    require(shown > 8 && exact == shown && rounded == shown, "readable transfer targets");
 }

@@ -173,6 +173,7 @@ struct VehiclePick {
         MotorTarget motor;
         double x0 = 1., y0 = 1., x1 = 0., y1 = 0.;
         double x = .5, y = .5;
+        double anchorX = .5, anchorY = .5;
         uint16_t mask[side]{};
     };
     std::vector<Mark> marks;
@@ -191,7 +192,8 @@ struct VehiclePick {
     }
     void sampleRoad(Render&, const Game&, int w, int h, MotorID preferred = {});
     const Mark* selected() const { return index >= 0 && index < int(marks.size()) ? &marks[index] : nullptr; }
-    int hit(double x, double y) const;
+    void placeMarkers();
+    int hit(double x, double y, bool pointer = true) const;
     void point(double x, double y);
     void cycle(int step);
 };
