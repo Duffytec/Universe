@@ -7,6 +7,10 @@
         // Distant reticles are asynchronous. Enter directly from the
         // first frame for 1735, and after the depth query for 1730.
         if (number == 1730) {
+            // A pending range from the previous bicycle must not delay
+            // the drone's first sample or overwrite the new selection.
+            auto aim = g.aimVehicle({}, View(g, width, height).pos, View(g, width, height).z);
+            require(aim && r.sensor.probing == aim.unit.skin.key, "new reticle supersedes pending sample");
             glFinish();
             paint();
         }

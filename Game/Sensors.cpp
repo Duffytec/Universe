@@ -337,6 +337,7 @@ void Render::Sensor::measure(const FieldKit& k, Stats& stats, int w, int h) {
 }
 void Render::Sensor::release() {
     disarm();
+    probe.clear();
     if (points)
         glDeleteTextures(1, &points);
     if (fb)
@@ -358,19 +359,29 @@ void Render::Sensor::sample(const Game& g, const View& v, const TargetBuffer& sr
         stats.vehicle = {};
     const bool checkCar = stats.vehicle && stats.vehicle.distance > 5.6;
     int slot = active ? int(g.kit.mode) + 8 * g.kit.mount : 0;
+    // The 8-byte result is produced by ordered GPU commands. If the
+    // player changes targets, abandon just the old completion token.
+    // The same buffer may receive the new sample immediately; the CPU
+    // reads neither result until the newest command has completed.
+    auto discard = [&] {
+        if (probe.fence) {
+            glDeleteSync(probe.fence);
+            probe.fence = nullptr;
+        }
+        tested = probing = {};
+        lastProbe = -1.;
+    };
     if (previous != slot) {
         range = -1.;
         previous = slot;
-        lastProbe = -1.;
-        tested = {};
-        probe.clear();
+        discard();
     }
     if (!active && !checkCar) {
-        if (probe.buffer)
-            probe.clear();
-        tested = {};
+        discard();
         return;
     }
+    if (checkCar && probe.fence && probing != id)
+        discard();
     double now = glfwGetTime();
     if (!probe.fence && (now - lastProbe > .086 || (checkCar && id != tested))) {
         probing = checkCar ? id : MotorID{};
