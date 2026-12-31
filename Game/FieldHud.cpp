@@ -29,12 +29,15 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
     haze(81, 38, 217, 87, .77);
     haze(width - 88, 44, 204, 89, .72);
     dot(left + 3., 45., 3.4, accent);
-    label(k.panorama ? "环扫点云" : channels[k.mode], left + 17., 44., 18., white);
+    label(k.path ? "移动测绘" : k.panorama ? "环扫点云" : channels[k.mode], left + 17., 44., 18., white);
     if (k.panorama)
         label(format("%d°", info.panels * 90), left + 110., 45., 15., accent);
     else
         label(k.hold ? "已定格" : mounts[k.mount], left + 110., 45., 14., accent);
-    if (points) {
+    if (k.path) {
+        label(format("%.1f m", info.travel), width - left, 42., 18., white, 1.);
+        label(format("%d  帧", info.keyframes), width - left, 65., 13., accent, 1.);
+    } else if (points) {
         label(format("%d  x  %d", info.beams, info.rings), width - left, 42., 17., white, 1.);
         label("248 m", width - left, 65., 13., muted, 1.);
     } else {
@@ -71,7 +74,44 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
             text(range, cx, cy + 37., 14., white, .5);
         }
     }
-    if (points || depth) {
+    if (k.path) {
+        if (!k.trueColour) {
+            Color bands[] = {{.08, .39, .82, 1.}, {.21, .99, .82, 1.}, {1., .81, .27, 1.}, {1., .30, .16, 1.}};
+            constexpr int metres[]{0, 3, 10, 25};
+            double x = width - 48.;
+            label("高度", x + 3., cy - 91., 13., muted, 1.);
+            for (int i = 0; i < 4; ++i) {
+                double y = cy + 64. - i * 43.;
+                if (i < 3)
+                    shadeEdge(x, y - 43., 3., 43., bands[i + 1], bands[i], true);
+                label(format(i == 3 ? "%d+" : "%d", metres[i]), x - 8., y, 12.5, white, 1.);
+                line(x, y, x + 6., y, 1., white);
+            }
+            label("m", x, cy + 85., 12., muted, .5);
+        }
+        auto project = [&](int i) {
+            const auto& p = info.route[i];
+            return V{p.x * width, p.y * height, p.z};
+        };
+        auto inside = [&](V p) {
+            return p.z > .18 && p.x > 22. && p.x < width - 60. && p.y > 82. && p.y < height - 92.;
+        };
+        for (int i = 0; i < info.keyframes; ++i) {
+            V a = project(i);
+            if (!inside(a))
+                continue;
+            V b = project(i + 1);
+            bool here = i + 1 == info.keyframes;
+            if (inside(b)) {
+                line(a.x, a.y, b.x, b.y, here ? 3.6 : 2.8, fade(night, .75));
+                line(a.x, a.y, b.x, b.y, here ? 1.9 : 1.5, here ? white : amber);
+            }
+            dot(a.x, a.y, here ? 5.4 : 3.2, night);
+            dot(a.x, a.y, here ? 3.2 : 1.7, here ? white : amber);
+            if (here)
+                circle(a.x, a.y, 7.6, white, 1.25);
+        }
+    } else if (points || depth) {
         constexpr Color scan[]{
             {1., .39, .15, 1.}, {1., .83, .3, 1.}, {.19, 1., .78, 1.}, {.12, .73, 1., 1.}, {.48, .51, 1., 1.}};
         constexpr Color field[]{{1., .95, .71, 1.},
@@ -169,18 +209,25 @@ void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats
         return x + w + measure(call, 14.) + 32.;
     };
     auto x = hint(left, points ? "5" : "6",
-                  points                       ? (cloud ? "返回" : "点云")
+                  k.path                       ? (k.trueColour ? "高度" : "原色")
+                  : points                     ? (cloud ? "返回" : "点云")
                   : depth                      ? "返回"
                   : k.mode == FieldKit::Colour ? "微光"
                                                : "深度");
     if (!k.panorama)
         x = cloud ? hint(x, "9", k.hold ? "继续" : "定格") : hint(x, "7", "机位");
-    if (points)
+    if (k.path)
+        x = hint(x, "7", "机位");
+    else if (points) {
         x = hint(x, "4", k.panorama ? "实时" : "环扫");
+        if (!k.panorama && !k.hold)
+            x = hint(x, "3", "测绘");
+    }
     x = hint(x, "8", "采集");
-    label(k.hold  ? "点选测距    拖动旋转    右键清除"
-          : cloud ? "鼠标旋转    滚轮缩放"
-                  : "滚轮变焦    Esc 返回",
+    label(k.hold   ? "点选测距    拖动旋转    右键清除"
+          : k.path ? "滚轮缩放    3  返回"
+          : cloud  ? "鼠标旋转    滚轮缩放"
+                   : "滚轮变焦    Esc 返回",
           x, bottom, 13.5, muted);
     if (!cloud && !autoDrive && stats.vehicle && g.canTransfer() && g.toastTime <= 0. &&
         info.status == Reading::Idle) {

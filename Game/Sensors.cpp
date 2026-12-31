@@ -86,8 +86,16 @@ bool Render::Sensor::Shot::write(std::vector<uint16_t> pixels) const {
         };
         const auto& f = frame;
         int count = 0;
+        std::array<int, ScanTrail::slots> counts{};
+        const size_t words = size_t(f.beams) * f.rings * 4;
+        auto keep = [&](size_t i) {
+            return pixels[i + 2] && (!trail.count || trail.retain(int(i / words), pixels[i]));
+        };
         for (size_t i = 0; i < scanBytes / 2; i += 4)
-            count += pixels[i + 2] != 0;
+            if (keep(i)) {
+                ++count;
+                ++counts[i / words];
+            }
         auto ply = start("cloud.ply");
         ply << "ply\nformat binary_little_endian 1.0\ncomment metres, right up back, camera at origin\n"
                "element vertex "
@@ -95,28 +103,29 @@ bool Render::Sensor::Shot::write(std::vector<uint16_t> pixels) const {
             << "\nproperty float x\nproperty float y\nproperty float z\n"
                "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
         for (size_t i = 0; i < scanBytes / 2; i += 4) {
-            if (!pixels[i + 2])
+            if (!keep(i))
                 continue;
-            double z = pixels[i + 2] / 256.;
-            double x = ((pixels[i] + .5) * 2. / f.width - 1.) * f.sx * z;
-            double y = ((pixels[i + 1] + .5) * 2. / f.height - 1.) * f.sy * z;
-            const size_t face = i / (size_t(f.beams) * f.rings * 4);
-            auto px = x;
-            if (face == 1) {
-                x = z;
-                z = -px;
+            const size_t face = i / words;
+            V p;
+            if (trail.count) {
+                auto& a = trail.samples[face];
+                p = trail.base.axes(a.centre - trail.base.centre +
+                                    a.point(pixels[i], pixels[i + 1], pixels[i + 2]));
+            } else {
+                double z = pixels[i + 2] / 256.;
+                double x = ((pixels[i] + .5) * 2. / f.width - 1.) * f.sx * z;
+                double y = ((pixels[i + 1] + .5) * 2. / f.height - 1.) * f.sy * z;
+                p = {x, y, z};
+                if (face == 1)
+                    p = {z, y, -x};
+                if (face == 2)
+                    p = {-x, y, -z};
+                if (face == 3)
+                    p = {-z, y, x};
             }
-            if (face == 2) {
-                x = -px;
-                z = -z;
-            }
-            if (face == 3) {
-                x = -z;
-                z = px;
-            }
-            writeFloat(ply, float(x));
-            writeFloat(ply, float(y));
-            writeFloat(ply, float(-z));
+            writeFloat(ply, float(p.x));
+            writeFloat(ply, float(p.y));
+            writeFloat(ply, float(-p.z));
             auto rgb = pixels[i + 3];
             ply.put(char(((rgb >> 11) * 255 + 15) / 31));
             ply.put(char((((rgb >> 5) & 63) * 255 + 31) / 63));
@@ -162,7 +171,21 @@ bool Render::Sensor::Shot::write(std::vector<uint16_t> pixels) const {
         vectorTo(txt, "up", f.up);
         vectorTo(txt, "forward", f.forward);
         txt << "# local_world_m = origin_m + right*x + up*y - forward*z\n";
-        if (f.panorama)
+        if (trail.count) {
+            txt << "strip " << trail.count << "\ncurrent " << trail.head
+                << "\n# Sequential blocks in cloud.ply follow station number, not time."
+                   "\n# station id count proper_s mount width height sx sy ox oy oz right.xyz up.xyz "
+                   "forward.xyz"
+                   "\n# Positions and axes here use local_world_m. See origin_m above for the PLY frame.\n";
+            for (int i = 0; i < trail.count; ++i) {
+                auto& p = trail.samples[i];
+                txt << "station " << i << ' ' << counts[i] << ' ' << p.time << ' ' << p.mount << ' ' << p.width
+                    << ' ' << p.height << ' ' << p.sx << ' ' << p.sy;
+                for (auto v : {p.centre, p.x, p.y, p.z})
+                    txt << ' ' << v.x << ' ' << v.y << ' ' << v.z;
+                txt << '\n';
+            }
+        } else if (f.panorama)
             txt << "views 4\nsector_yaw_deg 0 90 180 270\nvertical_deg -30 30\n"
                    "# Intrinsics are per quadrant. PLY coordinates use the front frame for all quadrants.\n";
         else
@@ -231,10 +254,10 @@ void Render::Sensor::exportFrame(const TargetBuffer& src, bool held) {
         noticeTill = glfwGetTime() + 3.;
         return;
     }
-    pending = {f, folder, size_t(f.beams) * f.rings * f.views() * 8, held ? 0 : bytes};
+    pending = {f, folder, size_t(f.beams) * f.rings * views() * 8, held ? 0 : bytes, trail};
     photo.allocate(pending.scanBytes + pending.imageBytes);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fb);
-    glReadPixels(0, 0, f.beams, f.rings * f.views(), GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, nullptr);
+    glReadPixels(0, 0, f.beams, f.rings * views(), GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, nullptr);
     if (!held) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, src.fb);
         glReadPixels(0, 0, f.width, f.height, GL_RGBA, GL_UNSIGNED_BYTE,
@@ -303,7 +326,7 @@ void Render::Sensor::measure(const FieldKit& k, Stats& stats, int w, int h) {
     glClearBufferfv(GL_DEPTH, 0, &one);
     cloud.set("probe", 1);
     bindSensor(2, points);
-    glDrawArrays(GL_POINTS, 0, frame.beams * frame.rings * frame.captured);
+    glDrawArrays(GL_POINTS, 0, frame.beams * frame.rings * views());
     ++stats.calls;
     cloud.set("probe", 0);
     ruler.allocate(bytes);
@@ -320,6 +343,7 @@ void Render::Sensor::release() {
         glDeleteFramebuffers(1, &fb);
     points = fb = 0;
     frame = {};
+    trail = {};
 }
 Render::Sensor::~Sensor() {
     pump(true);
@@ -406,13 +430,21 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
                     rings = frame.rings;
                 }
             }
-            if (!points || frame.beams != beams || frame.panorama != k.panorama) {
+            if (k.path) {
+                beams = ScanTrail::beams(stats.quality);
+                rings = ScanTrail::rings(stats.quality);
+            }
+            if (!points || frame.beams != beams || frame.panorama != k.panorama || trail.session != k.path ||
+                (k.path && frame.site != g.site())) {
                 release();
                 glGenFramebuffers(1, &fb);
                 glGenTextures(1, &points);
                 bindSensor(2, points);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16UI, beams, rings * (k.panorama ? 4 : 1), 0,
-                             GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, nullptr);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16UI, beams,
+                             rings * (k.path       ? ScanTrail::capacity(stats.quality)
+                                      : k.panorama ? 4
+                                                   : 1),
+                             0, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, nullptr);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
                 glBindFramebuffer(GL_FRAMEBUFFER, fb);
@@ -427,8 +459,15 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
                          src.w,      src.h,    beams,
                          rings,      g.site(), k.mount,
                          k.panorama, 0};
+            if (k.path) {
+                ScanTrail::Pose pose{v.pos, v.x, v.y, v.z, v.sx, v.sy, g.proper, src.w, src.h, k.mount};
+                trail.sample(k.path, stats.quality, pose, g.active().yaw);
+                frame.right = trail.base.x;
+                frame.up = trail.base.y;
+                frame.forward = trail.base.z;
+            }
             glBindFramebuffer(GL_FRAMEBUFFER, fb);
-            glViewport(0, rings * frame.captured, beams, rings);
+            glViewport(0, rings * (k.path ? trail.head : frame.captured), beams, rings);
             scan.use();
             bindSensor(0, src.tex);
             bindSensor(1, src.depth);
@@ -437,6 +476,18 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
             optics(scan, g, v);
             scan.set("slope", float(v.sx), float(v.sy));
             scan.set("panorama", int(k.panorama != 0));
+            scan.set("trail", k.path ? trail.head + 1 : 0);
+            if (k.path) {
+                scan.set("rowPitch", float(2. * atan(v.sy) / rings));
+                V footprint{};
+                if (g.mode == Mode::Car && (k.mount == 1 || k.mount == 2)) {
+                    footprint =
+                        (g.roadSeat() ? g.roadSkin().size() : stock(g.luna.landed ? Sev : Prospector).span) *
+                            .5 +
+                        V{.08, 0., .17};
+                }
+                scan.set("vehicle", float(footprint.x), float(footprint.z));
+            }
             glBindVertexArray(blank);
             glDrawArrays(GL_TRIANGLES, 0, 3);
             ++stats.calls;
@@ -444,7 +495,7 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
         }
         if (save && frame.complete()) {
             sequence = k.capture;
-            exportFrame(src, held || k.panorama);
+            exportFrame(src, held || k.panorama || k.path);
         }
     } else if (points)
         release();
@@ -452,6 +503,8 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
     info.beams = frame.beams * frame.views();
     info.panels = frame.captured;
     info.rings = frame.rings;
+    info.keyframes = trail.count;
+    info.travel = trail.travel();
     if (photo.fence || writer.valid())
         info.status = Reading::Writing;
     else if (noticeTill > glfwGetTime())
@@ -467,8 +520,26 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
     double a = orbit ? k.yaw : 0., b = orbit ? k.tilt : 0.;
     V right{cos(a), 0., -sin(a)}, up{sin(a) * sin(b), cos(b), cos(a) * sin(b)};
     V ahead{sin(a) * cos(b), -sin(b), cos(a) * cos(b)};
-    V pos = orbit ? V{0., 0., k.panorama ? 0. : 11.} - ahead * k.distance : V{};
+    V aim{0., 0., k.panorama ? 0. : 11.};
+    if (trail.count) {
+        // Keep altitude stable while driving through the surveyed patch.
+        aim = trail.base.axes(trail.samples[trail.source(0)].centre - trail.base.centre) * .38;
+        aim.y = -std::min(frame.floor, k.distance * .65);
+    }
+    V pos = orbit ? aim - ahead * k.distance : V{};
     double sy = orbit ? .53 : v.sy, sx = orbit ? sy * w / h : v.sx;
+    if (trail.count) {
+        auto project = [&](V p) {
+            auto rel = trail.base.axes(p - trail.base.centre) - pos;
+            double z = rel.Dot(ahead);
+            double x = rel.Dot(right) / (std::max(.18, z) * sx);
+            double y = rel.Dot(up) / (std::max(.18, z) * sy);
+            return V{(x + 1.) * .5, (1. - y) * .5, z};
+        };
+        for (int i = 0; i < trail.count; ++i)
+            info.route[i] = project(trail.samples[trail.source(i)].centre);
+        info.route[trail.count] = project(trail.base.centre + forward(g.active().yaw) * 2.);
+    }
     auto camera = [&](const Program& shader) {
         shader.frame("view", right, up, ahead);
         shader.set("eye", pos);
@@ -493,6 +564,15 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
         cloud.set("rays", 2);
         cloud.set("rows", frame.rings);
         cloud.set("probe", 0);
+        cloud.set("latest", trail.count ? trail.head : -1);
+        if (trail.count) {
+            std::array<float, ScanTrail::slots * 16> transforms;
+            for (int i = 0; i < trail.count; ++i)
+                trail.samples[i].matrix(trail.base, transforms.data() + i * 16);
+            glUniformMatrix4fv(cloud.get("toBase[0]"), trail.count, GL_FALSE, transforms.data());
+            cloud.set("natural", int(k.trueColour));
+            cloud.set("groundDrop", float(frame.floor));
+        }
         cloud.set("source", float(frame.width), float(frame.height));
         cloud.set("slope", float(frame.sx), float(frame.sy));
         cloud.set("density", float(std::clamp(double(h) / frame.rings, 3.5, 16.)));
@@ -503,7 +583,7 @@ void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src,
             glClear(GL_DEPTH_BUFFER_BIT);
             glEnable(GL_DEPTH_TEST);
         }
-        glDrawArrays(GL_POINTS, 0, frame.beams * frame.rings * frame.captured);
+        glDrawArrays(GL_POINTS, 0, frame.beams * frame.rings * views());
         ++stats.calls;
         if (orbit && k.hold && frame.complete()) {
             measure(k, stats, w, h);

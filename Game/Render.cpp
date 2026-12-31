@@ -492,6 +492,13 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
                 pos.y += .86;
             else
                 pitch = a.pitch;
+            if (g.kit.mount != 3 && g.mode == Mode::Car) {
+                // The same wide lens is available in RGB and mobile scans.
+                double wide = g.kit.path ? 1. : saturate((1. - g.kit.zoom) * 4.);
+                pitch -= .169 * wide;
+                if (g.kit.path)
+                    sy /= .75;
+            }
             const double yaw = a.yaw + (g.kit.mount == 2 ? pi : 0.);
             if (g.kit.mount == 3) {
                 pitch = -pi * .5;
@@ -2037,6 +2044,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         quayDraw.dispatch(*this, pass);
     }
     bool models = false, glass = false;
+    const bool classify = !pass && g.kit.path && g.sensing();
+    bool movingAlpha = false, glassAlpha = false;
     for (int k : drawOrder) {
         if (pass == 2 && detailed(k) && vehicleInfo[k - firstVehicle].glass)
             continue;
@@ -2109,6 +2118,28 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 glEnable(GL_BLEND);
                 glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
                 glass = true;
+            }
+        }
+        if (classify) {
+            // The scan reads the spare alpha channel, so visible vehicle
+            // samples can age out without a second render or object-ID buffer.
+            // Keep RGB identical to the normal opaque/transparent passes.
+            const bool tagged = (k >= Sedan && k <= Digger) || k == RailCab || k == RailCar || k == Tender ||
+                                k == TenderFar || k == CourierEV || k == RoadWheel ||
+                                (k >= SurveyQuad && k <= SurveyRotor) || (k >= ParcelVan && k <= Manta) ||
+                                (k >= firstVehicle && k <= SevPair) || (k >= RailPower && k <= RailAxle) ||
+                                (k >= EarthMover && k <= DonorEV) || (k >= WamFloats && k <= SurveyorBlade) ||
+                                k == StreetCycle || (k >= G1Body && k <= TidyBase) || k == FeederVessel ||
+                                k == HarbourTug || k == LowFloorBus;
+            if (tagged != movingAlpha || glass != glassAlpha) {
+                if (tagged || glass) {
+                    glEnable(GL_BLEND);
+                    glBlendFuncSeparate(glass ? GL_SRC_ALPHA : GL_ONE, glass ? GL_ONE_MINUS_SRC_ALPHA : GL_ZERO,
+                                        tagged ? GL_ZERO : GL_ONE, tagged ? GL_ZERO : GL_ONE_MINUS_SRC_ALPHA);
+                } else
+                    glDisable(GL_BLEND);
+                movingAlpha = tagged;
+                glassAlpha = glass;
             }
         }
         // The CC0 corrugated storage walls are authored as two-sided
@@ -2201,8 +2232,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         if (twoSided)
             glEnable(GL_CULL_FACE);
     }
-    if (glass)
+    if (glass || movingAlpha)
         glDisable(GL_BLEND);
+    if (movingAlpha)
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     if (models)
         world.use();
     if (!pass)

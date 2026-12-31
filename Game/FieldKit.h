@@ -10,12 +10,25 @@ struct FieldKit {
     int mount = 0;
     double zoom = 1., yaw = -.41, tilt = .34, distance = 17.;
     bool hold = false;
-    uint64_t capture = 0, panorama = 0, click = 0;
+    uint64_t capture = 0, panorama = 0, click = 0, path = 0;
+    bool trueColour = false;
     double pointerX = -1., pointerY = -1.;
     void sample(uint64_t id, double x = -1., double y = -1.) {
         click = id;
         pointerX = x;
         pointerY = y;
+    }
+    void centreTrail(double altitude) {
+        yaw = -.43;
+        tilt = mount == 3 ? 1.18 : .72;
+        distance = std::clamp(altitude * 1.85, 46., 380.);
+    }
+    void trail(uint64_t id, int lens, double altitude = 0.) {
+        *this = {};
+        mode = Cloud;
+        mount = lens;
+        path = id;
+        centreTrail(altitude);
     }
     void survey(uint64_t id) {
         *this = {};
@@ -38,6 +51,8 @@ struct FieldKit {
     bool lidar() const { return mode == Sweep || mode == Cloud; }
     void close() { *this = {}; }
     void cycle(bool scan) {
+        path = 0;
+        trueColour = false;
         if (scan)
             mode = mode == Cloud ? Off : mode == Sweep ? Cloud : Sweep;
         else
@@ -48,9 +63,9 @@ struct FieldKit {
     }
     void magnify(double steps) {
         if (mode == Cloud)
-            distance = std::clamp(distance * exp(-.127 * steps), 2., 188.);
+            distance = std::clamp(distance * exp(-.127 * steps), 2., path ? 380. : 188.);
         else
-            zoom = std::clamp(zoom * exp(.143 * steps), 1., 8.);
+            zoom = std::clamp(zoom * exp(.143 * steps), .75, 8.);
     }
     void turn(double dx, double dy) {
         yaw = wrap(yaw + dx);

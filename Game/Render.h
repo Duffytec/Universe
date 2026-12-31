@@ -1,5 +1,6 @@
 #pragma once
 #include "Optics.h"
+#include "ScanTrail.h"
 #include "Weather.h"
 #define GLFW_INCLUDE_NONE
 #include <GL/glew.h>
@@ -79,7 +80,9 @@ struct Reading {
     uint64_t picked = 0;
     V point{};
     int beams = 0, rings = 0, panels = 0;
-    double metres = -1.;
+    double metres = -1., travel = 0.;
+    int keyframes = 0;
+    std::array<V, ScanTrail::slots + 1> route{};
     V pins[2]{};
     int marks = 0;
     bool missed = false;
@@ -128,6 +131,8 @@ struct Render {
             int views() const { return panorama ? 4 : 1; }
             bool complete() const { return captured == views(); }
         } frame;
+        ScanTrail trail;
+        int views() const { return trail.count ? trail.count : frame.captured; }
         struct Readback {
             GLsync fence = nullptr;
             GLuint buffer = 0;
@@ -149,6 +154,7 @@ struct Render {
             Frame frame;
             fs::path to;
             size_t scanBytes = 0, imageBytes = 0;
+            ScanTrail trail;
             bool write(std::vector<uint16_t> pixels) const;
         } pending;
         std::future<bool> writer;
@@ -165,7 +171,8 @@ struct Render {
                   bool replay);
         bool frozen(const Game& g) const {
             return g.kit.mode == FieldKit::Cloud && g.kit.hold && points && frame.panorama == g.kit.panorama &&
-                   frame.site == g.site() && frame.proper == g.proper && frame.complete();
+                   trail.session == g.kit.path && frame.site == g.site() && frame.proper == g.proper &&
+                   frame.complete();
         }
         void exportFrame(const TargetBuffer&, bool);
         void pump(bool finish = false);

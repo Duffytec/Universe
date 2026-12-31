@@ -707,6 +707,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         log<<"Transfer from rendered street and terminal, manual override and local exit OK\n";
     }
 #include "Field.inl"
+#include "MovingScan.inl"
 #include "Quick.inl"
     {
         auto previous=std::make_unique<Game>(g);

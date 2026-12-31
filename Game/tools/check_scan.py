@@ -9,6 +9,50 @@ from pathlib import Path
 import struct
 
 
+def check_trail(lines, details, points, frame):
+    # A moving scan may include walls now behind the instrument. Reproject
+    # each block in its own calibrated station, never in the last view.
+    blocks = [row.split()[1:] for row in lines if row.startswith("station ")]
+    n = int(details["strip"][0])
+    if len(blocks) != n or not 1 <= n <= 12 or not 0 <= int(details["current"][0]) < n:
+        raise ValueError("Bad station table")
+    origin = tuple(map(float, details["origin_m"]))
+    worst = offset = checked = 0
+    for station, row in enumerate(blocks):
+        number, size = map(int, row[:2])
+        w, h = map(int, row[4:6])
+        sx, sy = map(float, row[6:8])
+        if number != station or size < 0 or w < 1 or h < 1 or not sx > 0 or not sy > 0:
+            raise ValueError("Invalid scan station")
+        centre = list(map(float, row[8:11]))
+        axes = [list(map(float, row[i:i + 3])) for i in (11, 14, 17)]
+        def dot(a, b):
+            return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
+        rot = [[dot(a, b) for b in frame] for a in axes]
+        trans = [dot(a, [x-y for x, y in zip(origin, centre)]) for a in axes]
+        end = offset + size * 15
+        for x, y, z, *_ in struct.iter_unpack("<fffBBB", memoryview(points)[offset:end]):
+            p = x, y, -z
+            a, b, depth = (dot(t, p)+d for t, d in zip(rot, trans))
+            if not 0 < depth <= 248.001 or not .294 < math.hypot(a, b, depth) < 248.14:
+                raise ValueError("Invalid station range")
+            u = (1+a/(depth*sx))*w*.5-.5
+            v = (1+b/(depth*sy))*h*.5-.5
+            error = max(abs(u-round(u)), abs(v-round(v)))
+            worst = max(worst, error)
+            # Coordinates in the joined cloud are float32 metres. At very
+            # close range the rounding of the base offset becomes visible.
+            if not (0 <= round(u) < w and 0 <= round(v) < h and
+                    error < .002 + .00002*max(w/sx, h/sy)/depth):
+                raise ValueError(f"Bad strip reprojection at station {station}: {u}, {v}")
+            checked += 1
+        offset = end
+    if offset != len(points):
+        raise ValueError("Unexpected station block size")
+    print(f"{checked:,} points, {n} stations, max reprojection error {worst:.7f} px")
+    return checked
+
+
 def check(folder):
     lines = (folder / "calibration.txt").read_text(encoding="ascii").splitlines()
     details = {fields[0]: fields[1:] for row in lines if (fields := row.split()) and fields[0] != "#"}
@@ -36,6 +80,8 @@ def check(folder):
         for j, b in enumerate(frame):
             if abs(sum(x * y for x, y in zip(a, b)) - (i == j)) > 1e-6:
                 raise ValueError("Camera axes are not orthonormal")
+    if "strip" in details:
+        return check_trail(lines, details, points, frame)
     stride = (3 * width + 3) & ~3
     error = colour = 0
     views = int(details.get("views", [1])[0])

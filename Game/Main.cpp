@@ -24,7 +24,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1830;
+constexpr int lastScene = 1838;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -213,6 +213,38 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n == 1838) {
+        g = scene(1831);
+        g.kit.cycle(false);
+        g.kit.zoom = .75;
+        return g;
+    }
+    if (n >= 1831 && n <= 1837) {
+        bool drone = n == 1834 || n == 1835;
+        if (n == 1836)
+            startExercise(g, Exercise::RedRover);
+        else if (n == 1837)
+            startExercise(g, Exercise::Rover);
+        else
+            startExercise(g, drone ? Exercise::AvenueFlight : Exercise::AvenueDay);
+        g.setFreeDrive(true);
+        if (n <= 1833)
+            if (auto note = g.chooseRide(MotorSkin::Inspection))
+                throw std::runtime_error(note);
+        g.kit.trail(71000 + n, drone ? 3 : 1);
+        g.kit.trueColour = n == 1832 || n == 1835 || n == 1837;
+        if (n == 1833) {
+            g.kit.yaw = 1.137;
+            g.kit.tilt = .35;
+            g.kit.distance = 31.;
+        }
+        if (drone) {
+            g.kit.distance = 168.;
+            g.kit.tilt = n == 1834 ? 1.43 : .81;
+        }
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 1828 && n <= 1830) {
         if (n == 1828)
             startExercise(g, Exercise::AvenueDay);
@@ -5337,6 +5369,24 @@ struct Controller {
         }
         if (game.fieldView() && !ui.guided) {
             auto& kit = game.kit;
+            if (k == GLFW_KEY_3 && (game.sensing() || (!(game.alpine && game.mode == Mode::Foot) &&
+                                                       !(ui.lunarPractice && game.onRock())))) {
+                if (kit.path)
+                    kit.close();
+                else
+                    kit.trail(++shutters,
+                              kit.mount                  ? kit.mount
+                              : game.mode == Mode::Drone ? 3
+                                                         : 1,
+                              game.active().pos.y - game.floorAt(game.active().pos));
+                cursor();
+                focusMotor = {};
+                return;
+            }
+            if (k == GLFW_KEY_5 && kit.path) {
+                kit.trueColour = !kit.trueColour;
+                return;
+            }
             if (k == GLFW_KEY_4) {
                 if (kit.panorama)
                     kit.live();
@@ -5380,6 +5430,10 @@ struct Controller {
                 }
                 if (k == GLFW_KEY_BACKSPACE && kit.hold) {
                     kit.sample(++shutters);
+                    return;
+                }
+                if (k == GLFW_KEY_X && kit.path) {
+                    kit.centreTrail(game.active().pos.y - game.floorAt(game.active().pos));
                     return;
                 }
                 if (k == GLFW_KEY_X && kit.panorama) {
@@ -6772,7 +6826,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         ui.streetPick = false;
         ui.road = {};
         const auto presses = r.press.generations;
-        const bool driveAvenue = (n >= 1564 && n <= 1566) || (n >= 1643 && n <= 1647) || n == 1655;
+        const bool driveAvenue = (n >= 1564 && n <= 1566) || (n >= 1643 && n <= 1647) || n == 1655 ||
+                                 (n >= 1831 && n <= 1833) || n == 1838;
         if (driveAvenue) {
             ui.road = planRoad(g.car.pos, forward(g.car.yaw), {}, true);
             if (!ui.road.active() || !ui.driver.engage(g, ui.road))
@@ -6828,6 +6883,12 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             } else if (driveAvenue) {
                 for (int j = 0; j < 2; ++j)
                     g.step(ui.driver.update(g, ui.road));
+            } else if (n == 1834 || n == 1835) {
+                Control fly;
+                fly.move = 1.;
+                fly.direct = true;
+                g.step(fly);
+                g.step(fly);
             } else if (n >= 1756 && n <= 1761) {
                 // Dynamic lens stress. Advance the actual geodesic through
                 // two ticks of 3600x per frame, including latitude drift.
@@ -8246,6 +8307,19 @@ int main(int argc, char** argv) {
                     if (g.kit.panorama)
                         for (int step = 0; step < 4 && !r.sensor.frozen(g); ++step)
                             r.draw(g, width, height);
+                    if (i >= 1831 && i <= 1837) {
+                        Control cmd;
+                        cmd.move = 1.;
+                        cmd.direct = true;
+                        for (int j = 0; j < 25; ++j) {
+                            r.draw(g, width, height);
+                            for (int a = 0; a < (g.mode == Mode::Drone || i >= 1836 ? 42 : 24); ++a)
+                                g.step(cmd);
+                        }
+                        g.toastTime = 0.;
+                        if (i == 1833)
+                            g.kit.hold = true;
+                    }
                     if (i >= 1730 && i <= 1739) {
                         r.draw(g, width, height);
                         glFinish();
