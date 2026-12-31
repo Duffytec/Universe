@@ -58,7 +58,8 @@ uniform vec2 trackOffset,trackCenter;
 uniform sampler2DArray soilColor,soilSlope;
 uniform float seaLevel;
 uniform vec3 tide;
-#include "swash.glsl"
+uniform float time;
+#include "waves.glsl"
 uniform vec2 climate,geoShift,habitat;
 uniform vec3 eye,sun;
 #include "lamps.glsl"
@@ -303,6 +304,7 @@ void main(){
     float ndl=max(dot(n,sun),0.);
     float vis=(world==0||world==3)&&sun.y<=-.151?1.:visibility(ndl);
     float spec=.075,shine=46.;
+    vec3 brine=vec3(0.);
     float fres=pow(max(.0,1.-abs(dot(n,ray))),4.);
     bool terra=world==0||world==3;
     float day=terra?smoothstep(-.151,.207,sun.y):1.;
@@ -1076,12 +1078,25 @@ void main(){
         float fine=texture(noiseMap,coord*.092).g;
         if(world==1){
             float wet=1.-smoothstep(seaLevel-.1,seaLevel+3.7,P.y+1.2*fine);
-            if(tide.x<371. && tide.x>-619. && dist<193.){
+            float film=0.,age=0.,foot=0.;
+            if(pass==0 && dist<179. && max(abs(rock.x),abs(rock.y))<222. && tide.y>1.){
                 float d=wavePhase(rock);
-                float age=d/tide.z;
-                float highWater=seaLevel+tide.y*shelfGain(rock)*pulseEnvelope(min(d,0.));
-                float waterMark=1.-smoothstep(-.71,.86,P.y-highWater+.7*(fine-.72));
-                wet=max(wet,waterMark*(1.-smoothstep(2.,13.6,age))*(1.-smoothstep(100.,193.,dist)));
+                age=d/tide.z;
+                // The sequence wraps offshore while a previous wash can
+                // still be draining. Keep local age continuous for 30 s.
+                if(age< -46.)age+=92.;
+                if(age> -3. && age<31.){
+                    float summit=tide.y*shelfGain(rock);
+                    float front=pulseEnvelope(min(age*tide.z,0.));
+                    float high=seaLevel+summit*front;
+                    float trace=1.-smoothstep(-.51,.71,P.y-high+.87*(fine-.63));
+                    float reach=1.-smoothstep(82.,179.,dist);
+                    float dry=smoothstep(2.5+3.*bands,19.+11.*fine,age);
+                    film=trace*(1.-dry)*reach;
+                    wet=max(wet,film);
+                    float m=coast(rock);
+                    foot=P.y-seaLevel-tide.y*m-windWave(rock,m);
+                }
             }
             base=mix(vec3(.095,.104,.125),vec3(.337,.31,.296),bands*.52+fine*.46);
             base*=.77+.23*smoothstep(.05,.78,n.y)+.053*sin(19.*P.y+bands*11.);
@@ -1099,8 +1114,33 @@ void main(){
                 base*=mix(vec3(1.),.262+2.17*fleck,close);
                 wet=max(wet,.34*close*smoothstep(.18,.716,fine+.41*bands));
             }
-            base*=1.-.47*wet;
+            base*=1.-.37*wet;
             spec=.19+.41*wet;shine=36.;
+            if(film>.007){
+                // Retained water in depressions reflects the same sky that
+                // the sea samples. Runoff streaks thin and fragment uphill.
+                float drain=smoothstep(.0,6.6,age);
+                vec2 scroll=vec2(.018*age,age*(.39-.82*drain));
+                vec3 flow=texture(noiseMap,rock*vec2(.149,.068)+scroll*.19+.033*bands).rgb;
+                float pool=smoothstep(.46,.774,n.y+.17*flow.x-.32*fine);
+                float streak=smoothstep(.19,.728,.61*flow.y+.32*bands+.23*fine);
+                vec3 coat=normalize(mix(n,vec3(0.,1.,0.),.27*pool)+vec3(flow.y-.5,0.,flow.z-.5)*.14);
+                vec3 reflected=reflect(ray,coat);
+                vec2 env=vec2(atan(reflected.z,reflected.x)*.15915494+.5,
+                              asin(clamp(abs(reflected.y),.0,1.))*.63661977);
+                vec3 light=textureLod(streetGlow,env,0.).rgb;
+                float grazing=1.-clamp(abs(dot(coat,ray)),.0,1.);
+                float fres=.036+.89*grazing*grazing*grazing;
+                vec3 sheen=vec3(.023,.051,.064)*(.59+.42*flow.g)+light*(.34+fres*1.31);
+                brine=film*(.34+.61*pool)*streak*sheen;
+                // Foam left in rock fissures, dissipating after inundation.
+                float rivulet=.31*flow.g+.24*flow.r+.18*fine+.27*bands;
+                float froth=(1.-smoothstep(.012,.109,abs(rivulet-.52)))*smoothstep(.24,.66,flow.b);
+                float retreat=1.-smoothstep(.09,1.29+.87*streak,abs(foot)+fine*.57);
+                float lip=1.-smoothstep(.12,.76,abs(foot)+(flow.x-.5)*.81);
+                brine+=vec3(.69,.81,.84)*film*(.19+.81*pool)*
+                    (.21*lip+.32*froth*retreat+.066*froth*(1.-smoothstep(2.2,10.,age)));
+            }
         }else{
             float cap=world==3?1.:smoothstep(18.,39.,P.y+18.*(bands-.5)+6.*(fine-.5));
             float settle=smoothstep(.45,.742,n.y+.364*(bands-.5)+.166*(fine-.5));
@@ -1377,6 +1417,7 @@ void main(){
         result*=1.-min(.91,blocked)*fade;
         result+=(.04+base)*pool*fade*dim*1.69;
     }
+    if(world==1)result+=brine;
     if(world==1 && dist<91.){
         float ring=exp(-6.1*abs(dot(ref,normalize(vec3(.095,1.,-.53)))));
         float back=smoothstep(.0,.81,dot(sun,ray));

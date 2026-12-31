@@ -173,7 +173,7 @@ void Render::Background::release() {
     hemisphere = target = 0;
     stamped = -1.e12;
 }
-bool Render::Background::update(const Game& g, int quality, GLuint triangle, const TargetBuffer& dest) {
+bool Render::Background::update(const Game& g, int quality, GLuint triangle, const GLuint* sky) {
     // Keep the high-water mark until we leave the shoreline. Adaptive quality can oscillate.
     int n = std::max(samples, quality == 2 ? 2048 : quality ? 1536 : 1024);
     seen = glfwGetTime();
@@ -196,18 +196,20 @@ bool Render::Background::update(const Game& g, int quality, GLuint triangle, con
     if (std::abs(stamped - g.earth) >= 4.) {
         glBindFramebuffer(GL_FRAMEBUFFER, target);
         glViewport(0, 0, n, n / 4);
+        for (int i = 0; i < 4; i++)
+            sample(i, sky[i]);
         sample(5, 0);
+        glDisable(GL_CULL_FACE);
         auto& map = programs[Gloss];
         map.use();
         map.set("diskPhase", float(fmod(g.earth / 65536., 1.)));
         remoteSky(map, g);
         glBindVertexArray(triangle);
         glDrawArrays(GL_TRIANGLES, 0, 3);
-        dest.bind();
+        glEnable(GL_CULL_FACE);
         stamped = g.earth;
         refresh = true;
     }
-    sample(5, hemisphere);
     return refresh;
 }
 void PlanetMaps::assign(const Program& program) {
@@ -1590,6 +1592,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         if (g.site() == 1 && pr.uniforms.count("tide")) {
             auto water = g.ocean();
             pr.set("tide", V(water.centre, water.amplitude, water.speed));
+            pr.set("time", float(fmod(g.proper, 8192.)));
         }
         if (g.site() == 2 || g.site() == 3)
             pr.set("geoShift", float(shift.x), float(shift.z));
@@ -1750,7 +1753,9 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         sample(1, shade.tex);
         sample(3, snow);
         sample(5, (localMap || streets) && districtShade.tex ? districtShade.tex : shade.tex);
-        if (streetGlow)
+        if (g.site() == 1 && !pass)
+            sample(10, background.hemisphere);
+        else if (streetGlow)
             sample(10, nightAtlas);
         sample(6, localMap ? neighbourhood : skyline);
     }
@@ -2501,6 +2506,13 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         }
     }
     checkpoint(6);
+    const bool waterVisible = !below && ground && g.system == 1 && level < .25 && v.z.y < v.sy + .47;
+    if (waterVisible) {
+        // Share the existing sea lookup with wet basalt in the opaque pass.
+        if (background.update(g, stats.quality, blank, tex))
+            ++stats.calls;
+    } else if (background.hemisphere && glfwGetTime() - background.seen > 6.)
+        background.release();
     primary.bind();
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (ground) {
@@ -2625,12 +2637,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
             ++stats.calls;
     } else if (dome.image && glfwGetTime() - dome.seen > 6.)
         dome.release();
-    const bool waterVisible = !below && ground && g.system == 1 && level < .25 && v.z.y < v.sy + .47;
-    if (waterVisible) {
-        if (background.update(g, stats.quality, blank, primary))
-            ++stats.calls;
-    } else if (background.hemisphere && glfwGetTime() - background.seen > 6.)
-        background.release();
+    if (waterVisible)
+        sample(5, background.hemisphere);
     if (waterVisible || patchVisible) {
         sample(9, rippleField);
         const auto& ring = g.ripples;

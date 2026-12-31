@@ -189,7 +189,7 @@ struct Render {
         int samples = 0;
         double stamped = -1.e12, seen = -1.;
         void release();
-        bool update(const Game&, int quality, GLuint triangle, const TargetBuffer&);
+        bool update(const Game&, int quality, GLuint triangle, const GLuint* sky);
         ~Background() { release(); }
     } background;
     Grove grove;
