@@ -5,6 +5,7 @@
 #include "Drive.h"
 #include "Bodywork.h"
 #include "Fleet.h"
+#include "FieldKit.h"
 #include "Echo.h"
 #include "Throat.h"
 #include "Quad.h"
@@ -706,6 +707,9 @@ struct Game {
     bool orbit() const { return phase == Phase::Space || deep() || transit(); }
     V eye() const;
     bool thirdPerson = false;
+    FieldKit kit;
+    bool fieldView() const { return phase == Phase::Ground && mode != Mode::Ship && !factory; }
+    bool sensing() const { return kit.mode != FieldKit::Off && fieldView(); }
     bool freeDrive = false; // Independent of progression and craft mass.
     bool touring = false;   // Only exercises, never set by a save or campaign.
     double distanceFactor = 1., panSurface = 0., tiltSurface = 0., gait = 0., helm = 0., steering = 0.;

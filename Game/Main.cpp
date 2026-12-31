@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1642;
+constexpr int lastScene = 1656;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -211,6 +211,51 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1643 && n <= 1656) {
+        static constexpr int base[] = {1564, 1564, 1564, 1566, 1564, 1419, 1419,
+                                       1419, 0,    1421, 1484, 1635, 1566, 0};
+        using K = FieldKit;
+        static constexpr K::Channel optics[] = {K::Sweep, K::Cloud, K::Colour, K::LowLight, K::Depth,
+                                                K::Cloud, K::Depth, K::Colour, K::Sweep,    K::Sweep,
+                                                K::Cloud, K::Depth, K::Colour, K::Cloud};
+        if ((n >= 1648 && n <= 1650) || n == 1652) {
+            bool boat = n == 1652;
+            if (boat)
+                startExercise(g, Exercise::Skiff);
+            else {
+                StreetTour t;
+                t.select(matchPlace("Shanghai").at(0), 24);
+                t.start(g);
+                g.command(Command::Drone);
+                g.thirdPerson = true;
+            }
+            ScoutPilot shuttle;
+            const auto& a = g.active();
+            if (auto err = shuttle.engage(g, a.pos + forward(a.yaw + (boat ? .55 : 0.)) * (boat ? 140. : 368.)))
+                throw std::runtime_error(err);
+            for (int j = 0; j < (boat ? 1232 : 2175); ++j)
+                g.step(shuttle.update(g));
+            if (!boat)
+                g.tiltSurface = -.29;
+        } else
+            g = scene(base[n - 1643]);
+        g.kit.mode = optics[n - 1643];
+        if (n == 1645 || n == 1646 || n == 1647 || n == 1655)
+            g.kit.mount = 1;
+        if (n == 1649)
+            g.kit.mount = 3;
+        if (n == 1648) {
+            g.kit.distance = 52.;
+            g.kit.yaw = .58;
+        }
+        if (n == 1653) {
+            g.kit.distance = 24.;
+        }
+        if (n == 1650)
+            g.kit.zoom = 2.;
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 1635 && n <= 1642) {
         g.stage = 2;
         g.touring = true;
@@ -3082,9 +3127,12 @@ struct Controller {
     Display ui;
     Game game;
     MotorTarget focusMotor;
+    uint64_t shutters = 0;
     RoadPlan inherited;
     MotorID sourceMotor;
     void transfer() {
+        if (game.sensing() && game.kit.mode == FieldKit::Cloud)
+            return;
         auto pick = focusMotor;
         focusMotor = {};
         auto path = convoyRoute(game.traffic, pick.unit.skin.key);
@@ -3092,6 +3140,7 @@ struct Controller {
             game.say("对准车辆    F 接管    C 连接上辆车");
             return;
         }
+        game.kit.close();
         inherited = std::move(path);
         sourceMotor = pick.unit.skin.key;
         ui.driver.release();
@@ -3194,7 +3243,7 @@ struct Controller {
             game.say("已结束公路导航");
             return;
         }
-        roadSearch.submit(pilot.pos, forward(pilot.yaw), cursor, pick, onMap,false,&game);
+        roadSearch.submit(pilot.pos, forward(pilot.yaw), cursor, pick, onMap, false, &game);
     }
     void clearJourney() {
         if (ui.journey.pending)
@@ -4477,6 +4526,43 @@ struct Controller {
             cursor();
             return;
         }
+        if (game.fieldView() && !ui.guided) {
+            auto& kit = game.kit;
+            if (k == GLFW_KEY_5 || k == GLFW_KEY_6) {
+                kit.cycle(k == GLFW_KEY_5);
+                focusMotor = {};
+                return;
+            }
+            if (game.sensing()) {
+                if (k == GLFW_KEY_ESCAPE || k == GLFW_KEY_0) {
+                    kit.close();
+                    return;
+                }
+                if (k == GLFW_KEY_7) {
+                    kit.hold = false;
+                    kit.mount = (kit.mount + 1) % 4;
+                    return;
+                }
+                if (k == GLFW_KEY_8) {
+                    kit.capture = ++shutters;
+                    return;
+                }
+                if (k == GLFW_KEY_9 && kit.mode == FieldKit::Cloud) {
+                    kit.hold = !kit.hold;
+                    return;
+                }
+                if (kit.hold && k != GLFW_KEY_F1)
+                    return;
+                if (k == GLFW_KEY_TAB)
+                    kit.mount = 0;
+                if (k == GLFW_KEY_X && kit.mode == FieldKit::Cloud) {
+                    kit.yaw = -.41;
+                    kit.tilt = .34;
+                    kit.distance = 17.;
+                    return;
+                }
+            }
+        }
         if (game.alpine && game.mode == Mode::Foot && k >= GLFW_KEY_1 && k <= GLFW_KEY_3) {
             game.changeSkis(true, k - GLFW_KEY_1);
             return;
@@ -5113,16 +5199,21 @@ struct Controller {
             }
         } else if (!menu() && !first && !ui.guided) {
             double factor = .1 * ui.sensitivity;
-            if (ui.livePlot(game) || game.tracking())
+            if (game.sensing() && game.kit.mode == FieldKit::Cloud)
+                game.kit.turn((x - lastX) * .0047 * factor, (y - lastY) * .0047 * factor);
+            else if (ui.livePlot(game) || game.tracking())
                 turnFlight(x - lastX, y - lastY);
             else
-                game.look((x - lastX) * .00255 * factor, (lastY - y) * .00255 * factor);
+                game.look((x - lastX) * .00255 * factor / game.kit.zoom,
+                          (lastY - y) * .00255 * factor / game.kit.zoom);
         }
         lastX = x;
         lastY = y;
         first = false;
     }
     void advance(const Control& in) {
+        if (game.sensing() && game.kit.hold)
+            return;
         bool hadPanel = game.lookDown, hadPointer = pointer();
         auto phase = game.phase;
         if (ui.guided && (in.move || in.strafe || in.turn || in.tilt || in.lift))
@@ -5258,6 +5349,10 @@ struct Controller {
         glfwSetScrollCallback(win, [](GLFWwindow* w, double, double y) {
             auto& ctl = *static_cast<Controller*>(glfwGetWindowUserPointer(w));
             auto& ui = ctl.ui;
+            if (!ctl.menu() && ctl.game.sensing()) {
+                ctl.game.kit.magnify(y);
+                return;
+            }
             if (ctl.scrollFlight(y))
                 return;
             if (ui.roaming && !ui.paused)
@@ -5355,6 +5450,7 @@ struct Adaptive {
 void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Catalog& cat, bool directDemo,
           const fs::path& base) {
     Controller app(w, folder / "voyage-v3.sav", cat);
+    r.sensor.folder = folder / "captures";
     app.assets = base;
     if (fs::exists(app.path))
         app.resume();
@@ -5384,7 +5480,9 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             last = glfwGetTime();
             continue;
         }
-        if (app.tourOpen() && !app.repaintTour && !app.ui.stick.enabled)
+        if (!app.menu() && app.game.sensing() && app.game.kit.hold && !app.ui.stick.enabled)
+            glfwWaitEventsTimeout(.06);
+        else if (app.tourOpen() && !app.repaintTour && !app.ui.stick.enabled)
             glfwWaitEventsTimeout(.095);
         else if (app.menu())
             glfwWaitEventsTimeout(((app.ui.paused && app.ui.guide == 7) || app.ui.printer.active ||
@@ -5404,7 +5502,10 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             continue;
         app.pollStick(t, dt);
         auto in = app.input();
-        if (!app.menu()) {
+        if (!app.game.fieldView())
+            app.game.kit.close();
+        const bool inspecting = app.game.sensing() && app.game.kit.hold;
+        if (!app.menu() && !inspecting) {
             acc += dt;
             while (acc >= tick) {
                 app.advance(in);
@@ -5436,7 +5537,7 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         app.ui.uiTime += dt;
         app.ui.glance = !app.menu() && (glfwGetKey(w, GLFW_KEY_GRAVE_ACCENT) == GLFW_PRESS ||
                                         glfwGetKey(w, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS);
-        sound.update(app.game, app.ui.muted || app.menu(), app.ui.soundLevel * .1);
+        sound.update(app.game, inspecting || app.ui.muted || app.menu(), app.ui.soundLevel * .1);
         if (app.ui.preferencesDirty && !app.ui.paused) {
             if (!app.ui.saveOptions(options))
                 std::cerr << "Could not save preferences\n";
@@ -5444,9 +5545,11 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
         }
         if (app.stillTour(width, height))
             continue;
-        if (!app.menu() || !app.ui.automatic)
+        if (!inspecting && (!app.menu() || !app.ui.automatic))
             scale.update(r.stats, app.ui);
         r.begin();
+        if (r.sensor.photo.fence || r.sensor.writer.valid())
+            r.sensor.pump();
         if (app.tourOpen())
             app.drawTour(r, width, height);
         else if (app.ui.title && app.ui.practiceOpen)
@@ -5607,7 +5710,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         ui.driver.release();
         ui.road = {};
         const auto presses = r.press.generations;
-        const bool driveAvenue = n >= 1564 && n <= 1566;
+        const bool driveAvenue = (n >= 1564 && n <= 1566) || (n >= 1643 && n <= 1647) || n == 1655;
         if (driveAvenue) {
             ui.road = planRoad(g.car.pos, forward(g.car.yaw), {}, true);
             if (!ui.road.active() || !ui.driver.engage(g, ui.road))

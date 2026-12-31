@@ -48,7 +48,7 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
         for (const std::string include :
              {"stellar.glsl", "optics.glsl", "waves.glsl", "swash.glsl", "ocean.glsl", "air.glsl",
               "throat.glsl", "lola.glsl", "survey.glsl", "facade.glsl", "lettering.glsl", "avenue.glsl",
-              "skyline.glsl", "lamps.glsl", "depth.glsl", "horizon.glsl", "gantry.glsl"}) {
+              "skyline.glsl", "lamps.glsl", "depth.glsl", "measurement.glsl", "horizon.glsl", "gantry.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -70,7 +70,10 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
     GLuint v = compile(GL_VERTEX_SHADER, vs), p = compile(GL_FRAGMENT_SHADER, ps);
     glAttachShader(id, v);
     glAttachShader(id, p);
-    if (std::string(vs) == "press.vert") {
+    if (std::string(vs) == "meter.vert") {
+        const char* variables[] = {"distances"};
+        glTransformFeedbackVaryings(id, 1, variables, GL_INTERLEAVED_ATTRIBS);
+    } else if (std::string(vs) == "press.vert") {
         const char* variables[] = {"pressed", "coating"};
         glTransformFeedbackVaryings(id, 2, variables, GL_INTERLEAVED_ATTRIBS);
     } else if (probeWater && std::string(vs) == "regolith.vert") {
@@ -429,6 +432,35 @@ View::View(const Game& g, int w, int h, const Pilot* camera) {
         sy = tan(.5 * field) / g.magnification;
     } else if (g.orbit() && g.freeLook)
         sy /= g.magnification;
+    if (!camera && g.sensing()) {
+        sy /= g.kit.zoom;
+        if (g.kit.mount) {
+            // Stabilized roof, rear and downward lenses share the actual
+            // view and visibility pass. No hidden second camera render.
+            auto& a = g.active();
+            pos = g.eye();
+            double pitch = -.11;
+            if (g.roadSeat()) {
+                pos = a.pos + V{0., g.roadSkin().size().y + .24 + g.motion.heave, 0.};
+                pitch += g.roadPitch;
+            } else if (g.mode == Mode::Drone)
+                pitch = g.drone.pitch;
+            else if (g.mode == Mode::Car || g.sailing())
+                pos.y += .86;
+            else
+                pitch = a.pitch;
+            const double yaw = a.yaw + (g.kit.mount == 2 ? pi : 0.);
+            if (g.kit.mount == 3) {
+                pitch = -pi * .5;
+                if (g.mode != Mode::Drone)
+                    pos += forward(a.yaw) * (g.roadSeat() ? g.roadSkin().size().z * .54 + .18 : 1.03);
+            }
+            x = right(yaw);
+            z = forward(yaw, pitch);
+            y = x.Cross(z);
+            exterior = g.mode != Mode::Foot && g.mode != Mode::Drone;
+        }
+    }
     sx = sy * double(w) / h;
     nx = sqrt(1 + sx * sx);
     ny = sqrt(1 + sy * sy);
@@ -586,6 +618,10 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     shadow.submit(path, "world.vert", "depth.frag");
     shore.submit(path, "shore.vert", "depth.frag");
     post.submit(path, "screen.vert", "post.frag");
+    sensor.meter.submit(path, "meter.vert", "depth.frag");
+    sensor.scan.submit(path, "screen.vert", "scan.frag");
+    sensor.lens.submit(path, "screen.vert", "field.frag");
+    sensor.cloud.submit(path, "returns.vert", "returns.frag");
     terrainProgram.submit(path, "world.vert", "world.frag", true);
     terrainShadow.submit(path, "world.vert", "depth.frag", true);
     progress(2);
@@ -796,8 +832,10 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         p.link();
     };
     double queueStart = glfwGetTime();
-    for (Program* p : {&moonMesh.map, &moonMesh.shader, &rotor, &jet, &spray, &terrainShadow, &terrainProgram,
-                       &leaves, &world, &vehicle, &press.shader, &shadow, &shore, &post, &mist, &dome.program})
+    for (Program* p : {&moonMesh.map,  &moonMesh.shader, &rotor,       &jet,          &spray,
+                       &terrainShadow, &terrainProgram,  &leaves,      &world,        &vehicle,
+                       &press.shader,  &shadow,          &shore,       &post,         &mist,
+                       &dome.program,  &sensor.scan,     &sensor.lens, &sensor.cloud, &sensor.meter})
         link(*p);
     for (auto& shader : background.programs)
         link(shader);
@@ -2197,6 +2235,26 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     if (cpuTrace)
         cpuStart = glfwGetTime();
     View v(g, width, height, camera);
+    const bool instruments = !camera && g.sensing();
+    sensor.pump();
+    stats.sensor = {};
+    if (!instruments) {
+        if (sensor.points)
+            sensor.release();
+    } else if (g.kit.hold && g.kit.mode == FieldKit::Cloud && sensor.points && sensor.frame.site == g.site() &&
+               sensor.frame.proper == g.proper) {
+        // Inspection is paused. Rotate the stored samples alone, leaving
+        // terrain generation, physics, city uploads and lighting idle.
+        stats.calls = stats.visible = stats.total = stats.terrainPatches = stats.selectedFaces =
+            stats.fullFaces = 0;
+        stats.vehicle = {};
+        stats.sensor.metres = sensor.range;
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_BLEND);
+        sensor.draw(g, v, primary, stats, width, height, blank, still);
+        return;
+    }
     int w = std::max(1, int(width * stats.scale)), h = std::max(1, int(height * stats.scale));
     int dim = stats.quality == 2 ? 2048 : stats.quality ? 1024 : 512;
     selectSky(g, v.sy / h);
@@ -2942,6 +3000,12 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     glViewport(0, 0, width, height);
     glDisable(GL_DEPTH_TEST);
     mark(GpuMarkers::Overlay);
+    sensor.sample(g, v, primary, stats, instruments, blank);
+    if (instruments) {
+        sensor.draw(g, v, primary, stats, width, height, blank, still);
+        mark(GpuMarkers::Post);
+        return;
+    }
     post.use();
     sample(0, primary.tex);
     sample(1, primary.depth);

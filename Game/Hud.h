@@ -509,6 +509,7 @@ struct Hud {
     void flush();
     void render(const Game& g, const Catalog& stars, const Display& ui, const Stats& stats, int w, int h);
     void drawMap(const Game& g, const Catalog& stars, const Display& ui);
+    void drawField(const Game&, const View&, const Display&, const Stats&);
     void drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats);
     void plinth(double left, double right, double shelf);
     void drawFabricator(const Game&, const Display&);

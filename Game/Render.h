@@ -74,7 +74,13 @@ struct View {
     bool visible(V c, double radius) const;
     bool project(V p, double& x, double& y) const;
 };
+struct Reading {
+    int beams = 0, rings = 0;
+    double metres = -1.;
+    enum Export { Idle, Writing, Saved, Failed } status = Idle;
+};
 struct Stats {
+    Reading sensor;
     double gpu = 0, cpu = 0, fps = 0, scale = 1;
     int visible = 0, total = 0, calls = 0, quality = 2;
     int terrainPatches = 0, celestialBodies = 0, tiles = 0, uploaded = 0;
@@ -101,6 +107,47 @@ struct Grove {
     ~Grove();
 };
 struct Render {
+    struct Sensor {
+        Program scan, cloud, lens, meter;
+        fs::path folder;
+        struct Frame {
+            V pos, right, up, forward;
+            double sx = 0., sy = 0., earth = 0., proper = 0., floor = 0.;
+            int width = 0, height = 0, beams = 0, rings = 0, site = 0, mount = 0;
+        } frame;
+        struct Readback {
+            GLsync fence = nullptr;
+            GLuint buffer = 0;
+            const float* mapped = nullptr;
+            void allocate(size_t);
+            void submit();
+            int ready(bool wait = false);
+            void clear();
+            ~Readback();
+        } probe, photo;
+        struct Shot {
+            Frame frame;
+            fs::path to;
+            size_t scanBytes = 0, imageBytes = 0;
+            bool write(std::vector<uint16_t> pixels) const;
+        } pending;
+        std::future<bool> writer;
+        uint64_t sequence = 0;
+        double lastProbe = -1., range = -1., noticeTill = 0.;
+        int previous = 0;
+        double expected = 0., padding = 0.;
+        MotorID probing{}, tested{};
+        Reading::Export result = Reading::Idle;
+        GLuint fb = 0, points = 0;
+        bool occluded = false;
+        void sample(const Game&, const View&, const TargetBuffer&, Stats&, bool, GLuint);
+        void draw(const Game&, const View&, const TargetBuffer&, Stats&, int w, int h, GLuint blank,
+                  bool still);
+        void exportFrame(const TargetBuffer&, bool);
+        void pump(bool finish = false);
+        void release();
+        ~Sensor();
+    } sensor;
     Program world, vehicle, shadow, shore, post, terrainProgram, terrainShadow, mist, leaves, jet, rotor, spray;
     // Mutually exclusive skies share textures and uniform binding, but each
     // executable needs only the radiance paths visible in this view.

@@ -1,0 +1,410 @@
+#include "Render.h"
+#include <chrono>
+#include <cstring>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <sstream>
+
+namespace tide {
+namespace {
+void bindSensor(int slot, GLuint tex) {
+    glActiveTexture(GL_TEXTURE0 + slot);
+    glBindTexture(GL_TEXTURE_2D, tex);
+}
+void optics(const Program& pr, const Game& g, const View& v) {
+    pr.set("rayHeight", V{v.x.y * v.sx, v.y.y * v.sy, v.z.y});
+    pr.set("seaDrop", float(g.site() == 0 ? v.pos.y + 2. : g.site() == 1 ? v.pos.y - g.ocean().height : -1.));
+}
+void little(std::ostream& out, uint32_t x, int n = 4) {
+    for (int i = 0; i < n; ++i)
+        out.put(char(x >> (i * 8)));
+}
+void writeFloat(std::ostream& out, float x) {
+    uint32_t n;
+    static_assert(sizeof(n) == sizeof(x));
+    std::memcpy(&n, &x, sizeof(x));
+    little(out, n);
+}
+void vectorTo(std::ostream& out, const char* name, V v) {
+    out << name << ' ' << v.x << ' ' << v.y << ' ' << v.z << '\n';
+}
+} // namespace
+// Only an explicit shutter request transfers the complete scan. For live
+// ranging the vertex shader writes two distances into a separate small buffer.
+void Render::Sensor::Readback::allocate(size_t bytes) {
+    if (!buffer)
+        glGenBuffers(1, &buffer);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, buffer);
+    glBufferData(GL_PIXEL_PACK_BUFFER, GLsizeiptr(bytes), nullptr, GL_STREAM_READ);
+}
+void Render::Sensor::Readback::submit() {
+    fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+}
+int Render::Sensor::Readback::ready(bool wait) {
+    if (!fence)
+        return 0;
+    GLenum state =
+        glClientWaitSync(fence, wait ? GL_SYNC_FLUSH_COMMANDS_BIT : 0, wait ? GL_TIMEOUT_IGNORED : 0);
+    if (state == GL_TIMEOUT_EXPIRED)
+        return 0;
+    glDeleteSync(fence);
+    fence = nullptr;
+    return state == GL_WAIT_FAILED ? -1 : 1;
+}
+void Render::Sensor::Readback::clear() {
+    if (fence)
+        glDeleteSync(fence);
+    if (buffer)
+        glDeleteBuffers(1, &buffer);
+    fence = nullptr;
+    buffer = 0;
+    mapped = nullptr;
+}
+Render::Sensor::Readback::~Readback() {
+    clear();
+}
+
+bool Render::Sensor::Shot::write(std::vector<uint16_t> pixels) const {
+    // A temporary directory is only published after the entire synchronous
+    // pair is closed. Never silently mix captures or overwrite an old one.
+    try {
+        auto time = std::chrono::system_clock::now().time_since_epoch();
+        auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(time).count();
+        auto stem = std::string("scan-") + std::to_string(stamp);
+        auto dir = to / (stem + ".part");
+        fs::create_directories(to);
+        if (fs::exists(to / stem) || !fs::create_directory(dir))
+            return false;
+        auto start = [&](const char* name) {
+            std::ofstream out;
+            out.exceptions(std::ios_base::failbit | std::ios_base::badbit);
+            out.open(dir / name, std::ios::binary);
+            return out;
+        };
+        const auto& f = frame;
+        int count = 0;
+        for (size_t i = 0; i < scanBytes / 2; i += 4)
+            count += pixels[i + 2] != 0;
+        auto ply = start("cloud.ply");
+        ply << "ply\nformat binary_little_endian 1.0\ncomment metres, right up back, camera at origin\n"
+               "element vertex "
+            << count
+            << "\nproperty float x\nproperty float y\nproperty float z\n"
+               "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
+        for (size_t i = 0; i < scanBytes / 2; i += 4) {
+            if (!pixels[i + 2])
+                continue;
+            double z = pixels[i + 2] / 256.;
+            double x = ((pixels[i] + .5) * 2. / f.width - 1.) * f.sx * z;
+            double y = ((pixels[i + 1] + .5) * 2. / f.height - 1.) * f.sy * z;
+            writeFloat(ply, float(x));
+            writeFloat(ply, float(y));
+            writeFloat(ply, float(-z));
+            auto rgb = pixels[i + 3];
+            ply.put(char(((rgb >> 11) * 255 + 15) / 31));
+            ply.put(char((((rgb >> 5) & 63) * 255 + 31) / 63));
+            ply.put(char(((rgb & 31) * 255 + 15) / 31));
+        }
+        ply.close();
+        if (imageBytes) {
+            // Top and bottom row conventions of GL and positive-height
+            // DIBs coincide. Copy RGB only, without HUD or lens effects.
+            auto bmp = start("camera.bmp");
+            unsigned pitch = (f.width * 3u + 3u) & ~3u;
+            bmp << "BM";
+            for (unsigned x : {54u + pitch * f.height, 0u, 54u, 40u, unsigned(f.width), unsigned(f.height)})
+                little(bmp, x);
+            little(bmp, 1, 2);
+            little(bmp, 24, 2);
+            for (unsigned x : {0u, pitch * f.height, 2835u, 2835u, 0u, 0u})
+                little(bmp, x);
+            const auto* first = reinterpret_cast<const uint8_t*>(pixels.data()) + scanBytes;
+            std::vector<char> row(pitch);
+            for (int y = 0; y < f.height; ++y) {
+                auto s = first + size_t(y) * f.width * 4;
+                for (int x = 0; x < f.width; ++x) {
+                    row[x * 3] = char(s[x * 4 + 2]);
+                    row[x * 3 + 1] = char(s[x * 4 + 1]);
+                    row[x * 3 + 2] = char(s[x * 4]);
+                }
+                bmp.write(row.data(), pitch);
+            }
+            bmp.close();
+        }
+        auto txt = start("calibration.txt");
+        txt << std::setprecision(17) << "universe 1\nsite " << f.site << "\nmount " << f.mount << "\nearth_s "
+            << f.earth << "\nproper_s " << f.proper << "\nimage_px " << f.width << ' ' << f.height
+            << "\ncolour_frame " << (imageBytes ? "camera.bmp" : "none")
+            << "\n# Pinhole fx fy cx cy in pixels, origin at top-left pixel centre, u right v down\n"
+               "intrinsics "
+            << f.width / (2. * f.sx) << ' ' << f.height / (2. * f.sy) << ' ' << (f.width - 1) * .5 << ' '
+            << (f.height - 1) * .5 << "\nangular_grid " << f.beams << ' ' << f.rings
+            << "\nrange_m 248\nz_step_m 0.00390625\nreturns " << count << '\n';
+        vectorTo(txt, "origin_m", f.pos);
+        vectorTo(txt, "right", f.right);
+        vectorTo(txt, "up", f.up);
+        vectorTo(txt, "forward", f.forward);
+        txt << "# local_world_m = origin_m + right*x + up*y - forward*z\n"
+               "# u=cx+fx*x/(-z), v=cy-fy*y/(-z). Visible surfaces only. RGB565 in PLY.\n";
+        txt.close();
+        fs::rename(dir, to / stem);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+void Render::Sensor::pump(bool finish) {
+    // Consume last frame's ranges before submitting any new geometry. On
+    // GL 4.4 the mapping stays valid for the lifetime of the 8 byte buffer.
+    // The GL 3.3 path also reads only after the fence has completed.
+    if (probe.ready() > 0) {
+        float z[2] = {};
+        if (probe.mapped)
+            std::memcpy(z, probe.mapped, sizeof(z));
+        else {
+            glBindBuffer(GL_COPY_READ_BUFFER, probe.buffer);
+            glGetBufferSubData(GL_COPY_READ_BUFFER, 0, sizeof(z), z);
+            glBindBuffer(GL_COPY_READ_BUFFER, 0);
+        }
+        tested = probing;
+        occluded = z[1] + padding < expected;
+        range = z[0] > .0 && z[0] <= 248. ? z[0] : -1.;
+    }
+    using namespace std::chrono;
+    auto done = [&](bool ok) {
+        result = ok ? Reading::Saved : Reading::Failed;
+        noticeTill = glfwGetTime() + 3.;
+    };
+    if (int ready = photo.ready(finish)) {
+        try {
+            if (ready < 0)
+                throw std::runtime_error("capture fence");
+            std::vector<uint16_t> words((pending.scanBytes + pending.imageBytes) / 2);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, photo.buffer);
+            glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0, GLsizeiptr(words.size() * 2), words.data());
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+            writer =
+                std::async(std::launch::async, [s = std::move(pending), data = std::move(words)]() mutable {
+                    return s.write(std::move(data));
+                });
+        } catch (...) {
+            done(false);
+        }
+        photo.clear();
+    }
+    if (writer.valid() && (finish || writer.wait_for(milliseconds(0)) == std::future_status::ready)) {
+        try {
+            done(writer.get());
+        } catch (...) {
+            done(false);
+        }
+    }
+}
+void Render::Sensor::exportFrame(const TargetBuffer& src, bool held) {
+    if (photo.fence || writer.valid())
+        return;
+    const auto& f = frame;
+    const size_t bytes = size_t(f.width) * f.height * 4;
+    if (folder.empty() || (!held && bytes > 64u * 1024u * 1024u)) {
+        result = Reading::Failed;
+        noticeTill = glfwGetTime() + 3.;
+        return;
+    }
+    pending = {f, folder, size_t(f.beams) * f.rings * 8, held ? 0 : bytes};
+    photo.allocate(pending.scanBytes + pending.imageBytes);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fb);
+    glReadPixels(0, 0, f.beams, f.rings, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, nullptr);
+    if (!held) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, src.fb);
+        glReadPixels(0, 0, f.width, f.height, GL_RGBA, GL_UNSIGNED_BYTE,
+                     reinterpret_cast<void*>(pending.scanBytes));
+    }
+    photo.submit();
+    result = Reading::Writing;
+}
+void Render::Sensor::release() {
+    if (points)
+        glDeleteTextures(1, &points);
+    if (fb)
+        glDeleteFramebuffers(1, &fb);
+    points = fb = 0;
+    frame = {};
+}
+Render::Sensor::~Sensor() {
+    pump(true);
+    release();
+}
+
+void Render::Sensor::sample(const Game& g, const View& v, const TargetBuffer& src, Stats& stats, bool active,
+                            GLuint blank) {
+    const auto id = stats.vehicle.unit.skin.key;
+    double x = 0., y = 0.;
+    if (stats.vehicle && !v.project(stats.vehicle.unit.centre(), x, y) && stats.vehicle.distance > 5.6)
+        stats.vehicle = {};
+    const bool checkCar = stats.vehicle && stats.vehicle.distance > 5.6;
+    int slot = active ? int(g.kit.mode) + 8 * g.kit.mount : 0;
+    if (previous != slot) {
+        range = -1.;
+        previous = slot;
+        lastProbe = -1.;
+        tested = {};
+        probe.clear();
+    }
+    if (!active && !checkCar) {
+        if (probe.buffer)
+            probe.clear();
+        tested = {};
+        return;
+    }
+    double now = glfwGetTime();
+    if (!probe.fence && (now - lastProbe > .086 || (checkCar && id != tested))) {
+        probing = checkCar ? id : MotorID{};
+        if (checkCar) {
+            const auto& a = stats.vehicle.unit;
+            expected = (a.centre() - v.pos).Dot(v.z);
+            padding = .54 * length(a.skin.size()) + .72;
+        }
+        if (!probe.buffer) {
+            glGenBuffers(1, &probe.buffer);
+            glBindBuffer(GL_TRANSFORM_FEEDBACK_BUFFER, probe.buffer);
+            if (GLEW_ARB_buffer_storage || GLEW_VERSION_4_4) {
+                constexpr GLbitfield flags = GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
+                glBufferStorage(GL_TRANSFORM_FEEDBACK_BUFFER, 2 * sizeof(float), nullptr, flags);
+                probe.mapped = static_cast<const float*>(
+                    glMapBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 2 * sizeof(float), flags));
+            } else
+                glBufferData(GL_TRANSFORM_FEEDBACK_BUFFER, 2 * sizeof(float), nullptr, GL_STREAM_READ);
+        }
+        glBindVertexArray(blank);
+        meter.use();
+        bindSensor(0, src.depth);
+        meter.set("depthMap", 0);
+        meter.set("target", float(x), float(y));
+        optics(meter, g, v);
+        glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, probe.buffer);
+        glEnable(GL_RASTERIZER_DISCARD);
+        glBeginTransformFeedback(GL_POINTS);
+        glDrawArrays(GL_POINTS, 0, 1);
+        glEndTransformFeedback();
+        glDisable(GL_RASTERIZER_DISCARD);
+        glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
+        ++stats.calls;
+        probe.submit();
+        lastProbe = now;
+    }
+    if (checkCar && ((tested == id && occluded) || (tested != id && stats.vehicle.distance > 19.)))
+        stats.vehicle = {};
+    stats.sensor.metres = range;
+}
+void Render::Sensor::draw(const Game& g, const View& v, const TargetBuffer& src, Stats& stats, int w, int h,
+                          GLuint blank, bool /*still*/) {
+    const auto& k = g.kit;
+    const bool held =
+        k.mode == FieldKit::Cloud && k.hold && points && frame.site == g.site() && frame.proper == g.proper;
+    bool save = k.capture && k.capture != sequence;
+    if (save)
+        sequence = k.capture;
+    if (k.lidar() || save) {
+        int beams = stats.quality == 2 ? 640 : stats.quality ? 512 : 384;
+        int rings = stats.quality == 2 ? 128 : stats.quality ? 96 : 64;
+        if (!held) {
+            if (!points || frame.beams != beams) {
+                release();
+                glGenFramebuffers(1, &fb);
+                glGenTextures(1, &points);
+                bindSensor(2, points);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16UI, beams, rings, 0, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT,
+                             nullptr);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glBindFramebuffer(GL_FRAMEBUFFER, fb);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, points, 0);
+                if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+                    throw std::runtime_error("Scan target");
+            }
+            frame = {v.pos,   v.x,      v.y,
+                     v.z,     v.sx,     v.sy,
+                     g.earth, g.proper, std::max(.25, v.pos.y - g.floorAt(v.pos)),
+                     src.w,   src.h,    beams,
+                     rings,   g.site(), k.mount};
+            glBindFramebuffer(GL_FRAMEBUFFER, fb);
+            glViewport(0, 0, beams, rings);
+            scan.use();
+            bindSensor(0, src.tex);
+            bindSensor(1, src.depth);
+            scan.set("image", 0);
+            scan.set("depthMap", 1);
+            optics(scan, g, v);
+            scan.set("slope", float(v.sx), float(v.sy));
+            glBindVertexArray(blank);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            ++stats.calls;
+        }
+        if (save)
+            exportFrame(src, held);
+    } else if (points)
+        release();
+    auto& info = stats.sensor;
+    info.beams = frame.beams;
+    info.rings = frame.rings;
+    if (photo.fence || writer.valid())
+        info.status = Reading::Writing;
+    else if (noticeTill > glfwGetTime())
+        info.status = result;
+    const bool orbit = k.mode == FieldKit::Cloud;
+    if (orbit)
+        stats.vehicle = {};
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, w, h);
+    glBindVertexArray(blank);
+    // Work entirely in metres relative to the optical centre. The numerical
+    // precision of the scan is unchanged at opposite ends of the planet.
+    double a = orbit ? k.yaw : 0., b = orbit ? k.tilt : 0.;
+    V right{cos(a), 0., -sin(a)}, up{sin(a) * sin(b), cos(b), cos(a) * sin(b)};
+    V ahead{sin(a) * cos(b), -sin(b), cos(a) * cos(b)};
+    V pos = orbit ? V{0., 0., 11.} - ahead * k.distance : V{};
+    double sy = orbit ? .53 : v.sy, sx = orbit ? sy * w / h : v.sx;
+    auto camera = [&](const Program& shader) {
+        shader.frame("view", right, up, ahead);
+        shader.set("eye", pos);
+        shader.set("tangent", float(sx), float(sy));
+        shader.set("mode", int(k.mode));
+        shader.set("time", float(std::fmod(g.proper, 512.)));
+    };
+    lens.use();
+    bindSensor(0, src.tex);
+    bindSensor(1, src.depth);
+    lens.set("image", 0);
+    lens.set("depthMap", 1);
+    optics(lens, g, v);
+    lens.set("floorLevel", float(frame.floor));
+    lens.set("normal", V{frame.right.y, frame.up.y, frame.forward.y});
+    camera(lens);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    ++stats.calls;
+    if (k.lidar()) {
+        cloud.use();
+        bindSensor(2, points);
+        cloud.set("rays", 2);
+        cloud.set("source", float(frame.width), float(frame.height));
+        cloud.set("slope", float(frame.sx), float(frame.sy));
+        cloud.set("density", float(std::clamp(double(h) / frame.rings, 3.5, 16.)));
+        camera(cloud);
+        glEnable(GL_PROGRAM_POINT_SIZE);
+        if (orbit) {
+            glDepthMask(GL_TRUE);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            glEnable(GL_DEPTH_TEST);
+        }
+        glDrawArrays(GL_POINTS, 0, frame.beams * frame.rings);
+        ++stats.calls;
+        if (orbit)
+            glDisable(GL_DEPTH_TEST);
+        glDisable(GL_PROGRAM_POINT_SIZE);
+        bindSensor(2, 0);
+    }
+    glActiveTexture(GL_TEXTURE0);
+}
+} // namespace tide

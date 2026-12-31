@@ -1,0 +1,145 @@
+#include "Palette.h"
+#include <cstdio>
+
+namespace tide {
+using namespace palette;
+namespace {
+template <typename... Args> std::string format(const char* pattern, Args... args) {
+    char line[128];
+    std::snprintf(line, sizeof(line), pattern, args...);
+    return line;
+}
+} // namespace
+void Hud::drawField(const Game& g, const View& v, const Display& ui, const Stats& stats) {
+    const auto& k = g.kit;
+    const auto& info = stats.sensor;
+    const bool cloud = k.mode == FieldKit::Cloud, points = k.lidar(), depth = k.mode == FieldKit::Depth;
+    constexpr const char* channels[]{"", "激光扫描", "三维点云", "光学相机", "微光相机", "深度相机"};
+    constexpr const char* mounts[]{"跟随视角", "前向", "后向", "俯视"};
+    double cx = width * .5, cy = height * .5;
+    const auto accent = k.hold ? amber : ice;
+    const double left = 43., bottom = height - 44.;
+    // Four short registration marks leave the silhouette and both roadsides open.
+    for (double i : {-1., 1.})
+        for (double j : {-1., 1.}) {
+            double x = cx + i * (cx - 24.), y = cy + j * (cy - 24.);
+            line(x, y, x - i * 13., y, 1.3, fade(white, .83));
+            line(x, y, x, y - j * 13., 1.3, fade(white, .83));
+        }
+    haze(81, 38, 217, 87, .77);
+    haze(width - 88, 44, 204, 89, .72);
+    dot(left + 3., 45., 3.4, accent);
+    label(channels[k.mode], left + 17., 44., 18., white);
+    label(k.hold ? "已定格" : mounts[k.mount], left + 110., 45., 14., accent);
+    if (points) {
+        label(format("%d  x  %d", info.beams, info.rings), width - left, 42., 17., white, 1.);
+        label("248 m", width - left, 65., 13., muted, 1.);
+    } else {
+        label(format("%.1fx", k.zoom), width - left, 42., 21., white, 1.);
+        label(format("水平视角  %.1f°", atan(v.sx) * 360. / pi), width - left, 68., 13., accent, 1.);
+    }
+    if (!cloud) {
+        // Compass rotates with the lens rather than with the chassis.
+        double head = azimuth(v.z) * 180. / pi;
+        for (int i = int(std::floor(head / 5.)) - 7; i <= int(std::floor(head / 5.)) + 7; ++i) {
+            double x = cx + (i * 5 - head) * 5.5;
+            double alpha = 1. - smooth(std::abs(x - cx) / 196.);
+            bool labelMark = i % 3 == 0;
+            line(x, 31, x, labelMark ? 40. : 35., 1., fade(white, alpha));
+            if (labelMark) {
+                int h = (i * 5 + 360) % 360;
+                auto name = h == 0 ? "N" : h == 90 ? "E" : h == 180 ? "S" : h == 270 ? "W" : format("%03d", h);
+                label(name, x, 51, 12., fade(white, alpha), .5);
+            }
+        }
+        diamond(cx, 25., 3.2, accent);
+        for (int pass = 0; pass < 2; ++pass) {
+            auto c = pass ? white : fade(night, .8);
+            for (double t : {1., -1.}) {
+                line(cx + 7 * t, cy, cx + 18 * t, cy, pass ? 1.3 : 3., c);
+                line(cx, cy + 7 * t, cx, cy + 18 * t, pass ? 1.3 : 3., c);
+            }
+            dot(cx, cy, pass ? 1.28 : 2.28, c);
+        }
+        if (info.metres > 0.) {
+            auto range = format("%.1f m", info.metres);
+            double w = measure(range, 14.) + 17.;
+            tile(cx - w * .5, cy + 26., w, 23., fade(night, .67));
+            text(range, cx, cy + 37., 14., white, .5);
+        }
+    }
+    if (points || depth) {
+        constexpr Color scan[]{
+            {1., .39, .15, 1.}, {1., .83, .3, 1.}, {.19, 1., .78, 1.}, {.12, .73, 1., 1.}, {.48, .51, 1., 1.}};
+        constexpr Color field[]{{1., .95, .71, 1.},
+                                {1., .53, .24, 1.},
+                                {.87, .19, .32, 1.},
+                                {.38, .175, .54, 1.},
+                                {.073, .25, .49, 1.}};
+        auto colors = depth ? field : scan;
+        constexpr int laser[]{1, 5, 15, 36, 94}, optic[]{1, 5, 13, 30, 67};
+        auto steps = depth ? optic : laser;
+        const double x = width - 48.;
+        if (!cloud)
+            haze(width - 43., cy, 94., 199., .68);
+        for (int i = 0; i < 5; ++i) {
+            double y = cy + 88. - i * 44.;
+            if (i != 4)
+                shadeEdge(x, y - 44., 3., 44., colors[i + 1], colors[i], true);
+            label(format(i == 4 ? "%d+" : "%d", steps[i]), x - 9., y, 12.5, white, 1.);
+            line(x, y, x + 6., y, 1., white);
+        }
+        label("m", x + 2., cy + 109., 11., muted, .5);
+    }
+    haze(165., height, 412., 119., .78);
+    haze(width - 79., height - 40., 251., 115., .76);
+    const bool autoDrive = ui.driver.engaged() || ui.scout.current(g);
+    if (g.mode != Mode::Foot) {
+        double speed = g.mode == Mode::Drone ? length(g.quad.velocity)
+                       : g.sailing()         ? length(g.helmPod()->v)
+                                             : std::hypot(g.velocity, g.motion.lateral);
+        label(k.hold      ? "已暂停"
+              : autoDrive ? "自动驾驶   J   接管"
+                          : "手动驾驶   J   自动",
+              width - left, bottom - 35., 14., autoDrive ? ice : white, 1.);
+        label(g.mode == Mode::Drone ? format("%.1f  m/s", speed) : format("%.0f  km/h", speed * 3.6),
+              width - left, bottom - 3., 23., white, 1.);
+    } else if (!cloud) {
+        label(format("%.1f m", v.pos.y - g.floorAt(v.pos)), width - left, bottom, 18., white, 1.);
+        label("离地高度", width - left, bottom - 25., 13., accent, 1.);
+    }
+    auto hint = [&](double x, const char* button, const char* call) {
+        double w = std::max(22., measure(button, 13.) + 12.);
+        tile(x, bottom - 11., w, 22., fade(night, .77));
+        text(button, x + .5 * w, bottom, 13., accent, .5);
+        label(call, x + w + 9., bottom, 14., white);
+        return x + w + measure(call, 14.) + 32.;
+    };
+    auto x = hint(left, points ? "5" : "6",
+                  points                       ? (cloud ? "返回" : "点云")
+                  : depth                      ? "返回"
+                  : k.mode == FieldKit::Colour ? "微光"
+                                               : "深度");
+    x = cloud ? hint(x, "9", k.hold ? "继续" : "定格") : hint(x, "7", "机位");
+    x = hint(x, "8", "采集");
+    label(cloud ? "鼠标旋转    滚轮缩放" : "滚轮变焦    Esc 返回", x, bottom, 13.5, muted);
+    if (!cloud && !autoDrive && stats.vehicle && g.canTransfer() && g.toastTime <= 0. &&
+        info.status == Reading::Idle) {
+        auto& a = stats.vehicle;
+        auto hint =
+            format("%s    %s     %.0f m", g.mode == Mode::Drone ? "O" : "F", a.unit.skin.name(), a.distance);
+        double w = measure(hint, 14.) + 26.;
+        tile(cx - .5 * w, bottom - 20., w, 28., fade(night, .74));
+        text(hint, cx, bottom - 6., 14., ice, .5);
+    }
+    if (info.status != Reading::Idle || (g.toastTime > 0. && !g.message.empty())) {
+        auto message = info.status == Reading::Writing  ? "正在保存"
+                       : info.status == Reading::Saved  ? "采集已保存到本机"
+                       : info.status == Reading::Failed ? "保存失败，请检查磁盘"
+                                                        : g.message;
+        double w = measure(message, 15.) + 34.;
+        tile(cx - .5 * w, bottom - 66., w, 31., fade(night, .83));
+        text(message, cx, bottom - 51., 15., info.status == Reading::Failed ? alarm : white, .5);
+    }
+}
+} // namespace tide

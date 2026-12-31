@@ -1,0 +1,36 @@
+#pragma once
+#include "Basis.h"
+
+namespace tide {
+// Instruments belong to the current view. Never resume a saved game in a
+// magnified view, replay an export or take control away from the driver.
+struct FieldKit {
+    enum Channel { Off, Sweep, Cloud, Colour, LowLight, Depth };
+    Channel mode = Off;
+    int mount = 0;
+    double zoom = 1., yaw = -.41, tilt = .34, distance = 17.;
+    bool hold = false;
+    uint64_t capture = 0;
+    bool lidar() const { return mode == Sweep || mode == Cloud; }
+    void close() { *this = {}; }
+    void cycle(bool scan) {
+        if (scan)
+            mode = mode == Cloud ? Off : mode == Sweep ? Cloud : Sweep;
+        else
+            mode = mode == Depth ? Off : mode == LowLight ? Depth : mode == Colour ? LowLight : Colour;
+        hold = false;
+        if (mode == Off)
+            close();
+    }
+    void magnify(double steps) {
+        if (mode == Cloud)
+            distance = std::clamp(distance * exp(-.127 * steps), 2., 188.);
+        else
+            zoom = std::clamp(zoom * exp(.143 * steps), 1., 8.);
+    }
+    void turn(double dx, double dy) {
+        yaw = wrap(yaw + dx);
+        tilt = std::clamp(tilt + dy, -1.45, 1.53);
+    }
+};
+} // namespace tide

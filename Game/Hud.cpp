@@ -238,6 +238,10 @@ void Hud::drawScope(const Game& g, const View& v, const Display& u, const Stats&
         text(fmt("%.1f ms", stats.gpu), width - 35, 68, 13, faint, 1.);
 }
 void Hud::drawPlay(const Game& g, const View& v, const Display& ui, const Stats& stats) {
+    if (g.sensing()) {
+        drawField(g, v, ui, stats);
+        return;
+    }
     if (g.onMoon() || g.lowFlight()) {
         lunarDeck(g, v, ui);
         return;

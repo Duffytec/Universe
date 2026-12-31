@@ -477,6 +477,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         app.focusMotor={};app.inherited={};app.sourceMotor={};
         log<<"Transfer from rendered street and terminal, manual override and local exit OK\n";
     }
+#include "Field.inl"
     app.ui.title = true;
     paint();
     {
