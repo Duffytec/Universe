@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Kerr.h"
 namespace tide {
 namespace {
 constexpr double c = lightSpeed;
@@ -70,8 +71,7 @@ double EchoObserver::ratio(V local) const {
     return gammaOf(length(local) / c) * gammaOf(length(spin)) * (1. + spin.Dot(local) / c) / lapse;
 }
 double EchoObserver::shadow() const {
-    // Apparent angular radius for a stationary observer outside 3 M.
-    return asin(saturate(3. * sqrt(3.) * lapse / radius));
+    return ShadowExtent(*this).radius;
 }
 V EchoObserver::intercept(V tracking, V direction, double speed) const {
     if (length(direction) < 1.e-9 || speed < 1.e-9)
@@ -212,7 +212,8 @@ V EchoRoute::course(double speed) const {
 }
 RayCone Game::shadowCone() const {
     EchoObserver observer(cruisePos);
-    auto local = observedCone(-observer.normal, cos(observer.shadow()), observer.spin);
+    ShadowExtent shadow(observer);
+    auto local = observedCone(shadow.axis, cos(shadow.radius), observer.spin);
     return observedCone(local.axis, local.cosine, cruiseVector / lightSpeed);
 }
 void Game::centreShadow() {
@@ -226,7 +227,9 @@ double Game::skyShift(V measured) const {
     if (deep() && system == 1) {
         auto local = sourceRay(measured, cruiseVector / lightSpeed);
         EchoObserver observer(cruisePos);
-        k /= observer.lapse * gammaOf(length(observer.spin)) * (1. - observer.spin.Dot(local));
+        V ray = sourceRay(local, observer.spin);
+        const double infinity = observer.lapse - observer.eastScale * observer.shift().Dot(ray) / lightSpeed;
+        k /= infinity * gammaOf(length(observer.spin)) * (1. - observer.spin.Dot(local));
     }
     return k;
 }

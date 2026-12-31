@@ -1,4 +1,5 @@
 #include "Hud.h"
+#include "Kerr.h"
 #include "RoadRequest.h"
 #include "ShoreRequest.h"
 #include "Coast.h"
@@ -23,7 +24,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1755;
+constexpr int lastScene = 1761;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -212,6 +213,17 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1756 && n <= 1761) {
+        g = scene(n == 1756 ? 651 : n == 1757 ? 676 : n == 1758 ? 647 : 654);
+        if (n >= 1759) {
+            double lat = n == 1759 ? .829 : n == 1760 ? -.524 : pi * .5;
+            g.cruisePos = V(cos(lat), sin(lat), 0.) * (9. * massKm);
+            g.centreShadow();
+        }
+        g.drive.warp = 4;
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 1749 && n <= 1755) {
         startExercise(g, Exercise(int(Exercise::RelayDrive) + (n - 1749) % 5));
         g.toastTime = 0.;
@@ -6516,6 +6528,11 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             } else if (driveAvenue) {
                 for (int j = 0; j < 2; ++j)
                     g.step(ui.driver.update(g, ui.road));
+            } else if (n >= 1756 && n <= 1761) {
+                // Dynamic lens stress. Advance the actual geodesic through
+                // two ticks of 3600x per frame, including latitude drift.
+                g.step({});
+                g.step({});
             } else if (n == 1624) {
                 // Warm up at rest in simulation time so the actual collision
                 // with moving traffic lands inside the measured window.

@@ -9,7 +9,7 @@ uniform int layer,site,systemId,selected;
 uniform vec4 place[9];
 uniform int bodyCount;
 uniform vec3 hole,moonLight,noon,targetScreen,stellarData;
-uniform sampler2D noiseMap,skyA,skyB,skyC,coast,bending,earthRaster,elevation;
+uniform sampler2D noiseMap,skyA,skyB,skyC,coast,earthRaster,elevation;
 const float PI=3.14159265;
 float saturate(float v){return clamp(v,0.,1.);}
 vec2 sphereUV(vec3 d){return vec2(atan(d.z,d.x)*(.5/PI)+.5,asin(clamp(d.y,-1.,1.))/PI+.5);}

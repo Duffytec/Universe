@@ -220,8 +220,7 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
     chart.frame("basis", right, -down, -toward);
     chart.set("bodyCount", rendered);
     glUniform4fv(chart.get("place[0]"), 9, markers.data());
-    for (int j = 0; j < 4; ++j)
-        sample(j, engine->tex[j]);
+    engine->bindChartSky();
     sample(5, engine->tex[4]);
     sample(6, engine->tex[5]);
     sample(7, engine->elevation[0]);

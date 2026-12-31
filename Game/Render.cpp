@@ -191,13 +191,14 @@ bool Render::Background::update(const Game& g, int quality, GLuint triangle, con
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
             throw std::runtime_error("Incomplete sea reflection atlas");
     }
-    // The fastest bright orbit at 6 GM/c² sweeps less than one fifth
-    // of a texel in four seconds at 2048 samples per revolution.
+    // At the inner edge the bright gas moves less than half a texel
+    // in four seconds at 2048 samples per revolution.
     if (std::abs(stamped - g.earth) >= 4.) {
         glBindFramebuffer(GL_FRAMEBUFFER, target);
         glViewport(0, 0, n, n / 4);
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 3; i++)
             sample(i, sky[i]);
+        bindRays(sky[3]);
         sample(5, 0);
         glDisable(GL_CULL_FACE);
         auto& map = programs[Gloss];
@@ -635,6 +636,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     for (int i = 0; i < Background::Count; ++i)
         background.programs[i].submit(path, i >= Background::PortPatch ? "water.vert" : "screen.vert",
                                       "sky.frag", false, false, skyMode[i]);
+    lightPaths.shader.submit(path, "screen.vert", "kerr.frag");
     dome.program.submit(path, "screen.vert", "cloud.frag");
     mist.submit(path, "mist.vert", "mist.frag");
     moonMesh.map.submit(path, "screen.vert", "luna_map.frag");
@@ -864,10 +866,11 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         p.link();
     };
     double queueStart = glfwGetTime();
-    for (Program* p : {&moonMesh.map,  &moonMesh.shader, &rotor,       &jet,   &spray,        &running,
-                       &terrainShadow, &terrainProgram,  &leaves,      &world, &vehicle,      &press.shader,
-                       &shadow,        &shore,           &post,        &mist,  &dome.program, &sensor.scan,
-                       &sensor.lens,   &sensor.cloud,    &sensor.meter})
+    for (Program* p : {&moonMesh.map, &moonMesh.shader,  &rotor,          &jet,         &spray,
+                       &running,      &terrainShadow,    &terrainProgram, &leaves,      &world,
+                       &vehicle,      &press.shader,     &shadow,         &shore,       &post,
+                       &mist,         &dome.program,     &sensor.scan,    &sensor.lens, &sensor.cloud,
+                       &sensor.meter, &lightPaths.shader})
         link(*p);
     for (auto& shader : background.programs)
         link(shader);
@@ -925,7 +928,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         backdrop.set("noiseMap", 0);
         backdrop.set("skyA", 1);
         backdrop.set("skyB", 2);
-        backdrop.set("bending", 3);
+        setRayFrame(backdrop);
         backdrop.set("mirrorMap", 4);
         backdrop.set("skyC", 5);
         backdrop.set("coast", 6);
@@ -2385,6 +2388,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         v.nx = v.ny = std::sqrt(2.);
     }
     int dim = stats.quality == 2 ? 2048 : stats.quality ? 1024 : 512;
+    unsigned solver = lightPaths.updates;
     selectSky(g, v.sy / h);
     primary.resize(w, h, false, true);
     if (shade.w != dim) {
@@ -2397,7 +2401,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
                    : (!g.orbit() && g.mode == Mode::Ship) ? smooth((v.pos.y - 160) / 4800.)
                                                           : 0;
     stats.tiles = stats.uploaded = 0;
-    stats.calls = stats.visible = stats.total = stats.terrainPatches = 0;
+    stats.visible = stats.total = stats.terrainPatches = 0;
+    stats.calls = int(lightPaths.updates - solver);
     stats.visibleDock = {};
     stats.vehicle = {};
     stats.selectedFaces = stats.fullFaces = 0;
@@ -2582,8 +2587,9 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         checkpoint(7);
     }
     glDisable(GL_CULL_FACE);
-    for (int i = 0; i < 4; ++i)
-        sample(i, i == 3 && g.system == 1 && g.deep() ? nullOrbits : tex[i]);
+    for (int i = 0; i < 3; ++i)
+        sample(i, tex[i]);
+    bindRays(g.system == 1 && g.deep() ? nullOrbits : tex[3]);
     // Water reflections and the orbital optical finder are mutually exclusive.
     sample(4, mirrored                                                   ? reflection.tex
               : (g.onMoon() || (g.orbit() && !g.system && !g.transit())) ? tex[6]
@@ -2854,7 +2860,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
             EchoObserver a(g.cruisePos);
             sky.set("hole", -a.normal);
             sky.set("circular", a.spin);
-            sky.set("orbitView", V(1. / a.radius, a.lapse, a.shadow()));
+            sky.set("orbitView",
+                    V(a.lapse, a.drag, a.radius * a.eastScale * std::hypot(a.normal.x, a.normal.z)));
         } else
             sky.set("hole", blackHole);
         for (int j = 0; j < systemSize(g.system); ++j) {
@@ -3164,6 +3171,8 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     post.set("waterLight", groundLight);
     post.set("quality", stats.quality);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (g.deep() && g.system == 1)
+        bindRays(tex[3]);
     stats.calls += 2;
     mark(GpuMarkers::Post);
 }

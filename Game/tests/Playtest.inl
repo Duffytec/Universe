@@ -51,7 +51,16 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         viewer.phase=Phase::Cruise;
         viewer.cruisePos=saturnMouth(viewer.earth)+V(mouthKm*50.,0.,0.);
         r.selectSky(viewer,.001);
-        require(r.tex[3] && r.nullOrbits, "missing orbit lens");
+        require(r.tex[3] && !r.nullOrbits, "surface atlas preflight");
+        viewer.system = 1;
+        viewer.cruisePos = {echoRadius, 0., 0.};
+        r.selectSky(viewer, .001);
+        require(r.nullOrbits, "moving observer atlas");
+        auto count = r.lightPaths.updates;
+        r.selectSky(viewer, .001);
+        require(count == r.lightPaths.updates, "stationary ray cache");
+#include "Kerr.inl"
+        viewer.system = 0;
         checkSky(1);
         viewer.route=2;
         viewer.phase=Phase::Transit;

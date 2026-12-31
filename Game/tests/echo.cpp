@@ -1,4 +1,5 @@
 #include "World.h"
+#include "Kerr.h"
 #include <iostream>
 #include <stdexcept>
 #include <random>
@@ -61,6 +62,29 @@ void metric() {
         }
         need(length(p - origin) / length(origin) < 1.e-8, "retrograde orbit drift");
     }
+    double maxZero = 0., maxSlope = 0.;
+    for (double radius : rings)
+        for (double angle : {-pi * .5, -1.51, -.8, 0., .7, 1.52, pi * .5}) {
+            EchoObserver o(V(cos(angle), sin(angle), 0.) * (radius * massKm));
+            double prev = 0.;
+            for (int k = 0; k <= 96; ++k) {
+                double along = k / 48. - 1.;
+                CriticalCurve edge(o, along);
+                double s = edge.sphere, l = edge.lambda, C = edge.carter + (l - o.a) * (l - o.a);
+                double P = s * s + o.a * o.a - o.a * l;
+                double val = P * P - (s * s - 2. * s + o.a * o.a) * C;
+                double slope = 4. * s * P - (2. * s - 2.) * C;
+                double observed = o.eastScale * radius * cos(angle) * along * sin(edge.angle);
+                double expected = -observed / (o.lapse - o.drag * observed);
+                need(std::abs(expected - l) < 2.e-7 && edge.angle >= prev - 1.e-8 && edge.angle < pi,
+                     "local shadow position");
+                maxZero = std::max(maxZero, std::abs(val));
+                maxSlope = std::max(maxSlope, std::abs(slope));
+                prev = edge.angle;
+            }
+        }
+    std::cout << "Spherical photon orbits max R " << maxZero << ", dR/dr " << maxSlope << "\n";
+    need(maxZero < 1.e-9 && maxSlope < 1.e-9, "critical photon orbits");
     std::mt19937 rng(4519);
     auto random = [&] { return 2. * double(rng()) / rng.max() - 1.; };
     double dm = 0., dl = 0., de = 0., dr = 0., di = 0., dq = 0., zero = 0.;

@@ -39,7 +39,7 @@ uniform vec4 systemBody[10];
 uniform mat3 lunarBasis;
 uniform int bodyCount;
 uniform vec4 bodySun[10];
-uniform sampler2D noiseMap,skyA,skyB,skyC,coast,bending,mirrorMap;
+uniform sampler2D noiseMap,skyA,skyB,skyC,coast,mirrorMap;
 const float PI=3.14159265;
 // Specialise once at link time. The host still uses identical texture units;
 // declarations that are provably unused disappear from that executable.

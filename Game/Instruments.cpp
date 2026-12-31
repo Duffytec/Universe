@@ -217,7 +217,7 @@ void Hud::drawDrive(const Game& g, const View& v, const std::string& distance, b
         double y = g.localOrbit().status == Game::LocalOrbit::Ready && !g.autoNav ? 198. : 124.;
         text(fmt("轨道半径   %.4f M", o.radius), 35., y, 15., o.radius < stableOrbit ? amber : ice);
         text(fmt("径向    %+.2f km/s", radial), 35., y + 26., 14., white);
-        text(fmt("当地静止系   %.4f c", length(o.stationary(g.cruiseVector)) / lightSpeed), 35., y + 52., 14.,
+        text(fmt("零角动量系   %.4f c", length(o.stationary(g.cruiseVector)) / lightSpeed), 35., y + 52., 14.,
              white);
         if (g.focus == 9) {
             text(fmt("目标   %.2f M   %s", rings[d.ring], rings[d.ring] < stableOrbit ? "不稳定" : ""), 35.,

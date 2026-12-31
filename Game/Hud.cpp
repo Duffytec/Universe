@@ -85,7 +85,7 @@ void Hud::linkChart() {
     chart.set("noiseMap", 0);
     chart.set("skyA", 1);
     chart.set("skyB", 2);
-    chart.set("bending", 3);
+    setRayFrame(chart);
     chart.set("skyC", 5);
     chart.set("coast", 6);
     chart.set("elevation", 7);
@@ -224,7 +224,7 @@ void Hud::drawScope(const Game& g, const View& v, const Display& u, const Stats&
          x, height - 38, 14, faint, .5);
     if (g.system == 1 && g.deep()) {
         EchoObserver frame(g.cruisePos);
-        text(fmt("当地静止系    %.4f c", length(frame.stationary(g.cruiseVector)) / lightSpeed), width - 35,
+        text(fmt("零角动量系    %.4f c", length(frame.stationary(g.cruiseVector)) / lightSpeed), width - 35,
              height - 65, 15, aqua, 1.);
         text(fmt("相对圆轨道    %.1f km/s", g.velocity), width - 35, height - 38, 15, white, 1.);
     } else

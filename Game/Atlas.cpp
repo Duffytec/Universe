@@ -906,8 +906,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
         chart.set("moonLight", V(sunDir.Dot(nearSide), sunDir.Dot(west.Cross(nearSide)), sunDir.Dot(west)));
     }
     chart.set("bodyCount", 0);
-    for (int j = 0; j < 4; ++j)
-        sample(j, engine->tex[j]);
+    engine->bindChartSky();
     sample(4, engine->topo.dem);
     sample(5, engine->tex[4]);
     sample(6, engine->tex[5]);
@@ -1451,7 +1450,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
             }
             rule(401);
             text(focus == 0                        ? "光球层   ·   日珥   ·   日冕"
-                 : focus == 9                      ? "非旋转模型   ·   薄吸积盘"
+                 : focus == 9                      ? "旋转黑洞    ·    倾斜薄盘"
                  : (focus <= 8 || focus == moonId) ? "Solar System Scope   ·   CC BY 4.0"
                                                    : "表面与云系为程序化绘制",
                  x0, 436, 14, muted);

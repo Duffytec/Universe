@@ -61,8 +61,7 @@ void Hud::drawLaunchPlot(const Game& g, const Display& ui) {
     auto globe = [&](V a) { return now.geographic(frame.global(a)); };
     chart.frame("basis", globe(ex), globe(ey), globe(front));
     chart.set("noon", now.geographic(unit(-positionOf(3, g.earth))));
-    for (int i = 0; i < 4; i++)
-        sample(i, engine->tex[i]);
+    engine->bindChartSky();
     sample(5, engine->tex[4]);
     sample(6, engine->tex[5]);
     sample(7, engine->elevation[0]);

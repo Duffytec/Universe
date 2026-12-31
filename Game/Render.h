@@ -440,11 +440,22 @@ struct Render {
     // cat in Main outlives the renderer and every outstanding CPU job.
     const Catalog* skyCatalogue = nullptr;
     fs::path skyFolder;
+    // Two RGBA16F layers per observer. The first is the escape direction
+    // and capture angle, the second the first two intersections with the disk.
+    struct KerrAtlas {
+        static constexpr int width = 512, height = 320;
+        Program shader;
+        GLuint target = 0, rim = 0;
+        V disk{};
+        double radius = -1., latitude = 0.;
+        unsigned updates = 0;
+        void solve(GLuint& table, const EchoObserver&, V axis, GLuint triangle, bool mobile);
+        ~KerrAtlas();
+    } lightPaths;
     struct SkySlot {
         struct Transfer {
             SkyBands chart;
             Sidereal field, pixels;
-            std::vector<float> rays, bending;
             int strip = 0;
             Transfer(const Catalog&, const fs::path&, int side);
         };
@@ -453,6 +464,7 @@ struct Render {
         std::unique_ptr<Transfer> adding;
         bool pending() const { return task.valid() || adding != nullptr; }
     } skies[3];
+    void bindChartSky() const;
     void loadSky(int side, bool required);
     void selectSky(const Game&, double pixelAngle);
     void retireSkies(int keep, double now);
@@ -475,5 +487,7 @@ struct Render {
 GLuint texture(GLint internal, GLenum type, GLenum format, int w, int h, const void* pixels, bool repeat,
                bool mip);
 void sample(int slot, GLuint tex);
+void bindRays(GLuint tex);
+void setRayFrame(const Program& program);
 void checkGL(const char* where);
 } // namespace tide

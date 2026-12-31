@@ -412,8 +412,7 @@ void Hud::drawTransfer(const Game& g, const Display& u) {
                     e.geographic(q.global(front)));
     } else
         chart.frame("basis", ex, ey, front);
-    for (int j = 0; j < 4; j++)
-        sample(j, engine->tex[j]);
+    engine->bindChartSky();
     sample(5, engine->tex[4]);
     sample(6, engine->tex[5]);
     sample(7, engine->elevation[0]);
