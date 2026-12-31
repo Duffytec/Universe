@@ -1,5 +1,6 @@
 #version 330 core
 uniform sampler2D feed;
+uniform vec2 passing;
 in vec2 uv;
 flat in vec3 lens;
 out vec4 pixel;
@@ -20,5 +21,22 @@ void main(){
     vec3 rgb=scene*vec3(.838,.942,.983)+vec3(.018,.031,.036);
     rgb*=1.-.071*dot(uv,uv);
     vec3 lip=mix(vec3(.056,.069,.085),vec3(.18,.224,.256),smoothstep(-.1,0.,d)*max(uv.y,0.));
-    pixel=vec4(mix(rgb,lip,smoothstep(-.056-aa,-.056+aa,d)),1.);
+    rgb=mix(rgb,lip,smoothstep(-.056-aa,-.056+aa,d));
+    // Central monitors report both sides, wing mirrors only their own.
+    // The small etched triangle heats up if the turn signal is on.
+    float side=lens.x!=0.?lens.x:sign(uv.x);
+    float alert=side<0.?passing.x:passing.y;
+    vec2 e=vec2((uv.x*side-1.)*lens.z,.0);
+    e.x+=lens.x==0.?.47:.55;
+    e.y=uv.y-(lens.x==0.?.38:.33);
+    float indicator=max(-e.y-.155,.868*abs(e.x)+.5*e.y-.139);
+    float band=clamp(fwidth(indicator),.017,.13);
+    if(alert>0.){
+        vec3 signal=alert>1.5?vec3(1.,.19,.032):vec3(1.,.67,.082);
+        float shell=1.-smoothstep(.032,.052+band,indicator);
+        float led=1.-smoothstep(-.6*band,.6*band,indicator);
+        rgb=mix(rgb,vec3(.046,.032,.025),.86*shell);
+        rgb=mix(rgb,signal,led);
+    }
+    pixel=vec4(rgb,1.);
 }

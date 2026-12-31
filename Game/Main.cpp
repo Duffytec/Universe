@@ -26,7 +26,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1999;
+constexpr int lastScene = 2012;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -231,6 +231,26 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 2000 && n <= 2012) {
+        const int kind = n - 2000;
+        g = scene(1891 + kind);
+        // An overtaking car just behind the rear quarter, often outside
+        // even the wide rear camera. Exclude other test traffic.
+        auto skin = g.traffic.fleet.current;
+        g.traffic = {};
+        g.traffic.fleet.current = skin;
+        V f = forward(g.car.yaw);
+        for (int side : {-1, 1}) {
+            auto p = g.car.pos - f * (side < 0 ? 3.2 : 14.21) + right(g.car.yaw) * (3.28 * side);
+            g.traffic.fleet.rest.push_back(
+                {bayMotor(p, g.car.yaw, {0., 1., 0.}, 3), {}, f * (g.velocity + 8.5)});
+        }
+        g.motion.signals.toggle(kind % 2 ? 1 : -1);
+        g.panSurface = .44;
+        g.tiltSurface = .119;
+        g.proper += 1. + .11 * kind;
+        return g;
+    }
     if (n >= 1994 && n <= 1999) {
         g = scene(n == 1994   ? 1987
                   : n == 1995 ? 1988

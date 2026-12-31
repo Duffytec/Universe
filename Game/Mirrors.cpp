@@ -73,6 +73,8 @@ void Render::Rear::capture(Render& r, const Game& g, const View& v) {
     if (!fresh && id == model && w == feed.w && age >= 0. && age < 1. / rate &&
         std::abs(g.earth - earth) < .17 && length(base - pos) < 3. && back.Dot(axis) > .99925)
         return;
+    passing = Passing::sides(g);
+    turning = g.motion.signals.side();
     model = id;
     pos = base;
     axis = back;
@@ -112,6 +114,8 @@ void Render::Rear::display(Render& r, const View& v) const {
     glBindVertexArray(r.blank);
     glass.set("fov", float(v.sx), float(v.sy));
     glass.frame("camera", v.x, v.y, v.z);
+    glass.set("passing", passing & 1 ? (turning == -1 ? 2.f : 1.f) : 0.f,
+              passing & 2 ? (turning == 1 ? 2.f : 1.f) : 0.f);
     float panels[36]{};
     for (int i = 0; i < count; ++i) {
         auto& p = panes[i];

@@ -193,7 +193,7 @@ struct Render {
             float direction, radius;
         };
         std::array<Pane, 3> panes{};
-        int count = 0, model = -1;
+        int count = 0, model = -1, passing = 0, turning = 0;
         uint64_t updates = 0;
         V pos{}, axis{};
         double time = -1., earth = -1.;

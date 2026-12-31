@@ -1293,6 +1293,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
 #include "ParkingCamera.inl"
 #include "RoadGlass.inl"
 #include "Pace.inl"
+#include "Passing.inl"
                 auto& u = app.ui;
                 press(GLFW_KEY_M);
                 press(GLFW_KEY_SLASH);
