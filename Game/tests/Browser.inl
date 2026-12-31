@@ -1,10 +1,24 @@
 {
     auto settle = [&]() {
-        for (int i = 0; i < 96 && !app.stillPractice(width, height); ++i)
-            paint();
+        // Stop using rendered frames as a clock for the decoder thread.
+        // Also keep a draw limit for actual redraw loops.
+        const double deadline = glfwGetTime() + 8.;
+        unsigned draws = 0;
+        while (!app.stillPractice(width, height) && glfwGetTime() < deadline && draws < 96) {
+            auto offset = r.lunarTiles.offset;
+            if (!app.pumpPractice(r, width, height)) {
+                paint();
+                ++draws;
+            } else {
+                require(r.lunarTiles.offset <= offset + LunarLight::budget, "practice transfer budget");
+                if (r.lunarTiles.offset == offset)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        }
         if (!app.stillPractice(width, height))
             log << "Browser still drawing " << app.ui.exercise << " terrain " << r.land.loading() << " moon "
-                << r.lunarTiles.level << " focus " << app.browser.focus << " " << app.ui.hit() << '\n';
+                << r.lunarTiles.level << " rows " << r.moonMesh.rows << " sky " << app.visibleSky(*app.preview)
+                << " focus " << app.browser.focus << " " << app.ui.hit() << '\n';
         require(app.stillPractice(width, height), "idle practice must sleep");
         require(!app.stillPractice(width + 1, height), "resize must redraw practice");
     };
@@ -64,5 +78,6 @@
     }
     require(app.ui.group() == before, "keyboard wrap");
     log << "Practice browser " << exerciseGroups << " groups, " << replays << " hover replays, "
-        << exerciseCount * 16 << " idle ticks, peak " << peak << " streaming renders\n";
+        << exerciseCount * 16 << " idle ticks, peak " << peak << " streaming renders, " << app.browser.strips
+        << " transfer ticks\n";
 }

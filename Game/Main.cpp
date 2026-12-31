@@ -27,7 +27,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 2197;
+constexpr int lastScene = 2220;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -232,6 +232,55 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 2218 && n <= 2220) {
+        g = scene(2204);
+        auto& car = g.traffic.fleet.rest.back().car;
+        car.pos = g.car.pos + forward(g.car.yaw) * (n == 2220 ? 9.5 : 16.);
+        car.pos.y = g.floorAt(car.pos);
+        if (n == 2219)
+            car.yaw += pi;
+        g.lamps = n == 2220 ? Game::Lamps::Dipped : Game::Lamps::Main;
+        return g;
+    }
+    if (n >= 2198 && n <= 2217) {
+        int i = n - 2198;
+        if (i < 12) {
+            startExercise(g, i == 11 ? Exercise::Pass : Exercise::Lakes);
+            g.earth = g.proper =
+                std::fmod(86400. + (22.69 - 7.5 - geography(g.car.pos).lon * 12. / pi) * 3600., 86400.);
+            g.traffic = {};
+            g.velocity = 21.;
+            g.lamps = i == 0                         ? Game::Lamps::Marker
+                      : i == 1 || i == 7             ? Game::Lamps::Dipped
+                      : (i >= 2 && i <= 4) || i == 8 ? Game::Lamps::Main
+                                                     : Game::Lamps::Adaptive;
+            if (i == 3 || i == 4)
+                g.wheelAngle = i == 3 ? .27 : -.27;
+            if (i == 6 || i == 9) {
+                V p = g.car.pos + forward(g.car.yaw) * 25.;
+                p.y = g.floorAt(p);
+                g.traffic.fleet.rest.push_back({bayMotor(p, g.car.yaw, {0., 1., 0.}, 3), {}});
+            }
+            if (i == 10)
+                g.rain.set(Rain::Shower, true);
+            g.thirdPerson = i < 7 || i == 10;
+            g.tiltSurface = g.thirdPerson ? -.127 : -.03;
+        } else {
+            g = scene(i >= 18 ? 1564 : 1566);
+            if (i == 13 || i == 14 || i == 16)
+                g.lamps = Game::Lamps::Main;
+            if (i == 15 || i == 16 || i == 19)
+                g.rain.set(Rain::Shower, true);
+            if (i == 17)
+                g.lamps = Game::Lamps::Marker;
+            g.thirdPerson = i != 14 && i != 16;
+            if (!g.thirdPerson)
+                g.tiltSurface = -.038;
+            g.velocity = 18.;
+        }
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 2189 && n <= 2197)
         return scene(1796);
     if (n >= 2181 && n <= 2188) {
@@ -4340,7 +4389,9 @@ struct Controller {
     struct Browser {
         int shown = -1, focus = -1, pending = -1;
         int width = 0, height = 0;
-        unsigned repaints = 0;
+        unsigned repaints = 0, strips = 0;
+        int detail = 12;
+        bool relief = false;
         double since = 0.;
         bool ready = false, keys = false;
     } browser;
@@ -4422,6 +4473,22 @@ struct Controller {
         return browsing() && !repaintTour && unchangedPractice(w, h) && !ui.actions.empty() &&
                browser.keys == ui.keyFocus && browser.focus == ui.hit();
     }
+    // A frozen preview consumes a bounded upload on each UI tick. Most
+    // packets are incomplete strips of the same mip. Wait to draw again
+    // until the sampler can actually see another level or the VBO is ready.
+    bool pumpPractice(Render& r, int w, int h) {
+        auto& tiles = r.lunarTiles;
+        if (!browsing() || !preview || prepared != ui.exercise || browser.shown != prepared || browser.ready ||
+            repaintTour || browser.width != w || browser.height != h || browser.keys != ui.keyFocus ||
+            browser.focus != ui.hit() || ui.actions.empty() || !tiles.stream || tiles.stream->cancelled() ||
+            browser.detail != tiles.level || browser.relief != r.moonMesh.ready())
+            return false;
+        if (r.moonMesh.height && !r.moonMesh.ready())
+            r.moonMesh.prepare(true, false, r.moonMesh.mars);
+        tiles.update(true);
+        ++browser.strips;
+        return true;
+    }
     void drawPractice(Render& r, int w, int h) {
         if (unchangedPractice(w, h)) {
             r.repeatSurface(*preview, w, h);
@@ -4432,6 +4499,8 @@ struct Controller {
             browser.width = w;
             browser.height = h;
             browser.shown = prepared;
+            browser.detail = r.lunarTiles.level;
+            browser.relief = r.moonMesh.ready();
             browser.ready = completedFrame(r, visibleSky(scene));
         }
         browser.keys = ui.keyFocus;
@@ -6204,6 +6273,10 @@ struct Controller {
                 }
             }
         }
+        if (k == GLFW_KEY_APOSTROPHE && game.roadSeat() && !game.cycling() && !game.airborneCamera()) {
+            game.cycleLamps();
+            return;
+        }
         if (k == GLFW_KEY_SEMICOLON && game.rainZone() && game.roadSeat() && !game.cycling() &&
             !game.airborneCamera()) {
             game.say(game.rain.blades.change());
@@ -7399,6 +7472,8 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             glfwWaitEventsTimeout(.063);
         else if (!app.menu() && app.game.sensing() && r.sensor.frozen(app.game) && !app.ui.stick.enabled)
             glfwWaitEventsTimeout(.06);
+        else if (app.browsing() && !app.browser.ready && r.lunarTiles.stream)
+            glfwWaitEventsTimeout(.003);
         else if ((app.tourOpen() || (app.browsing() && app.browser.ready && app.browser.pending < 0)) &&
                  !app.repaintTour && !app.ui.stick.enabled)
             glfwWaitEventsTimeout(.095);
@@ -7470,7 +7545,8 @@ void play(GLFWwindow* w, const fs::path& folder, Render& r, Hud& hud, const Cata
             app.ui.preferencesDirty = false;
         }
         app.settlePractice();
-        if (app.stillPractice(width, height) || app.stillMenu(width, height)) {
+        if (app.pumpPractice(r, width, height) || app.stillPractice(width, height) ||
+            app.stillMenu(width, height)) {
             if (r.sensor.photo.fence || r.sensor.writer.valid())
                 r.sensor.pump();
             if (r.skies[1].lastUse >= 0. || r.skies[2].lastUse >= 0.)

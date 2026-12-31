@@ -69,14 +69,12 @@ uniform vec2 rainFilm; // retained film, use spare alpha in opaque main pass
 #include "gantry.glsl"
 uniform float clearance,draft;
 uniform vec4 contacts[16];
-uniform int footprints,streetLamps,poleCount;
+uniform int footprints,poleCount;
 uniform vec3 streetPoles[10];
 uniform sampler2D streetGlow;
 uniform vec4 lampGrid;
 uniform float lantern;
 uniform float crossingTime;
-uniform vec4 streetCars[10];
-uniform vec2 drivenExtent;
 out vec4 pixel;
 float hash(vec2 s){
     vec3 p=fract(vec3(s.xyx)*vec3(.1031,.1030,.0973));
@@ -1579,34 +1577,10 @@ void main(){
         }
         result+=(base+.048)*pool*lantern*2.69*(1.-smoothstep(56.,87.,dist))*(1.-pooled);
     }
-    if(streetLamps>0 && dist<69. && (kind==45||kind==19||kind==4||kind==5||kind==6||kind==12||kind==15||kind==35||kind==37||kind==48)){
-        vec3 pool=vec3(0.);
-        float blocked=0.;
-        float dim=1.-smoothstep(-.09,.17,sun.y);
-        for(int i=0;i<streetLamps;i++){
-            vec4 origin=streetCars[2*i],axis=streetCars[2*i+1];
-            vec3 delta=P-origin.xyz;
-            float u=dot(delta,axis.xyz);
-            float v=dot(delta.xz,vec2(-axis.z,axis.x));
-            float h=delta.y-axis.y*u;
-            float clip=1.-smoothstep(.71,1.17,u*u*.167+v*v*.661);
-            blocked=max(blocked,.727*origin.w*clip*(1.-smoothstep(.26,.97,abs(.72+h))));
-            if(dim>.01){
-                vec2 beam=origin.w<0.?drivenExtent:vec2(.723,2.32);
-                float d=max(.0,u-beam.y+.32);
-                float lateral=abs(abs(v)-beam.x)/(.51+.266*d);
-                float spread=1.-smoothstep(.49,1.05,lateral);
-                float dy=(h+.061*d)/(.39+.139*d);
-                float cone=(1.-smoothstep(.16,.87,dy))*(1.-smoothstep(.83,1.76,-dy));
-                float attenuation=smoothstep(.0,2.41,d)*(1.-smoothstep(21.,48.,d))/(1.+.00435*d*d);
-                pool+=vec3(.91,.977,1.)*(spread*cone*attenuation*abs(origin.w));
-                float trail=exp(-.88*abs(u+beam.y+.24)-.81*abs(abs(v)-beam.x)-1.21*abs(h+.38));
-                pool+=vec3(1.,.081,.014)*trail*axis.w;
-            }
-        }
-        float fade=1.-smoothstep(48.,68.,dist);
-        result*=1.-min(.91,blocked)*fade;
-        result+=(.04+base)*pool*fade*dim*1.69;
+    if(streetLamps>0 && dist<157.){
+        bool surface=pavement>0. || kind==12||kind==15||kind==7;
+        if(surface || kind==55 || kind==52 || kind==46 || kind==10 || (kind>=26&&kind<=33))
+            result+=(.04+base)*roadProjectors(P,n,dist,surface)*1.69;
     }
     if(world==1 && dist<91.){
         float ring=exp(-6.1*abs(dot(ref,normalize(vec3(.095,1.,-.53)))));

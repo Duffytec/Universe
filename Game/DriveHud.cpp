@@ -516,6 +516,20 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
                                 : "P    km/h",
               cx, cy + 19., 13.5, fade(g.velocity < -.1 ? amber : ice, a), .5);
     }
+    if (g.roadSeat() && !g.cycling() && !crawler &&
+        (engine->stats.driverLights > .015f || g.lamps == Game::Lamps::Marker)) {
+        const bool high = engine->stats.mainBeam > .43f;
+        const bool marker = g.lamps == Game::Lamps::Marker;
+        const double x = width - 116., y = height - 151.;
+        auto c = marker ? muted : high ? Color{.28f, .691f, 1.f, 1.f} : ice;
+        if (onDash && !ui.expanded())
+            haze(x, y, 48., 29., .74);
+        // Horizontal rays indicate main beam. Dipped rays slope down.
+        arc(x + 2., y, 6.25, -pi * .5, pi, 1.79, c);
+        line(x + 2., y - 6.25, x + 2., y + 6.25, 1.77, c);
+        for (int j = -1; j <= 1; ++j)
+            line(x - 9., y + j * 4. + (high ? 0. : marker ? j : 3.), x - .67, y + j * 4., 1.61, c);
+    }
     if (g.roadSeat() && d.signals.side() && !g.cycling()) {
         for (int sign : {-1, 1}) {
             if (d.signals.side() != 2 && d.signals.side() != sign)

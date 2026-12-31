@@ -763,6 +763,15 @@ struct Game {
     bool thirdPerson = false;
     FieldKit kit;
     Rain rain;
+    // As with the wiper stalk, always start a restored session on Auto.
+    enum class Lamps { Adaptive, Dipped, Main, Marker };
+    Lamps lamps = Lamps::Adaptive;
+    void cycleLamps() {
+        lamps = Lamps((int(lamps) + 1) % 4);
+        constexpr const char* names[]{"车灯    自动", "车灯    近光", "车灯    远光", "车灯    示宽灯"};
+        say(names[int(lamps)]);
+    }
+
     bool rainZone() const { return phase == Phase::Ground && !site(); }
     bool fieldView() const { return phase == Phase::Ground && mode != Mode::Ship && !factory; }
     bool sensing() const { return kit.mode != FieldKit::Off && fieldView(); }

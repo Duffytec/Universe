@@ -280,6 +280,8 @@ void main(){
             result+=vec3(1.,.797,.601)*(.58*base*irradiance+.371*coat)*lantern/(1.+.033*sq);
         }
     }
+    if(pass==0 && streetLamps>0 && streetCars[0].w<0. && dist<157.)
+        result+=(.05+base)*roadProjectors(P,n,dist,false)*1.45;
     if(yardLight[1].w>.5) result+=(base+.035)*yardPool(P,n)*(1.-daylight)*.94;
     result+=env*env*indirect*(1.-.58*rough);
     if(sheen>.001){

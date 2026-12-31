@@ -1304,6 +1304,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
 #include "Wipers.inl"
 #include "Proximity.inl"
 #include "Contact.inl"
+#include "Headlights.inl"
                 auto& u = app.ui;
                 press(GLFW_KEY_M);
                 press(GLFW_KEY_SLASH);
@@ -2764,6 +2765,22 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         auto q = elements(g.orbitState(), lunarMu);
         require(q.closed && q.eccentricity < .0005 && fabs(q.low - 1737.4 - prediction.floor) < 1.,
                 "lunar parking");
+        // An unpaced, offscreen flight can finish before the producer gets
+        // enough wall time for the 16 normal strips. Stay in the actual orbit,
+        // poll without blocking the draw and keep enforcing the frame budget.
+        int arrivalFrames = 0;
+        double transferLimit = glfwGetTime() + 5.;
+        while (r.lunarTiles.level >= 0 && r.lunarTiles.stream && glfwGetTime() < transferLimit) {
+            auto& tiles = r.lunarTiles;
+            if (!tiles.stream->poll(false) && !tiles.stream->exhausted()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                continue;
+            }
+            if (++arrivalFrames > 40)
+                break;
+            paint();
+        }
+        log << "Lunar arrival " << arrivalFrames << " pending uploads\n";
         log << "lunar residency level " << r.lunarTiles.level << " uploaded bytes " << r.lunarTiles.offset
             << "\n";
         require(r.lunarTiles.level < 0 && r.lunarTiles.offset == LunarLight::full && r.lunarTiles.handle,

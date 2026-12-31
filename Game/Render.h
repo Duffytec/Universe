@@ -99,7 +99,8 @@ struct Stats {
     // Sum indexed triangle instances over all geometry passes, after culling.
     int selectedFaces = 0, fullFaces = 0;
     int clippedStreet = 0, occludedStreet = 0;
-    int lightSources = 0;
+    int lightSources = 0, projectors = 0;
+    float driverLights = 0.f, mainBeam = 0.f;
     V visibleDock{};
     MotorTarget vehicle;
 };

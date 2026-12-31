@@ -42,3 +42,75 @@ vec3 deckLight(vec3 p,vec3 n){
     float flux=(.805-.616*smoothstep(-.04,.15,sun.y))*keyed/(.91+keyed);
     return flux*vec3(.92,.96,1.)+bounce*vec3(.54,.81,1.);
 }
+// Each pair shares one socket frame. No projected texture, shadow camera
+// or light volume. Only the occupied car can open the long lobe.
+uniform int streetLamps;
+uniform vec4 streetCars[10];
+uniform vec4 drivenExtent,lampMask;
+vec3 tailPool(float behind,float x,float h,float rear){
+    return vec3(1.,.081,.014)*exp2(-1.27*abs(behind)-1.17*abs(x)-1.75*abs(h+.38))*rear;
+}
+vec3 driverBeam(vec3 delta,vec4 axis,vec3 normal,bool surface){
+    float u=dot(delta,axis.xyz);
+    float d=u-drivenExtent.y+.24;
+    if(d>148. || u<-drivenExtent.y-5.)return vec3(0.);
+    float h=delta.y-axis.y*u;
+    float x=dot(delta.xz,vec2(-axis.z,axis.x));
+    if(d<=0.){
+        if(!surface || u>-drivenExtent.y+1.65)return vec3(0.);
+        return tailPool(u+drivenExtent.y+.24,abs(x)-drivenExtent.x,h,axis.w);
+    }
+    float v=x-drivenExtent.z*d;
+    float spread=1.-smoothstep(.13,1.,abs(abs(v)-drivenExtent.x)/(.97+.33*d));
+    if(spread<=0. || h>2.+.082*d || h<-2.5-.18*d)return vec3(0.);
+    float cutoff=1.-smoothstep(-.19,(surface?.093:.46)+.006*d,h+.019*d-.17*smoothstep(.15,3.,v));
+    float lower=smoothstep(-.31*d-.71,-.11*d-.27,h);
+    float flux=spread*lower*cutoff*(1.-smoothstep(32.,66.,d))/(1.+.00237*d*d);
+    if(drivenExtent.w>.001){
+        float core=1.-smoothstep(.0,1.,abs(v)/(2.46+.148*d));
+        float vertical=1.-smoothstep(.036,.103,abs(h+.004*d)/max(1.,d));
+        flux+=1.22*core*vertical*smoothstep(3.,25.,d)*
+              (1.-smoothstep(77.,148.,d))*drivenExtent.w/(1.+.000242*d*d);
+    }
+    // Two offset sources project the nearest silhouette independently.
+    if(lampMask.w>0. && d>lampMask.x){
+        float t=lampMask.x/d;
+        float gap=drivenExtent.x*(1.-t);
+        vec2 trace=abs(vec2(x*t-lampMask.y)+vec2(-gap,gap));
+        float edge=.13+.41*(1.-t);
+        vec2 dark=1.-smoothstep(vec2(lampMask.z-edge),vec2(lampMask.z+edge),trace);
+        flux*=1.-.48*(dark.x+dark.y)*lampMask.w*smoothstep(.2,1.53,d-lampMask.x);
+    }
+    float incidence=surface?1.:max(0.,-dot(normal,axis.xyz))*.82;
+    return vec3(.927,.976,1.)*(flux*incidence*smoothstep(.08,3.32,d)*-streetCars[0].w);
+}
+vec3 roadProjectors(vec3 point,vec3 normal,float distanceToEye,bool surface){
+    bool driver=streetCars[0].w<0.;
+    vec3 pool=driver?driverBeam(point-streetCars[0].xyz,streetCars[1],normal,surface):vec3(0.);
+    // Do not carry driver-only state through the traffic loop.
+    if(surface && distanceToEye<68. && streetLamps>int(driver)){
+        float spill=0.,brake=0.;
+        for(int i=int(driver);i<streetLamps;i++){
+            vec4 origin=streetCars[2*i],axis=streetCars[2*i+1];
+            vec3 delta=point-origin.xyz;
+            float u=dot(delta,axis.xyz);
+            // Reject whole lanes before the more expensive soft edges.
+            if(u< -6. || u>53.)continue;
+            float v=abs(dot(delta.xz,vec2(-axis.z,axis.x)))-.723;
+            float d=max(.0,u-2.);
+            if(abs(v)>mix(2.71,.92,step(-1.,u))+.304*d)continue;
+            float h=delta.y-axis.y*u;
+            if(h>.54 || h<-1.56-.31*d)continue;
+            if(u<-1.){
+                brake+=tailPool(u+2.56,v,h,axis.w).r;
+            }else{
+                float spread=1.-smoothstep(.16,1.,abs(v)/(.87+.303*d));
+                float cutoff=1.-smoothstep(-.23,.12+.006*d,h+.021*d);
+                spill+=origin.w*smoothstep(.06,3.21,d)*smoothstep(-.31*d-.71,-.11*d-.27,h)*
+                      spread*cutoff*(1.-smoothstep(27.,51.,d))/(1.+.0031*d*d);
+            }
+        }
+        pool+=(vec3(.927,.976,1.)*spill+vec3(1.,.081,.014)*brake)*(1.-smoothstep(48.,68.,distanceToEye));
+    }
+    return pool*(.71/(1.+.692*max(pool.r,pool.b)));
+}

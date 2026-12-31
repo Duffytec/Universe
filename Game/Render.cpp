@@ -1184,6 +1184,8 @@ void Render::begin() {
             lod.count = 0;
         cached[i].reset();
     }
+    stats.projectors = 0;
+    stats.driverLights = stats.mainBeam = 0.f;
     cityDraw.represented = cityDraw.uploaded = 0;
     quayDraw.represented = quayDraw.uploaded = 0;
     if (topo.dem || topo.layers)
@@ -1666,8 +1668,21 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             numPoles = std::min(limit, numPoles + 1);
         }
     }
+    // Dipped beams are short and wide. The long lobe is a separate
+    // fraction, attenuated continuously rather than switched at one range.
     int lamps = 0;
+    float swivel = 0.f, high = 0.f;
+    std::array<float, 4> beamMask{};
     if (pass == 0 && g.phase == Phase::Ground && g.streaming() && (g.site() == 0 || g.mode == Mode::Car)) {
+        const double darkness = 1. - smooth((light.y + .09) / .26);
+        const double rain = g.rainZone() ? g.rain.rate : 0.;
+        const double dim = std::max(darkness, .62 * smooth((rain - .045) / .44));
+        const bool road = g.roadSeat() && !g.cycling();
+        const auto setting = road ? g.lamps : Game::Lamps::Adaptive;
+        const double active = setting == Game::Lamps::Adaptive ? dim : setting == Game::Lamps::Marker ? 0. : 1.;
+        const bool driving = g.mode == Mode::Car;
+        // Daytime running lights live in the shared body material. In
+        // clear daylight skip every traffic search and lighting uniform.
         auto headlights = [&](const Pilot& car, double pitch, double intensity, double rear) {
             V p = car.pos - shift;
             V d = forward(car.yaw, pitch);
@@ -1682,24 +1697,57 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             out[7] = float(rear);
             ++lamps;
         };
-        // A negative intensity means that contact shadows were already
-        // submitted. Omit the player's beam entirely in full daylight.
-        if (g.mode == Mode::Car && light.y < .17) {
+        if (driving && (active > .003 || dim > .003)) {
             auto box = g.work.pilot ? V{2.25, 1.9, 3.79} : g.roadSkin().size();
             drivenHalfLength = float(.5 * box.z);
             drivenHalfWidth = g.cycling() ? 0.f : float(.355 * box.x);
-            headlights(g.car, g.roadPitch + g.motion.pitch, g.cycling() ? -.73 : -1.24,
-                       (g.brakeLights() ? 1. : .16) * (g.cycling() ? .43 : 1.));
+            // First slot is the driver, even on marker lights. Its sign
+            // marks the socket geometry. Brake/tail spill is independent.
+            headlights(g.car, g.roadPitch + g.motion.pitch,
+                       -std::max(.00001, active * (g.cycling() ? .73 : 1.24)),
+                       dim * (g.brakeLights() ? 1. : .16) * (g.cycling() ? .43 : 1.));
             motors[1] += float(g.cycling() ? .27 : std::clamp(box.y * .41 - .61, 0., .42));
+            if (road) {
+                swivel = float(std::clamp(g.wheelAngle * .69, -.265, .265));
+                high = setting == Game::Lamps::Main ? 1.f : 0.f;
+                if (setting == Game::Lamps::Adaptive && darkness > .012 && g.velocity > 7.) {
+                    high =
+                        float(smooth((g.velocity - 7.) / 8.) * darkness * (1. - smooth((rain - .075) / .467)));
+                    // In a pool of street light let the lamps cover the
+                    // shoulder, and clear the high beam before oncoming cars.
+                    if (high > .001f && numPoles) {
+                        auto d = lights[0] - floats(g.car.pos - shift);
+                        high *= float(smooth((d.Dot(d) - 256.) / 1089.));
+                    }
+                }
+            }
         }
-        if (!g.site() && (flat(v.pos, initial) < 252. || g.traffic.total() > Traffic::count)) {
+        const bool automatic = setting == Game::Lamps::Adaptive && high > .001f;
+        const V ahead = forward(g.car.yaw, g.roadPitch);
+        auto dip = [&](V p) {
+            if (!automatic || high <= 0.f)
+                return;
+            V delta = p - g.car.pos;
+            double z = ahead.Dot(delta);
+            if (z < 0. || z > 166. || std::abs(delta.y - ahead.y * z) > 4. + .045 * z)
+                return;
+            double across = delta.x * (-ahead.z) + delta.z * ahead.x;
+            double w = std::abs(across - swivel * z);
+            double cover = smooth((166. - z) / 53.) * smooth((7.8 + .14 * z - w) / 3.4);
+            high = std::min(high, float(1. - cover));
+        };
+        if (automatic)
+            for (const auto& parked : g.traffic.fleet.rest)
+                dip(parked.car.pos);
+        if (!g.site() && dim > .003 && (flat(v.pos, initial) < 252. || g.traffic.total() > Traffic::count)) {
             std::array<std::pair<double, int>, Traffic::capacity> list;
             int n = 0;
-            double radius = light.y < .13 ? 62. : 38.;
+            constexpr double radius = 62.;
             for (int i = flat(v.pos, initial) < 252. ? 0 : Traffic::count; i < g.traffic.total(); i++) {
                 if (!g.traffic.available(i))
                     continue;
                 auto p = g.traffic.pose(i);
+                dip(p.pos);
                 double dist = (p.pos - v.pos).GetSquaredLength();
                 if (dist < radius * radius)
                     list[n++] = {dist, i};
@@ -1709,9 +1757,49 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             for (int j = 0; j < visible; j++) {
                 int id = list[j].second;
                 auto car = g.traffic.pose(id);
-                double fade = 1. - smooth((sqrt(list[j].first) / radius - .69) / .31);
+                double fade = dim * (1. - smooth((sqrt(list[j].first) / radius - .69) / .31));
                 headlights(car, car.pitch, fade * .92, fade * (g.traffic.braking(id) ? 1.2 : .14));
             }
+        }
+        if (driving && !g.site() && active > .003 && !v.rear) {
+            // Fit the nearest projected vehicle silhouette in the lamp
+            // frame. One shared vec4 for both headlights, never a depth
+            // map or second render per light. Ignore the occupied car.
+            double best = 1.e9;
+            const V lateral = right(g.car.yaw);
+            for (const auto& other : s.contactCars) {
+                V delta = other.pos - g.car.pos;
+                double z = delta.Dot(ahead);
+                if (z < drivenHalfLength + 1. || z > (high > .01f ? 125. : 66.))
+                    continue;
+                double height = delta.y - z * ahead.y;
+                double x = delta.Dot(lateral);
+                if (std::abs(height) > 1.06 + .028 * z || std::abs(x - swivel * z) > 5. + .18 * z)
+                    continue;
+                auto size = other.skin.size();
+                V axis = forward(other.yaw);
+                double ax = std::abs(axis.Dot(lateral)), az = std::abs(axis.Dot(ahead));
+                double half = .5 * (az * size.x + ax * size.z);
+                double behind = .5 * (az * size.z + ax * size.x);
+                double distance = z - drivenHalfLength + .24;
+                double gap = std::max(0., std::abs(x - swivel * z) - half);
+                double score = distance + gap * 6.;
+                if (score >= best || gap > .279 * distance + .58)
+                    continue;
+                // Fade at both the horizontal and vertical coverage edges.
+                double weight = (1. - smooth(gap / (.29 * distance + .58))) *
+                                (1. - smooth((std::abs(height) - .42) / (.64 + .028 * z)));
+                if (weight < .01)
+                    continue;
+                best = score;
+                beamMask = {float(std::max(.38, distance - behind * .83)), float(x), float(half),
+                            float(weight)};
+            }
+        }
+        if (!v.rear) {
+            stats.projectors = lamps;
+            stats.driverLights = driving ? float(active) : 0.f;
+            stats.mainBeam = high;
         }
     }
     auto bindPass = [&](const Program& pr) {
@@ -1868,8 +1956,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 pr.set("streetLamps", lamps);
                 if (lamps) {
                     glUniform4fv(pr.get("streetCars[0]"), lamps * 2, motors.data());
-                    if (motors[3] < 0.f)
-                        glUniform2f(pr.get("drivenExtent"), drivenHalfWidth, drivenHalfLength);
+                    if (motors[3] < 0.f) {
+                        glUniform4f(pr.get("drivenExtent"), drivenHalfWidth, drivenHalfLength, swivel, high);
+                        glUniform4fv(pr.get("lampMask"), 1, beamMask.data());
+                    }
                 }
             }
             GLint pos = pr.get("contacts[0]");
