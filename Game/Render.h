@@ -97,6 +97,7 @@ struct Stats {
 struct Grove {
     GLuint textures[2]{}, vao[5]{}, geometry[4]{}, faces[4]{}, groups[5]{};
     int count[4]{};
+    LeafDetail detail;
     std::vector<Plant> visible[5], stands;
     std::array<GLfloat, 63 * 4> rects{};
     // Quarter-metre local coverage for root contacts, refreshed on movement.
@@ -104,7 +105,7 @@ struct Grove {
     V rootCentre{1.e9, 1.e9, 1.e9};
     bool rooted = false;
     void undergrowth(const Scene&, V eye);
-    void gather(const Landscape::Tile&, const View&, V origin, int quality);
+    void gather(const Landscape::Tile&, const View&, V origin);
     void init(const fs::path& data, bool compressed);
     void draw(const View&, const Scene&, int pass, Stats&, const Program&, V lightCenter, double span,
               double level);

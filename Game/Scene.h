@@ -1,5 +1,6 @@
 #pragma once
 #include "World.h"
+#include "Canopy.h"
 #include <string_view>
 #include "Landscape.h"
 #include "Quarters.h"
@@ -193,23 +194,6 @@ static_assert(sizeof(StreetBlock) <= sizeof(Chunk));
 struct Lists : std::array<std::vector<Instance>, Count> {
     V origin{};
 };
-struct Plant {
-    F base;
-    float h, cs, sn, tone, kind;
-    // The city stream can lag by one block. Encode the last guaranteed
-    // range in the spare fraction of a species ID before it reaches the
-    // renderer. Grass already has its own dryness, and no range.
-    void limit(double metres) { kind = float(int(kind)) + float(metres) * (1.f / 8192.f); }
-    float lost(double distance2) const {
-        double r = (kind - float(int(kind))) * 8192.f;
-        if (r <= 0. || distance2 <= r * r * .625)
-            return 0.f;
-        if (distance2 >= r * r)
-            return 1.f;
-        return float(smooth((distance2 / (r * r) - .625) / .375));
-    }
-};
-static_assert(sizeof(Plant) == 32);
 struct Scene {
     std::vector<Instance> staticObjects;
     std::vector<Chunk> chunks;
@@ -267,7 +251,8 @@ struct Scene {
     // Destruction waits for the worker before releasing its destination.
     std::unique_ptr<Urban> planned;
     std::future<void> cityJob;
-    void streets(V eye, int quality, bool stream = true);
+    CanopySwap canopySwap;
+    void streets(V eye, int quality, bool stream = true, double now = -1.);
     // Parking changes independently from the asynchronous city batch.
     // Re-bake only those small instance lists when a bay is vacated.
     struct BayBatch {
@@ -284,7 +269,7 @@ struct Scene {
     int system = 0;
     void build(int systemId);
     void update(const Game& g, bool exterior = false);
-    void scatter(const Landscape::Tile& tile, V eye, int quality);
+    void scatter(const Landscape::Tile& tile, V eye, const LeafDetail&);
     void console(const Game& g, int width, int height);
     void vehicleView(const Game&);
     double exhibit(const Game&, int subject, Order, const std::vector<Piece>& assembly, const Loadout* choice,

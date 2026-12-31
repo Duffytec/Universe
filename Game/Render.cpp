@@ -2414,12 +2414,18 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         s.update(g, v.exterior);
         updatePanels(g, s);
         checkpoint(0);
+        const bool smoothTrees = streamStreets && !still && !g.kit.panorama;
+        double pace = g.mode == Mode::Car     ? std::abs(g.velocity)
+                      : g.mode == Mode::Drone ? length(g.quad.velocity)
+                                              : 0.;
+        const double plantTime = glfwGetTime();
+        grove.detail.begin(stats.quality, pace, plantTime, smoothTrees);
         grove.stands.clear();
         if (g.streaming()) {
             streamLand(v, g.site());
             checkpoint(1);
             if (!g.site()) {
-                s.streets(v.pos, stats.quality, streamStreets && !still);
+                s.streets(v.pos, stats.quality, streamStreets && !still, smoothTrees ? plantTime : -1.);
                 s.showBays(g.traffic.fleet);
                 if (g.canTransfer() && !camera)
                     stats.vehicle = g.aimVehicle(s.urban.bays, v.pos, v.z);
@@ -2460,12 +2466,12 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
                         oceanVisible = true;
                 }
                 if (!tile.forest.empty())
-                    grove.gather(tile, v, s.moving.origin, stats.quality);
+                    grove.gather(tile, v, s.moving.origin);
                 if ((!tile.props.empty() || !tile.grass.empty()) &&
                     length(tile.centre - v.pos) < tile.radius + 470. &&
                     (v.visible(tile.centre, tile.radius + 16.) ||
                      length(tile.centre - v.pos) < tile.radius + 292.))
-                    s.scatter(tile, v.pos, stats.quality);
+                    s.scatter(tile, v.pos, grove.detail);
             }
             if (!g.site())
                 grove.undergrowth(s, v.pos);

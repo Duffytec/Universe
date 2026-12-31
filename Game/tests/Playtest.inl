@@ -468,6 +468,44 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         auto original=std::make_unique<Game>(g);
         auto ui=std::make_unique<Display>(app.ui);
         app.ui.title=app.ui.paused=false;
+        {
+            StreetTour tour;
+            tour.select(matchPlace("Shanghai").at(0),27);
+            tour.ride=StreetTour::Drive;
+            tour.start(g);
+            g.thirdPerson=true;
+            auto oldQuality=r.stats.quality;
+            bool stream=r.streamStreets;
+            r.streamStreets=true;
+            r.stats.quality=2;
+            paint();
+            auto& s=r.scenes[0];
+            auto serial=s.urban.serial;
+            require(!s.urban.canopy.empty(),"select a planted street for tier test");
+            r.stats.quality=0;
+            paint();
+            require(s.urban.quality==2 && s.cityJob.valid() && s.urban.serial==serial,
+                    "automatic tier stalled live roads");
+            double deadline=glfwGetTime()+6.;
+            while(s.urban.quality!=0 && glfwGetTime()<deadline) paint();
+            log<<"Street tier "<<s.urban.quality<<" trees "<<s.urban.canopy.size()<<" pairs "<<s.canopySwap.pairs.size()<<"\n";
+            require(s.urban.quality==0 && s.canopySwap.since>=0. && !s.canopySwap.pairs.empty(),
+                    "tier did not publish a canopy handover");
+            int meshesSeen=0,cardsSeen=0;
+            for(int i=0;i<12;++i){
+                s.canopySwap.since=glfwGetTime()-.034*i;
+                paint();
+                for(int k=0;k<=2;++k)meshesSeen+=int(r.grove.visible[k].size());
+                cardsSeen+=int(r.grove.visible[4].size());
+            }
+            require(meshesSeen && cardsSeen,"tree representation did not reach renderer");
+            s.canopySwap.since=glfwGetTime()-1.;
+            paint();
+            require(s.canopySwap.pairs.empty() && s.urban.quality==0,"residual outgoing trees");
+            r.streamStreets=stream;
+            r.stats.quality=oldQuality;
+            log<<"Live road tier change "<<meshesSeen<<" mesh samples, "<<cardsSeen<<" canopy samples OK\n";
+        }
         g=scene(1386);
         g.body={{6.,0.,.1},0.,0.};
         g.body.pos.y=g.floorAt(g.body.pos);

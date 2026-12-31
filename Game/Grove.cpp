@@ -107,7 +107,7 @@ void Grove::undergrowth(const Scene& scene, V eye) {
     std::vector<uint8_t> contact;
     V origin = rootCentre - scene.moving.origin;
     for (const Plant& tree : scene.plants) {
-        if (tree.kind > 1.5f || tree.h < 2.f || std::abs(tree.base.y - origin.y) > 68.)
+        if (tree.kind >= 2.f || tree.h < 2.f || std::abs(tree.base.y - origin.y) > 68.)
             continue;
         double x = (tree.base.x - origin.x) * 4. + (side - 1) * .5;
         double z = (tree.base.z - origin.z) * 4. + (side - 1) * .5;
@@ -143,15 +143,15 @@ void Grove::undergrowth(const Scene& scene, V eye) {
     }
     glActiveTexture(GL_TEXTURE0);
 }
-void Grove::gather(const Landscape::Tile& tile, const View& view, V origin, int quality) {
-    const double scale = quality == 2 ? 1. : quality ? .716 : .468;
+void Grove::gather(const Landscape::Tile& tile, const View& view, V origin) {
+    const double scale = detail.level(.468, .716, 1.);
     const double radius = tile.radius + 33.;
     if ((tile.centre - view.pos).GetSquaredLength() > (radius + 2254. * scale) * (radius + 2254. * scale) ||
         !view.visible(tile.centre, radius))
         return;
     V corner = V(tile.origin.x, 0., tile.origin.z) - view.pos;
     V delta = view.pos - origin;
-    const double start = quality == 2 ? 178. : quality ? 145. : 94.;
+    const double start = detail.level(94., 145., 178.);
     for (const auto& group : tile.forest) {
         V rel = corner + V(group.x / 32., group.y, group.z / 32.);
         double d2 = rel.GetSquaredLength();
@@ -159,15 +159,13 @@ void Grove::gather(const Landscape::Tile& tile, const View& view, V origin, int 
         double min = start * (.72 + .00194 * group.phase);
         if (d2 >= max * max || d2 < min * min || !view.visible(view.pos + rel + V(0, 10., 0), 31.))
             continue;
-        // Sink through the ground, with a separate phase per stand. No
-        // random frame jitter and no transparent sorting pass in the forest.
+        // Keep the stand grounded and fade at its own stable distance.
         double fade = smooth((d2 / (min * min) - 1.) * .58) * smooth((1. - d2 / (max * max)) * 2.12);
         if (fade < .036)
             continue;
         float h = group.scale * (24.f / 181.f);
-        rel.y -= h * (1. - fade) * .91;
         stands.push_back({floats(rel + delta), h, group.dx / 127.f, group.dz / 127.f, group.tone / 255.f,
-                          float(group.kind)});
+                          float(group.kind) + float(1. - fade) * .875f});
     }
 }
 void Grove::draw(const View& view, const Scene& scene, int pass, Stats& stats, const Program& program, V center,
@@ -177,6 +175,7 @@ void Grove::draw(const View& view, const Scene& scene, int pass, Stats& stats, c
         list.clear();
     // Reflections and shadow maps sample the same silhouette at reduced
     // geometry density. A blade never enters the reflection pass.
+    const double near = !pass ? detail.level(1.18, 2.45, 4.15) : pass == 2 ? 1.85 : 1.2;
     for (auto p : field) {
         int species = int(p.kind);
         V c = scene.moving.origin + V(p.base.x, p.base.y + .5 * p.h, p.base.z);
@@ -193,38 +192,23 @@ void Grove::draw(const View& view, const Scene& scene, int pass, Stats& stats, c
             if (!view.visible(c, p.h * .87))
                 continue;
         }
-        if (species < 3) {
-            float fade = p.lost(d2);
-            if (fade >= 1.f)
-                continue;
-            p.kind = float(species) + .875f * fade;
-        }
-        double near = (pass == 0   ? (stats.quality == 2 ? 4.15
-                                      : stats.quality    ? 2.45
-                                                         : 1.18)
-                       : pass == 2 ? 1.85
-                                   : 1.2);
-        double threshold = std::clamp(near * p.h * (.91 + .18 * p.tone), 3., 43.);
-        double limit2 = threshold * threshold;
-        if (pass == 0 && species < 3) {
-            // Bit 3 marks a transient blend, the fractional part the fraction
-            // of pixels assigned to the cutout. Keep both instances at 32 B.
-            double lo = stats.quality ? .585 : .705;
-            double hi = stats.quality ? 1.17 : 1.46;
-            if (d2 >= hi * limit2) {
-                visible[4].push_back(p);
-                continue;
-            }
-            if (d2 > lo * limit2) {
-                float blend = float(smooth((d2 / limit2 - lo) / (hi - lo)));
-                p.kind = float(8 + species) + .875f * blend;
-                visible[4].push_back(p);
-            }
+        if (species >= 3) {
             visible[species].push_back(p);
             continue;
         }
-        int group = (species != 3 && d2 > limit2) ? 4 : species;
-        visible[group].push_back(p);
+        float coverage = 1.f - p.lost(d2);
+        if (coverage <= 0.f)
+            continue;
+        double threshold = std::clamp(near * p.h * (.91 + .18 * p.tone), 3., 43.);
+        float card = float(detail.card(d2 / (threshold * threshold), pass));
+        if (card > 0.f) {
+            p.kind = float(species) + .875f * (1.f - coverage * card);
+            visible[4].push_back(p);
+        }
+        if (card < 1.f) {
+            p.kind = float(species) + .875f * (1.f - coverage * (1.f - card));
+            visible[species].push_back(p);
+        }
     }
     if (!pass)
         visible[4].insert(visible[4].end(), stands.begin(), stands.end());

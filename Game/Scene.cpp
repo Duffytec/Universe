@@ -3331,14 +3331,14 @@ std::vector<uint8_t> Scene::skyline() const {
     }
     return heights;
 }
-void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
+void Scene::scatter(const Landscape::Tile& tile, V eye, const LeafDetail& detail) {
     Model m(moving);
     for (auto& item : tile.props) {
         auto p = item.p;
         double h = item.height, d = (p - eye).GetSquaredLength(), angle = item.angle;
-        double limit = (quality == 2 ? 2.64 : quality == 1 ? 1.98 : 1.3) * (23. + h * 13.);
+        double limit = detail.level(1.3, 1.98, 2.64) * (23. + h * 13.);
         if (system == 0 && (item.type == Prop::Pine || item.type == Prop::Aspen))
-            limit = std::min(limit, (quality == 2 ? 398. : quality ? 337. : 244.) * (.79 + .21 * item.tone));
+            limit = std::min(limit, detail.level(244., 337., 398.) * (.79 + .21 * item.tone));
         if (d > limit * limit)
             continue;
         if (item.type == Prop::Boulder) {
@@ -3353,22 +3353,22 @@ void Scene::scatter(const Landscape::Tile& tile, V eye, int quality) {
             plants.back().limit(limit);
         }
     }
-    if (!quality || tile.grass.empty())
+    if (detail.grade <= .001 || tile.grass.empty())
         return;
-    double radius = quality == 2 ? 22. : 13.;
-    const double limit = tile.radius + (quality == 2 ? 39. : 25.);
+    double radius = detail.level(0., 13., 22.);
+    const double bush = detail.level(0., 25., 39.);
+    const double limit = tile.radius + bush;
     if ((tile.centre - eye).GetSquaredLength() > limit * limit)
         return;
     V corner(tile.origin.x, 0., tile.origin.z);
     V rel = eye - corner, local = corner - moving.origin;
-    const double bush = quality == 2 ? 39. : 25.;
     for (auto& stem : tile.grass) {
         V p{stem.x * .001, stem.y, stem.z * .001};
         double d = (p - rel).GetSquaredLength();
         double r = stem.species() == 2 ? bush : radius;
         if (d >= r * r)
             continue;
-        float scale = stem.cm * .01f * float(1. - smooth((d / (r * r) - .42) / .58));
+        float scale = stem.cm * .01f * float(smooth(detail.grade) * (1. - smooth((d / (r * r) - .42) / .58)));
         if (scale < .048f)
             continue;
         plants.push_back({floats(p + local - Y * (.013 + scale * .065)), scale, stem.cs / 127.f,
@@ -4318,42 +4318,124 @@ struct CityBuilder {
     }
 };
 } // namespace
-void Scene::streets(V eye, int quality, bool stream) {
+void CanopySwap::begin(const std::vector<Plant>& from, V originFrom, const std::vector<Plant>& to, V originTo,
+                       double now) {
+    reset();
+    since = now;
+    origin = originTo;
+    pairs.reserve(from.size() + to.size());
+    size_t capacity = 16;
+    while (capacity < 2 * from.size())
+        capacity *= 2;
+    std::vector<int> table(capacity, -1);
+    auto slot = [&](F root) {
+        auto x = uint32_t(int(std::round(root.x * 32.f)));
+        auto z = uint32_t(int(std::round(root.z * 32.f)));
+        uint32_t h = (x * 0x9e3779b9u) ^ (z * 0x85ebca6bu);
+        return size_t(h ^ (h >> 16)) & (capacity - 1);
+    };
+    for (auto a : from) {
+        a.base += floats(originFrom - originTo);
+        auto h = slot(a.base);
+        while (table[h] != -1)
+            h = (h + 1) & (capacity - 1);
+        table[h] = int(pairs.size());
+        pairs.push_back({a, a.kind, -1.f});
+    }
+    for (auto b : to) {
+        bool kept = false;
+        for (auto h = slot(b.base); table[h] >= 0; h = (h + 1) & (capacity - 1)) {
+            auto& p = pairs[table[h]];
+            if (p.newKind >= 0.f || int(p.oldKind) != int(b.kind) || std::abs(p.tree.h - b.h) > .01f ||
+                (b.base - p.tree.base).GetSquaredLength() > .0001f)
+                continue;
+            p.tree = b;
+            p.newKind = b.kind;
+            kept = true;
+            break;
+        }
+        if (!kept)
+            pairs.push_back({b, -1.f, b.kind});
+    }
+}
+bool CanopySwap::append(std::vector<Plant>& out, V eye, V shift, double now) {
+    if (since < 0.)
+        return false;
+    if (now < since || now >= since + duration) {
+        reset();
+        return false;
+    }
+    float t = float(smooth((now - since) / duration));
+    out.reserve(out.size() + pairs.size());
+    F delta = floats(origin - shift);
+    for (auto& c : pairs) {
+        Plant p = c.tree;
+        p.base += delta;
+        V d = shift - eye + V(p.base.x, p.base.y + p.h * .5, p.base.z);
+        auto fade = [&](float code) {
+            if (code < 0.f)
+                return 1.f;
+            auto q = p;
+            q.kind = code;
+            return q.lost(d.GetSquaredLength());
+        };
+        float lost = fade(c.oldKind) * (1.f - t) + fade(c.newKind) * t;
+        if (lost >= 1.f)
+            continue;
+        p.dissolve(lost);
+        out.push_back(p);
+    }
+    return true;
+}
+void Scene::streets(V eye, int quality, bool stream, double now) {
     constexpr double step = 34., advance = 29., lag = 62.;
     const V shift = moving.origin;
     auto distance = [&](const Urban& c) { return (eye - c.centre).GetSquaredLength(); };
-    if (distance(urban) > step * step && cityJob.valid() &&
+    const bool live = stream && now >= 0.;
+    if (live && canopySwap.since >= 0. && now < canopySwap.since + CanopySwap::duration &&
+        distance(urban) < lag * lag)
+        quality = urban.quality;
+    auto retiering = [&] { return live && urban.quality >= 0 && urban.quality != quality; };
+    if ((distance(urban) > step * step || retiering()) && cityJob.valid() &&
         cityJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         cityJob.get();
         // An abrupt change of direction, quality, teleport, or rebase
         // can make a finished job obsolete. Never replace newer geometry.
         if (planned->serial == urban.serial && planned->quality == quality &&
-            distance(*planned) < step * step && distance(*planned) < distance(urban)) {
+            distance(*planned) < step * step && (retiering() || distance(*planned) < distance(urban))) {
+            if (retiering())
+                canopySwap.begin(urban.canopy, urban.origin, planned->canopy, planned->origin, now);
             std::swap(*planned, urban);
             ++urban.serial;
         }
     }
     const auto d2 = distance(urban);
-    if (urban.quality != quality || d2 > lag * lag ||
+    if ((urban.quality != quality && !retiering()) || d2 > lag * lag ||
         (!stream && (d2 > step * step || urban.origin != shift))) {
         // First view and discontinuous moves must be complete immediately.
+        canopySwap.reset();
         CityBuilder::assemble(urban, eye, shift, quality);
         ++urban.serial;
     } else {
         if (urban.origin != shift)
             CityBuilder::rebase(urban, shift);
-        if (stream && d2 > advance * advance && !cityJob.valid()) {
+        if (stream && (d2 > advance * advance || retiering()) && !cityJob.valid()) {
             if (!planned)
                 planned = std::make_unique<Urban>();
             planned->serial = urban.serial;
             auto* destination = planned.get();
-            V focus = d2 > step * step ? eye : urban.centre + (eye - urban.centre) * (step / std::sqrt(d2));
+            V focus = retiering() || d2 > step * step
+                          ? eye
+                          : urban.centre + (eye - urban.centre) * (step / std::sqrt(d2));
             cityJob = std::async(std::launch::async, [destination, focus, shift, quality] {
                 CityBuilder::assemble(*destination, focus, shift, quality);
             });
         }
     }
-    plants.insert(plants.end(), urban.canopy.begin(), urban.canopy.end());
+    if (!live)
+        canopySwap.reset();
+    if (!canopySwap.append(plants, eye, shift, now))
+        plants.insert(plants.end(), urban.canopy.begin(), urban.canopy.end());
 }
 
 void Scene::showBays(const Fleet& fleet) {

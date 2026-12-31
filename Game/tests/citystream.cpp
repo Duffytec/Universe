@@ -1028,10 +1028,102 @@ void await(Scene& s) {
     require(s.cityJob.valid() && s.cityJob.wait_for(std::chrono::seconds(8)) == std::future_status::ready,
             "worker did not finish");
 }
+void qualityChange() {
+    int transitions = 0, steps = 0, matched = 0;
+    double worst = 0., publish = 0., blend = 0.;
+    for (const char* name : {"Shanghai", "Paris", "Nairobi", "New York"}) {
+        StreetTour tour;
+        tour.select(matchPlace(name).front(), 27);
+        tour.ride = StreetTour::Drive;
+        Game g;
+        tour.start(g);
+        auto eye = g.car.pos + V(0., 2., 0.);
+        Scene s;
+        s.moving.origin = shift(eye);
+        auto frame = [&](int grade, double time) {
+            s.plants.clear();
+            auto start = std::chrono::steady_clock::now();
+            s.streets(eye, grade, true, time);
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        };
+        auto weight = [&](const std::vector<Plant>& trees) {
+            double sum = 0.;
+            for (auto p : trees) {
+                auto offset = s.moving.origin - eye + V(p.base.x, p.base.y + .5 * p.h, p.base.z);
+                double weight = 1. - p.lost(offset.GetSquaredLength());
+                require(weight >= -.0001 && weight < 1.0001, "tree coverage");
+                sum += weight;
+            }
+            return sum;
+        };
+        frame(2, 0.);
+        for (int q : {0, 1, 2}) {
+            double start = transitions + 1.;
+            double old = weight(s.urban.canopy);
+            auto serial = s.urban.serial;
+            frame(q, start - .01);
+            require(s.urban.serial == serial && s.urban.quality != q && s.cityJob.valid(),
+                    "tier rebuilt on render thread");
+            await(s);
+            publish = std::max(publish, frame(q, start));
+            require(s.urban.quality == q && s.urban.serial > serial, "completed tier not consumed");
+            double next = weight(s.urban.canopy);
+            for (auto p : s.canopySwap.pairs)
+                matched += p.newKind >= 0.f && p.oldKind >= 0.f;
+            for (int k = 0; k <= 36; ++k) {
+                double t = k / 60.;
+                blend = std::max(blend, frame(q, start + t));
+                double projected = old + (next - old) * smooth(t / CanopySwap::duration);
+                double error = std::abs(projected - weight(s.plants));
+                worst = std::max(worst, error);
+                require(error < .006, "changed coverage while switching quality");
+                ++steps;
+            }
+            require(s.canopySwap.pairs.empty() && !s.cityJob.valid(), "idle transition");
+            ++transitions;
+        }
+    }
+    require(matched > 250, "insufficient shared canopy");
+    LeafDetail foliage;
+    foliage.begin(2, 0., 0., true);
+    double prev = 0., peak = 0.;
+    for (int i = 1; i <= 128; ++i) {
+        foliage.begin(0, 48., i / 60., true);
+        double extent = foliage.level(1.18, 2.45, 4.15) * 10.;
+        double opacity = foliage.card(18. * 18. / (extent * extent), 0);
+        require(opacity >= prev - 1e-7, "reversed mesh handoff");
+        peak = std::max(peak, opacity - prev);
+        prev = opacity;
+    }
+    require(prev == 1. && peak < .16, "one frame detail jump");
+    foliage.begin(0, 48., 4., false);
+    auto band = [&] {
+        double lower = 0., upper = 0.;
+        for (int i = 0; i <= 2000; ++i) {
+            double distance = .001 * i;
+            double edge = foliage.card(distance * distance, 0);
+            if (edge == 0.)
+                lower = distance;
+            if (edge < 1.)
+                upper = distance;
+        }
+        return (upper - lower) * 11.8;
+    };
+    double fast = band();
+    require(fast > 8., "abrupt roadside transition");
+    double ordinary = (sqrt(1.46) - sqrt(.705)) * 11.8;
+    std::cout << transitions << " city quality changes, " << matched << " matching trees, " << steps
+              << " frame checks, coverage error " << worst << ", peak mesh change " << peak
+              << ", time (ms) publish " << publish << " blend " << blend << ", 10m tree at 48m/s (60fps) "
+              << ordinary * 60. / 48. << " to " << fast * 60. / 48. << " frames\n";
+}
 } // namespace
 int main(int argc, char** argv) {
     loadLunarStates(argc > 1 ? argv[1] : "Game/data");
     loadRelief(argc > 1 ? argv[1] : "Game/data");
+    qualityChange();
+    if (argc > 2 && std::string(argv[2]) == "--trees")
+        return 0;
     checkCanopy();
     checkSight();
     checkStreetGlow();

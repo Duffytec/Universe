@@ -26,14 +26,16 @@ flat out vec2 parallax;
 vec4 combine(vec4 a,vec4 b){return vec4(min(a.xy,b.xy),max(a.zw,b.zw));}
 void main(){
     vec3 x=vec3(orient.x,0,orient.y),y=vec3(0,1,0),z=vec3(-orient.y,0,orient.x);
-    bool pair=orient.w>=8.;
-    float kind=pair?floor(orient.w)-8.:(orient.w<3.?floor(orient.w):orient.w);
+    bool grass=orient.w>=3.&&orient.w<4.;
+    float kind=grass?orient.w:floor(orient.w);
     variety=vec2(orient.z,kind);
     shift=vec4(0.);
     zenith=vec4(0.);
     parallax=vec2(0.);
-    if(pair)shift.w=fract(orient.w)*(8./7.);
-    else if(sliced!=0)shift.w=kind<3.?1.-fract(orient.w)*(8./7.):1.;
+    // Opposite ends of the same ordered mask select the mesh and
+    // canopy. Leave the middle empty while a plant fades out of range.
+    float hidden=grass?0.:fract(orient.w)*(8./7.);
+    shift.w=sliced!=0?1.-hidden:hidden;
     float h=root.w;
     vec3 base=root.xyz;
     float spread=((site==0||site==3)&&kind<1.5)?.827+.355*fract(orient.z*133.7):1.;
