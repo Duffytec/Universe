@@ -9,6 +9,7 @@
 #include "World.h"
 #include <fstream>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 
@@ -192,8 +193,8 @@ Region cell(int i, int j) {
         bool full = false;
         Region region{};
     };
-    thread_local std::array<Cell, 256> cache;
-    auto& c = cache[(i & 15) + 16 * (j & 15)];
+    thread_local auto cache = std::make_unique<std::array<Cell, 256>>();
+    auto& c = (*cache)[(i & 15) + 16 * (j & 15)];
     if (!c.full || c.x != i || c.z != j) {
         Geo p = geography({i * 2048., 0., j * 2048.});
         constexpr double step = pi / (180. * 12.);

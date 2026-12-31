@@ -19,6 +19,7 @@
 #include "Promenade.h"
 #include "Landscape.h"
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <unordered_map>
@@ -540,8 +541,10 @@ struct Slot {
 // Neighbours only need one another's original footprint and centre.
 // Separate proposal and growth to avoid either recursion or load-order effects.
 Slot& seedTown(int i, int j) {
-    thread_local std::array<Slot, 256> cache;
-    auto& q = cache[(i & 15) + 16 * (j & 15)];
+    // A whole 116 KiB neighbourhood in static TLS would be copied
+    // into every new thread, including audio, UI and driver workers.
+    thread_local auto cache = std::make_unique<std::array<Slot, 256>>();
+    auto& q = (*cache)[(i & 15) + 16 * (j & 15)];
     bool loaded = !index.places.empty();
     if (q.i != i || q.j != j || q.loaded != loaded) {
         q = {i, j, loaded, false, propose(i, j)};
@@ -947,8 +950,8 @@ template <bool cache = true> bool permitted(const Town& a, const Town& b, const 
         int x = empty, y = empty, u = empty, v = empty;
         bool loaded = false, ok = false;
     };
-    thread_local std::array<Memo, 1024> tests;
-    auto& m = tests[(a.seed + (b.seed >> 10)) & 1023];
+    thread_local auto tests = std::make_unique<std::array<Memo, 1024>>();
+    auto& m = (*tests)[(a.seed + (b.seed >> 10)) & 1023];
     bool loaded = !index.places.empty();
     if (cache && m.loaded == loaded && m.x == a.i && m.y == a.j && m.u == b.i && m.v == b.j)
         return m.ok;

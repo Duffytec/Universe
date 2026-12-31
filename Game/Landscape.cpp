@@ -5,6 +5,7 @@
 #include "World.h"
 #include <chrono>
 #include <climits>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 #include <thread>
@@ -424,7 +425,8 @@ bool fieldObstacle(V p, double r) {
         std::array<Cell, side * side> cells;
         bool loaded = false;
     };
-    thread_local Window window;
+    thread_local auto storage = std::make_unique<Window>();
+    auto& window = *storage;
     if (!window.loaded) {
         int w, h;
         if (elevationData(w, h)) {

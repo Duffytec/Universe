@@ -2,6 +2,7 @@
 #include "Landscape.h"
 #include "Promenade.h"
 #include "RangeDeck.h"
+#include <memory>
 namespace tide {
 namespace {
 double hash(int x, int z) {
@@ -183,7 +184,8 @@ double sampledHeight(int site, double x, double z, bool bed) {
         return Esplanade::height(x, z);
     if (!(std::abs(x) < 6.e7 && std::abs(z) < 6.e7) || site < 0 || site > 4)
         return knot(site, x, z, bed);
-    thread_local ContactGrid cache;
+    thread_local auto storage = std::make_unique<ContactGrid>();
+    auto& cache = *storage;
     if (!cache.loaded) {
         int w, h;
         if (elevationData(w, h)) {
