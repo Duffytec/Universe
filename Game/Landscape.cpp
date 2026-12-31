@@ -574,8 +574,27 @@ Landscape::Pixels Landscape::build(Tile& tile, int site) {
                          region.urban > .21 ? pack(region.urban) : int8_t(-pack(cover))};
                 continue;
             }
-            if (site)
+            if (site) {
+                if ((site == 2 || site == 3) && step < 64 && ((i | j) & 1) == 0) {
+                    // A matching normal on the parent grid prevents a row
+                    // of triangular dark/light seams as the rings collapse.
+                    // Reuse all samples except the 36 outer neighbours.
+                    auto knotAt = [&](int a, int b) {
+                        if (a >= 0 && a <= edge && b >= 0 && b <= edge)
+                            return height[(b + 1) * stride + a + 1];
+                        return float(surfaceHeight(site, x + a * step, z + b * step));
+                    };
+                    double dx = knotAt(i - 2, j) - knotAt(i + 2, j);
+                    double dz = knotAt(i, j - 2) - knotAt(i, j + 2);
+                    double inv = 2047. / (std::abs(dx) + 4. * step + std::abs(dz));
+                    // Octahedral upper hemisphere. A float carries the
+                    // exact 24-bit integer, with no extra atlas or transfer.
+                    int ox = int(std::round(dx * inv)) + 2048;
+                    int oz = int(std::round(dz * inv)) + 2048;
+                    data[cell].normal.y = float(ox + 4096 * oz);
+                }
                 continue;
+            }
             data[cell].normal.y = stripe;
             if (h > 1.6f && field[2] < -22 && n.y > .486f) {
                 double u = x + i * step, v = z + j * step;

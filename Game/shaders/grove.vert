@@ -36,7 +36,7 @@ void main(){
     else if(sliced!=0)shift.w=kind<3.?1.-fract(orient.w)*(8./7.):1.;
     float h=root.w;
     vec3 base=root.xyz;
-    float spread=(site==0&&kind<1.5)?.827+.355*fract(orient.z*133.7):1.;
+    float spread=((site==0||site==3)&&kind<1.5)?.827+.355*fract(orient.z*133.7):1.;
     if(sliced!=0) {
         bool stand=kind>3.5;
         vec3 centre=base+y*h*(stand?.45:.5);
@@ -127,7 +127,8 @@ void main(){
     if(pass==2){gl_Position=vec4(sh,1);return;}
     // The footprint varies over hundreds of metres. Sample at each
     // cluster's root to keep swaying leaves and their impostors coherent.
-    obscured=site==0?shadowCloud(base-eye,sun):0.;
+    obscured=site==0?shadowCloud(base-eye,sun):
+             site==3?clamp((P.y-base.y)/max(h,.01),0.,1.):0.;
     vec3 p=P;
     if(pass==1)p.y=2.*seaLevel-p.y;
     vec3 c=transpose(camera)*(p-eye);

@@ -97,8 +97,15 @@ void main(){
         color*=mix(vec3(.625,.784,.914),vec3(1.037,1.039,1.013),smoothstep(.09,.9,tone));
     }
     if(site==3&&!bark){
-        float dust=smoothstep(.29,.75,n.y+.28*(tone-.5));
-        color=mix(color,vec3(.68,.785,.905)*(.37+.626*ao),dust);
+        // Snow catches the bright outer needles as well as upward
+        // facing twigs. Apply the same exposure to the canopy impostor.
+        float sunward=dot(sampleColor.rgb,vec3(.24,.66,.1));
+        float tip=smoothstep(.1,.725,obscured);
+        float shelf=smoothstep(.132,.541,sunward+.093*(tip-.5)+.09*(tone-.5));
+        float face=sliced!=0?.34+.34*tip:smoothstep(-.14,.81,n.y);
+        float dust=clamp(shelf*.67+face*.54-.18+.094*tip,0.,.912);
+        color=mix(color*vec3(.624,.763,.77),vec3(.613,.688,.757)*(.37+.578*ao),dust);
+        vis=mix(vis,vis*.91,.28*tip);
     }
     if(variety.y>2.5){
         // A dark leaf base and lighter narrow tips anchor clusters in the soil.
@@ -123,6 +130,13 @@ void main(){
         float warm=smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y));
         haze=groundAir(ray,sun,day,warm);
         fog=groundMist(d,P.y);
+    }
+    if(site==3){
+        float peak=max(max(lit.r,lit.g),lit.b);
+        float excess=max(0.,peak-.59);
+        lit*=1.-excess*excess/((excess+.312)*max(peak,.001));
+        haze=mix(vec3(.027,.062,.124),vec3(.574,.689,.838),day);
+        fog=1.-exp(-d*.00103);
     }
     pixel=vec4(mix(lit,haze,fog),1.);
 }

@@ -11,6 +11,10 @@ uniform sampler2D elevation,roads;
 out vec4 paving;
 out float canopyCover;
 uniform float spacing;
+vec3 valleyParent(float code){
+    vec2 q=(vec2(mod(code,4096.),floor(code/4096.))-2048.)*(1./2047.);
+    return normalize(vec3(q.x,max(.0001,1.-abs(q.x)-abs(q.y)),q.y));
+}
 #else
 layout(location=0) in vec3 local;
 layout(location=1) in vec3 normal;
@@ -57,9 +61,14 @@ void main(){
         float radius=max(delta.x,delta.y)/(16.*patchOrigin.z);
         float start=patchOrigin.z>=64. ? 2.41:2.64;
         float morph=smoothstep(start,patchOrigin.z>=64. ? 3.:3.2,radius);
+        bool slopePair=(world==2||world==3)&&patchOrigin.z<64.&&pass!=2;
+        if(slopePair)terrain.z=sqrt(max(.000001,1.-dot(terrain.yw,terrain.yw)));
         if(morph>0. && patchOrigin.z<(world==0?512.:64.)){
             ivec2 offset=(ivec2(gridPoint)&ivec2(1))*ivec2(1,-1);
-            vec4 coarse=(texelFetch(elevation,coord+offset,0)+texelFetch(elevation,coord-offset,0))*.5;
+            vec4 a=texelFetch(elevation,coord+offset,0);
+            vec4 b=texelFetch(elevation,coord-offset,0);
+            vec4 coarse=(a+b)*.5;
+            if(slopePair)coarse.yzw=(valleyParent(a.z)+valleyParent(b.z))*.5;
             terrain=mix(terrain,coarse,morph);
             if(pass!=2&&world==0)
                 paving=mix(paving,(texelFetch(roads,coord+offset,0)+texelFetch(roads,coord-offset,0))*.5,morph);

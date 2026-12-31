@@ -67,6 +67,8 @@ class Landscape {
         // Detailed rings use positive Y for canopy cover and negative Y
         // for the country road stripe phase. Reconstruct up from X and Z.
         // The transition ring at 64 m uses it for the coarser altitude.
+        // Alpine / red pages below 64 m store the parent normal at
+        // even knots here. Y is reconstructed from XZ for shading.
         F normal;
     };
     struct Pixels : std::array<Height, samples * samples> {

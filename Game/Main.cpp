@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1677;
+constexpr int lastScene = 1681;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -211,6 +211,11 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1678 && n <= 1681) {
+        g = scene(n == 1678 ? 481 : n == 1679 ? 480 : n == 1680 ? 1661 : 479);
+        g.earth = g.proper = n == 1678 ? 94650. : n == 1679 ? 107500. : n == 1680 ? 93000. : 51600.;
+        return g;
+    }
     if (n >= 1668 && n <= 1677) {
         int k = (n - 1668) % 5;
         g = scene(1638 + k);

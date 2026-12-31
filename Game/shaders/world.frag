@@ -1128,23 +1128,53 @@ void main(){
                     ndl=max(dot(n,sun),0.);ref=reflect(ray,n);
                 }
             }
-            if(world==3){
+            // On level runs the substrate is fully occluded. Avoid the
+            // dependent rock samples on the largest part of the frame.
+            if(world==3&&n.y>=.95)snow=1.;
+            else if(world==3){
+                // Broad, wind-facing ribs remain visible beyond the point
+                // where the millimetre-scale normal map has mip-filtered out.
+                float distant=smoothstep(138.,691.,dist);
                 float striae=texture(noiseMap,vec2(rock.x*.013-rock.y*.021,P.y*.016+rock.y*.007)+.052*bands).g;
-                float fracture=texture(noiseMap,vec2(rock.x*.029+rock.y*.042,P.y*.166+rock.y*.012)+.078*striae).g;
+                float fracture=texture(noiseMap,vec2(rock.x*.029+rock.y*.042,P.y*.166+rock.y*.012)+.055*bands).g;
                 striae=mix(striae,fracture,.35);
+                float ribs=.6*(striae-.5)+.4*(bands-.5);
+                snow=mix(snow,smoothstep(.371,.834,n.y+.465*ribs+.233*(fine-.5)),distant);
                 base=mix(vec3(.097,.11,.145),vec3(.483,.453,.419),.42*bands+.35*fine+.23*striae);
                 base*=.43+.69*striae+.16*fine;
+                // Wind-scoured rock faces. The slope and noise are shared
+                // with snow deposition so edges follow the strata.
+                float ridge=1.-smoothstep(.58,.916,n.y);
+                snow*=1.-ridge*smoothstep(.478,.745,.37*bands+.26*fine+.37*fracture);
+                snow=mix(snow,1.,smoothstep(.872,.95,n.y));
+                if(snow<.995&&dist<221.){
+                    vec2 xz=rock*mat2(.781,.624,-.624,.781);
+                    vec2 seam=mix(vec2(xz.y,-P.y),vec2(xz.x,P.y),smoothstep(-.56,.64,n.x*n.z*2.));
+                    vec2 slant=(seam+coord*.32)*vec2(.144,.426);
+                    vec2 grit=texture(soilSlope,vec3(slant,2.)).rg-.5;
+                    float weight=(1.-snow)*(1.-smoothstep(121.,221.,dist));
+                    vec3 normal=vec3(grit.x,grit.y,grit.x*.69);
+                    n=normalize(n+(normal-n*dot(n,normal))*weight*1.34);
+                    base*=1.+weight*(.54*grit.x+.27*grit.y);
+                    ndl=max(dot(n,sun),0.);ref=reflect(ray,n);
+                }
             }
             if(snow>.008){
                 vec4 pack=texture(snowMap,coord*.18);
-                vec4 nearG=texture(snowMap,vec2(coord.y,-coord.x)*.65);
+                // Wind-carved ridges and close grain share a pair of
+                // filtered samples. No separate micro-normal texture.
+                vec2 wind=(coord*mat2(.862,.507,-.507,.862))*vec2(.051,.191);
+                vec4 nearG=texture(snowMap,world==3?wind:vec2(coord.y,-coord.x)*.65);
                 float e=1.-smoothstep(13.,64.,dist);
-                vec2 relief=(pack.xy-.5)*1.55+vec2(-nearG.y+.5,nearG.x-.5)*e;
+                vec2 relief=(pack.xy-.5)*1.55;
+                if(world==3)relief+=mat2(.862,.507,-.507,.862)*(nearG.xy-.5)*1.31;
+                else relief+=vec2(-nearG.y+.5,nearG.x-.5)*e;
                 n=normalize(n+vec3(relief.x,0.,relief.y)*(.71*snow));
                 ndl=max(dot(n,sun),0.);ref=reflect(ray,n);
                 float grain=mix(pack.z,nearG.z,.35*e);
                 vec3 ice=vec3(.965,1.,1.06)*(grain*.99+.082);
                 if(world==2)ice=ice*vec3(.96,1.43,1.70);
+                if(world==3)ice*=vec3(1.037,1.015,.982)*(.887+.132*bands+.109*fine);
                 base=mix(base,ice,snow);spec=mix(spec,.039+.15*(1.-pack.a),snow);
                 shine=27.+38.*(1.-pack.a);
             }
@@ -1170,6 +1200,7 @@ void main(){
                 ndl=max(dot(n,sun),0.);
                 ref=reflect(ray,n);
                 float cut=clamp(z*1.4,0.,1.)*fade;
+                if(world==3||world==2)cut*=.61;
                 base*=mix(vec3(1.),vec3(.41,.59,.772),cut)+vec3(max(0.,-z)*.66*fade);
                 spec+=.184*cut;shine+=43.*cut;
                 vis*=1.-.51*cut;
@@ -1262,6 +1293,13 @@ void main(){
     }
     if(world==0&&kind==15)result*=.935-.103*smoothstep(.73,1.,max(result.r,result.g));
     result+=light+vis*key*spec*pow(max(0.,dot(sun,ref)),shine)*(terra?smoothstep(.0,.18,sun.y):1.);
+    if(world==3 && (kind==7 || kind==12 || kind==11)){
+        // Preserve powder relief on sun-facing slopes. Compress the peak
+        // before the colour attachment and leave headroom for post contrast.
+        float peak=max(max(result.r,result.g),result.b);
+        float excess=max(0.,peak-.713);
+        result*=1.-excess*excess/((excess+.281)*max(peak,.001));
+    }
     if(footprints>0 && dist<44. && n.y>.48 && (kind==62 || kind==61 || kind==45 || kind==15 || kind==4 || kind==5 || kind==19 || kind==12 || kind==7)){
         float ao=0.;
         for (int k=0;k<footprints;k++) {

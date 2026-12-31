@@ -11,7 +11,7 @@ struct Scenery {
     struct Fir {
         V p;
         double height, angle;
-        std::array<float, 8> widths;
+        float tone;
     };
     std::vector<Rock> rock;
     std::vector<Fir> fir;

@@ -23,6 +23,39 @@ int main(int argc, char** argv) {
         double h = surfaceHeight(3, x, z) + valleyDatum();
         TEST(fabs(h - surfaceHeight(0, origin.x + x, origin.z + z)) < 1.e-5);
     }
+    int parentKnots = 0;
+    double worstNormal = 0.;
+    for (int site : {2, 3})
+        for (int step = 2; step <= 32; step *= 2)
+            for (int side : {-1, 1}) {
+                Landscape::Tile large, small;
+                large.origin = {-32 * step * side, -32 * step, 2 * step};
+                auto parent = Landscape::build(large, site);
+                for (int face = 0; face < 4; ++face) {
+                    int tx = 8 * (face & 1), tz = 8 * (face >> 1);
+                    small.origin = {large.origin.x + 2 * step * tx, large.origin.z + 2 * step * tz, step};
+                    auto child = Landscape::build(small, site);
+                    for (int i = 0; i <= 16; i += 2)
+                        for (int j = 0; j <= 16; j += 2) {
+                            auto& v = child[i + 17 * j];
+                            auto& p = parent[tx + i / 2 + 17 * (tz + j / 2)];
+                            TEST(v.y == p.y);
+                            int code = int(v.normal.y);
+                            TEST(code > 0 && code < (1 << 24));
+                            double dx = ((code % 4096) - 2048) / 2047.;
+                            double dz = ((code / 4096) - 2048) / 2047.;
+                            auto expected = unit({p.normal.x,
+                                                  sqrt(std::max(.000001, 1. - double(p.normal.x) * p.normal.x -
+                                                                             double(p.normal.z) * p.normal.z)),
+                                                  p.normal.z});
+                            auto actual = unit({dx, std::max(.0001, 1. - fabs(dx) - fabs(dz)), dz});
+                            worstNormal = std::max(worstNormal, length(actual - expected));
+                            ++parentKnots;
+                        }
+                }
+            }
+    TEST(worstNormal < .0015);
+    std::cout << parentKnots << " parent slope knots; max error " << worstNormal << "\n";
     // Force an asynchronous ring on one planet and move to the same x,z
     // on another planet before the worker is ready. Check the uploaded bytes.
     Landscape land;

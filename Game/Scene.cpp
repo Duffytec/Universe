@@ -3011,6 +3011,7 @@ void craft(Model& m, int stage) {
 } // namespace
 void Scene::build(int id) {
     system = id;
+    avenue.clear();
     staticObjects.clear();
     chunks.clear();
     bounds.clear();
@@ -3019,7 +3020,6 @@ void Scene::build(int id) {
     Random rng{0x2134859u};
     if (!system) {
         m.box({59.5, -2.1, -10}, {133, 4.2, 201}, V(.532, .523, .497), PavementSlab);
-        avenue.clear();
         boulevard(m);
         for (int j = 0; j < 12; j++) {
             auto lot = harbourLot(j);
@@ -3261,17 +3261,11 @@ void Scene::build(int id) {
         const auto& scenery = siteScenery(system);
         for (auto& b : scenery.rock)
             m.box(b.p, b.size, b.color, Rock, Stone, b.angle);
-        for (auto& t : scenery.fir) {
-            Model tree(all, t.p);
-            double h = t.height;
-            tree.rod(-Y * .7, Y * h * .87, h * .021, ink, Bark);
-            for (int level = 0; level < 8; ++level) {
-                double radius = t.widths[level];
-                V root = Y * h * (.274 + level * .092);
-                tree.box(root, {radius * 2., h * (.313 - .012 * level), 1.93 * radius}, V(.036, .13, .136),
-                         Leaves, Fir, t.angle + level * 2.43);
-            }
-        }
+        // The base valley and streamed slopes now share the same mesh,
+        // directional canopy and fade distance. Bake the transforms once.
+        for (const auto& t : scenery.fir)
+            avenue.push_back({floats(t.p - Y * (.032 * t.height)), float(t.height), float(cos(t.angle)),
+                              float(sin(t.angle)), t.tone, 0.f});
     }
     // One spatial index per immutable scene. Small features disappear before whole blocks.
     using Key = std::tuple<int, int, int, int>;
@@ -4690,6 +4684,12 @@ void Scene::update(const Game& g, bool exterior) {
                 walker(robot, unit, range);
             }
         }
+    if (system == 3 && std::abs(eye.x) < 520. && std::abs(eye.z) < 540.) {
+        for (const auto& tree : avenue) {
+            plants.push_back(tree);
+            plants.back().limit(367.);
+        }
+    }
     if (!system && flat(eye, initial) < 600.) {
         for (const auto& p : avenue)
             if (std::abs(eye.x - p.base.x) < 329. && std::abs(eye.z - p.base.z) < 329.) {
@@ -5285,19 +5285,6 @@ std::array<std::vector<Vertex>, Count> meshes() {
                         out[k].push_back(vertex);
                     }
                 }
-        } else if (k == Fir) {
-            // Low-poly sprays: stagger long and short branch tips around each
-            // whorl. Snow settles on the top-facing triangles only.
-            auto tip = [](int i) {
-                i %= 24;
-                double w = i % 2 ? .27 + .019 * sin(3. * i) : .455 + .041 * sin(13. * i);
-                return right(i * pi / 12.) * w - Y * (.18 + .046 * cos(i * 9.) + (i % 2 ? 0. : .094));
-            };
-            for (int j = 0; j < 24; ++j) {
-                V a = tip(j), b = tip(j + 1);
-                tri(a, b, Y * .49);
-                tri(b, a, -Y * .42);
-            }
         } else {
             for (int j = 0; j < 10; j++) {
                 V a = right(j * pi / 5) * .5, b = right((j + 1) * pi / 5) * .5;
@@ -5308,9 +5295,17 @@ std::array<std::vector<Vertex>, Count> meshes() {
                 } else {
                     V c = a * (.6 + .22 * sin(14 * j)) + Y * (.28 + .08 * cos(j * 4));
                     V d = b * (.6 + .22 * sin(14 * ((j + 1) % 10))) + Y * (.28 + .08 * cos(((j + 1) % 10) * 4));
+                    size_t first = out[k].size();
                     quad(a - Y * .14, b - Y * .14, d, c);
                     tri(c, d, Y * .5 + X * .12);
                     tri(a - Y * .14, b - Y * .14, -Y * .5);
+                    // Partially worn edges, preserving the original 40
+                    // triangles, visual silhouette and collision volume.
+                    for (; first < out[k].size(); ++first) {
+                        auto& v = out[k][first];
+                        V radial = unit({v.p.x, v.p.y, v.p.z});
+                        v.n = floats(unit(radial * .57 + V(v.n.x, v.n.y, v.n.z) * .43));
+                    }
                 }
             }
         }

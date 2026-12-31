@@ -66,7 +66,6 @@ enum Shape {
     Bevel,
     Tube,
     Stone,
-    Fir,
     Gore,
     Ball,
     Gable,

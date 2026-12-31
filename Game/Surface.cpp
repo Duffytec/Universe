@@ -42,7 +42,18 @@ double massif(double x, double z, double d) {
         double ribs = std::abs(noise(x * .039 - .016 * z + .54 * relief, z * .035 + .017 * x + .26 * coarse));
         double grains = noise(.092 * x, .094 * z);
         double cut = std::abs(noise(.014 * x + .001 * z + .35 * coarse, z * .009 + .31 * basin));
-        double edge = std::min(1060., across + std::max({z - 135., -z - 3550., 0.}));
+        double end = std::max({z - 135., -z - 3550., 0.});
+        double edge = across + end;
+        // Below the run-out, round the catchment into a glacial bowl.
+        // A diamond-shaped rim aliases against the coarse ring diagonals.
+        // The marked piste and the station keep their contact profile.
+        if (z > 135.) {
+            double blend = smooth((z - 135.) / 220.);
+            double bank = lateral + (128. * basin + 38. * coarse) * blend;
+            double basinEdge = sqrt(bank * bank + end * end);
+            edge += blend * (basinEdge * (1. + .142 * basin + .061 * coarse) - edge);
+        }
+        edge = std::min(1060., edge);
         double rise = .436 * edge + smooth((edge - 85.) / 542.) *
                                         (241. * ridge * ridge + 86. * basin + 32. * coarse - 19.1 * cut);
         double roughness = smooth((edge - 18.) / 85.);
@@ -227,10 +238,12 @@ Scenery::Scenery(int site) {
             if (std::abs(p.x) < 25. || p.y > 39.)
                 continue;
             double h = rng.range(3., 11.);
-            Fir tree{p, h, i * .37, {}};
-            for (int level = 0; level < 8; ++level)
-                tree.widths[level] = float(h * (.18 - .0208 * level) * rng.range(.88, 1.11));
-            fir.push_back(tree);
+            // Keep the old procedural sequence so tree trunks and their
+            // colliders remain at the same positions in saved games.
+            float tone = float(rng.next());
+            for (int k = 1; k < 8; ++k)
+                rng.next();
+            fir.push_back({p, h, i * .37, tone});
             block(p, h * .021, h * .021, h, 0., true);
         }
     }
