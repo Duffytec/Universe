@@ -395,7 +395,7 @@ void Game::say(const char* s) {
     toastTime = 3.25;
 }
 double Game::ratio() const {
-    auto gravity = [](int id) { return id == 1 ? 1. / sqrt(1. - 3. / orbitM) : 1.; };
+    auto gravity = [](int id) { return id == 1 ? nightRatio : 1.; };
     if (transit()) {
         double s = smooth(pathPhase());
         return gravity(system) * (1. - s) + gravity(destination()) * s;

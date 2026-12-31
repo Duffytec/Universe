@@ -10,22 +10,52 @@ V boost(V v, V b) {
 V momentum(V v) {
     return v * gammaOf(length(v) / c);
 }
-struct Radial {
-    double r, dr, phi, t;
-    Radial add(Radial step, double h) const {
-        return {r + step.r * h, dr + step.dr * h, phi + step.phi * h, t + step.t * h};
+V axial(V p) {
+    return {p.z, 0., -p.x};
+}
+// Canonical embedding x = r n(theta,phi). The three momenta are conjugate
+// to x, not the coordinate velocity. Lz=(Y cross x).p and
+// p_theta² + Lz²/sin²(theta) = |x cross p|² make the poles regular.
+struct PhasePoint {
+    V x, p;
+    double t;
+    PhasePoint add(const PhasePoint& rate, double h) const {
+        return {x + rate.x * h, p + rate.p * h, t + rate.t * h};
     }
 };
 } // namespace
-EchoObserver::EchoObserver(V position) {
-    double r = length(position);
-    radius = std::max(2.05, r / massKm);
-    normal = r > 1. ? position / r : V(1., 0., 0.);
-    lapse = sqrt(1. - 2. / radius);
-    // The reference congruence rotates at the equatorial Kepler rate.
-    // Angular speed is continuous across the poles. The label "circular"
-    // describes the reference speed, not an active flight controller.
-    spin = V(normal.z, 0., -normal.x) / sqrt(std::max(minOrbit, radius) - 2.);
+EchoObserver::EchoObserver(V position, double angularMomentum) : a(angularMomentum) {
+    double distance = length(position);
+    radius = std::max(2.05, distance / massKm);
+    normal = distance > 1. ? position / distance : V(1., 0., 0.);
+    const V along = axial(normal);
+    east = unit(along);
+    const double r = radius, r2 = r * r, a2 = a * a, delta = r2 - 2. * r + a2;
+    const double sigma = r2 + a2 * normal.y * normal.y;
+    const double area = (r2 + a2) * (r2 + a2) - a2 * delta * along.Dot(along);
+    lapse = sqrt(delta * sigma / area);
+    drag = 2. * a * r / area;
+    radialScale = sqrt(sigma / delta);
+    polarScale = sqrt(sigma) / r;
+    eastScale = sqrt(area / sigma) / r;
+    // Keplerian on the equator. Continue the angular speed smoothly
+    // over the poles as a reference frame without applying any force.
+    spin = along * (r * eastScale * (kerrRate(std::max(minOrbit, r), a) - drag) / lapse);
+}
+V EchoObserver::stretch(V v) const {
+    return v * polarScale + normal * ((radialScale - polarScale) * v.Dot(normal)) +
+           east * ((eastScale - polarScale) * v.Dot(east));
+}
+V EchoObserver::unscale(V v) const {
+    return v / polarScale + normal * ((1. / radialScale - 1. / polarScale) * v.Dot(normal)) +
+           east * ((1. / eastScale - 1. / polarScale) * v.Dot(east));
+}
+V EchoObserver::shift() const {
+    return axial(normal) * (lightSpeed * drag * radius);
+}
+double EchoObserver::energy(V local) const {
+    V u = stationary(local) / lightSpeed;
+    return gammaOf(length(u)) * (lapse + drag * radius * eastScale * axial(normal).Dot(u));
 }
 V EchoObserver::stationary(V local) const {
     return boost(local, spin);
@@ -34,8 +64,7 @@ V EchoObserver::relative(V stationary) const {
     return boost(stationary, -spin);
 }
 V EchoObserver::coordinate(V local) const {
-    V v = stationary(local);
-    return (v + normal * ((lapse - 1.) * v.Dot(normal))) * lapse;
+    return shift() + unscale(stationary(local)) * lapse;
 }
 double EchoObserver::ratio(V local) const {
     return gammaOf(length(local) / c) * gammaOf(length(spin)) * (1. + spin.Dot(local) / c) / lapse;
@@ -51,8 +80,7 @@ V EchoObserver::intercept(V tracking, V direction, double speed) const {
     // velocity is tracking + k*direction. A boost maps this pencil of
     // velocities to a straight line. Use its forward intersection with
     // the selected local speed sphere, without subtracting large numbers.
-    auto expand = [&](V v) { return (v + normal * ((1. / lapse - 1.) * v.Dot(normal))) / lapse; };
-    V a = expand(tracking), b = expand(direction);
+    V a = stretch(tracking - shift()) / lapse, b = stretch(direction) / lapse;
     double g = gammaOf(length(spin));
     auto linear = [&](V d) { return d + spin * (g * g / (g + 1.) * d.Dot(spin)); };
     V u = (linear(a) - spin * (c * g)) / (g * std::max(.001, 1. - spin.Dot(a) / c));
@@ -65,38 +93,45 @@ V EchoObserver::intercept(V tracking, V direction, double speed) const {
     return side + d * sqrt(std::max(0., speed * speed - side.Dot(side)));
 }
 EchoObserver::Motion EchoObserver::coast(V local, double proper) const {
-    // Timelike Schwarzschild geodesic in the instantaneous orbital plane.
-    // r in GM/c², tau and t in GM/c³. E and L are constants of motion.
-    V v = stationary(local) / c;
+    // Proper-time Hamilton flow in Boyer-Lindquist coordinates, M=1.
+    // 2 Sigma H = Delta pr² + |x cross p|² - P²/Delta - 2aELz
+    //           + a² E² sin²(theta); P=(r²+a²)E-aLz, 2H=-1.
+    // Differentiate before applying the mass shell. No division by sin
+    // theta and no choice of a radial branch at periapsis or apoapsis.
+    const V v = stationary(local) / c;
     double g = gammaOf(length(v));
-    double vr = v.Dot(normal);
-    V across = v - normal * vr;
-    double transverse = length(across);
-    V tangent = transverse < 1.e-15 ? V{} : across / transverse;
-    double e = g * lapse, l = radius * g * transverse;
-    Radial state{radius, g * vr * lapse, 0., 0.};
-    auto derivative = [&](Radial q) {
-        double u = 1. / std::max(q.r, 2.042), inv2 = u * u;
-        return Radial{q.dr, inv2 * (-1. + l * l * u * (1. - 3. * u)), l * inv2, e / (1. - 2. * u)};
+    PhasePoint state{normal * radius, stretch(v * g), 0.};
+    const double ell = axial(state.x).Dot(state.p);
+    const double E = lapse * g + drag * ell, aa = a * a;
+    auto derivative = [&](const PhasePoint& q) {
+        double r2 = q.x.Dot(q.x), r = sqrt(r2);
+        V n = q.x / r;
+        double mu = n.y, sigma = r2 + aa * mu * mu, delta = r2 - 2. * r + aa;
+        double pr = q.p.Dot(n), P = ((r2 + aa) * E - a * ell) / delta;
+        double shift = a * (P - E);
+        V dx = q.p * r2 + n * ((aa - 2. * r) * pr) + axial(q.x) * shift;
+        V dp = n * (pr * pr - r * (q.p.Dot(q.p) + 1.) + 2. * r * E * P - (r - 1.) * P * P) -
+               (q.p - n * pr) * ((aa - 2. * r) * pr / r) + axial(q.p) * shift +
+               (V(0., 1., 0.) - n * mu) * (aa * (E * E - 1.) * mu / r);
+        double dt = (r2 + aa) * P + a * ell - aa * E * (1. - mu * mu);
+        return PhasePoint{dx / sigma, dp / sigma, dt / sigma};
     };
-    // Bound the angular step even on a fast inward pass. The outer
-    // integrator also limits motion before doing collision sweeps.
-    int count = std::clamp(int(ceil(std::abs(proper) * g / (.0125 * massTime * radius))), 1, 128);
-    double h = proper / (massTime * count);
+    // Limit local angle, not elapsed Earth time. A close pass still
+    // runs only a handful of stages per sweep of the shipping controller.
+    const int count = std::clamp(int(ceil(std::abs(proper) * g / (.006 * massTime * radius))), 1, 256);
+    const double h = proper / (massTime * count);
     for (int j = 0; j < count; ++j) {
-        auto a = derivative(state), b = derivative(state.add(a, .5 * h));
-        auto f = derivative(state.add(b, .5 * h)), d = derivative(state.add(f, h));
-        state = state.add({a.r + d.r + 2. * (b.r + f.r), a.dr + d.dr + 2. * (b.dr + f.dr),
-                           a.phi + d.phi + 2. * (b.phi + f.phi), a.t + d.t + 2. * (b.t + f.t)},
+        auto k1 = derivative(state), k2 = derivative(state.add(k1, .5 * h));
+        auto k3 = derivative(state.add(k2, .5 * h)), k4 = derivative(state.add(k3, h));
+        state = state.add({k1.x + k4.x + (k2.x + k3.x) * 2., k1.p + k4.p + (k2.p + k3.p) * 2.,
+                           k1.t + k4.t + 2. * (k2.t + k3.t)},
                           h / 6.);
-        if (state.r < 2.05)
+        if (state.x.Dot(state.x) < 2.05 * 2.05)
             break;
     }
-    double co = cos(state.phi), si = sin(state.phi);
-    V out = normal * co + tangent * si;
-    V p = out * (state.r * massKm);
-    EchoObserver finish(p);
-    V u = out * (state.dr / finish.lapse) + (tangent * co - normal * si) * (l / state.r);
+    V p = state.x * massKm;
+    EchoObserver finish(p, a);
+    V u = finish.unscale(state.p);
     return {p, finish.relative(u * (c / sqrt(1. + u.Dot(u)))), state.t * massTime};
 }
 EchoObserver::Motion EchoObserver::propagate(V endVelocity, V displacement, double seconds) const {
@@ -202,8 +237,8 @@ void Game::chooseRing(int step) {
     focus = 9;
     if (deep())
         autoNav = false;
-    say(rings[drive.ring] < 6. ? "目标在稳定轨道以内   /   扰动会放大"
-                               : "目标半径已调整    F 领航    Z 只对准");
+    say(rings[drive.ring] < stableOrbit ? "目标在稳定轨道以内   /   扰动会放大"
+                                        : "目标半径已调整    F 领航    Z 只对准");
 }
 double patchWeight(double d) {
     // Keep the existing kilometre-scale Night Sea parking chart near the
@@ -212,7 +247,7 @@ double patchWeight(double d) {
 }
 double echoRate(V position, V velocity, V planet) {
     double a = patchWeight(length(position - planet));
-    double near = gammaOf(length(velocity) / lightSpeed) / sqrt(1. - 3. / orbitM);
+    double near = gammaOf(length(velocity) / lightSpeed) * nightRatio;
     return a > 0. ? near * (1. - a) + a * EchoObserver(position).ratio(velocity) : near;
 }
 } // namespace tide

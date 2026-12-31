@@ -148,7 +148,7 @@ double knot(int site, double x, double z, bool bed) {
 constexpr double gravity = 9.81, planetMetres = 6371000., ecc = .00029;
 constexpr double meanDepth = 88., pulse = breakerInterval, closestAt = 48.;
 double cycle() {
-    return 2 * pi * massTime * std::pow(orbitM, 1.5) * sqrt(1. - 3. / orbitM);
+    return nightPeriod / nightRatio;
 }
 double sampledHeight(int site, double x, double z, bool bed) {
     if (!site && portDeck(x, z))

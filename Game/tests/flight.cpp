@@ -156,7 +156,7 @@ int main(int argc, char** argv) {
             Control rest;
             rest.wait = true;
             run(g, 1, rest);
-            CHECK(std::abs((g.earth - g.proper) - before - 3600 * (1. / sqrt(.75) - 1.)) < 1e-6);
+            CHECK(std::abs((g.earth - g.proper) - before - 3600 * (nightRatio - 1.)) < 1e-6);
             visit(g, beacon);
             CHECK(g.sampled && g.scanned == g.earth - g.proper && g.scanned > 556.9);
             // The hour crossed several crests. Navigate to the actual landing

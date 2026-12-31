@@ -611,8 +611,8 @@ void Hud::drawConsole(const Game& g, const Display& ui) {
         }
         if (g.system == 1) {
             keycap(721., 302., 64., 45., "-", GLFW_KEY_PAGE_DOWN);
-            label(878., 324., val("%.2f M", rings[g.drive.ring]), 17., rings[g.drive.ring] < 6. ? amber : cyan,
-                  .5);
+            label(878., 324., val("%.2f M", rings[g.drive.ring]), 17.,
+                  rings[g.drive.ring] < stableOrbit ? amber : cyan, .5);
             keycap(970., 302., 64., 45., "+", GLFW_KEY_PAGE_UP);
         } else
             keycap(721., 302., 313., 45., "返回本地轨道", GLFW_KEY_J);

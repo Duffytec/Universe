@@ -2993,7 +2993,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         };
         follow();
         require(!g.autoNav && g.deep() && std::abs(length(g.cruisePos) - g.orbitTarget()) < 3. &&
-                    std::abs(g.ratio() - 1.38675) < .0001,
+                    std::abs(g.ratio() - 1.3381681371392) < .00001,
                 "circular arrival");
         press(GLFW_KEY_H);
         trackingHole();

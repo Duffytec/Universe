@@ -9,43 +9,91 @@ void need(bool x, const char* msg) {
 }
 void metric() {
     constexpr double c = lightSpeed;
+    need(std::abs(bodies[10].periodDays * 86400. - nightPeriod) < 1.e-8 &&
+             std::abs(bodies[9].radiusKm / massKm - horizonM) < 1.e-12 &&
+             std::isfinite(length(positionOf(10, 0.))),
+         "Kerr ephemeris initialized");
     double returnError = 0., clockError = 0.;
-    for (double r : rings) {
-        V p(r * massKm, 0., 0.);
-        EchoObserver o(p);
-        double period = 2. * pi * massTime * pow(r, 1.5);
-        double k = sqrt(1. - 3. / r);
-        need(fabs(o.ratio({}) * k - 1.) < 1.e-12, "orbit time dilation");
-        need(fabs(length(o.coordinate({})) / c - 1. / sqrt(r)) < 1.e-12, "Kepler rate");
-        need(fabs(sin(o.shadow()) * r / o.lapse - 3. * sqrt(3.)) < 1.e-10, "shadow");
-        EchoObserver::Motion q{p, {}, 0.};
-        double elapsed = 0.;
-        int arc = r < 6. ? 120 : 720; // unstable circular orbits: test a sixth of a turn
-        for (int i = 0; i < arc; i++) {
-            q = EchoObserver(q.p).coast(q.v, k * period / 720.);
-            elapsed += q.seconds;
+    need(std::abs(kerrISCO(0.) - 6.) < 1.e-12 && std::abs(stableOrbit - 3.39312847018163) < 1.e-12 &&
+             std::abs(kerrISCO(-echoSpin) - 8.14296546483431) < 1.e-10,
+         "prograde and retrograde ISCO");
+    for (double a : {0., echoSpin})
+        for (double r : rings) {
+            V p(r * massKm, 0., 0.);
+            EchoObserver o(p, a);
+            double period = 2. * pi * massTime * (pow(r, 1.5) + a);
+            double j = a / pow(r, 1.5);
+            double k = sqrt(1. - 3. / r + 2. * j) / (1. + j);
+            need(fabs(o.ratio({}) * k - 1.) < 1.e-12, "orbit time dilation");
+            need(fabs(length(o.coordinate({})) / c - r / (pow(r, 1.5) + a)) < 1.e-12, "Kepler rate");
+            if (!a)
+                need(fabs(sin(o.shadow()) * r / o.lapse - 3. * sqrt(3.)) < 1.e-10, "shadow");
+            EchoObserver::Motion q{p, {}, 0.};
+            double elapsed = 0.;
+            int arc = r < kerrISCO(a) ? 120 : 720; // unstable circular orbits: test a sixth of a turn
+            for (int i = 0; i < arc; i++) {
+                q = EchoObserver(q.p, a).coast(q.v, k * period / 720.);
+                elapsed += q.seconds;
+            }
+            double phase = arc * 2. * pi / 720.;
+            V expected = V(cos(phase), 0., -sin(phase)) * length(p);
+            returnError = std::max(returnError, length(q.p - expected) / length(p));
+            clockError = std::max(clockError, fabs(elapsed / period - arc / 720.));
+            std::cout << "a=" << a << " r=" << r << " M  t/tau " << o.ratio({}) << "  shadow "
+                      << o.shadow() * 180. / pi << " deg  error " << length(q.p - expected) / length(p) << "\n";
         }
-        double a = arc * 2. * pi / 720.;
-        V expected = V(cos(a), 0., -sin(a)) * length(p);
-        returnError = std::max(returnError, length(q.p - expected) / length(p));
-        clockError = std::max(clockError, fabs(elapsed / period - arc / 720.));
-        std::cout << "r=" << r << " M  t/tau " << o.ratio({}) << "  shadow " << o.shadow() * 180. / pi
-                  << " deg  error " << length(q.p - expected) / length(p) << "\n";
-    }
     std::cout << "Circular relative errors  position " << returnError << "  clock " << clockError << "\n";
     need(returnError < 1.e-9 && clockError < 1.e-11, "circular drift");
+    // A counter-rotating circular orbit needs the other root of the
+    // Kerr circular equation, not simply the opposite local speed.
+    for (double r : {8.5, 12., 24.}) {
+        V origin(r * massKm, 0., 0.);
+        EchoObserver o(origin);
+        const auto duration = 2. * pi * massTime * (r * sqrt(r) - echoSpin);
+        const auto omega = -1. / (r * sqrt(r) - echoSpin);
+        auto speed = o.relative(o.east * (r * o.eastScale * (omega - o.drag) * c / o.lapse));
+        auto period = duration / kerrClock(r, -echoSpin);
+        auto p = origin;
+        for (int k = 0; k < 360; ++k) {
+            auto leg = EchoObserver(p).coast(speed, period / 360.);
+            p = leg.p;
+            speed = leg.v;
+        }
+        need(length(p - origin) / length(origin) < 1.e-8, "retrograde orbit drift");
+    }
     std::mt19937 rng(4519);
     auto random = [&] { return 2. * double(rng()) / rng.max() - 1.; };
-    double dm = 0., dl = 0., de = 0., dr = 0., di = 0.;
+    double dm = 0., dl = 0., de = 0., dr = 0., di = 0., dq = 0., zero = 0.;
     for (int i = 0; i < 12000; i++) {
         V p = unit(V(random(), random(), random())) * ((17. + 13.57 * random()) * massKm);
         V v = unit(V(random(), random(), random())) * (.95 * c * random());
+        if (i < 6)
+            p = {0., (i & 1 ? 1. : -1.) * (5. + i) * massKm, 0.};
         auto conserved = [](V point, V speed) {
             EchoObserver o(point);
-            V u = o.stationary(speed);
-            double gamma = gammaOf(length(u) / lightSpeed);
-            return std::make_pair(gamma * o.lapse, point.Cross(u) * gamma);
+            V u = o.stationary(speed) / lightSpeed;
+            double gamma = gammaOf(length(u));
+            u *= gamma;
+            const V n = o.normal;
+            double r = o.radius, a = echoSpin;
+            // Direct evaluation of E, Lz and Carter Q using metric
+            // coefficients. Avoid a 0/0 at the spin axis.
+            double sigma = r * r + a * a * n.y * n.y;
+            double ell =
+                V(n.z, 0., -n.x).Dot(u) * sqrt((r * r + a * a) + 2. * a * a * r * (1. - n.y * n.y) / sigma);
+            double e = gamma * o.lapse + o.drag * ell;
+            double q = sigma * n.Cross(u).Dot(n.Cross(u)) - ell * ell + a * a * n.y * n.y * (1. - e * e) +
+                       (1. + 2. * r / sigma) * a * a * V(n.z, 0., -n.x).Dot(u) * V(n.z, 0., -n.x).Dot(u);
+            return V(e, ell, q);
         };
+        // Zero spin regains full conservation of angular momentum.
+        EchoObserver sch(p, 0.);
+        auto s = sch.coast(v, std::min(30., sch.maxStep(v)));
+        auto L = [](V p, V v) {
+            auto us = EchoObserver(p, 0.).stationary(v);
+            return p.Cross(us) * gammaOf(length(us) / lightSpeed);
+        };
+        zero = std::max(zero, length(L(p, v) - L(s.p, s.v)) / (c * length(p)));
         EchoObserver a(p);
         dm = std::max(dm, length(a.relative(a.stationary(v)) - v) / c);
         auto first = conserved(p, v);
@@ -54,8 +102,9 @@ void metric() {
         auto last = conserved(q.p, q.v);
         auto back = EchoObserver(q.p).coast(q.v, -dt);
         dr = std::max(dr, length(back.p - p) / length(p));
-        de = std::max(de, std::abs(first.first / last.first - 1.));
-        dl = std::max(dl, length(first.second - last.second) / (c * length(p)));
+        de = std::max(de, std::abs(first.x / last.x - 1.));
+        dl = std::max(dl, std::abs(first.y - last.y) / a.radius);
+        dq = std::max(dq, std::abs(first.z - last.z) / (a.radius * a.radius));
         auto leg = Drive::advance(v, {}, dt, .95 * c, false);
         auto drift = a.propagate(leg.v, leg.km, leg.seconds);
         need(length(q.p - drift.p) / length(p) < 1.e-12 && length(q.v - drift.v) < 1.e-6, "engine-off drift");
@@ -65,9 +114,9 @@ void metric() {
         di = std::max(di, length(unit(a.coordinate(aim) - tracking) - d));
     }
     std::cout << "12k trajectories  boost " << dm << "  reverse " << dr << "  energy " << de << "  momentum "
-              << dl << "  guidance " << di << "\n";
+              << dl << "  Carter " << dq << "  zero spin " << zero << "  guidance " << di << "\n";
     need(dm < 1.e-12 && di < 1.e-11, "frame transform");
-    need(de < 1.e-8 && dl < 1.e-8 && dr < 1.e-9, "geodesic integrals");
+    need(de < 1.e-8 && dl < 1.e-8 && dq < 1.e-7 && zero < 1.e-8 && dr < 1.e-9, "geodesic integrals");
 }
 Game depart(double start) {
     Game g;
@@ -111,7 +160,7 @@ bool mission(int i, double time, double warp, bool verbose) {
     g.drive.warp = 4;
     for (int k = 0; k < 12; ++k)
         g.step({});
-    double loss = std::abs((g.earth - t) / (g.proper - tau) - 1. / sqrt(1. - 3. / rings[i]));
+    double loss = std::abs((g.earth - t) / (g.proper - tau) - kerrClock(rings[i]));
     if (verbose)
         std::cout << "coast clock error " << loss << " drift " << length(g.cruisePos) - g.orbitTarget() << "\n";
     if (loss > .0001 || !std::isfinite(out))
@@ -137,7 +186,7 @@ void fastCoast() {
     g.drive.warp = 4;
     auto energy = [&] {
         EchoObserver frame(g.cruisePos);
-        return frame.lapse * gammaOf(length(frame.stationary(g.cruiseVector)) / lightSpeed);
+        return frame.energy(g.cruiseVector);
     };
     double initial = energy(), err = 0., high = 0.;
     for (int i = 0; i < 164 && length(g.cruisePos) > 5. * massKm; i++) {
@@ -187,8 +236,7 @@ void freeOrbit() {
     }
     std::cout << "Engine off 3600x full orbit. Earth " << g.earth - t << " s, pilot " << g.proper - tau
               << " s, max radial drift " << drift << " km\n";
-    need(drift < .001 * massKm &&
-             std::abs((g.earth - t) / (g.proper - tau) - 1. / sqrt(1. - 3. / rings[4])) < .001,
+    need(drift < .001 * massKm && std::abs((g.earth - t) / (g.proper - tau) - kerrClock(rings[4])) < .001,
          "closed");
     auto start = g.cruiseVector;
     g.chooseRing(-3);
@@ -209,17 +257,28 @@ void freeOrbit() {
     g.step(intercept);
     need(!g.autoNav && g.velocity > 12000., "manual override");
     // Displace two nearly circular trajectories by the same radial impulse.
-    for (double r : {4.5, 8.}) {
+    for (double r : {3.25, 4.5, 8.}) {
         Game ship = depart(0.);
         ship.cruisePos = V(0., 0., r * massKm);
         ship.cruiseVector = V(0., 0., -1.);
         ship.velocity = 1.;
         ship.drive.warp = 4;
-        for (int i = 0; i < 875; i++)
+        // Observe a common 16 h on-board interval. Compare the small
+        // perturbation to the analytic radial epicyclic frequency.
+        double then = ship.proper;
+        double stretch = EchoObserver(ship.cruisePos).radialScale;
+        for (int i = 0; i < 1920; i++)
             ship.step({});
         double shift = std::abs(length(ship.cruisePos) / massKm - r);
         std::cout << "r=" << r << " M  1 km/s perturbation, divergence " << shift << " M\n";
-        need(r < 6. ? shift > .003 : shift < .001, "stability boundary");
+        double r3 = r * sqrt(r);
+        double factor = 1. - 6. / r + 8. * echoSpin / r3 - 3. * echoSpin * echoSpin / (r * r);
+        double kappa = sqrt(std::abs(factor)) * kerrClock(r) / (r3 + echoSpin);
+        double phase = kappa * (ship.proper - then) / massTime;
+        double linear = std::abs(factor < 0. ? sinh(phase) : sin(phase)) / (kappa * stretch * lightSpeed);
+        std::cout << "first-order radial displacement " << linear << " M\n";
+        need(std::abs(shift - linear) < std::max(1.e-7, linear * .054), "radial epicycle");
+        need(r < stableOrbit ? shift > .003 : shift < .001, "stability boundary");
     }
 }
 int main(int argc, char** argv) {
@@ -231,7 +290,7 @@ int main(int argc, char** argv) {
         int success = 0;
         for (int j = 0; j < count; ++j)
             for (int i = 0; i < ringCount; ++i) {
-                double epoch = 128600. * (j + .302) / count;
+                double epoch = nightPeriod * (j + .302) / count;
                 if (mission(i, epoch, 4, false))
                     ++success;
                 else

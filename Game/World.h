@@ -600,7 +600,7 @@ struct Game {
     }
     int focus = 0;
     // A planet keeps orbiting while the player is travelling elsewhere.
-    double nightTime() const { return earth * std::sqrt(1. - 3. / orbitM); }
+    double nightTime() const { return earth / nightRatio; }
     Tide ocean() const { return tideAt(nightTime()); }
     int site() const { return onMoon() ? 4 : alpine ? 3 : system; }
     bool streaming() const { return site() == 0 || site() == 2 || site() == 3; }

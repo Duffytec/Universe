@@ -188,8 +188,8 @@ const Celestial bodies[14] = {{"太阳", 695700., 0.},
                               {"土星", 58232., 10759.22},
                               {"天王星", 25362., 30688.5},
                               {"海王星", 24622., 60182.},
-                              {"卡冈图雅", 2. * massTime * lightSpeed, 0.},
-                              {"夜海", 6371., 2 * pi * massTime * std::pow(orbitM, 1.5) / day},
+                              {"卡冈图雅", (1. + sqrt(1. - echoSpin * echoSpin)) * massKm, 0.},
+                              {"夜海", 6371., kerrPeriod(orbitM) / day},
                               {"比邻星", 107280., 0.},
                               {"比邻星 b", 6850., 11.186},
                               {"月球", 1737.4, 27.321661}};
@@ -645,8 +645,8 @@ void Game::cruiseSlice(const Control& in, double dt, double elapsed, const Gravi
             if (focus == home(system))
                 leaveCruise();
             else if (system == 1 && focus == 9)
-                say(rings[drive.ring] < 6. ? "进入不稳定轨道   /   注意径向速度"
-                                           : "已进入观测轨道   /   R 返回夜海");
+                say(rings[drive.ring] < stableOrbit ? "进入不稳定轨道   /   注意径向速度"
+                                                    : "已进入观测轨道   /   R 返回夜海");
             else
                 say("已到达观测距离   /   M 换目标   R 返航");
             return;
@@ -712,7 +712,7 @@ void Game::cruiseSlice(const Control& in, double dt, double elapsed, const Gravi
     drive.active = elapsed / dt;
     if (system == 1) {
         double blend = patchWeight(length(old - initial.bodiesAt[10]));
-        double seconds = leg.seconds / sqrt(1. - 3. / orbitM);
+        double seconds = leg.seconds * nightRatio;
         if (blend > 0.) {
             auto arc = EchoObserver(old).propagate(leg.v, leg.km, leg.seconds);
             seconds = seconds * (1. - blend) + arc.seconds * blend;

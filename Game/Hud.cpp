@@ -215,8 +215,8 @@ void Hud::drawScope(const Game& g, const View& v, const Display& u, const Stats&
     if (g.system == 1 && g.deep()) {
         auto observer = EchoObserver(g.cruisePos);
         text(fmt("%.3f M    %.3f ×    %s", observer.radius, g.ratio(),
-                 observer.radius < 6. ? "不稳定区" : "地球钟速"),
-             35., 69., 15., observer.radius < 6. ? gold : aqua);
+                 observer.radius < stableOrbit ? "不稳定区" : "地球钟速"),
+             35., 69., 15., observer.radius < stableOrbit ? gold : aqua);
     }
     text(g.system == 1 && g.deep() ? "H 追踪黑洞     滚轮 变焦     X 返回"
          : g.system                ? "滚轮 变焦     X 返回驾驶"

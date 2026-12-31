@@ -321,9 +321,9 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
                 prev = point;
             }
         };
-        if (fabs(rings[g.drive.ring] - 6.) > .13)
-            ring(6. * massKm, amber, false);
-        ring(g.orbitTarget(), rings[g.drive.ring] < 6. ? amber : violet, true);
+        if (fabs(rings[g.drive.ring] - stableOrbit) > .13)
+            ring(stableOrbit * massKm, amber, false);
+        ring(g.orbitTarget(), rings[g.drive.ring] < stableOrbit ? amber : violet, true);
     }
     const bool coast = g.deep() && g.system == 1 && !future && length(site - positionOf(10, epoch)) >= 2.e6;
     if (coast) {
@@ -334,7 +334,7 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
             length(g.cruiseVector - tracks.echoVelocity) > 1.e-7) {
             V p = tracks.echoStart = site, v = tracks.echoVelocity = g.cruiseVector;
             double m = length(p) / massKm;
-            double limit = 2. * pi * massTime * sqrt(m * m * (m - 3.));
+            double limit = kerrPeriod(m) / kerrClock(m);
             double elapsed = 0.;
             tracks.echoSamples = 0;
             for (int j = 0; j <= pathSteps; ++j) {
@@ -534,9 +534,9 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
         if (coast)
             legend(ice, "关机轨迹");
         if (observing) {
-            legend(rings[g.drive.ring] < 6. ? amber : violet, "目标圆轨道");
-            if (fabs(rings[g.drive.ring] - 6.) > .13)
-                legend(amber, "稳定内界   6 M");
+            legend(rings[g.drive.ring] < stableOrbit ? amber : violet, "目标圆轨道");
+            if (fabs(rings[g.drive.ring] - stableOrbit) > .13)
+                legend(amber, fmt("顺行稳定内界   %.2f M", stableOrbit).c_str());
         }
         text("1 M    1.477 亿 km", 34., y + 4., 13., muted);
     }
@@ -596,14 +596,14 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
     tile(a, top + 85., b - a, 1., rule);
     if (observing) {
         auto target = rings[g.drive.ring];
-        auto warning = target < 6.;
+        auto warning = target < stableOrbit;
         mapLink(a, top + 111., 42., "-", GLFW_KEY_PAGE_DOWN, true);
         mapLink(b - 42., top + 111., 42., "+", GLFW_KEY_PAGE_UP, true);
         text(fmt("目标  %.2f M", target), fx, top + 111., 16.5, warning ? amber : ice, .5);
-        row(top + 151., "圆轨道钟速", fmt("%.3f ×", 1. / sqrt(1. - 3. / target)));
-        row(top + 182., "地球时周期", periodText(2. * pi * massTime * pow(target, 1.5)));
-        text(warning ? "不稳定   /   注意径向漂移" : "PgUp    /    PgDn", fx, top + 215., 13.,
-             warning ? amber : muted, .5);
+        row(top + 151., "圆轨道钟速", fmt("%.3f ×", kerrClock(target)));
+        row(top + 182., "地球时周期", periodText(kerrPeriod(target)));
+        text(warning ? "不稳定   /   注意径向漂移" : fmt("自旋  %.2f    PgUp / PgDn", echoSpin), fx, top + 215.,
+             13., warning ? amber : muted, .5);
     } else {
         row(top + 111., future ? "出发点光程" : "单程光时", lightTime(d / lightSpeed));
         row(top + 145.,
