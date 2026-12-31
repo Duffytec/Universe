@@ -42,6 +42,35 @@ RoadPlan terminal(const Berth& port, Pilot car) {
     result.destination = "港口接驳线";
     return result;
 }
+// Stop on an existing yard aisle. The cut is computed in lane metres
+// so the driver keeps the fitted bends and need not reverse a coach.
+RoadPlan yardStop(const RoadPlan& lane, Pilot car, V goal) {
+    if (!lane.active())
+        return {};
+    auto start = lane.cue(car.pos, forward(car.yaw));
+    auto finish = lane.cue(goal, forward(car.yaw));
+    if (finish.off > 24.)
+        return {};
+    double end = finish.progress;
+    if (lane.circuit && end < start.progress)
+        end += lane.lengths.back();
+    if (end - start.progress < 8.)
+        return {};
+    std::vector<V> path;
+    double from = std::max(0., start.progress - (lane.circuit ? 24. : 0.));
+    path.push_back(lane.sample(from));
+    for (double shift : {0., lane.lengths.back()}) {
+        if (shift >= end)
+            break;
+        for (size_t i = 0; i < lane.line.size(); ++i) {
+            double s = shift + lane.lengths[i];
+            if (s > from + .08 && s < end - .08 && flat(path.back(), lane.line[i]) > .05)
+                path.push_back(lane.line[i]);
+        }
+    }
+    path.push_back(lane.sample(end));
+    return pinnedRoad(std::move(path), goal, true);
+}
 struct StartLane {
     V centre{}, normal{};
     double width = 0.;
@@ -249,15 +278,32 @@ struct ExitSearch {
     }
 };
 } // namespace
-RoadPlan Departure::plan(V target, bool pick, const std::atomic_bool* stop) const {
+RoadPlan Departure::plan(V target, bool pick, const std::atomic_bool* stop, bool pinned) const {
     auto id = fleet.current.key;
     const bool town = id.source == MotorSource::Bay || id.source == MotorSource::Cycle;
-    if (id.source == MotorSource::Terminal && pick) {
+    if (id.source == MotorSource::Terminal && (pick || pinned)) {
         auto* port = nearbyBerth(car.pos);
         if (port && flat(busMotor(*port).pos, car.pos) < 4.)
-            return terminal(*port, car);
+            return pinned ? yardStop(terminal(*port, car), car, target) : terminal(*port, car);
     }
     ExitSearch search(*this, stop);
+    if (pinned) {
+        if (id.source == MotorSource::Salvage && flat(car.pos, initial) < 166.) {
+            auto plan = yardStop(harbourLane(car.pos), car, target);
+            if (search.connect(plan))
+                return plan;
+        }
+        V start = car.pos;
+        if (town && !roadSample(car.pos).paved()) {
+            auto lane = nearest(car);
+            if (lane.width > 0.)
+                start = lane.centre;
+        }
+        auto plan = pinStreet(start, forward(car.yaw), target, stop);
+        if (!plan.active() || !search.connect(plan))
+            return {};
+        return plan;
+    }
     if (id.source == MotorSource::Salvage && pick && flat(car.pos, initial) < 166.) {
         auto route = harbourLane(car.pos);
         if (search.connect(route))

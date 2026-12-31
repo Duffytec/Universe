@@ -399,7 +399,7 @@ RoadPlan surveyed(RoadPlan trip, const std::atomic_bool* cancel = nullptr) {
     trip.lengths.resize(trip.line.size());
     for (size_t k = 1; k < trip.line.size(); ++k)
         trip.lengths[k] = trip.lengths[k - 1] + flat(trip.line[k], trip.line[k - 1]);
-    if (!trip.active() || trip.lengths.back() < 30.)
+    if (!trip.active() || trip.lengths.back() < (trip.pinned ? 8. : 30.))
         return {};
     // A pair of close 90-degree bends can have zero net heading change
     // across a 98 m window. Keep sharp junctions at their own chainage.
@@ -576,6 +576,15 @@ RoadPlan crossCountry(V pos, V goal, const Feeder& first, const Feeder& last, co
     return unavailable;
 }
 } // namespace
+RoadPlan pinnedRoad(std::vector<V> path, V pin, bool lane) {
+    RoadPlan plan;
+    plan.pinned = true;
+    plan.pin = pin;
+    plan.destination = "选定街道";
+    plan.line = std::move(path);
+    plan.laneCentre = lane;
+    return surveyed(std::move(plan));
+}
 RoadPlan localRoad(std::vector<V> path, bool circuit) {
     RoadPlan plan;
     plan.destination = circuit ? "沿街巡航" : "沿路巡航";
@@ -873,7 +882,7 @@ RoadCue RoadPlan::cue(V pos, V facing) const {
     out.distance = out.remaining = lengths.back() - out.progress;
     if (circuit && out.remaining < 16.)
         out.remaining += lengths.back();
-    out.arrived = !circuit && flat(line.back(), pos) < 31.;
+    out.arrived = !circuit && flat(line.back(), pos) < (pinned ? 4. : 31.);
     out.direction = unit(sample(out.progress + 27.) - sample(out.progress - 3.));
     out.reverse = planar(out.direction, facing) < -.31;
     auto turn = std::upper_bound(turns.begin(), turns.end(), out.progress - 2.,

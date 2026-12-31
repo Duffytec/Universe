@@ -217,6 +217,9 @@ bool passable(V a, V b) {
 }
 } // namespace
 
+bool streetGrade(V a, V b) {
+    return passable(a, b);
+}
 // On-demand route search from a residential lane to a street
 // owned by the intercity planner. Never used by a traffic tick or tile job.
 AccessPath streetExit(V p, double margin, V incoming) {

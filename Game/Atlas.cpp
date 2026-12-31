@@ -411,6 +411,10 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
         text(name, xx + 7, p.y, 14, c);
     };
     if (!g.site()) {
+        auto stroke = [&](V a, V b, double size, Color color) {
+            if (valid(a) && valid(b))
+                line(a.x, a.y, b.x, b.y, size, color);
+        };
         if (int id = RangeDeck::near(origin, 2200.)) {
             const auto& port = spaceport(id);
             auto box = [&](double x, double z, double w, double l, Color c) {
@@ -454,10 +458,6 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
                 }
                 return points;
             }();
-            auto stroke = [&](V a, V b, double size, Color color) {
-                if (valid(a) && valid(b))
-                    line(a.x, a.y, b.x, b.y, size, color);
-            };
             const auto ink = palette::violet;
             const double ribbon = std::clamp(scale * 10., 4., 22.);
             for (size_t i = 0; i < track.size(); ++i) {
@@ -480,19 +480,37 @@ void Hud::drawTerrainMap(const Game& g, const Display& u, double cx, double cy, 
                 stroke(front, front + d * (.52 * r), .57 * r, ink);
             }
         }
-        if (u.zoom < 3.) {
-            for (int i = 0; i < g.traffic.total(); ++i) {
-                if (!g.traffic.available(i))
-                    continue;
-                auto car = g.traffic.pose(i);
-                auto q = pt(car.pos);
-                if (!valid(q))
-                    continue;
-                V d = forward(car.yaw);
-                line(q.x - 3 * d.x, q.y - 3 * d.z, q.x + 3 * d.x, q.y + 3 * d.z, 2.2, alpha(paper, .72));
+        auto roadGlyph = [&](V centre, double yaw, double width, double length, bool stored) {
+            auto q = pt(centre);
+            if (!valid(q))
+                return;
+            V d = forward(yaw);
+            V dir = {d.x, d.z, 0.};
+            double half = std::clamp(length * .46 * scale, 2.49, 34.);
+            double w = std::clamp(width * .83 * scale, 1.96, half * 1.1);
+            V start = q - dir * half, tip = q + dir * half;
+            if (!valid(start) || !valid(tip))
+                return;
+            stroke(start, tip, w + 2., navy);
+            stroke(start, tip, w, stored ? gold : alpha(paper, .894));
+            if (half > 4.61) {
+                stroke(q + dir * (half * .17), q + dir * (half * .5), w * .85, navy);
+                stroke(start, start + dir * (half * .16), w * .86, stored ? navy : alpha(palette::alarm, .97));
             }
-            symbol({-67, 8, -81}, "高架铁路", muted, false);
+        };
+        for (int i = 0; i < g.traffic.total(); ++i) {
+            if (!g.traffic.available(i))
+                continue;
+            auto car = g.traffic.pose(i);
+            roadGlyph(car.pos, car.yaw, 1.86, 4.68, false);
         }
+        for (const auto& rest : g.traffic.fleet.rest) {
+            auto& car = rest.car;
+            auto size = car.skin.size();
+            roadGlyph(car.pos, car.yaw, size.x, size.z, true);
+        }
+        if (u.zoom < 3.)
+            symbol({-67, 8, -81}, "高架铁路", muted, false);
         for (int i = 0; i < int(nodes.size()); ++i)
             if (!(g.taken & (1 << i)))
                 symbol(nodes[i].pos, scale > (i >= 8 && i <= 11 ? 36. : 13.) ? nodes[i].name : "",
@@ -626,12 +644,16 @@ void Display::frameRoute(const Game& g) {
         return;
     pointAway = true;
     V lo = g.active().pos, hi = lo;
-    for (auto p : road.line) {
+    auto bound = [&](V p) {
         lo.x = std::min(lo.x, p.x);
         lo.z = std::min(lo.z, p.z);
         hi.x = std::max(hi.x, p.x);
         hi.z = std::max(hi.z, p.z);
-    }
+    };
+    for (auto p : road.line)
+        bound(p);
+    if (road.pinned)
+        bound(road.pin);
     roadFocus = (lo + hi) * .5;
     auto geo = g.mapGeo(roadFocus);
     angle = geo.lon;
@@ -640,7 +662,15 @@ void Display::frameRoute(const Game& g) {
     double aspect = std::max(.32, (canvasX - 318.) / std::max(1., canvasY));
     // During the globe transition a ground rectangle may rotate, so
     // bound the whole line in both map bases, not just the end points.
-    double desired = std::max(1680., 1.59 * std::max((hi.x - lo.x) / aspect, hi.z - lo.z));
+    double extent = std::max((hi.x - lo.x) / aspect, hi.z - lo.z);
+    double desired = std::max(road.pinned ? 108. : 1680., 1.59 * extent);
+    if (road.pinned) {
+        alternate = desired < localSpan(g) / .85;
+        if (alternate) {
+            zoom = std::clamp(localSpan(g) / desired, .85, 9.);
+            return;
+        }
+    }
     if (desired > 79000.) {
         double radius = 0.;
         for (auto p : road.line)
@@ -1309,30 +1339,43 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                     text(g.stage < 2 ? "解锁无人机后可在全球选点" : "断开遥控后可以乘车", x0, 434, 14, muted);
                 if (u.roadMode(g) && (layer == 0 || layer == 1)) {
                     bool selected = flat(origin, g.active().pos) > 260.;
-                    bool stop = u.cancelRoad(origin, g.active().pos);
+                    bool stop = u.streetPick || u.cancelRoad(origin, g.active().pos);
+                    bool street = u.streetTap(g);
                     button(x0, g.mode == Mode::Car ? 401. : 485., 269, 39,
                            stop       ? "N    结束导航"
+                           : street   ? "N    规划街道路线"
                            : selected ? "N    导航至附近城镇"
                                       : "N    沿公路探索",
                            GLFW_KEY_N, false);
                     if (g.mode == Mode::Car) {
-                        if (u.uiTime - u.roadFailed < 3.)
+                        if (u.streetPick)
+                            text(u.roadFailed < -50. ? "正在规划路线" : "附近没有可达街道，重新点选", x0, 471.,
+                                 15., gold);
+                        else if (u.uiTime - u.roadFailed < 3.)
                             text(u.roadLimited ? "路线搜索到达上限，请分段选点" : "附近没有连通的公路", x0,
                                  471., 15., gold);
                         else if (u.road.active()) {
                             auto cue = u.road.cue(g.active().pos, forward(g.active().yaw));
                             text(u.road.destination, x0, 474., 16., paper);
-                            pair(509, "沿公路剩余", f("%.2f km", cue.remaining * .001), mint);
+                            if (u.road.pinned && flat(u.road.pin, u.road.line.back()) > 2.)
+                                text(f("距选点 %.0f m", flat(u.road.pin, u.road.line.back())), r, 474., 14.,
+                                     gold, 1.);
+                            pair(509, "沿公路剩余",
+                                 cue.remaining < 1000. ? f("%.0f m", cue.remaining)
+                                                       : f("%.2f km", cue.remaining * .001),
+                                 mint);
                             button(x0, 531., 107., 39., "F   全览", GLFW_KEY_F);
                         } else
-                            text("点城镇或港口    M 返回驾驶", x0, 471., 14., muted);
+                            text(span < 5000. ? "点击街道选点    拖动平移" : "点城镇或港口    滚轮查看街道", x0,
+                                 471., 14., muted);
                         bool shortKey = u.road.active() && u.uiTime - u.roadFailed >= 3.;
                         button(x0 + (shortKey ? 116. : 0.), 531., shortKey ? 153. : 269., 39.,
-                               u.driver.engaged() ? "J    手动接管"
-                               : u.driver.queued  ? "J    取消启动"
-                               : shortKey         ? "J    自动驾驶"
-                               : selected         ? "J    自动驶向附近城镇"
-                                                  : "J    沿路自动驾驶",
+                               u.driver.engaged()       ? "J    手动接管"
+                               : u.driver.queued        ? "J    取消启动"
+                               : shortKey               ? "J    自动驾驶"
+                               : street || u.streetPick ? "J    驶向选定街道"
+                               : selected               ? "J    自动驶向附近城镇"
+                                                        : "J    沿路自动驾驶",
                                GLFW_KEY_J, !u.driver.engaged());
                     }
                 }
@@ -1360,7 +1403,7 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                                     : refused ? u.scoutNote
                                     : off     ? u.scout.status()
                                     : d > 3.  ? "准星为目标"
-                                              : "拖动地图选航点";
+                                              : "点选航点    拖动平移";
                 text(label, x0, y0, 14, refused ? gold : muted);
                 if (!refused && g.mode == Mode::Car)
                     text(f("%.0f m", off ? u.scout.distance : d), r, y0, 15., mint, 1.);

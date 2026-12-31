@@ -58,6 +58,8 @@ struct RoadPlan {
     bool limit = false;
     bool laneCentre = false; // Sampled from an actual marked travel lane.
     bool circuit = false;
+    bool pinned = false;
+    V pin{}; // Requested map location before snapping to the drivable road.
     // Signed segments for a slow manoeuvre, sampled at the rear axle.
     // Absent on ordinary itineraries. The destination line stays unchanged.
     struct ExitPoint {
@@ -79,6 +81,8 @@ struct RoadPlan {
 RoadPlan convoyRoute(const struct Traffic&, struct MotorID);
 RoadPlan harbourLane(V start);
 RoadPlan localRoad(std::vector<V> path, bool circuit);
+RoadPlan pinnedRoad(std::vector<V> path, V pin, bool lane = false);
+RoadPlan pinStreet(V vehicle, V facing, V pin, const std::atomic_bool* stop = nullptr);
 // Generated only for a requested preview. x runs from the departure toward
 // the destination. Coordinates stay in metres until after origin subtraction.
 struct RouteChart {

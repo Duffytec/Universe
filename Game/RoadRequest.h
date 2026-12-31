@@ -12,7 +12,7 @@ namespace tide {
 class RoadRequest {
     struct Query {
         V origin, face, target;
-        bool automatic = false, onMap = false, preview = false;
+        bool automatic = false, onMap = false, preview = false, pinned = false;
         std::shared_ptr<const Departure> departure;
     } next;
     struct Result {
@@ -28,7 +28,8 @@ class RoadRequest {
         stop = std::make_shared<std::atomic_bool>(false);
         job = std::async(std::launch::async, [q = next, flag = stop] {
             Result result{q,
-                          q.departure ? q.departure->plan(q.target, q.automatic, flag.get())
+                          q.departure ? q.departure->plan(q.target, q.automatic, flag.get(), q.pinned)
+                          : q.pinned  ? pinStreet(q.origin, q.face, q.target, flag.get())
                                       : planRoad(q.origin, q.face, q.target, q.automatic, flag.get()),
                           {}};
             // Some islands have no through-road. Offer a drive to the local
@@ -44,8 +45,8 @@ class RoadRequest {
   public:
     ~RoadRequest() { cancel(); }
     void submit(V origin, V face, V target, bool automatic, bool onMap, bool preview = false,
-                const Game* vehicle = nullptr) {
-        next = {origin, face, target, automatic, onMap, preview, {}};
+                const Game* vehicle = nullptr, bool pinned = false) {
+        next = {origin, face, target, automatic, onMap, preview, pinned, {}};
         if (vehicle && vehicle->roadSeat() && !vehicle->site() && std::abs(vehicle->velocity) < 1.9) {
             auto key = vehicle->roadSkin().key;
             if (key.bay() || key.source == MotorSource::Cycle || key.source == MotorSource::Salvage)

@@ -532,12 +532,27 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
             press(GLFW_KEY_M);
             if(!g.onMoon())app.ui.alternate=true;
             auto goal=g.onMoon()?moonGeo(MoonGround(g.luna.anchor).normal(target.x,target.z)):g.mapGeo(target);
-            app.ui.angle=goal.lon;
-            app.ui.incline=goal.lat;
-            app.ui.panX=app.ui.panZ=0.;
-            app.ui.pointAway=true;
+            auto& display=app.ui;
+            display.zoom=g.onMoon()?2.72:.91;
+            display.panX=display.panZ=0.;
             paint();
-            require(app.ui.scoutMap(g)&&flat(app.ui.scoutPoint(g),target)<.001,"rover waypoint inversion");
+            double px,py;
+            if(g.onMoon()){
+                auto basis=moonTangent(moonNormal({display.angle,display.incline}));
+                auto pos=basis.local(moonNormal(goal));
+                px=display.canvasX*.5+pos.x*display.moonScale();
+                py=display.canvasY*.5+pos.z*display.moonScale();
+            }else{
+                auto v=target-display.scoutPoint(g);
+                px=(display.canvasX-318.)*.5+v.x*display.canvasY/display.globeSpan(g);
+                py=display.canvasY*.513+v.z*display.canvasY/display.globeSpan(g);
+            }
+            int ww,hh;glfwGetWindowSize(w,&ww,&hh);
+            app.mouse(px*ww/display.canvasX,py*hh/display.canvasY);
+            app.click(GLFW_PRESS);
+            app.click(GLFW_RELEASE);
+            paint();
+            require(display.scoutMap(g)&&flat(display.scoutPoint(g),target)<.001,"clicked rover waypoint inversion");
             clickAction(GLFW_KEY_J);
             require(!app.ui.map&&app.ui.scout.moving(),"rover route selected on map");
             for(int j=0;j<860 && flat(origin,g.car.pos)<4.;++j)app.advance({});
@@ -552,6 +567,58 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         g=std::move(*previous);
         app.ui=std::move(*before);
         log<<"Terrain route selection on lunar and red charts, motion and driver takeover OK\n";
+    }
+    {
+        auto previous=std::make_unique<Game>(g);
+        auto before=std::make_unique<Display>(app.ui);
+        g=scene(1564);
+        auto& u=app.ui;
+        u.title=u.paused=u.map=u.flatMap=u.alternate=false;
+        u.road={};u.driver.release();u.scout.release();u.trial=true;
+        press(GLFW_KEY_M);
+        u.zoom=2.85;
+        paint();
+        int ww,hh;
+        glfwGetWindowSize(w,&ww,&hh);
+        auto mouseAt = [&](double x,double y){app.mouse(x*ww/u.canvasX,y*hh/u.canvasY);};
+        auto pin = [&](double meters, double drag) {
+            auto face=forward(g.car.yaw);
+            double x=(u.canvasX-318.)*.5+face.x*meters*u.canvasY/u.globeSpan(g);
+            double y=u.canvasY*.513+face.z*meters*u.canvasY/u.globeSpan(g);
+            mouseAt(x,y);
+            app.click(GLFW_PRESS);
+            mouseAt(x+drag,y);
+            app.click(GLFW_RELEASE);
+        };
+        pin(40.,19.);
+        require(!u.road.active()&&!app.roadSearch.busy()&&u.pointAway,"drag must not start a route");
+        u.resetView(g);u.zoom=2.85;
+        paint();
+        pin(1.,.1);
+        finishRoad();
+        press(GLFW_KEY_J);
+        require(u.map&&u.streetPick&&!app.roadSearch.busy()&&!u.driver.queued,"rejected pin stays idle");
+        press(GLFW_KEY_N);
+        require(!u.streetPick&&!u.road.active(),"dismiss rejected stop");
+        pin(28.,0.);
+        pin(48.,0.);
+        finishRoad();
+        require(u.road.active()&&u.road.pinned&&!u.driver.engaged()&&
+                flat(u.road.pin,g.car.pos+forward(g.car.yaw)*76.)<.02,"latest click becomes the selected stop");
+        paint();
+        clickAction(GLFW_KEY_J);
+        require(!u.map&&u.driver.moving(),"start selected street");
+        for(int k=0;k<198;k++)app.advance({});
+        Control left;left.strafe=-.8;
+        app.advance(left);
+        require(!u.driver.engaged()&&u.road.active(),"steering takes over selected route");
+        press(GLFW_KEY_M);
+        press(GLFW_KEY_N);
+        require(!u.road.active()&&!u.streetPick,"clear selected stop");
+        press(GLFW_KEY_M);
+        g=std::move(*previous);
+        app.ui=std::move(*before);
+        log<<"Click or drag, rejection, latest of two pins, street autopilot, steering and cancel OK\n";
     }
     app.ui.title = true;
     paint();

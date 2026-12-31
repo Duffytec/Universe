@@ -152,8 +152,12 @@ vec3 streets(vec2 p,out float coverage){
         float thin=hair(vec2((h+.05)/interval,.5));
         float wide=hair(vec2((h+.05)/(interval*2.),.5));
         float contour=mix(thin,wide,fract(level));
+        // Preserve terrain hues in the countryside. Quiet the ground at
+        // street level so that roof edges and the route stay legible.
+        float closeMap=1.-smoothstep(1020.,6300.,span);
+        if(site==0)soil=mix(soil,mix(vec3(.073,.128,.145),vec3(.152,.158,.138),biome.y),closeMap*.96);
         soil*=.67+.67*v;
-        soil+=.105*contour;
+        soil+=mix(.105,.041,closeMap)*contour;
         col=mix(water,soil,land)+vec3(.082,.272,.243)*exp(-abs(h+2.)*.81);
         if(site==3||site==2) {
             float rim=clamp(.68+.59*v,.18,1.3);
@@ -241,8 +245,8 @@ vec3 streets(vec2 p,out float coverage){
         coverage*=step(passTime(uv),survey);
     }
     float spacing=10.*exp2(floor(log2(max(1.,span/110.))));
-    col+=.058*hair(delta/spacing);
-    col+=.021*hair(delta/(spacing*.2));
+    float shadeGrid=site==0?mix(.31,1.,smoothstep(480.,2300.,span)):1.;
+    col+=shadeGrid*(.058*hair(delta/spacing)+.021*hair(delta/(spacing*.2)));
     return col;
 }
 // At the overview scale photospheric granules would be far below a

@@ -13,6 +13,6 @@ struct Departure {
     explicit Departure(const Game& g)
         : car(g.car), fleet(g.traffic.fleet), taken(g.taken), blocks(g.blocks),
           axle(g.runningGear().halfBase * 1.044) {}
-    RoadPlan plan(V target, bool pick, const std::atomic_bool* stop = nullptr) const;
+    RoadPlan plan(V target, bool pick, const std::atomic_bool* stop = nullptr, bool pinned = false) const;
 };
 } // namespace tide

@@ -126,11 +126,19 @@ struct Display {
         }
         return g.streaming() ? g.mapPoint(destination(g)) : V{panX, 0., panZ};
     }
+    // A click selects a stop. A drag only pans the chart. Keep a rejected
+    // pick explicit so that pressing J cannot silently start a random trip.
+    bool mapTap = false, streetPick = false;
+    bool streetTap(const Game& g) const {
+        return roadMode(g) && g.mode == Mode::Car && pointAway && globeSpan(g) < 5000. &&
+               flat(g.active().pos, g.mapPoint(destination(g))) >= 8. &&
+               flat(g.active().pos, g.mapPoint(destination(g))) <= 2500.;
+    }
     mutable std::vector<V> roadPins;
     V roadFocus{1.e9, 0., 1.e9};
     bool cancelRoad(V p, V car) const {
-        return road.active() &&
-               (flat(p, car) < 260. || flat(p, road.line.back()) < 230. || flat(p, roadFocus) < 4.);
+        return road.active() && (road.pinned || flat(p, car) < 260. || flat(p, road.line.back()) < 230. ||
+                                 flat(p, roadFocus) < 4.);
     }
     double roadFailed = -100.;
     bool roadLimited = false;
@@ -313,6 +321,7 @@ struct Display {
     void resetView(const Game& g) {
         zoom = 1.;
         panX = panZ = fraction = wheel = epochFraction = 0;
+        mapTap = false;
         ink.pending = -1;
         ink.lines.clear();
         settingEpoch = false;

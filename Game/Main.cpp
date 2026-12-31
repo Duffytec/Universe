@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1686;
+constexpr int lastScene = 1692;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -211,6 +211,14 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1687 && n <= 1692) {
+        if (n == 1691)
+            startExercise(g, Exercise::Drive);
+        else
+            g = scene(1564 + (n - 1687) % 3);
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 1682 && n <= 1686)
         return scene(352);
     if (n >= 1678 && n <= 1681) {
@@ -3213,6 +3221,7 @@ struct Controller {
         sourceMotor = pick.unit.skin.key;
         ui.driver.release();
         roadSearch.cancel();
+        ui.streetPick = false;
         ui.road = {};
         ui.scout.release();
         ui.actions.clear();
@@ -3293,6 +3302,10 @@ struct Controller {
             ui.actions.clear();
             return;
         }
+        if (ui.streetPick && !roadSearch.busy()) {
+            game.say("M    请选择可达街道");
+            return;
+        }
         if (!onMap && !roadSearch.busy() && !ui.road.active() && inherited.active() && game.roadSeat() &&
             sourceMotor == game.traffic.fleet.current.key &&
             inherited.cue(game.car.pos, forward(game.car.yaw)).off < 5.7)
@@ -3307,12 +3320,32 @@ struct Controller {
         }
         startDriver();
     }
-    void selectRoad(bool onMap, int pin = -1) {
+    void selectRoad(bool onMap, int pin = -1, bool street = false) {
         if (!ui.roadMode(game))
             return;
         ui.driver.release();
         const auto& pilot = game.active();
         V cursor = pin >= 0 ? ui.roadPins[pin] : onMap ? game.mapPoint(ui.destination(game)) : pilot.pos;
+        if (!street && onMap && pin < 0 && ui.streetPick) {
+            roadSearch.cancel();
+            ui.streetPick = false;
+            ui.roadFailed = -100.;
+            ui.pointAway = false;
+            ui.panX = ui.panZ = 0.;
+            ui.actions.clear();
+            game.say("已取消街道选点");
+            return;
+        }
+        ui.streetPick = false;
+        if (street || (pin < 0 && onMap && !ui.road.active() && ui.streetTap(game))) {
+            ui.road = {};
+            ui.streetPick = true;
+            ui.roadFailed = -100.;
+            ui.roadLimited = false;
+            roadSearch.submit(pilot.pos, forward(pilot.yaw), cursor, false, true, false, &game, true);
+            ui.actions.clear();
+            return;
+        }
         bool pick = pin < 0 && flat(pilot.pos, cursor) < 260.;
         if (pick && onMap && ui.pointAway && flat(cursor, Esplanade::cargo()) < 3.)
             pick = false;
@@ -3325,6 +3358,7 @@ struct Controller {
         ui.roadFailed = -100.;
         if (pin < 0 && (ui.cancelRoad(cursor, pilot.pos) || (pick && roadSearch.busy()))) {
             roadSearch.cancel();
+            ui.streetPick = false;
             ui.road = {};
             game.say("已结束公路导航");
             return;
@@ -3370,8 +3404,10 @@ struct Controller {
         const auto& pilot = game.active();
         bool requested = ui.driver.queued;
         ui.driver.release();
-        if (ui.title || !ui.roadMode(game) || flat(origin, pilot.pos) > 82.)
+        if (ui.title || !ui.roadMode(game) || flat(origin, pilot.pos) > 82.) {
+            ui.streetPick = false;
             return;
+        }
         if (!plan.active()) {
             if (requested && !onMap && game.roadSeat() && !roadSample(pilot.pos).paved()) {
                 toggleScout(false);
@@ -3379,12 +3415,14 @@ struct Controller {
             }
             ui.roadFailed = ui.uiTime;
             ui.roadLimited = plan.limit;
-            game.say(plan.limit ? "路线搜索到达上限    M    请分段选点"
-                                : "附近没有连通的公路    M    移动准星选择城镇");
+            game.say(ui.streetPick ? "没有通路    M    请点选车前 8 至 2500 米内的街道"
+                     : plan.limit  ? "路线搜索到达上限    M    请分段选点"
+                                   : "附近没有连通的公路    M    移动准星选择城镇");
             return;
         }
+        ui.streetPick = false;
         ui.road = std::move(plan);
-        if (onMap && ui.map && ui.layer(game) == 0)
+        if (onMap && ui.map && (ui.layer(game) == 0 || (ui.road.pinned && ui.layer(game) == 1)))
             ui.frameRoute(game);
         if (requested && game.mode == Mode::Car)
             startDriver();
@@ -3739,6 +3777,7 @@ struct Controller {
                 roadSearch.cancel();
                 ui.driver.release();
                 ui.scout.release();
+                ui.streetPick = false;
                 ui.road = {};
             }
         } else
@@ -3771,6 +3810,7 @@ struct Controller {
         ui.surveying = false;
         ui.planning = false;
         ui.handle = -1;
+        ui.mapTap = false;
         ui.map = ui.search = ui.drag = false;
         ui.actions.clear();
         cursor();
@@ -4063,6 +4103,7 @@ struct Controller {
                 fromTour = fromTitle && ui.roaming;
                 ui.title = ui.practiceOpen = ui.lunarPractice = ui.roaming = false;
                 suspendedRoad = std::move(ui.road);
+                ui.streetPick = false;
                 ui.road = {};
                 suspended = std::make_unique<Game>(std::move(game));
                 if (chosen < 0 && k != GLFW_KEY_E && k != GLFW_KEY_F10)
@@ -4377,6 +4418,7 @@ struct Controller {
                     roadSearch.cancel();
                     ui.driver.release();
                     ui.scout.release();
+                    ui.streetPick = false;
                     ui.road = {};
                     closeMap();
                 } else
@@ -4579,6 +4621,7 @@ struct Controller {
                     roadSearch.cancel();
                     ui.driver.release();
                     ui.scout.release();
+                    ui.streetPick = false;
                     ui.road = {};
                     ui.title = ui.hasSave = false;
                     readOnly = false;
@@ -5129,6 +5172,32 @@ struct Controller {
     void click(int action) {
         if (!pointer())
             return;
+        if (action == GLFW_RELEASE && ui.mapTap) {
+            ui.mapTap = false;
+            if (ui.map && ui.drag && !ui.planning && !ui.search) {
+                ui.drag = false;
+                ui.wheel = 0.;
+                double x = ui.pointerX * ui.canvasX, y = ui.pointerY * ui.canvasY;
+                if (game.onMoon()) {
+                    double a = (x - ui.canvasX * .5) / ui.moonScale(),
+                           b = (y - ui.canvasY * .5) / ui.moonScale();
+                    double r = 1. - a * a - b * b;
+                    if (r <= .002)
+                        return;
+                    auto basis = moonTangent(moonNormal({ui.angle, ui.incline}));
+                    auto geo = moonGeo(basis.global({a, std::sqrt(r), b}));
+                    ui.angle = geo.lon;
+                    ui.incline = geo.lat;
+                } else {
+                    ui.slideChart(game, (x - (ui.canvasX - 318.) * .5) / ui.canvasY, y / ui.canvasY - .513);
+                    if (game.mode == Mode::Car && ui.roadMode(game))
+                        selectRoad(true, -1, true);
+                }
+                ui.refusedAt = -100.;
+                ui.actions.clear();
+                return;
+            }
+        }
         if (action == GLFW_RELEASE && ui.ink.pending >= 0) {
             int body = ui.ink.release(ui.pointerX * ui.canvasX, ui.pointerY * ui.canvasY);
             if (ui.drag && ui.map && ui.layer(game) == 2 && body >= 0) {
@@ -5159,6 +5228,7 @@ struct Controller {
         }
         if (action == GLFW_PRESS) {
             ui.ink.pending = -1;
+            ui.mapTap = false;
             int hit = ui.hit();
             if (hit) {
                 if (ui.title)
@@ -5195,6 +5265,12 @@ struct Controller {
                 return;
             }
             if (ui.map) {
+                double x = ui.pointerX * ui.canvasX, y = ui.pointerY * ui.canvasY;
+                bool moon = ui.layer(game) == 10;
+                bool street = (ui.layer(game) == 0 || ui.layer(game) == 1) && game.mode == Mode::Car &&
+                              ui.roadMode(game) && ui.globeSpan(game) < 5000.;
+                ui.mapTap = !ui.search && x > 5. && x < ui.canvasX - (moon ? 5. : 318.) && y > 74. &&
+                            y < ui.canvasY - 64. && (street || ui.scoutMap(game));
                 if (ui.layer(game) == 2)
                     ui.ink.press(ui.pointerX * ui.canvasX, ui.pointerY * ui.canvasY);
                 if (ui.layer(game) == 7) {
@@ -5269,6 +5345,15 @@ struct Controller {
                         turnModel(ui.table);
                 }
                 if (ui.map && ui.drag) {
+                    if (ui.mapTap) {
+                        if (std::hypot((x - ui.dragX) * ui.canvasX / w, (y - ui.dragY) * ui.canvasY / h) <=
+                            4.) {
+                            lastX = x;
+                            lastY = y;
+                            return;
+                        }
+                        ui.mapTap = false;
+                    }
                     if (ui.ink.pending >= 0) {
                         if (ui.ink.within(ui.pointerX * ui.canvasX, ui.pointerY * ui.canvasY)) {
                             lastX = x;
@@ -5822,6 +5907,7 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
         // Build the route once outside the measured interval. Don't leave
         // a pilot or map line in the next view.
         ui.driver.release();
+        ui.streetPick = false;
         ui.road = {};
         const auto presses = r.press.generations;
         const bool driveAvenue = (n >= 1564 && n <= 1566) || (n >= 1643 && n <= 1647) || n == 1655;
@@ -6705,6 +6791,26 @@ int main(int argc, char** argv) {
                         if (i == 685)
                             ui.incline = 1.1;
                     }
+                    if (i >= 1687 && i <= 1692) {
+                        ui.title = ui.roaming = ui.practiceOpen = ui.search = ui.flatMap = ui.alternate = false;
+                        ui.trial = ui.map = true;
+                        ui.driver = {};
+                        ui.streetPick = false;
+                        ui.road = {};
+                        ui.resetView(g);
+                        ui.zoom = 2.85;
+                        V face = forward(g.car.yaw);
+                        V target = i == 1691 ? V{112., 0., 39.}
+                                             : g.car.pos + face * (i == 1690 ? 81. : 178.) +
+                                                   forward(g.car.yaw + pi * .5) * (i == 1690 ? 15. : 103.);
+                        if (i == 1692) {
+                            ui.alternate = true;
+                            ui.zoom = 2.33;
+                        } else {
+                            ui.road = pinStreet(g.car.pos, face, target);
+                            ui.frameRoute(g);
+                        }
+                    }
                     if (i >= 1564 && i <= 1578) {
                         ui.title = ui.practiceOpen = i >= 1569 && i <= 1573;
                         ui.trial = !ui.title;
@@ -6713,6 +6819,7 @@ int main(int argc, char** argv) {
                         ui.map = i >= 1574;
                         ui.roaming = ui.search = ui.flatMap = ui.alternate = false;
                         ui.driver = {};
+                        ui.streetPick = false;
                         ui.road = {};
                         if (ui.map) {
                             ui.resetView(g);
@@ -6896,6 +7003,7 @@ int main(int argc, char** argv) {
                         ui.trial = true;
                         ui.driver.release();
                         ui.scout.release();
+                        ui.streetPick = false;
                         ui.road = {};
                         bool water = i >= 1420;
                         if (water)
@@ -6937,6 +7045,7 @@ int main(int argc, char** argv) {
                         g = Game{};
                         ui.title = ui.map = ui.roaming = ui.search = false;
                         ui.driver.release();
+                        ui.streetPick = false;
                         ui.road = {};
                         ui.trial = true;
                         int tickCount[] = {0, 0, 0, 612, 1368, 2034, 3168, 780, 2070, 3650};

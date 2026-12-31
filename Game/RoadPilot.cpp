@@ -26,6 +26,15 @@ bool corner(const RoadPlan& route, const RoadPlan::Turn& turn, V rear, double la
     double a = wrap(azimuth(out) - azimuth(in));
     if (std::abs(a) < .46 || std::abs(a) > 2.56)
         return false;
+    // Curvature over eleven metres can resemble a sharp intersection
+    // on a narrow quay. Its tangent already rotates smoothly; imposing a
+    // second, tighter arc steers the car past the end of the bend.
+    if (route.pinned) {
+        V before = unit(plane(centre - route.sample(s - .63)));
+        V after = unit(plane(route.sample(s + .63) - centre));
+        if (before.Dot(after) > .953)
+            return false;
+    }
     double sign = a > 0. ? 1. : -1.;
     double r = sign > 0. ? 4.96 : 6.37;
     double d = r * std::tan(.5 * std::abs(a));
@@ -199,12 +208,14 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
     // Keep clear of opposing traffic *before* turning left. Once
     // committed to the arc, a stopping point in the oncoming lane
     // would leave both vehicles waiting for one another.
-    double turnIn = 1.e6;
+    double turnIn = 1.e6, turnOut = 1.e6;
     if (state != Manoeuvre) {
         auto j = std::lower_bound(route.turns.begin(), route.turns.end(), progress,
                                   [](auto& a, double s) { return a.offset < s; });
         if (j != route.turns.end() && j->angle < -.82 && j->angle > -2.45)
             turnIn = j->offset - progress;
+        if (j != route.turns.end() && route.pinned && !route.laneCentre && j->angle > .82 && j->angle < 2.14)
+            turnOut = j->offset - progress;
     }
     auto traffic = [&](V p, V v, double half, double width, bool other) {
         V delta = p - pos;
@@ -253,6 +264,15 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
         V face = forward(b.yaw);
         double z = delta.Dot(f), x = delta.Dot(r), dv = flow.speed(i);
         double align = face.Dot(f);
+        // On an avenue the navigation lane is next to the median.
+        // Let parallel lanes empty before crossing them. A green light
+        // releases every queue at once, even the one in the blind spot.
+        if (turnOut < 49. && turnOut > 7.4 && align > .81 && x > 2.22 && x < 13.8 && z < turnOut + 3.8 &&
+            z > turnOut - std::max(22., dv * std::clamp(2.2 + turnOut / std::max(3., speed), 3.15, 5.9)) &&
+            std::abs(delta.y) < 3.9) {
+            double free = turnOut - 13.26;
+            restrict(std::min(stopSpeed(free - speed * .32, 0., 3.41), std::max(0., free * 1.28)), Crossing);
+        }
         if (turnIn < 48. && turnIn > 5.8 && align < -.76 && x < -.2 && x > -9. && z > turnIn - 5. && dv > .37 &&
             z < turnIn + 6.7 + dv * std::clamp(2.4 + turnIn / std::max(3., speed), 3.8, 5.9)) {
             double free = turnIn - 9.66;
@@ -288,7 +308,7 @@ void RoadPilot::follow(const Game& g, const RoadPlan& route, const RoadCue& cue)
     bool rover = g.work.pilot != 0;
     auto pos = g.car.pos;
     double speed = std::abs(g.velocity), base = 2. * g.runningGear().halfBase;
-    double stop = std::clamp(route.lengths.back() * .069, 3., 12.51);
+    double stop = route.pinned ? .56 : std::clamp(route.lengths.back() * .069, 3., 12.51);
     double left = route.circuit ? 1.e6 : cue.remaining - stop;
     double vmax = std::min(g.cycling() ? std::min(limit, 9.4) : limit, stopSpeed(left - .33 * speed));
     if (left < 4.)

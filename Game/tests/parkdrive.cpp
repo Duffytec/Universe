@@ -10,6 +10,7 @@
 #include <cstdlib>
 using namespace tide;
 namespace {
+bool pickStop = false;
 int attempts = 0, success = 0;
 void assess(StreetMotor a) {
     Game g;
@@ -19,13 +20,18 @@ void assess(StreetMotor a) {
         std::exit(2);
     g.step({});
     RoadPlan plan = Departure(g).plan(g.car.pos, true);
+    if (pickStop && plan.active()) {
+        auto goal = plan.sample(std::min(96., plan.lengths.back() * .9));
+        plan = Departure(g).plan(goal, false, nullptr, true);
+    }
     RoadPilot pilot;
     bool engaged = pilot.engage(g, plan);
     auto cue = plan.cue(g.car.pos, forward(g.car.yaw));
     int contact = 0;
     double farthest = 0.;
     double duration = 0.;
-    for (; duration < 34. && pilot.moving() && farthest < 57.; duration += tick) {
+    for (; duration < (pickStop ? 165. : 34.) && pilot.moving() && (pickStop || farthest < 57.);
+         duration += tick) {
         auto c = pilot.update(g, plan);
         g.step(c);
         if (g.water.contacts)
@@ -37,12 +43,17 @@ void assess(StreetMotor a) {
               << int(pilot.state) << " reached " << farthest << " m in " << duration << "s contacts " << contact
               << " yaw " << a.yaw << " delta " << g.car.pos.x - a.pos.x << "," << g.car.pos.z - a.pos.z << "\n";
     ++attempts;
-    if (engaged && !contact && farthest > 45. && pilot.state != RoadPilot::Blocked &&
-        pilot.state != RoadPilot::Departing)
+    if (pickStop) {
+        if (engaged && !contact && plan.pinned && pilot.state == RoadPilot::Arrived &&
+            flat(g.car.pos, plan.line.back()) < 4.)
+            ++success;
+    } else if (engaged && !contact && farthest > 45. && pilot.state != RoadPilot::Blocked &&
+               pilot.state != RoadPilot::Departing)
         ++success;
 }
 } // namespace
 int main(int argc, char** argv) {
+    pickStop = argc > 2 && std::string(argv[2]) == "--pins";
     loadRelief(argc > 1 ? argv[1] : "Game/data");
     loadLunarStates(argc > 1 ? argv[1] : "Game/data");
     for (int i = 0; i < donorCount; ++i)

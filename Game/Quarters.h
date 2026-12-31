@@ -121,6 +121,7 @@ struct StreetEdge {
 };
 // Adjacent corners on the 96 m street lattice, in projected metres.
 StreetEdge streetEdge(V from, V to);
+bool streetGrade(V a, V b);
 struct AccessPath {
     bool required = false;
     std::vector<V> points;

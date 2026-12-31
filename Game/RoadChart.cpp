@@ -766,6 +766,70 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
     // Metres and heading match the ground sampler. Houses disappear before
     // minor streets, then only the regional routes remain.
     if (span < 3300.) {
+        // Each footprint is already shared by the city mesh and contacts.
+        // Draw the inset and one shaded edge only at walking scale.
+        auto footprint = [&](const Parcel& lot, V u, V v, double fade) {
+            if (lot.size.x < .18 || lot.size.z < .18)
+                return;
+            auto stamp = [&](V centre, double w, double depth, Color paint) {
+                V run = u * (w * .5);
+                stroke(centre - run, centre + run, depth * pixel, paint);
+            };
+            double w = lot.size.x, d = lot.size.z;
+            V p = lot.base;
+            if (!lot.floors) {
+                if (lot.use == Use::Park) {
+                    stamp(p, w, d, tint(Color{.123f, .29f, .239f, 1.f}, .93 * fade));
+                    if (pixel > .94 && w > 8. && d > 8.) {
+                        auto lane = tint(Color{.498f, .65f, .537f, 1.f}, .38 * fade);
+                        V axis = u * (w * .47) + v * (d * .32);
+                        stroke(p - axis, p + axis, std::max(.94, 1.13 * pixel), lane);
+                    }
+                }
+                return;
+            }
+            if (flat(p, origin) > visible + .5 * std::hypot(w, d))
+                return;
+            double h = saturate(lot.size.y / 74.);
+            float value = float(.059 * h + .012 * ((lot.id >> 2) & 3));
+            Color roof = lot.use == Use::Works      ? Color{.34f, .309f, .269f, 1.f}
+                         : lot.use == Use::Business ? Color{.238f, .327f, .395f, 1.f}
+                                                    : Color{.211f, .301f, .345f, 1.f};
+            roof.r += value;
+            roof.g += value;
+            roof.b += value;
+            bool detail = pixel > .95 && std::min(w, d) * pixel > 11.;
+            if (detail) {
+                V shade = V{.51, 0., .86} * std::min(9. / pixel, .49 + lot.size.y * .065);
+                stamp(p + shade, w + .32, d + .31, tint(Color{.015f, .031f, .048f, 1.f}, fade * .76));
+            }
+            stamp(p, w, d, tint(roof, fade * .962));
+            if (!detail)
+                return;
+            double a = std::min(.47, 1.12 / pixel);
+            auto rim = tint(Color{.671f, .813f, .845f, 1.f}, fade * .51);
+            stamp(p - v * ((d - a) * .5), w, a, rim);
+            V edge = p - u * ((w - a) * .5);
+            stroke(edge - v * (d * .5), edge + v * (d * .5), a * pixel, rim);
+            if (pixel < 1.9 || std::min(w, d) < 6.1)
+                return;
+            Color dark = tint(Color{.105f, .158f, .202f, 1.f}, fade * .58);
+            if (lot.roof.form == RoofSpec::Level) {
+                if (lot.floors > 3) {
+                    auto box = p + u * (w * .211) - v * (d * .145);
+                    double rw = std::min(5., w * .3), rd = std::min(4., d * .23);
+                    stamp(box + v * .51, rw, rd, dark);
+                    stamp(box, rw, rd, tint(Color{.54f, .64f, .671f, 1.f}, fade * .58));
+                    if (d > 16. && w > 18.)
+                        stamp(p - u * (w * .22) + v * (d * .21), w * .23, 1.31, dark);
+                }
+            } else {
+                bool axis = lot.roof.turned;
+                V run = axis ? v : u;
+                V e = run * ((axis ? d : w) * .42);
+                stroke(p - e, p + e, std::max(.71, .179 * pixel), dark);
+            }
+        };
         for (const auto& town : streets.areas) {
             V off = town.local(origin);
             if (std::abs(off.x) > town.halfX() + visible + fringeWidth ||
@@ -774,7 +838,6 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
             if (residential(town)) {
                 auto outskirts = suburbs(town);
                 auto road = tint(Color{.648f, .818f, .795f, 1.f}, .60 * (1. - smooth((span - 1960.) / 1340.)));
-                auto roof = tint(Color{.417f, .548f, .572f, 1.f}, .536 * (1. - smooth((span - 1030.) / 800.)));
                 for (auto& s : outskirts->streets)
                     for (size_t k = 1; k < s.path.size(); ++k)
                         if (flat(s.path[k], origin) < visible + 24.)
@@ -784,8 +847,7 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
                         const auto& lot = g.lot;
                         if (flat(lot.base, origin) > visible + 24.)
                             continue;
-                        V r = g.u * (lot.size.x * .5);
-                        stroke(lot.base - r, lot.base + r, lot.size.z * pixel, roof);
+                        footprint(lot, g.u, V{-g.u.z, 0., g.u.x}, 1. - smooth((span - 1030.) / 800.));
                     }
             }
             if (std::abs(off.x) > town.halfX() + visible || std::abs(off.z) > town.halfZ() + visible)
@@ -802,20 +864,12 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
                     if (span < 1830.) {
                         auto parcels = blockPlan(town, i, j);
                         double fade = 1. - smooth((span - 1030.) / 800.);
-                        for (int k = 0; k < parcels.count; ++k) {
-                            auto& lot = parcels.lots[k];
-                            if (!lot.floors)
-                                continue;
-                            auto roof = tint(lot.use == Use::Works ? Color{.65f, .481f, .352f, 1.f}
-                                                                   : Color{.387f, .551f, .595f, 1.f},
-                                             fade * (.476 + .31 * std::min(1., lot.size.y / 65.)));
-                            V run = town.u * (lot.size.x * .5);
-                            stroke(lot.base - run, lot.base + run, lot.size.z * pixel, roof);
-                        }
+                        for (int k = 0; k < parcels.count; ++k)
+                            footprint(parcels.lots[k], town.u, town.v, fade);
                     }
                     auto street = [&](V a, V b, double half) {
                         auto color =
-                            tint(Color{.692f, .847f, .826f, 1.f}, .62 * (1. - smooth((span - 1960.) / 1340.)));
+                            tint(Color{.378f, .482f, .503f, 1.f}, .96 * (1. - smooth((span - 1960.) / 1340.)));
                         stroke(a, b, std::max(.81, half * 2. * pixel), color);
                     };
                     if (i)
@@ -831,17 +885,22 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
     }
     for (auto& town : streets.areas) {
         if (flat(town.p, origin) < visible + maxTownRadius + 80.) {
-            const auto main = tint(Color{.821f, .795f, .588f, 1.f}, .88);
+            const auto main = tint(Color{.635f, .544f, .393f, 1.f}, .976);
             stroke(town.point(-town.halfX(), 0.), town.point(town.halfX(), 0.), std::max(1.15, 9.68 * pixel),
                    main);
             if (town.avenue.pairs <= 1 || pixel < .092) {
                 stroke(town.point(0., -town.halfZ()), town.point(0., town.halfZ()),
                        std::max(1.15, 2. * town.mainWidth() * pixel), main);
             } else {
-                auto divider = tint(Color{.098f, .153f, .162f, 1.f}, .61);
+                auto divider = tint(Color{.088f, .164f, .191f, 1.f}, .91);
+                auto marking = tint(Color{1.f, .873f, .682f, 1.f}, .64);
+                V local = town.local(origin);
                 for (int j = -town.nz; j < town.nz; ++j) {
                     double from = town.zStreet(j), to = town.zStreet(j + 1);
                     int lanes = town.avenue.lanes(j);
+                    if (to < local.z - visible - 24. || from > local.z + visible + 24. ||
+                        std::abs(local.x) > visible + 24.)
+                        continue;
                     stroke(town.point(0., from), town.point(0., to),
                            std::max(1.15, 2. * pixel * town.mainWidth(j)), main);
                     if (lanes < 2 || pixel < .266)
@@ -853,8 +912,31 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
                         for (int k = 1; k < lanes; k++)
                             for (int side : {-1, 1}) {
                                 double delta = side * (Avenue::median + Avenue::pitch * k);
-                                stroke(town.point(delta, from), town.point(delta, to), .53, divider);
+                                if (pixel < 1.69)
+                                    stroke(town.point(delta, from), town.point(delta, to), .61, marking);
+                                else
+                                    for (double h = from + 2.; h < to - 3.; h += 8.)
+                                        stroke(town.point(delta, h), town.point(delta, h + 3.),
+                                               std::clamp(.17 * pixel, .72, 1.7), marking);
                             }
+                    if (pixel > 1.37) {
+                        double r = town.mainWidth(j) - .57;
+                        for (double side : {-1., 1.}) {
+                            auto a = town.point(side * r, from), b = town.point(side * r, to);
+                            stroke(a, b, std::clamp(.196 * pixel, .71, 1.84), marking);
+                            double x = Avenue::offset(lanes - 1) * side;
+                            for (double c = from + 19.; c < to - 10.; c += 39.) {
+                                V centre = town.point(x, c);
+                                double scale = std::clamp(4. / pixel, .92, 1.79);
+                                V dir = town.v * (-side * scale), right = town.u * scale;
+                                V tip = centre + dir * 1.72;
+                                for (double s : {-1., 1.})
+                                    stroke(centre + right * (s * .96), tip, std::clamp(.41 * pixel, 1., 2.7),
+                                           marking);
+                                stroke(centre - dir * 1.79, tip, std::clamp(.4 * pixel, 1., 2.7), marking);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -887,6 +969,17 @@ void Hud::roadChart(V origin, double span, double cx, double cy, double pane, co
                         detail(section.a, section.b);
         }
         V dest = project(trip.line.back());
+        if (trip.pinned) {
+            V pin = project(trip.pin);
+            V to = pin - dest;
+            double px = std::hypot(to.x, to.y);
+            if (px > 13. && pin.x > 14. && pin.x < pane - 14. && pin.y > 79. && pin.y < height - 70.) {
+                for (double dx = 9.; dx + 3. < px - 6.; dx += 7.)
+                    mapStroke(dest + to * (dx / px), dest + to * ((dx + 3.) / px), 1.64, palette::amber, pane);
+                diamond(pin.x, pin.y, 8., palette::panel);
+                diamond(pin.x, pin.y, 5., palette::amber);
+            }
+        }
         if (dest.x > 13. && dest.x < pane - 13. && dest.y > 79. && dest.y < height - 70.) {
             dot(dest.x, dest.y, 11., palette::panel);
             circle(dest.x, dest.y, 8.5, palette::ice, 2.75);
