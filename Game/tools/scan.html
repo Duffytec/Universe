@@ -1,0 +1,1536 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'none'; base-uri 'none'"
+    />
+    <title>universe · 地表观测</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --sky: #82eee1;
+        --ink: #07141d;
+        --text: #ebf2f4;
+        --dim: #a8bdc9;
+        --line: #d2eaff3b;
+        --warm: #ffc181;
+        --pad: clamp(16px, 3vw, 50px);
+        font:
+          15px/1.5 "Bahnschrift",
+          "Microsoft YaHei UI",
+          "PingFang SC",
+          sans-serif;
+        color: var(--text);
+        background: #030b12;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        overflow: hidden;
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        color: inherit;
+        accent-color: var(--sky);
+      }
+      button,
+      select {
+        border: 0;
+        background: none;
+        cursor: pointer;
+        min-height: 39px;
+        padding: 7px 13px;
+        border-radius: 2px;
+        white-space: nowrap;
+      }
+      button:enabled:hover,
+      select:enabled:hover {
+        background: #51758355;
+      }
+      button:disabled {
+        opacity: 0.38;
+        cursor: initial;
+      }
+      :focus-visible {
+        outline: 2px solid var(--warm);
+        outline-offset: 3px;
+      }
+      button[aria-pressed="true"],
+      button.primary {
+        background: var(--sky);
+        color: var(--ink);
+        font-weight: 600;
+      }
+      button[aria-pressed="true"]:hover,
+      button.primary:hover {
+        background: #affff2;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      svg {
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.65;
+        stroke-linejoin: round;
+        stroke-linecap: round;
+        vertical-align: middle;
+      }
+      #panel,
+      #view,
+      #shade {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #panel {
+        background: radial-gradient(ellipse at 37% 44%, #102133, #030b12 79%);
+      }
+      #view {
+        touch-action: none;
+        cursor: grab;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      #view:active {
+        cursor: grabbing;
+      }
+      #view.measure {
+        cursor: crosshair;
+      }
+      #shade {
+        pointer-events: none;
+        background: linear-gradient(180deg, #000911ef, transparent 21%, transparent 74%, #000b13ef);
+      }
+      #marks {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+      }
+      header,
+      footer,
+      .row {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+      header,
+      footer {
+        position: fixed;
+        left: var(--pad);
+        right: var(--pad);
+        justify-content: space-between;
+      }
+      header {
+        top: calc(19px + env(safe-area-inset-top));
+      }
+      footer {
+        bottom: calc(21px + env(safe-area-inset-bottom));
+        align-items: flex-end;
+        pointer-events: none;
+      }
+      footer > * {
+        pointer-events: auto;
+      }
+      .brand {
+        font-size: 24px;
+        line-height: 1;
+        font-weight: 600;
+        letter-spacing: -1.2px;
+      }
+      #example {
+        background: #07141da6;
+        border-left: 1px solid var(--line);
+        max-width: 24vw;
+      }
+      option {
+        background: var(--ink);
+      }
+      .open {
+        border: 1px solid var(--line);
+        background: #081722cc;
+      }
+      #helpBtn {
+        border: 1px solid var(--line);
+        border-radius: 100%;
+        min-height: 32px;
+        height: 32px;
+        width: 32px;
+        padding: 0;
+      }
+      .tabs {
+        display: flex;
+        background: #06111ae8;
+        padding: 3px;
+        border-radius: 4px;
+        border: 1px solid #a7deed22;
+        justify-content: center;
+        align-items: center;
+        gap: 1px;
+      }
+      #switches {
+        position: fixed;
+        top: calc(18px + env(safe-area-inset-top));
+        left: 50%;
+        transform: translateX(-50%);
+      }
+      #switches button:not([aria-pressed="true"]) {
+        color: #d8e9ec;
+      }
+      #alpha {
+        position: fixed;
+        top: 76px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 7px 14px;
+        background: #081722e8;
+        font-size: 13px;
+        gap: 10px;
+        white-space: nowrap;
+      }
+      #legend {
+        position: fixed;
+        left: var(--pad);
+        top: 50%;
+        transform: translateY(-50%);
+        display: flex;
+        gap: 9px;
+        align-items: stretch;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+        text-shadow: 0 1px 4px #00101d;
+        pointer-events: none;
+      }
+      #ramp {
+        height: clamp(114px, 27vh, 256px);
+        width: 5px;
+        background: linear-gradient(to top, #274ca7, #1fbcdf, #76efb7, #f9d35b, #f26049);
+      }
+      #ticks {
+        position: relative;
+        white-space: nowrap;
+      }
+      #ticks span {
+        position: absolute;
+        transform: translateY(50%);
+        background: #00101bc4;
+        padding: 1px 5px;
+        border-radius: 2px;
+      }
+      #hint {
+        position: fixed;
+        z-index: 2;
+        left: var(--pad);
+        right: var(--pad);
+        text-align: center;
+        top: 85px;
+        font-size: 14px;
+        pointer-events: none;
+      }
+      #hint strong {
+        display: inline-block;
+        max-width: 100%;
+        padding: 8px 14px;
+        background: #091d2bed;
+        font-weight: 400;
+      }
+      #caliper {
+        position: fixed;
+        top: 84px;
+        left: 50%;
+        transform: translateX(-50%);
+        white-space: nowrap;
+        background: #02131fee;
+        border-left: 3px solid var(--warm);
+        padding-left: 13px;
+      }
+      #caliper span {
+        color: var(--warm);
+        font-variant-numeric: tabular-nums;
+      }
+      #tools {
+        position: fixed;
+        right: var(--pad);
+        top: 50%;
+        transform: translateY(-50%);
+        flex-direction: column;
+        padding: 4px;
+      }
+      #tools button {
+        display: flex;
+        align-items: center;
+        flex-direction: column;
+        padding: 10px 9px;
+        gap: 4px;
+        font-size: 12px;
+      }
+      #tools button + button {
+        border-top: 1px solid #a7deed22;
+      }
+      #total {
+        font-variant-numeric: tabular-nums;
+        font-size: 26px;
+        font-weight: 500;
+        line-height: 1.1;
+      }
+      #survey {
+        margin-top: 6px;
+        color: var(--dim);
+        font-size: 13px;
+      }
+      #timeline {
+        min-width: 270px;
+        width: 36vw;
+        position: absolute;
+        left: 50%;
+        bottom: 1px;
+        transform: translateX(-50%);
+        background: #061724db;
+        padding: 5px 9px;
+      }
+      #time {
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+        white-space: nowrap;
+      }
+      #scrub {
+        min-width: 54px;
+        width: 100%;
+        cursor: pointer;
+      }
+      #play {
+        padding: 5px;
+      }
+      .guideText {
+        font-size: 13px;
+        color: var(--dim);
+      }
+      #stats,
+      .guideText,
+      .brand {
+        text-shadow:
+          0 1px 4px #00101b,
+          0 1px 12px #00101b;
+      }
+      #start,
+      dialog {
+        position: fixed;
+        inset: 0;
+        margin: auto;
+        border: 1px solid var(--line);
+        width: min(465px, 90vw);
+        height: max-content;
+        max-height: 80vh;
+        overflow: auto;
+        background: #07141dfc;
+        color: inherit;
+        padding: 27px;
+      }
+      dialog::backdrop {
+        background: #000b12b0;
+      }
+      h1,
+      h2 {
+        font-size: 22px;
+        margin: 0;
+      }
+      h2 {
+        margin-right: auto;
+      }
+      p {
+        color: #c4d6e2;
+        line-height: 1.8;
+      }
+      details {
+        margin: 8px 0;
+      }
+      summary {
+        cursor: pointer;
+        color: var(--sky);
+      }
+      pre {
+        font: 12px/1.6 monospace;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        color: #c4d6e2;
+      }
+      #drop {
+        position: fixed;
+        inset: 10px;
+        display: grid;
+        place-items: center;
+        pointer-events: none;
+        border: 2px dashed var(--sky);
+        background: #07141df4;
+        font-size: 21px;
+      }
+      @media (max-width: 960px) {
+        .guideText {
+          display: none;
+        }
+        #timeline {
+          position: static;
+          transform: none;
+          width: 48vw;
+        }
+        .tabs button {
+          padding-inline: 11px;
+        }
+      }
+      @media (max-width: 790px) {
+        :root {
+          font-size: 14px;
+          --pad: 14px;
+        }
+        header {
+          top: calc(9px + env(safe-area-inset-top));
+        }
+        #switches {
+          top: calc(58px + env(safe-area-inset-top));
+        }
+        #hint,
+        #caliper,
+        #alpha {
+          top: calc(117px + env(safe-area-inset-top));
+        }
+        #example {
+          max-width: 34vw;
+          padding-inline: 6px;
+        }
+        #tools {
+          right: 10px;
+        }
+        #tools button {
+          padding: 7px;
+          gap: 2px;
+        }
+        #tools svg {
+          width: 19px;
+          height: 19px;
+        }
+        #open svg,
+        .brand {
+          display: none;
+        }
+        #total {
+          font-size: 20px;
+        }
+        footer {
+          bottom: calc(12px + env(safe-area-inset-bottom));
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+        #timeline {
+          width: 100%;
+          min-width: 0;
+        }
+        #stats {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          width: 100%;
+          gap: 5px;
+          white-space: nowrap;
+        }
+        #survey {
+          margin-top: 0;
+        }
+        #legend {
+          font-size: 11px;
+        }
+      }
+      @media (max-height: 510px) {
+        .brand,
+        #helpBtn,
+        #open svg,
+        #tools svg,
+        .guideText,
+        #survey {
+          display: none;
+        }
+        #switches {
+          top: 8px;
+        }
+        #switches button {
+          min-height: 31px;
+          padding: 4px 8px;
+        }
+        #hint,
+        #caliper,
+        #alpha {
+          top: 58px;
+        }
+        header {
+          top: 7px;
+        }
+        #tools {
+          right: 8px;
+        }
+        #tools button {
+          padding: 5px;
+          min-height: 30px;
+        }
+        footer {
+          flex-wrap: nowrap;
+          bottom: 8px;
+        }
+        #timeline {
+          width: min(380px, 60%);
+        }
+        #stats {
+          width: auto;
+        }
+        #total {
+          font-size: 18px;
+        }
+        #example {
+          max-width: 23vw;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="panel" aria-label="地表观测">
+      <canvas
+        id="view"
+        aria-label="三维点云。拖动旋转，按 Shift 拖动平移，滚轮缩放，双击聚焦。"
+        tabindex="0"
+      ></canvas>
+      <canvas id="marks" aria-hidden="true"></canvas>
+      <div id="shade"></div>
+      <header>
+        <div class="row">
+          <b class="brand">universe</b>
+          <select hidden id="example" aria-label="切换观测样例"></select>
+        </div>
+        <div class="row">
+          <button id="open" class="open">
+            <svg viewBox="0 0 24 24"><path d="M2 18V5h7l3 3h8v3M2 19l3-8h17l-3 8Z" /></svg>
+            打开采集
+          </button>
+          <button id="helpBtn" aria-label="操作说明与资源来源">?</button>
+        </div>
+      </header>
+      <div id="switches" class="tabs" hidden role="group" aria-label="着色方式">
+        <button data-display="0" aria-pressed="true">高度</button>
+        <button data-display="1" aria-pressed="false">原色</button>
+        <button data-display="2" aria-pressed="false">距离</button>
+        <button data-display="3" id="camera" aria-pressed="false">相机</button>
+      </div>
+      <label id="alpha" class="row" hidden>
+        点云叠加
+        <input id="overlay" type="range" min="0" max="100" value="69" />
+        <output id="percent">69%</output>
+      </label>
+      <aside id="legend" hidden>
+        <div id="ramp"></div>
+        <div id="ticks"></div>
+      </aside>
+      <div class="tabs" id="tools" hidden>
+        <button id="measure" aria-pressed="false" title="测量两点距离 (M)">
+          <svg viewBox="0 0 24 24"><path d="M3 15 16 2l6 6L9 21ZM6 12l3 3M10 8l3 3M14 4l3 3" /></svg>
+          测量
+        </button>
+        <button id="above" title="切换到上方视角 (T)">
+          <svg viewBox="0 0 24 24"><path d="M2 11l10-5 10 5-10 5ZM2 16l10 5 10-5M12 1v8m-3-3 3 3 3-3" /></svg>
+          俯视
+        </button>
+        <button id="reset" title="恢复初始视角 (R)">
+          <svg viewBox="0 0 24 24">
+            <path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5" />
+            <circle cx="12" cy="12" r="3.5" />
+          </svg>
+          复位
+        </button>
+      </div>
+      <footer>
+        <div id="stats" hidden>
+          <div id="total"></div>
+          <div id="survey"></div>
+        </div>
+        <div class="row" id="timeline" hidden>
+          <button id="play" aria-label="逐帧回放" title="按采样顺序回放，每帧停留约 0.3 秒"></button>
+          <input type="range" min="1" id="scrub" aria-label="累计扫描帧数" step="1" />
+          <span id="time"></span>
+        </div>
+        <span class="guideText" id="guideText" hidden>拖动旋转　滚轮缩放　双击聚焦</span>
+      </footer>
+      <section id="start" hidden>
+        <h1>查看地表观测</h1>
+        <p>
+          把游戏采集的 cloud.ply 拖到这里。一起选中 calibration.txt 和
+          camera.bmp，还能回看各帧或对照相机照片。
+        </p>
+        <button class="primary" id="pick">选择文件</button>
+      </section>
+      <div id="hint" hidden aria-live="polite"><strong id="message"></strong></div>
+      <div id="caliper" hidden class="row" aria-live="polite">
+        <span id="distance"></span>
+        <button id="clear" aria-label="清除测量点">✕</button>
+      </div>
+      <div id="drop" hidden>松开以查看同一次采集的文件</div>
+      <input type="file" multiple accept=".ply,.bmp,.txt" id="files" hidden />
+    </main>
+    <dialog id="help">
+      <div class="row">
+        <h2>地表观测</h2>
+        <button id="close" aria-label="关闭说明">✕</button>
+      </div>
+      <p>
+        在 universe 里按 5 或 6 打开仪器，按 8 采集。找到存档目录下的
+        captures，选中同一次扫描里的文件，一起拖到窗口中。数据只在本机处理。
+      </p>
+      <p>
+        拖动旋转，按住 Shift 拖动平移。滚轮或双指缩放，双击回波聚焦。按 R 复位，T 俯视，数字 1 至 4
+        选择颜色或相机。
+      </p>
+      <p>
+        按 M 后点击两个回波，读出三维直线距离和第二点相对第一点的高差。按 Esc
+        清除。没有标定文件时，高度取点云的局部 Y 轴。
+      </p>
+      <p>
+        空心圆标记采集位置，白色箭头指向当前采集方向。底部进度条按采样时间依次累积，秒数从第一帧起算。回放放慢了动作。颜色表示相对参考原点的高度、原始回波颜色或直线距离。相机模式可拖动滑块对照原始照片和回波。
+      </p>
+      <p>传感器只返回视野中最先遇到的表面。缺口常来自遮挡、量程和离散采样。多帧里的运动物体可能留下重影。</p>
+      <details id="credits" hidden>
+        <summary>游戏数据、模型与许可</summary>
+        <pre id="notice"></pre>
+      </details>
+    </dialog>
+    <script id="examples" type="application/json">
+      []
+    </script>
+    <script id="sources" type="application/json">
+      ""
+    </script>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      const canvas = $("view"),
+        ink = $("marks"),
+        ctx = ink.getContext("2d");
+      const demos = JSON.parse($("examples").textContent);
+      $("examples").remove();
+      $("notice").textContent = JSON.parse($("sources").textContent);
+      $("credits").hidden = !$("notice").textContent;
+      $("sources").remove();
+      const modes = Array.from(document.querySelectorAll("[data-display]"));
+      const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const plus = (a, b, t = 1) => a.map((v, i) => v + b[i] * t);
+      const cross = (a, b) =>
+        a.map((v, i) => a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3]);
+      const unit = (a) => {
+        const d = Math.hypot(...a) || 1;
+        return a.map((x) => x / d);
+      };
+      const missing = "请选择同一次采集里的 cloud.ply、calibration.txt 和可用的 camera.bmp。";
+      const glyph = (d) => '<svg viewBox="0 0 24 24"><path fill="currentColor" d="' + d + '"/></svg>';
+      let scene,
+        display = 0,
+        width,
+        height,
+        ratio,
+        basis,
+        raf = 0,
+        yaw,
+        pitch,
+        zoom,
+        target;
+      let marked = [],
+        measuring = false,
+        nShown = 0,
+        run = 0,
+        revision = 0,
+        hintTimer = 0;
+      function hint(s, ms = 3200) {
+        clearTimeout(hintTimer);
+        $("message").textContent = s;
+        $("hint").hidden = !s;
+        $("caliper").hidden = !measuring || !!s;
+        if (s && ms) hintTimer = setTimeout(() => hint(""), ms);
+      }
+      function check(ok, message = missing) {
+        if (!ok) throw new Error(message);
+      }
+      async function uncompress(src) {
+        const bytes = Uint8Array.from(atob(src), (c) => c.charCodeAt(0));
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+        return new Response(stream).arrayBuffer();
+      }
+      function calibration(raw, n) {
+        if (!raw) return { up: [0, 1, 0], epochs: [] };
+        const p = {},
+          epochs = [];
+        let sum = 0;
+        for (const line of raw.split("\n")) {
+          if (!line || line[0] === "#") continue;
+          const [name, ...columns] = line.trim().split(/\s+/);
+          if (name === "colour_frame") continue;
+          const v = columns.map(Number);
+          check(v.every(Number.isFinite));
+          if (name === "station") {
+            const [index, count, t] = v;
+            check(v.length === 20 && index === epochs.length && Number.isInteger(count) && count >= 0);
+            epochs.push({ start: sum, count, t, origin: v.slice(8, 11), axis: v.slice(17, 20) });
+            sum += count;
+          } else p[name] = v;
+        }
+        check(p.universe?.[0] === 1 && p.returns?.[0] === n);
+        check(!p.strip || (p.strip[0] === epochs.length && sum === n && epochs.length <= 64));
+        check(p.strip || !epochs.length);
+        for (const a of [p.right, p.up, p.forward])
+          check(a?.length === 3 && Math.abs(Math.hypot(...a) - 1) < 0.01);
+        const up = unit([p.right[1], p.up[1], -p.forward[1]]);
+        epochs.sort((a, b) => a.t - b.t);
+        check(p.origin_m?.length === 3);
+        check(
+          Math.abs(dot(p.right, p.up)) + Math.abs(dot(p.up, p.forward)) + Math.abs(dot(p.right, p.forward)) <
+            0.0001,
+        );
+        const toLocal = (d) => [dot(d, p.right), dot(d, p.up), -dot(d, p.forward)];
+        for (const e of epochs) {
+          e.location = toLocal(plus(e.origin, p.origin_m, -1));
+          e.direction = toLocal(e.axis);
+        }
+        return { up, epochs, params: p };
+      }
+      function decode(raw, params) {
+        const header = new TextDecoder()
+          .decode(raw.slice(0, Math.min(2048, raw.byteLength)))
+          .split("end_header\n");
+        const failure = "仅支持 universe 导出的彩色二进制 PLY。";
+        check(header.length >= 2 && /^[\x09\x0a\x20-\x7e]*$/.test(header[0]), failure);
+        const lines = header[0]
+          .trim()
+          .split("\n")
+          .filter((x) => !x.startsWith("comment "));
+        check(
+          lines[0] === "ply" &&
+            lines[1] === "format binary_little_endian 1.0" &&
+            /^element vertex \d+$/.test(lines[2]) &&
+            lines.slice(3).join("|") ===
+              "property float x|property float y|property float z|property uchar red|property uchar green|property uchar blue",
+          failure,
+        );
+        const n = Number(lines[2].split(" ")[2]),
+          offset = header[0].length + 11;
+        check(
+          n > 0 && n <= 1000000 && raw.byteLength === offset + 15 * n,
+          "点云为空、已损坏或超过 100 万点。",
+        );
+        const data = new DataView(raw, offset);
+        const frame = calibration(params, n),
+          vertical = frame.up;
+        // 16 bytes per return, in chronological order. Keep unaltered XYZ metres.
+        const vertex = new ArrayBuffer(n * 16),
+          xyz = new Float32Array(vertex),
+          rgb = new Uint8Array(vertex);
+        const blocks = frame.epochs.length ? frame.epochs : [{ start: 0, count: n, t: 0 }];
+        const samples = [],
+          ground = [],
+          range = [];
+        let k = 0;
+        for (const b of blocks) {
+          for (let j = b.start; j < b.start + b.count; ++j, ++k) {
+            const rawOffset = j * 15;
+            for (let axis = 0; axis < 3; axis++) {
+              const x = data.getFloat32(rawOffset + axis * 4, true);
+              check(Math.abs(x) < 10000, "发现不可用的三维坐标。");
+              xyz[4 * k + axis] = x;
+              rgb[16 * k + 12 + axis] = data.getUint8(rawOffset + 12 + axis);
+            }
+            if (!(k % 31)) {
+              const pt = [xyz[4 * k], xyz[4 * k + 1], xyz[4 * k + 2]];
+              samples.push(pt);
+              ground.push(dot(pt, vertical));
+              range.push(Math.hypot(...pt));
+            }
+          }
+          b.end = k;
+        }
+        const quant = (v, f) => v.sort((a, b) => a - b)[Math.floor((v.length - 1) * f)];
+        const centre = [0, 1, 2].map((a) =>
+          quant(
+            samples.map((p) => p[a]),
+            0.5,
+          ),
+        );
+        const radius = clamp(
+          quant(
+            samples.map((p) => Math.hypot(...plus(p, centre, -1))),
+            0.63,
+          ),
+          5,
+          280,
+        );
+        const low = Math.floor(quant(ground, 0.02)),
+          high = Math.max(low + 6, Math.ceil(quant(ground, low < -20 ? 0.98 : 0.86)));
+        const far = Math.max(6, Math.ceil(quant(range, 0.94) / 5) * 5);
+        let base = unit(cross([1, 0, 0], vertical));
+        if (Math.hypot(...base) < 0.1) base = unit(cross([0, 0, 1], vertical));
+        return {
+          ...frame,
+          n,
+          centre,
+          radius,
+          low,
+          high,
+          far,
+          xyz,
+          vertex,
+          base,
+          lateral: unit(cross(vertical, base)),
+        };
+      }
+
+      // Reuse one vertex buffer between views. No per-frame copies or timers when idle.
+      const backdrop = document.createElement("canvas");
+      backdrop.style.cssText = "position:fixed;inset:0;width:100%;height:100%;pointer-events:none";
+      canvas.before(backdrop);
+      const photo = backdrop.getContext("2d");
+      const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, powerPreference: "low-power" });
+      let shader, uniform, buffer;
+      function initGL() {
+        if (!gl) return;
+        shader = gl.createProgram();
+        function compile(type, code) {
+          const s = gl.createShader(type);
+          gl.shaderSource(s, code);
+          gl.compileShader(s);
+          check(gl.getShaderParameter(s, gl.COMPILE_STATUS), gl.getShaderInfoLog(s));
+          gl.attachShader(shader, s);
+          gl.deleteShader(s);
+        }
+        compile(
+          gl.VERTEX_SHADER,
+          `#version 300 es
+    precision highp float;
+    layout(location=0) in vec3 point;
+    layout(location=1) in vec3 rgb;
+    uniform vec3 eye,right,up,forward,vertical;
+    uniform vec2 ratio,shift,range;
+    uniform float diameter;
+    uniform int mode;
+    out vec3 colour;
+    vec3 spectrum(float t) {
+      vec3 a=vec3(39,76,167),b=vec3(31,188,223),c=vec3(118,239,183);
+      vec3 d=vec3(249,211,91),e=vec3(242,96,73);
+      float x=clamp(t*4.,0.,4.);
+      return (x<1.?mix(a,b,x):x<2.?mix(b,c,x-1.):x<3.?mix(c,d,x-2.):mix(d,e,x-3.))/255.;
+    }
+    void main(){
+      vec3 delta=point-eye;
+      float z=dot(delta,forward);
+      gl_Position=vec4(ratio*vec2(dot(delta,right),dot(delta,up))+z*shift,z*.99999-.061,z);
+      gl_PointSize=diameter;
+      float value=mode==0 ? dot(point,vertical) : length(point);
+      colour=mode==1 ? rgb : spectrum((value-range.x)/(range.y-range.x));
+    }`,
+        );
+        compile(
+          gl.FRAGMENT_SHADER,
+          `#version 300 es
+    precision mediump float;
+    in vec3 colour;
+    out vec4 color;
+    void main(){
+      vec2 d=gl_PointCoord-.5;
+      if(dot(d,d)>.25) discard;
+      color=vec4(colour,1.);
+    }`,
+        );
+        gl.linkProgram(shader);
+        check(gl.getProgramParameter(shader, gl.LINK_STATUS), gl.getProgramInfoLog(shader));
+        uniform = Object.fromEntries(
+          "eye right up forward vertical ratio shift range diameter mode"
+            .split(" ")
+            .map((k) => [k, gl.getUniformLocation(shader, k)]),
+        );
+        gl.useProgram(shader);
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LEQUAL);
+        buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        for (const i of [0, 1]) {
+          gl.enableVertexAttribArray(i);
+          gl.vertexAttribPointer(i, 3, i === 0 ? gl.FLOAT : gl.UNSIGNED_BYTE, i === 1, 16, i * 12);
+        }
+      }
+      const grid = !gl && canvas.getContext("2d");
+      let software, zbuf;
+      function drawSoftware(size, low, high) {
+        // Depth-tested fallback for desktops with WebGL disabled.
+        if (!software || software.width !== width || software.height !== height) {
+          software = grid.createImageData(width, height);
+          zbuf = new Float32Array(width * height);
+        }
+        const pixels = software.data;
+        pixels.fill(0);
+        zbuf.fill(Infinity);
+        const words = new Uint8Array(scene.vertex),
+          xyz = scene.xyz,
+          vertical = scene.up;
+        const palette = [
+          [39, 76, 167],
+          [31, 188, 223],
+          [118, 239, 183],
+          [249, 211, 91],
+          [242, 96, 73],
+        ];
+        const rad = Math.min(3, Math.max(0, Math.round((size - 1) * 0.5)));
+        const { eye, right, up, forward, cx, cy, fx, fy } = basis;
+        for (let n = 0; n < nShown; ++n) {
+          const i = n * 4,
+            dx = xyz[i] - eye[0],
+            dy = xyz[i + 1] - eye[1],
+            dz = xyz[i + 2] - eye[2];
+          const z = dx * forward[0] + dy * forward[1] + dz * forward[2];
+          if (z <= 0.031) continue;
+          const x = Math.floor(cx + (fx * (dx * right[0] + dy * right[1] + dz * right[2])) / z);
+          const y = Math.floor(cy - (fy * (dx * up[0] + dy * up[1] + dz * up[2])) / z);
+          if (x < 0 || x >= width || y < 0 || y >= height) continue;
+          const v =
+            display === 0
+              ? xyz[i] * vertical[0] + xyz[i + 1] * vertical[1] + xyz[i + 2] * vertical[2]
+              : Math.sqrt(xyz[i] ** 2 + xyz[i + 1] ** 2 + xyz[i + 2] ** 2);
+          const t = clamp((4 * (v - low)) / (high - low), 0, 4),
+            m = Math.min(3, Math.floor(t));
+          for (let a = Math.max(0, y - rad); a <= Math.min(y + rad, height - 1); a++)
+            for (let b = Math.max(0, x - rad); b <= Math.min(x + rad, width - 1); b++) {
+              const j = a * width + b;
+              if (z > zbuf[j]) continue;
+              zbuf[j] = z;
+              for (let c = 0; c < 3; ++c)
+                pixels[j * 4 + c] =
+                  display === 1
+                    ? words[16 * n + 12 + c]
+                    : palette[m][c] + (t - m) * (palette[m + 1][c] - palette[m][c]);
+              pixels[j * 4 + 3] = 255;
+            }
+        }
+        grid.putImageData(software, 0, 0);
+      }
+      function resize() {
+        ratio = Math.min(
+          window.devicePixelRatio || 1,
+          2,
+          Math.sqrt(4800000 / Math.max(1, innerWidth * innerHeight)),
+        );
+        width = Math.max(1, Math.round(innerWidth * ratio));
+        height = Math.max(1, Math.round(innerHeight * ratio));
+        for (const element of [canvas, backdrop, ink]) {
+          element.width = width;
+          element.height = height;
+        }
+        invalidate();
+      }
+      function invalidate() {
+        if (!raf) raf = requestAnimationFrame(render);
+      }
+      function home() {
+        target = scene.centre.slice();
+        yaw = 0.46;
+        pitch = 0.71;
+        zoom = clamp(scene.radius * (scene.params?.nadir_cone_deg ? 1.78 : 2.23), 6, 600);
+        invalidate();
+      }
+      function orientation() {
+        const { up, lateral, base } = scene;
+        let cx = width / 2,
+          cy = height / 2;
+        if (display === 3) {
+          const [fx, fy, ox, oy] = scene.params.intrinsics;
+          const img = scene.image;
+          const s = Math.min(width / img.width, height / img.height);
+          const left = cx - (img.width * s) / 2,
+            top = cy - (img.height * s) / 2;
+          photo.drawImage(img, left, top, s * img.width, s * img.height);
+          return {
+            right: [1, 0, 0],
+            up: [0, 1, 0],
+            forward: [0, 0, -1],
+            eye: [0, 0, 0],
+            fx: s * fx,
+            fy: s * fy,
+            cx: left + s * (ox + 0.5),
+            cy: top + s * (oy + 0.5),
+          };
+        }
+        let axis = plus(
+          base.map((v) => v * Math.cos(yaw)),
+          lateral,
+          Math.sin(yaw),
+        );
+        const outward = plus(
+          axis.map((v) => v * Math.cos(pitch)),
+          up,
+          Math.sin(pitch),
+        );
+        const right = unit(cross(up, outward));
+        const f = Math.max(0.88 * height, 0.49 * width);
+        const focal = Math.min(f, width * 0.96);
+        return {
+          right,
+          up: cross(outward, right),
+          forward: outward.map((x) => -x),
+          eye: plus(target, outward, zoom),
+          fx: focal,
+          fy: focal,
+          cx,
+          cy,
+        };
+      }
+      function project(pt) {
+        const d = plus(pt, basis.eye, -1),
+          z = dot(d, basis.forward);
+        if (z <= 0.031) return null;
+        return [
+          basis.cx + (basis.fx * dot(d, basis.right)) / z,
+          basis.cy - (basis.fy * dot(d, basis.up)) / z,
+          z,
+        ];
+      }
+      function render() {
+        raf = 0;
+        if (!scene) return;
+        photo.clearRect(0, 0, width, height);
+        basis = orientation();
+        const [low, high] = display === 0 ? [scene.low, scene.high] : [0, scene.far];
+        const size =
+          display === 3
+            ? ratio * 2.8
+            : clamp(0.83 + 0.01 * height * Math.sqrt(scene.radius / zoom) * 0.243, 1.65, 6 * ratio);
+        if (gl) {
+          if (gl.isContextLost()) return;
+          gl.viewport(0, 0, width, height);
+          gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+          for (const k of ["eye", "right", "up", "forward"]) gl.uniform3fv(uniform[k], basis[k]);
+          gl.uniform3fv(uniform.vertical, scene.up);
+          gl.uniform2f(uniform.ratio, (basis.fx * 2) / width, (basis.fy * 2) / height);
+          gl.uniform2f(uniform.shift, (2 * basis.cx) / width - 1, 1 - (2 * basis.cy) / height);
+          gl.uniform2f(uniform.range, low, high);
+          gl.uniform1f(uniform.diameter, size);
+          gl.uniform1i(uniform.mode, display);
+          gl.drawArrays(gl.POINTS, 0, nShown);
+        } else drawSoftware(size, low, high);
+        drawMark();
+      }
+      function overlay() {
+        const v = Number($("overlay").value);
+        canvas.style.opacity = display === 3 ? v / 100 : 1;
+        $("percent").textContent = v + "%";
+      }
+      function colour(k) {
+        if (!scene || (k === 3 && !scene.image)) return;
+        display = k;
+        if (k === 3 && measuring) toggleMeasurement(false);
+        modes.forEach((b, i) => b.setAttribute("aria-pressed", i === k));
+        $("legend").hidden = k === 1;
+        $("alpha").hidden = k !== 3 || measuring;
+        $("above").disabled = k === 3;
+        $("reset").disabled = k === 3;
+        $("guideText").textContent = k === 3 ? "相机照片　·　距离着色" : "拖动旋转　滚轮缩放　双击聚焦";
+        const [a, b] = k === 0 ? [scene.low, scene.high] : [0, scene.far];
+        $("ticks").replaceChildren();
+        for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+          const label = document.createElement("span");
+          label.style.bottom = t * 100 + "%";
+          label.textContent =
+            (t === 1 ? "≥ " : t === 0 && k === 0 ? "≤ " : "") + Number((a + (b - a) * t).toFixed(2)) + " m";
+          $("ticks").append(label);
+        }
+        overlay();
+        invalidate();
+      }
+      function pointAt(x, y, tolerance) {
+        const { eye, right, up, forward, cx, cy, fx, fy } = basis,
+          xyz = scene.xyz;
+        let found = -1,
+          best = Infinity;
+        let nearestZ = Infinity;
+        const extent = tolerance * tolerance;
+        for (let i = 0; i < nShown * 4; i += 4) {
+          const dx = xyz[i] - eye[0],
+            dy = xyz[i + 1] - eye[1],
+            dz = xyz[i + 2] - eye[2];
+          const z = dx * forward[0] + dy * forward[1] + dz * forward[2];
+          if (z < 0.031) continue;
+          const u = cx + (fx * (dx * right[0] + dy * right[1] + dz * right[2])) / z - x;
+          if (Math.abs(u) > tolerance) continue;
+          const v = cy - (fy * (dx * up[0] + dy * up[1] + dz * up[2])) / z - y;
+          const d = u * u + v * v;
+          if (d > extent) continue;
+          const score = Math.max(0, d - 2 * ratio * ratio);
+          if (score < best || (score === best && z < nearestZ)) {
+            best = score;
+            found = i;
+            nearestZ = z;
+          }
+        }
+        return found >= 0 ? Array.from(xyz.subarray(found, found + 3)) : null;
+      }
+      function drawPath() {
+        if (display === 3) return;
+        const used = scene.epochs.length
+          ? scene.epochs.slice(0, Number($("scrub").value))
+          : [{ location: [0, 0, 0], direction: [0, 0, -1] }];
+        const cur = used[used.length - 1],
+          a = project(cur.location);
+        if (!a) return;
+        const b = project(plus(cur.location, cur.direction, 2));
+        ctx.save();
+        ctx.lineWidth = 1.4 * ratio;
+        ctx.strokeStyle = "rgba(240,252,255,.86)";
+        ctx.fillStyle = "#062c37";
+        ctx.shadowBlur = 3 * ratio;
+        ctx.shadowColor = "#00131e";
+        ctx.beginPath();
+        let first = true;
+        for (const epoch of used) {
+          const pos = project(epoch.location);
+          if (!pos) {
+            first = true;
+            continue;
+          }
+          if (first) ctx.moveTo(pos[0], pos[1]);
+          else ctx.lineTo(pos[0], pos[1]);
+          first = false;
+        }
+        ctx.stroke();
+        ctx.translate(a[0], a[1]);
+        ctx.beginPath();
+        ctx.arc(0, 0, 6 * ratio, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (b && Math.hypot(b[1] - a[1], b[0] - a[0]) > 1) {
+          ctx.rotate(Math.atan2(b[1] - a[1], b[0] - a[0]));
+          ctx.scale(ratio, ratio);
+          ctx.beginPath();
+          ctx.moveTo(9, -5);
+          ctx.lineTo(17, 0);
+          ctx.lineTo(9, 5);
+          ctx.fillStyle = "#fff";
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      function drawMark() {
+        ctx.clearRect(0, 0, width, height);
+        drawPath();
+        if (!measuring || !marked.length) return;
+        const p = marked.map(project);
+        ctx.lineWidth = 2 * ratio;
+        ctx.strokeStyle = "#ffc181";
+        if (p.length === 2 && p.every(Boolean)) {
+          ctx.beginPath();
+          ctx.moveTo(p[0][0], p[0][1]);
+          ctx.lineTo(p[1][0], p[1][1]);
+          ctx.stroke();
+        }
+        ctx.font = "600 " + Math.round(15 * ratio) + "px sans-serif";
+        for (let i = 0; i < p.length; ++i) {
+          if (!p[i]) continue;
+          const [x, y] = p[i];
+          ctx.beginPath();
+          ctx.arc(x, y, 5 * ratio, 0, Math.PI * 2);
+          ctx.fillStyle = "#0c2632";
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#ffc181";
+          ctx.fillText(i ? "B" : "A", x + 9 * ratio, y - 7 * ratio);
+        }
+      }
+
+      function markText() {
+        if (marked.length === 2) {
+          const d = plus(marked[1], marked[0], -1),
+            dy = dot(d, scene.up);
+          const signed = Math.abs(dy) < 0.005 ? "0.00" : (dy > 0 ? "+" : "") + dy.toFixed(2);
+          $("distance").textContent = Math.hypot(...d).toFixed(2) + " m　高差 " + signed + " m";
+        } else $("distance").textContent = marked.length ? "点选终点 B" : "点选起点 A";
+      }
+      function toggleMeasurement(on) {
+        if (!scene) return;
+        measuring = on;
+        marked = [];
+        $("measure").setAttribute("aria-pressed", on);
+        canvas.classList.toggle("measure", on);
+        $("caliper").hidden = !on;
+        $("alpha").hidden = display !== 3 || on;
+        if (on) {
+          stop();
+          if (display === 3 && +$("overlay").value < 15) {
+            $("overlay").value = 65;
+            overlay();
+          }
+        }
+        hint("");
+        markText();
+        invalidate();
+      }
+      function stop() {
+        clearInterval(run);
+        run = 0;
+        $("play").innerHTML = glyph("M7 4v16l12-8Z");
+        $("play").setAttribute("aria-label", "逐帧回放");
+      }
+      function setFrame(i) {
+        const epochs = scene.epochs;
+        if (epochs.length) {
+          i = clamp(i, 1, epochs.length);
+          $("scrub").value = i;
+          const e = epochs[i - 1];
+          nShown = e.end;
+          $("time").textContent = i + " / " + epochs.length + "　+" + (e.t - epochs[0].t).toFixed(3) + " s";
+        } else nShown = scene.n;
+        if (measuring && marked.length) {
+          marked = [];
+          markText();
+        }
+        $("total").textContent = nShown.toLocaleString("en-US") + " 回波";
+        invalidate();
+      }
+      function play() {
+        if (run) {
+          stop();
+          return;
+        }
+        if (!scene?.epochs.length) return;
+        toggleMeasurement(false);
+        if (+$("scrub").value === scene.epochs.length) setFrame(1);
+        $("play").innerHTML = glyph("M6 5h4v14H6ZM14 5h4v14h-4Z");
+        $("play").setAttribute("aria-label", "暂停回放");
+        run = setInterval(() => {
+          setFrame(+$("scrub").value + 1);
+          if (+$("scrub").value === scene.epochs.length) stop();
+        }, 300);
+      }
+      async function cameraBitmap(raw, view) {
+        const p = view.params;
+        check(p?.intrinsics?.length === 4 && p.image_px?.length === 2 && !p.views && !p.strip);
+        const [w, h] = p.image_px;
+        check(
+          w > 0 &&
+            h > 0 &&
+            w <= 8192 &&
+            h <= 8192 &&
+            w * h <= 18000000 &&
+            p.intrinsics[0] > 0 &&
+            p.intrinsics[1] > 0,
+        );
+        check(raw.byteLength >= 54 && raw.byteLength <= 64 * 1024 * 1024);
+        const bmp = new DataView(raw);
+        check(
+          bmp.getUint16(0, true) === 0x4d42 &&
+            bmp.getUint32(14, true) === 40 &&
+            bmp.getInt32(18, true) === w &&
+            Math.abs(bmp.getInt32(22, true)) === h,
+        );
+        const off = bmp.getUint32(10, true),
+          stride = (3 * w + 3) & ~3;
+        const fail = "照片与点云不匹配。请重新选中同一文件夹内的三个文件。";
+        check(
+          bmp.getUint16(28, true) === 24 &&
+            bmp.getUint32(30, true) === 0 &&
+            off >= 54 &&
+            off + stride * h <= raw.byteLength,
+          fail,
+        );
+        // Reject unrelated pictures of the same size before drawing any overlay.
+        const packed = new Uint8Array(view.vertex),
+          [fx, fy, cx, cy] = p.intrinsics;
+        for (let i = 0; i < view.n; i++) {
+          const k = i * 4,
+            z = -view.xyz[k + 2];
+          const u = cx + (fx * view.xyz[k]) / z,
+            v = cy - (fy * view.xyz[k + 1]) / z;
+          const x = Math.round(u),
+            y = Math.round(v);
+          check(
+            z > 0 && x >= 0 && x < w && y >= 0 && y < h && Math.abs(x - u) < 0.01 && Math.abs(y - v) < 0.01,
+            fail,
+          );
+          const j = off + (bmp.getInt32(22, true) > 0 ? h - y - 1 : y) * stride + x * 3;
+          const idx = 16 * i + 12;
+          check(
+            Math.abs(packed[idx] - bmp.getUint8(j + 2)) <= 5 &&
+              Math.abs(packed[idx + 1] - bmp.getUint8(j + 1)) <= 3 &&
+              Math.abs(packed[idx + 2] - bmp.getUint8(j)) <= 5,
+            fail,
+          );
+        }
+        const img = await createImageBitmap(new Blob([raw], { type: "image/bmp" }));
+        if (img.width !== w || img.height !== h) {
+          img.close();
+          throw Error(missing);
+        }
+        return img;
+      }
+      function updateOptions(index) {
+        $("example").querySelector('option[value="-1"]')?.remove();
+        if (index === -1) $("example").add(new Option("本地采集", "-1"));
+        $("example").value = String(index);
+        $("example").hidden = demos.length === 0;
+      }
+      async function openData(index, files) {
+        const token = ++revision;
+        stop();
+        hint("读取回波…", 0);
+        try {
+          let raw, params, bitmap;
+          if (index >= 0) {
+            const set = demos[index];
+            raw = await uncompress(set.xyz);
+            params = set.params;
+            if (set.photo) bitmap = await uncompress(set.photo);
+          } else {
+            const pick = (ext) => Array.from(files).filter((f) => f.name.toLowerCase().endsWith(ext));
+            const clouds = pick(".ply"),
+              cal = pick("calibration.txt"),
+              cam = pick("camera.bmp");
+            check(clouds.length === 1 && cal.length <= 1 && cam.length <= 1, missing);
+            check(
+              clouds[0].size <= 16777216 && (cal[0]?.size || 0) <= 65536 && (cam[0]?.size || 0) <= 67108864,
+              "采集文件超出可读取范围。",
+            );
+            raw = await clouds[0].arrayBuffer();
+            params = await cal[0]?.text();
+            if (cam[0]) bitmap = await cam[0].arrayBuffer();
+          }
+          if (token !== revision) return;
+          const next = decode(raw, params);
+          if (bitmap) next.image = await cameraBitmap(bitmap, next);
+          if (token !== revision) {
+            next.image?.close();
+            return;
+          }
+          next.index = index;
+          scene?.image?.close();
+          scene = next;
+          if (gl) gl.bufferData(gl.ARRAY_BUFFER, scene.vertex, gl.STATIC_DRAW);
+          $("start").hidden = true;
+          updateOptions(index);
+          for (const id of ["switches", "tools", "stats", "guideText"]) $(id).hidden = false;
+          $("camera").hidden = !scene.image;
+          $("scrub").max = scene.epochs.length || 1;
+          $("timeline").hidden = scene.epochs.length < 2;
+          const p = scene.params;
+          $("survey").textContent = p?.rotation_hz
+            ? "360°" + (p.nadir_cone_deg ? " + 下视" : "") + "　" + p.rotation_hz[0].toFixed(1) + " Hz"
+            : scene.epochs.length
+              ? scene.epochs.length + " 帧　移动测绘"
+              : p?.views
+                ? "360°　定格环扫"
+                : scene.image
+                  ? p.image_px.join(" × ")
+                  : p
+                    ? "激光雷达"
+                    : "本地坐标";
+          toggleMeasurement(false);
+          setFrame(scene.epochs.length);
+          home();
+          colour(scene.image ? 3 : 0);
+        } catch (e) {
+          if (token !== revision) return;
+          updateOptions(scene?.index ?? 0);
+          $("start").hidden = !!scene;
+          hint(e.message || "无法读取采集。", 5400);
+        }
+      }
+      function moveView(dx, dy) {
+        const scale = (zoom * ratio) / basis.fx;
+        target = plus(plus(target, basis.right, -dx * scale), basis.up, dy * scale);
+        invalidate();
+      }
+      function rotate(dx, dy) {
+        yaw -= dx * 0.006;
+        pitch = clamp(pitch + dy * 0.006, -1.564, 1.568);
+        invalidate();
+      }
+      function setZoom(z) {
+        zoom = clamp(z, 0.32, 950);
+        invalidate();
+      }
+      function above() {
+        if (!scene || display === 3) return;
+        yaw = 0;
+        pitch = 1.57079;
+        invalidate();
+      }
+      const pointers = new Map();
+      let gesture = false;
+      canvas.onpointerdown = (e) => {
+        if (!scene || !basis) return;
+        canvas.setPointerCapture(e.pointerId);
+        if (!pointers.size) gesture = false;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY });
+        if (pointers.size > 1) gesture = true;
+      };
+      canvas.onpointermove = (e) => {
+        const p = pointers.get(e.pointerId);
+        if (!p || !scene || !basis) return;
+        const x = e.clientX,
+          y = e.clientY;
+        if (!gesture && Math.hypot(x - p.startX, y - p.startY) < 4) return;
+        gesture = true;
+        if (display !== 3) {
+          if (pointers.size === 2) {
+            const o = Array.from(pointers.values()).find((v) => v !== p);
+            const a = Math.max(6, Math.hypot(p.x - o.x, p.y - o.y)),
+              b = Math.max(6, Math.hypot(x - o.x, y - o.y));
+            setZoom((zoom * a) / b);
+            moveView((x - p.x) * 0.5, (y - p.y) * 0.5);
+          } else if (e.shiftKey || e.buttons !== 1) moveView(x - p.x, y - p.y);
+          else rotate(x - p.x, y - p.y);
+        }
+        p.x = x;
+        p.y = y;
+      };
+      canvas.onpointerup = (e) => {
+        const wasDown = pointers.delete(e.pointerId);
+        if (!wasDown || gesture || !measuring || e.button !== 0) return;
+        const pos = pointAt(
+          e.clientX * ratio,
+          e.clientY * ratio,
+          (e.pointerType === "touch" ? 19 : 11) * ratio,
+        );
+        if (!pos) {
+          hint("这里没有回波。", 1300);
+          return;
+        }
+        hint("");
+        if (marked.length === 2) marked = [];
+        marked.push(pos);
+        markText();
+        invalidate();
+      };
+      canvas.onpointercancel = canvas.onlostpointercapture = (e) => pointers.delete(e.pointerId);
+      canvas.ondblclick = (e) => {
+        if (!scene || display === 3 || measuring || !basis) return;
+        const p = pointAt(e.clientX * ratio, e.clientY * ratio, 16 * ratio);
+        if (p) {
+          target = p;
+          setZoom(zoom * 0.64);
+        }
+      };
+      canvas.oncontextmenu = (e) => {
+        e.preventDefault();
+        if (measuring) toggleMeasurement(false);
+      };
+      canvas.addEventListener(
+        "wheel",
+        (e) => {
+          if (!scene || display === 3) return;
+          e.preventDefault();
+          setZoom(zoom * Math.exp(clamp(e.deltaY * (e.deltaMode === 1 ? 0.042 : 0.0015), -0.52, 0.52)));
+        },
+        { passive: false },
+      );
+      canvas.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        stop();
+        hint("等待图形设备恢复…", 0);
+      });
+      canvas.addEventListener("webglcontextrestored", () => {
+        initGL();
+        if (scene) gl.bufferData(gl.ARRAY_BUFFER, scene.vertex, gl.STATIC_DRAW);
+        hint("");
+        invalidate();
+      });
+      $("play").onclick = play;
+      $("scrub").oninput = (e) => {
+        stop();
+        setFrame(+e.target.value);
+      };
+      $("overlay").oninput = overlay;
+      $("measure").onclick = () => toggleMeasurement(!measuring);
+      $("above").onclick = above;
+      $("reset").onclick = home;
+      $("clear").onclick = () => {
+        if (marked.length) {
+          marked = [];
+          markText();
+          invalidate();
+        } else toggleMeasurement(false);
+      };
+      modes.forEach((b, i) => (b.onclick = () => colour(i)));
+      $("helpBtn").onclick = () => {
+        stop();
+        $("help").showModal();
+      };
+      $("close").onclick = () => $("help").close();
+      $("open").onclick = $("pick").onclick = () => $("files").click();
+      $("files").onchange = (e) => {
+        if (e.target.files.length) openData(-1, Array.from(e.target.files));
+        e.target.value = "";
+      };
+      $("example").onchange = (e) => {
+        if (+e.target.value >= 0) openData(+e.target.value);
+      };
+      document.ondragover = (e) => {
+        e.preventDefault();
+        $("drop").hidden = false;
+      };
+      document.ondragleave = (e) => {
+        if (!e.relatedTarget) $("drop").hidden = true;
+      };
+      document.ondrop = (e) => {
+        e.preventDefault();
+        $("drop").hidden = true;
+        if (e.dataTransfer.files.length) openData(-1, Array.from(e.dataTransfer.files));
+      };
+      document.onkeydown = (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || $("help").open || !scene) return;
+        if (e.key === "Escape") {
+          stop();
+          toggleMeasurement(false);
+          return;
+        }
+        if (/^(SELECT|INPUT)$/.test(e.target.tagName)) return;
+        const k = e.key.toLowerCase();
+        if (k === "m") toggleMeasurement(!measuring);
+        else if (k === "r") {
+          colour(display === 3 ? 0 : display);
+          home();
+        } else if (k === "t") above();
+        else if (/^[1-4]$/.test(k)) colour(+k - 1);
+        else if (k === " " && e.target.tagName !== "BUTTON") {
+          e.preventDefault();
+          play();
+        } else if (display !== 3) {
+          if (k === "+" || k === "=") setZoom(zoom * 0.83);
+          else if (k === "-") setZoom(zoom * 1.2);
+          else if (k.startsWith("arrow")) {
+            e.preventDefault();
+            rotate(
+              k === "arrowright" ? 12 : k === "arrowleft" ? -12 : 0,
+              k === "arrowup" ? 12 : k === "arrowdown" ? -12 : 0,
+            );
+          }
+        }
+      };
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) stop();
+      });
+      window.addEventListener("resize", resize);
+      initGL();
+      resize();
+      stop();
+      demos.forEach((s, i) => $("example").add(new Option(s.name, String(i))));
+      if (demos.length) openData(0);
+      else $("start").hidden = false;
+    </script>
+  </body>
+</html>
