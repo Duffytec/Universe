@@ -325,7 +325,7 @@ Sunlight meterSun(const Game& g, const EarthFrame& earth, V localEyeKm, V x, V y
     // All occultation tests are in the rest frame, before frustum culling.
     // An off-screen foreground planet can still attenuate stray light.
     V home = positionOf(3, g.earth);
-    V eye = g.deep() ? g.cruisePos : home + earth.global(localEyeKm);
+    V eye = g.deep() ? g.cruisePos : (g.nearMars() ? positionOf(4, g.earth) : home) + earth.global(localEyeKm);
     double range = length(eye);
     double solar = std::clamp(bodies[0].radiusKm / std::max(1., range), 1.e-9, 1.);
     V dir = -unit(eye);

@@ -76,6 +76,7 @@ enum Shape {
     Cable,
     Basalt,
     Canister,
+    BrakePanel,
     Sedan,
     Suv,
     Van,

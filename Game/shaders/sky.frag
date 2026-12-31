@@ -36,7 +36,9 @@ float contactOcclusion=0.;
 #endif
 uniform vec4 wake[8]; // x,z, effective radius and recently transferred momentum
 uniform vec4 systemBody[10];
-uniform mat3 lunarBasis;
+uniform mat3 lunarBasis,marsBasis;
+uniform int redPlanet;
+uniform vec3 marsEye;
 uniform int bodyCount;
 uniform vec4 bodySun[10];
 uniform sampler2D noiseMap,skyA,skyB,skyC,coast,mirrorMap;
@@ -143,8 +145,75 @@ vec3 solar(vec3 d){
         vec2 p=vec2(dot(x,d),dot(cross(x,axis),d))/flareSource.w;
         c+=stellarDisc(p,false,x,cross(x,axis),axis);
     }
-    return world==0&&(site!=4||lunarFar!=0)?moonDisc(d,c,1.):c;
+    return world==0&&redPlanet==0&&(site!=4||lunarFar!=0)?moonDisc(d,c,1.):c;
 }
+#ifdef SKY_MARS
+uniform int marsGround;
+uniform usampler2D terrain;
+uniform vec2 poles;
+#include "altimeter.glsl"
+#include "mars.glsl"
+// Above the terrain rings, evaluate the actual radial limb. No aerial
+// perspective is applied in empty space on the way to the horizon.
+vec3 marsView(vec3 d){
+    const float R=3389.5,H=10.8;
+    vec3 loc=marsEye;
+    float r=length(loc);
+    vec3 up=loc/r;
+    float h=r-R;
+    float co=dot(d,up);
+    float s=dot(sun,up);
+    float c=dot(d,sun);
+    float t=-dot(d,loc);
+    float b=length(loc+d*t);
+    if(lunarFar!=0 && t>0. && b<R){
+        float dist=t-sqrt(max(0.,(R-b)*(R+b)));
+        vec3 normal=normalize(loc+d*dist);
+        vec3 local=transpose(marsBasis)*normal;
+        vec2 uv=vec2(.5-atan(local.z,local.x)*(.5/PI),asin(clamp(local.y,-1.,1.))/PI+.5);
+        float lod=log2(max(1.,(dist/R)*2048.*fov.y/(PI*resolution.y)));
+        vec3 alb=marsAlbedo(mapColor(3,uv,lod));
+        float lit=max(.0,dot(normal,sun));
+        float reliefM=0.;
+        if(marsGround!=0) {
+            vec3 q=planetGrade(uv);
+            reliefM=q.z;
+            vec3 east=normalize(vec3(local.z,0.,-local.x)+vec3(1.e-7));
+            vec3 grade=marsBasis*normalize(local-3.76*(east*q.x+cross(local,east)*q.y));
+            float contrast=smoothstep(-.03,.19,dot(normal,sun));
+            float slope=max(.0,dot(grade,sun))*contrast;
+            float detail=.4*fb(uv*13.)+.38*fb(uv*47.)+.22*fb(uv*167.);
+            alb*=clamp(.59+(detail-.5)*.44+.41*smoothstep(-2900.,3700.,reliefM),.49,1.2);
+            lit=mix(lit,slope,.94*(1.-smoothstep(1200.,14000.,h)));
+        }
+        vec3 rgb=alb*(.076+1.07*sqrt(lit));
+        return airOverMars(rgb,dist,h,reliefM*.001,d,normal,sun);
+    }
+    float tau;
+    if(co>=0. || h<.03) {
+        // Grazing limit of a spherical exponential layer.
+        tau=.432*exp(-max(-8.,h)/H)/sqrt(max(.002,co*max(0.,co)+.002));
+    } else {
+        float low=max(0.,b-R);
+        vec3 tangent=normalize(loc+d*min(t,r*.97));
+        s=mix(s,dot(sun,tangent),smoothstep(2.,82.,h));
+        tau=.432*exp(-low/H)*(22.2+22.2*smoothstep(0.,440.,t));
+        if(lunarFar==0 && b<R && t>0.)tau=max(tau,5.);
+    }
+    vec3 air=ochreSky(co,s,c);
+    float trans=exp(-tau);
+    float exposure=1.-smoothstep(-.087,.105,s)*smoothstep(.018,.24,tau);
+    vec3 beyond=vec3(0.);
+    if((trans>.008 && exposure>.01) || c>.97)
+        beyond=solar(d)*mix(exposure,1.,smoothstep(.974,.999,c));
+    // The forward component survives longer than the diffuse field.
+    float glint=max(0.,dot(d,flareSource.xyz));
+    float aureole=exp(-max(0.,1.-glint)*1300.);
+    vec3 direct=vec3(.43,.612,.95)*aureole+vec3(2.4,2.25,2.07)*(1.-smoothstep(.0021,.0045,length(d-flareSource.xyz)));
+    direct*=pow(max(.0,metering.x),.33)*exp(-.057*tau)*(1.-trans);
+    return mix(air,beyond,trans)+direct;
+}
+#endif
 // Radius/distance at .04856 au. Use an angular disc in space and a
 // separate low-sun dust layer only for rays which cross the atmosphere.
 uniform vec3 localDwarf;
@@ -619,8 +688,8 @@ vec3 deepFlight(vec3 d,out float temperature) {
         vec3 y=cross(x,body.xyz);
         vec2 p=vec2(dot(t,x),dot(t,y))/max(1.e-9,r);
         vec3 light=bodySun[i].xyz,northern=body.xyz;
-        if(planetID==13||planetID==3){
-            mat3 f=transpose(planetID==3?earthBasis:lunarBasis);
+        if(planetID==13||planetID==3||planetID==4){
+            mat3 f=transpose(planetID==3?earthBasis:planetID==4?marsBasis:lunarBasis);
             x=f*x;y=f*y;light=f*light;northern=f*northern;
         }
         vec4 c=bodyDisc(planetID,p,light,x,y,northern,r*px);
@@ -962,6 +1031,10 @@ void main(){
     else base=deepFlight(direction,temperature);
     base+=vec3(.69,.844,.96)*rim;
     pixel=vec4(shifted(base,D,temperature),1.);
+#elif defined(SKY_MARS)
+    float D=1.;
+    vec3 dir=restDirection(ray,D);
+    pixel=vec4(shifted(marsView(dir),D,0.),1.);
 #elif defined(SKY_ORBIT)
     if(site==4){
         float t=dot(earthDisc,ray);

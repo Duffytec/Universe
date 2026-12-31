@@ -46,9 +46,11 @@ void Program::submit(const fs::path& dir, const char* vs, const char* ps, bool f
         if (type == GL_FRAGMENT_SHADER && std::string(vs) == "water.vert")
             s.insert(s.find('\n') + 1, "#define TIDAL_GRID\n");
         for (const std::string include :
-             {"stellar.glsl", "optics.glsl", "waves.glsl", "swash.glsl", "ocean.glsl", "air.glsl",
-              "throat.glsl", "lola.glsl", "survey.glsl", "facade.glsl", "lettering.glsl", "avenue.glsl",
-              "skyline.glsl", "lamps.glsl", "depth.glsl", "measurement.glsl", "horizon.glsl", "gantry.glsl"}) {
+             {"stellar.glsl",   "planet_color.glsl", "mars.glsl",   "optics.glsl",      "waves.glsl",
+              "swash.glsl",     "ocean.glsl",        "air.glsl",    "throat.glsl",      "lola.glsl",
+              "altimeter.glsl", "survey.glsl",       "facade.glsl", "lettering.glsl",   "avenue.glsl",
+              "skyline.glsl",   "lamps.glsl",        "depth.glsl",  "measurement.glsl", "horizon.glsl",
+              "gantry.glsl"}) {
             std::string marker = "#include \"" + include + "\"";
             auto at = s.find(marker);
             if (at == std::string::npos)
@@ -629,9 +631,9 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
     };
     auto tables =
         std::async(policy, [&catalog] { return Tables{waves(512), sharpSources(catalog), cloudCells()}; });
-    static constexpr const char* skyMode[] = {"SKY_EARTH", "SKY_NIGHT",      "SKY_RED",
-                                              "SKY_ORBIT", "SKY_CRUISE",     "SKY_TUNNEL",
-                                              "SKY_GLOSS", "SKY_PORT_PATCH", "SKY_TIDE"};
+    static constexpr const char* skyMode[] = {"SKY_EARTH",      "SKY_NIGHT",  "SKY_RED",   "SKY_ORBIT",
+                                              "SKY_CRUISE",     "SKY_TUNNEL", "SKY_GLOSS", "SKY_MARS",
+                                              "SKY_PORT_PATCH", "SKY_TIDE"};
     static_assert(std::size(skyMode) == Background::Count);
     for (int i = 0; i < Background::Count; ++i)
         background.programs[i].submit(path, i >= Background::PortPatch ? "water.vert" : "screen.vert",
@@ -938,6 +940,7 @@ void Render::init(const fs::path& assets, const Catalog& catalog, const std::fun
         backdrop.set("hole", blackHole);
         backdrop.set("mouth", gate);
         backdrop.set("relief", 7);
+        backdrop.set("terrain", 7);
         backdrop.set("earthRaster", 8);
         auto ref = earthFrame(0.);
         backdrop.frame("portAxes", ref.geographic(ref.x), ref.geographic(ref.y), ref.geographic(ref.z));
@@ -2425,13 +2428,16 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         earth.z = inertial.z;
     }
     if (g.onRock()) {
-        auto rot = moonFrame(g.earth);
+        auto rot = rockFrame(g.earth, g.luna.mars);
         auto local = moonTangent(g.luna.anchor);
         earth.x = rot.global(local.x);
         earth.y = rot.global(local.y);
         earth.z = rot.global(local.z);
     }
-    V localSun = g.onRock() ? g.localLight() : earthView ? earth.local(unit(-positionOf(3, g.earth))) : V{};
+    V localSun = g.onRock()         ? g.localLight()
+                 : g.flight.martian ? unit(-positionOf(4, g.earth))
+                 : earthView        ? earth.local(unit(-positionOf(3, g.earth)))
+                                    : V{};
     groundLight = g.system ? g.localLight() : localSun;
     weather = ground && g.site() == 0 ? planets.cloudsAbove.site(v.pos, g.earth) : Weather{};
     Tide tide = g.system == 1 ? g.ocean() : Tide{};
@@ -2450,9 +2456,9 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
                             portDeck(v.pos.x, v.pos.z);
     if (queryWater)
         mirrored = waterfront.needed(v, w, h);
-    bool lunarDraw = g.onRock() && v.pos.y < 240000.;
-    moonMesh.prepare(lunarDraw || (g.flight.lunar && length(g.orbitState().r) < 6000.),
-                     lunarDraw && v.pos.y < 18000.);
+    bool lunarDraw = g.onRock() && v.pos.y < (g.onMars() ? 220000. : 240000.);
+    moonMesh.prepare(g.nearMars() || lunarDraw || (g.flight.lunar && length(g.orbitState().r) < 6000.),
+                     lunarDraw && v.pos.y < 18000., g.nearMars());
     if (ground) {
         auto& s = scenes[g.site()];
         s.update(g, v.exterior);
@@ -2601,15 +2607,15 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     sample(9, spectrum);
     sample(13, airTable);
     bool nearby =
-        !g.system && g.phase == Phase::Space &&
+        !g.system && !g.flight.martian && g.phase == Phase::Space &&
         (g.flight.lunar || ((g.ship.pos - core).GetSquaredLength() > 1.6e8 &&
                             length(moonOffset(g.earth) - earth.global((g.ship.pos - core) * orbitalScale(0))) <
                                 (lunarTiles.handle ? 182000. : 156000.)));
-    bool detail = lunarTiles.update(nearby || g.onRock());
+    bool detail = lunarTiles.update(nearby || g.onMoon());
     glActiveTexture(GL_TEXTURE15);
     glBindTexture(GL_TEXTURE_2D_ARRAY, detail ? lunarTiles.handle : overflight);
     glActiveTexture(GL_TEXTURE0);
-    if (lunarDraw && moonMesh.rows == lolaRows)
+    if (lunarDraw && moonMesh.ready())
         drawSelene(g, v);
     const auto shift = ground ? scenes[g.site()].moving.origin : V{};
     int vessels = 0;
@@ -2766,6 +2772,22 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     sky.set("dive", dive);
     if (earthView) {
         sky.set("solarAxis", localSun);
+        sky.set("redPlanet", int(g.nearMars()));
+        if (g.nearMars() || (!g.system && g.deep())) {
+            auto r = marsFrame(g.earth);
+            auto map = [&](V d) { return g.deep() ? d : earth.local(d); };
+            sky.frame("marsBasis", map(r.x), map(r.y), map(r.z));
+            if (g.nearMars()) {
+                V observer = g.flight.martian ? (v.pos - core) * g.orbitScale()
+                                              : (v.pos + V(0., marsM + marsHeight(g.luna.anchor), 0.)) * .001;
+                sky.set("marsEye", observer);
+                sky.set("poles", float(marsRelief({0., pi * .5})), float(marsRelief({0., -pi * .5})));
+                sky.set("marsGround", int(moonMesh.ready()));
+                sample(7, moonMesh.height);
+                glActiveTexture(GL_TEXTURE0);
+                sky.set("lunarFar", int(!lunarDraw || !moonMesh.ready()));
+            }
+        }
         // Wrap each octave separately. A fast-forward crossing a large time
         // boundary must not replace the cloud field in a single frame.
         auto phase = [&](double rate) { return float(std::fmod(rate * g.earth, 1.)); };
@@ -2775,7 +2797,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         sky.frame("starBasis", catalogueRay(earth.x), catalogueRay(earth.y), catalogueRay(earth.z));
         sky.frame("earthBasis", earth.meridian, earth.pole, earth.west);
         sky.frame("toGeo", earth.geographic(earth.x), earth.geographic(earth.y), earth.geographic(earth.z));
-        if (!g.system && !g.deep()) {
+        if (!g.system && !g.deep() && !g.nearMars()) {
             V eyeKm = g.powered() ? g.launch.p.r
                       : g.orbit() ? (v.pos - core) * (bodies[3].radiusKm / radius)
                                   : V(0, bodies[3].radiusKm + v.pos.y * .001, 0);
@@ -2838,7 +2860,10 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     sky.set("wideFinder", int(v.spherical));
     if (!g.system && !g.transit() && (!ground || level > .001 || g.entering() || g.onRock())) {
         V eyeKm = ((g.orbit() ? v.pos : localCamera) - core) * orbitalScale(0);
-        if (g.onRock())
+        if (g.nearMars())
+            eyeKm = g.flight.martian ? (v.pos - core) * g.orbitScale()
+                                     : (v.pos + V(0., marsM + marsHeight(g.luna.anchor), 0.)) * .001;
+        else if (g.onRock())
             eyeKm = earth.local(moonOffset(g.earth)) +
                     (v.pos + V(0., seleneM + moonHeight(g.luna.anchor), 0.)) * .001;
         auto m = meterSun(g, earth, eyeKm, v.x, v.y, v.z, v.sx, v.sy, beta);

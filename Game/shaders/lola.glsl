@@ -1,19 +1,9 @@
 uniform vec3 lattice[9],offsets[9];
 uniform vec4 demCell;
 uniform vec2 zero;
-uint word(int address){
-    return texelFetch(terrain,ivec2(address%3060,address/3060),0).x;
-}
-float sampleHeight(ivec2 c){
-    if(c.y<0)return poles.x;
-    if(c.y>=2880)return poles.y;
-    c.x=(c.x+5760)%5760;
-    int base=17*((c.y>>3)*720+(c.x>>3));
-    uint head=word(base);
-    int k=(c.y&7)*8+(c.x&7);
-    uint v=(word(base+1+(k>>2))>>uint((k&3)*8))&255u;
-    return .5*float(int(head<<16u)>>16)+float(v*(head>>16u))*(.5/255.);
-}
+uniform int redPlanet;
+uniform float duneStart;
+#include "altimeter.glsl"
 float elevation(vec2 a,vec2 displacement){
     vec2 p=vec2(a.x,-a.y)*(2880./PI)+vec2(2879.5,1439.5);
     bool local=dot(displacement,displacement)<.000003 && abs(zero.y)<1.51;
@@ -56,6 +46,21 @@ float hill(vec3 p,float stepM,int k){
     return mix(mix(row.x,row.y,t.y),mix(row.z,row.w,t.y),t.z)/4294967296.-.5;
 }
 float detail(vec3 p,float meters){
+    if(redPlanet!=0){
+        if(meters>=18000.)return 0.;
+        float shelf=hill(p,532.,0);
+        float h=(89.*shelf+11.*(smoothstep(-.1,.1,shelf)-.5)+crater(p,1398.,1271u,4)*.48)*(1.-smoothstep(6300.,18000.,meters));
+        if(meters>=3700.)return h;
+        float ramp=hill(p,95.,1);
+        h+=(13.*ramp+.23*crater(p,247.,17u,5))*(1.-smoothstep(930.,3700.,meters));
+        if(meters>=740.)return h;
+        float sand=hill(p,14.,2);
+        float phase=duneStart+dot(p,vec3(.241,.073,-.103))+ramp*5.+sand*1.26;
+        float dune=(sin(phase)+.23*sin(2.*phase))*(.36+.64*(1.-smoothstep(-.25,.25,shelf)));
+        h+=(sand*.68+dune*.21+.11*crater(p,69.,97u,6))*(1.-smoothstep(146.,740.,meters));
+        if(meters<191.)h+=.076*hill(p,2.45,3)*(1.-smoothstep(48.,191.,meters));
+        return h;
+    }
     float h=0.;
     if(meters<18000.)h+= (48.*hill(p,532.,0)+crater(p,1398.,1271u,4))*(1.-smoothstep(6300.,18000.,meters));
     if(meters<3700.)h+= (9.*hill(p,95.,1)+crater(p,247.,17u,5))*(1.-smoothstep(930.,3700.,meters));

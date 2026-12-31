@@ -8,7 +8,10 @@ uniform vec2 trackCenter;
 uniform sampler2D trackField,noiseTex;
 uniform sampler2DArray sourceTex,rock,slope;
 uniform sampler2DShadow shadow;
-uniform int lunarShadows,hasTracks,detail;
+uniform int lunarShadows,hasTracks,detail,redPlanet;
+uniform float R,observerHeight;
+#include "planet_color.glsl"
+#include "mars.glsl"
 in vec3 pos,geo;
 in float loft;
 out vec4 pixel;
@@ -37,9 +40,9 @@ void main(){
     vec2 coord=vec2(.5-atan(g.z,g.x)*(.5/PI),asin(g.y)/PI+.5);
     float level=max(0.,log2(max(1.,footprint*.000376)));
     float alb=.7;
-    if(detail>=0)alb=textureLod(sourceTex,vec3(coord,0.),level-float(detail)).r;
+    if(redPlanet==0 && detail>=0)alb=textureLod(sourceTex,vec3(coord,0.),level-float(detail)).r;
     float base=clamp((alb-.5)*.885+.231,.142,.79);
-    if(detail>=0 && dist>6200.){
+    if(redPlanet==0 && detail>=0 && dist>6200.){
         vec2 grade=vec2(textureLod(sourceTex,vec3(coord,1.),level-float(detail)).r,
              textureLod(sourceTex,vec3(coord,2.),level-float(detail)).r);
         grade=(grade*255.-128.)/235.;
@@ -51,6 +54,7 @@ void main(){
     vec3 macro=texture(noiseTex,uv*.000235+macroUV).rgb;
     vec3 fine=texture(noiseTex,uv*.0055+fineUV).rgb;
     base*=.72+.26*macro.g+.28*fine.b;
+    if(redPlanet!=0)base*=1.85;
     if(dist<820.){
         const mat2 skew=mat2(.848,-.53,.53,.848);
         vec2 a=uv*.21+chipUV;
@@ -81,7 +85,35 @@ void main(){
             base*=1.-clamp(v,-.31,.78)*.84*fade;
         }
     }
-    float reflected=smoothstep(-.041,.013,dot(sun,normalize(vec3(pos.x,1737400.,pos.z))));
+    if(redPlanet!=0){
+        // Subtle wind streaks and exposed, horizontal strata are local;
+        // the regional dark and bright features use the same map as orbit.
+        vec3 radial=normalize(transpose(toMoon)*g);
+        float s=dot(radial,sun);
+        float mu=dot(n,sun);
+        float daylight=smoothstep(-.103,.167,s);
+        float direct=max(.0,mu)*smoothstep(-.017,.105,s);
+        float occlusion=shade(pos);
+        vec3 region=marsAlbedo(mapColor(3,coord,log2(max(1.,footprint*.000096))));
+        float dark=clamp(.55*macro.r+.58*fine.g-.12,.0,1.);
+        float local=1.-smoothstep(5600.,34000.,dist);
+        vec3 sand=mix(vec3(.426,.294,.232),vec3(.846,.59,.392),dark);
+        float f=.072*loft+3.7*macro.b+fine.r*.6;
+        float slab=.5+.5*sin(f)*(1.-smoothstep(.52,2.42,fwidth(f)));
+        slab=mix(slab,.56,.6*smoothstep(1700.,5500.,dist));
+        float cliff=smoothstep(.023,.178,1.-dot(n,radial));
+        sand=mix(sand,mix(vec3(.194,.15,.135),vec3(.53,.351,.269),slab),.54*cliff);
+        sand*=.715+.451*region.g;
+        vec3 paint=mix(region,sand*clamp(base*1.61,.19,1.55),local);
+        vec3 diffuse=vec3(.029,.036,.054)+daylight*(vec3(.29,.295,.312)+vec3(.068,.023,.008)*(1.-max(n.y,.0)));
+        vec3 daylightTint=mix(vec3(1.16,.81,.57),vec3(1.05,.99,.937),smoothstep(.04,.53,s));
+        vec3 result=paint*(diffuse+daylightTint*sqrt(direct)*.87*occlusion+deckLight(pos,n));
+        if(dist<50.)result*=1.-.71*contact(lander,2.5)-.59*contact(buggy,1.73)-.58*contact(walker,.39);
+        result=airOverMars(result,dist*.001,observerHeight,loft*.001,ray,radial,sun);
+        pixel=vec4(max(vec3(.001),result),1.);
+        return;
+    }
+    float reflected=smoothstep(-.041,.013,dot(sun,normalize(vec3(pos.x,R,pos.z))));
     float lit=max(0.,dot(n,sun))*reflected;
     float incidence=max(.027,-dot(ray,n));
     float direct=(.59*lit+.81*lit/(lit+incidence+.065))*shade(pos);

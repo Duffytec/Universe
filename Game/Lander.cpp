@@ -448,9 +448,9 @@ void Game::marsPractice(int preset) {
         luna.setProgram(Lander::Retrograde);
         luna.warp = 0;
         luna.rate = 1.;
-        tiltShip = -.27;
-        panShip = .75;
-        zoomShip = 1.34;
+        tiltShip = .13;
+        panShip = -.164;
+        zoomShip = 1.04;
         return;
     }
     const bool dusk = preset == 4;
@@ -467,7 +467,7 @@ void Game::marsPractice(int preset) {
         luna.nozzle = luna.throttle = luna.radar.gravity * flight.mass() / flight.thrust(boost);
     syncLander();
     if (preset == 2) {
-        tiltShip = -.25;
+        tiltShip = .24;
         panShip = -.42;
         return;
     }
@@ -476,10 +476,12 @@ void Game::marsPractice(int preset) {
     if (!dusk) {
         command(Command::Car);
         thirdPerson = true;
-        tiltSurface = -.087;
-        panSurface = -.29;
+        tiltSurface = .163;
+        panSurface = -.58;
         distanceFactor = 1.22;
     } else {
+        body.pos += forward(azimuth(localLight())) * 4.1;
+        body.pos.y = floorAt(body.pos);
         body.yaw = azimuth(localLight()) + .22;
         body.pitch = .116;
     }

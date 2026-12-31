@@ -24,7 +24,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1761;
+constexpr int lastScene = 1775;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -213,6 +213,36 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1762 && n <= 1775) {
+        int slot = n < 1767 ? n - 1762 : n <= 1771 ? 3 : n == 1772 ? 4 : n == 1773 ? 0 : 1;
+        startExercise(g, Exercise(int(Exercise::MarsOrbit) + slot));
+        if (n == 1767) {
+            g.thirdPerson = false;
+            g.tiltSurface = 0.;
+            g.panSurface = 0.;
+        }
+        if (n == 1768 || n == 1769 || n == 1770 || n == 1771) {
+            g.command(Command::Car);
+            g.earth = g.proper = n == 1768 ? 35800. : n == 1769 ? 87100. : n == 1770 ? 55500. : 15000.;
+            g.body.yaw = n == 1770 ? azimuth(g.localLight()) : 1.8326;
+            g.body.pitch = .12;
+        }
+        if (n == 1772) {
+            g.earth = g.proper = 14800.;
+            g.body.yaw = azimuth(g.localLight()) - .16;
+        }
+        if (n == 1773)
+            g.descendRock();
+        if (n == 1774)
+            g.external = false;
+        if (n == 1775) {
+            g.luna.skirt = 0.;
+            g.luna.inflate = false;
+            g.zoomShip = 1.;
+        }
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 1756 && n <= 1761) {
         g = scene(n == 1756 ? 651 : n == 1757 ? 676 : n == 1758 ? 647 : 654);
         if (n >= 1759) {
@@ -6432,8 +6462,8 @@ void benchmark(GLFWwindow* window, Render& r, Hud& hud, const Catalog& cat, int 
             streetMapView(ui, g, n);
         tourScene(ui, g, n);
         if (g.onRock()) {
-            r.moonMesh.prepare(true, true);
-            r.lunarTiles.update(true, true);
+            r.moonMesh.prepare(true, true, g.onMars());
+            r.lunarTiles.update(!g.onMars(), true);
             ui.zoom = n == 435 ? 1.51 : n == 438 ? 4.11 : 1.;
         }
         if (n == 266 || n == 280) {
@@ -7924,10 +7954,10 @@ int main(int argc, char** argv) {
                     ui.automatic = false;
                     Adaptive{}.update(r.stats, ui);
                     r.begin();
-                    if (g.onRock())
-                        r.moonMesh.prepare(true, true);
+                    if (g.onRock() || g.flight.martian)
+                        r.moonMesh.prepare(true, true, g.nearMars());
                     if (g.onRock() || g.flight.lunar || i == 269)
-                        r.lunarTiles.update(true, true);
+                        r.lunarTiles.update(!g.onMars(), true);
                     if (g.kit.panorama)
                         for (int step = 0; step < 4 && !r.sensor.frozen(g); ++step)
                             r.draw(g, width, height);

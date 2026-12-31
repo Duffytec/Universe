@@ -2923,8 +2923,34 @@ void shipShell(Model m, const Loadout& kit, bool far, double power, int focus = 
             m.box({s * 2.801, .244, 2.518}, {.262, .082, .115}, s < 0 ? red : mint, Light);
     }
 }
+void aeroshell(Model& m, const Lander& l, double y) {
+    if (l.skirt <= .0001)
+        return;
+    // Reuse one fluted, rolled-edge fabric panel in 32 sectors. Radial
+    // stays follow the inflated shape and keep the four engine ports clear.
+    const double f = l.skirt;
+    const double radius = 2.03 + (Lander::skirtRadius - 2.03) * f;
+    const double depth = .21 + 1.77 * f;
+    const V base = Y * (y - .135 - .21 * f);
+    const double hot = smooth((l.radar.q * length(l.radar.speed) - .58e6) / 5.3e6);
+    const V graph(.195, .21, .236), tile(.779, .705, .59);
+    for (int k = 0; k < 32; k++) {
+        double a = k * pi / 16.;
+        V r = right(a), b = -forward(a), edge = base + r * (radius * .989) + Y * (depth * .924);
+        V skin = k % 8 == 0 ? V(.87, .32, .062) : k % 8 == 1 ? graph : tile * (k % 2 ? .894 : 1.);
+        m.put(base, r * radius, Y * depth, b * radius, skin, Paint, BrakePanel);
+        if (!(k & 1)) {
+            m.rod(base + r * (radius * .255) + Y * .14, edge, .037, graph, Metal, Box);
+            m.rod(base + r * (radius * .244), r * 1.11 + Y * (y + .14), .069, pewter);
+        }
+        V next = base + right(a - pi / 16.) * (radius * .989) + Y * (depth * .924);
+        m.rod(edge, next, .071, mix(ink, V(1.1, .41, .074), hot), hot > .17 ? Light : Paint, Box);
+    }
+}
 void jets(Model& hull, const Game& g, double power) {
     double y = -g.flight.kit.body().span.y * .5;
+    if (g.onMars())
+        aeroshell(hull, g.luna, y);
     for (int i : {-1, 1})
         for (int j : {-1, 1}) {
             V bell(1.45 * i, y + .29, j * 1.36);
@@ -4570,8 +4596,8 @@ void Scene::update(const Game& g, bool exterior) {
             }
         }
         if (eye.y < 112. || g.luna.landed) {
-            MoonGround ground(g.luna.anchor);
-            MoonPatch patch(g.luna.anchor);
+            MoonGround ground(g.luna.anchor, g.luna.mars);
+            MoonPatch patch(g.luna.anchor, g.luna.mars);
             V field = patch.cell(eye);
             int i = int(floor(field.x / 8.)), j = int(floor(field.z / 8.));
             V cell(i, 0., j);
@@ -4600,7 +4626,9 @@ void Scene::update(const Game& g, bool exterior) {
                         p.y = ground.floor(p.x, p.z) - size * .092;
                         Model rock(moving, p, rng.next() * pi);
                         V dimensions{1., rng.range(.51, .87), rng.range(.62, 1.37)};
-                        rock.box({}, dimensions * size, V(.98, .946, .918) * rng.range(.22, .53), Paint, Stone);
+                        V tint = g.luna.mars ? mix(V(.61, .53, .49), V(1., .665, .444), rng.next())
+                                             : V(.98, .946, .918);
+                        rock.box({}, dimensions * size, tint * rng.range(.22, .53), Paint, Stone);
                     }
                 }
             if (g.luna.landed) {
@@ -5420,6 +5448,24 @@ std::array<std::vector<Vertex>, Count> meshes() {
                         tri(node(i, j), node(i + 1, j + 1), node(i, j + 1));
                     for (auto end = out[k].size(); first < end; ++first)
                         out[k][first].n = out[k][first].p * 2.f;
+                }
+        } else if (k == BrakePanel) {
+            // The two faces and the return lip are in one small shared VBO.
+            auto point = [](int i, int j) {
+                constexpr double r[] = {.225, .252, .276, .52,  .763, .935, .984, 1.,
+                                        .994, .969, .922, .755, .515, .27,  .242, .225};
+                constexpr double y[] = {.009, .079, .087, .318, .606, .878,  .947,  .872,
+                                        .771, .732, .741, .472, .199, -.049, -.054, .009};
+                double a = i * pi / 48.;
+                double sag = (i == 0 || i == 3) ? 0. : .023;
+                return V(r[j] * cos(a), y[j] + sag, r[j] * sin(a));
+            };
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 15; j++) {
+                    V a = point(i, j), b = point(i + 1, j), c = point(i + 1, j + 1), d = point(i, j + 1);
+                    V n = unit((b - a).Cross(d - a));
+                    for (auto p : {a, b, c, a, c, d})
+                        out[k].push_back({floats(p), floats(n)});
                 }
         } else if (k == Gore) {
             // Open central vent, three subdivisions per gore and double-sided

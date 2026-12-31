@@ -7,7 +7,7 @@ uniform vec3 eye;
 uniform float limit;
 out vec3 pos,geo;
 out float loft;
-const float R=1737400.;
+uniform float R;
 const float PI=3.141592654;
 #include "lola.glsl"
 void main(){

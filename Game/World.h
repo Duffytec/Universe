@@ -544,6 +544,8 @@ struct Game {
     void manualAttitude(const Control&, double dt);
     bool orbitContact(V prev, V q, bool managed);
     EarthFrame flightFrame() const {
+        if (flight.martian)
+            return {{1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}, {}, {}, {}};
         if (powered())
             return earthFrame(parkingEpoch(), launch.port().place, launch.port().north);
         return earthFrame(parkingEpoch());

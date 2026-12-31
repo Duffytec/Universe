@@ -751,7 +751,7 @@ Game::Tracking Game::trackingView() const {
         up = V(0., 1., 0.);
         front = forward(ship.yaw);
         side = front.Cross(up);
-        distance = 14.3;
+        distance = 14.3 + (luna.mars ? 6.42 * luna.skirt : 0.);
         angle = .71;
         tilt = lowFlight() ? -.42 - .44 * smooth((luna.radar.clearance - 28.) / 450.) : -.39;
     }

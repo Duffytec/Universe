@@ -89,16 +89,8 @@ vec3 stellarDisc(vec2 p,bool red,vec3 x,vec3 y,vec3 forward){
     }
     return c;
 }
-uniform sampler2DArray planetLuma,planetChroma;
 uniform sampler2D rings;
-// 4x4 luminance tiles and quarter-size chroma, packed offline. Explicit LOD
-// keeps the small discs stable even in divergent ray/planet intersections.
-vec3 mapColor(int layer,vec2 st,float lod) {
-    vec3 q=vec3(st,float(layer));
-    float y=textureLod(planetLuma,q,lod).r;
-    vec2 c=textureLod(planetChroma,q,max(lod-2.,0.)).rg-vec2(128./255.);
-    return y+vec3(1.402*c.y,-.34414*c.x-.71414*c.y,1.772*c.x);
-}
+#include "planet_color.glsl"
 uniform sampler2DArray earthLayers;
 uniform float cloudPhase;
 float blueMarble(vec2 st,float lod) {
@@ -140,7 +132,7 @@ vec3 planetSurface(int i,vec3 n,vec3 l,vec3 viewDir,float lod){
     vec3 color,haze;
     if(i<=8||i==13){
         vec2 geo=vec2(1.-q.x,q.y);
-        geo.x+=(i==5||i==6)?.00031*time:(i==13||i==3)?0.:.000013*time;
+        geo.x+=(i==5||i==6)?.00031*time:(i==13||i==3||i==4)?0.:.000013*time;
         color=mapColor(i==13?8:i-1,geo,detail);
         haze=(i==1||i==13)?vec3(0.):i==2?vec3(.96,.65,.318):i==3?vec3(.12,.47,1.):
              i==4?vec3(.736,.266,.102):color*.71;

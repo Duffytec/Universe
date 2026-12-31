@@ -9,7 +9,7 @@ uniform float radius,survey;
 uniform vec3 sun;
 uniform int layer;
 const float PI=3.141592654;
-const float R=1737400.;
+uniform float R;
 #include "lola.glsl"
 #include "survey.glsl"
 float line(vec2 grid){

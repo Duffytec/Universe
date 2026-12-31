@@ -246,63 +246,66 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         land.submit(base / "shaders", "regolith.vert", "depth.frag", false, true);
         land.link();
         land.use();
-        r.moonMesh.prepare(true, true);
-        glActiveTexture(GL_TEXTURE7);
-        glBindTexture(GL_TEXTURE_2D, r.moonMesh.height);
-        glActiveTexture(GL_TEXTURE0);
-        glBindVertexArray(r.moonMesh.vao);
-        land.set("terrain", 7);
-        land.set("around", 120);
-        land.frame("camera", {1., 0., 0.}, {0., 1., 0.}, {0., 0., -1.});
-        land.set("fov", 1.f, 1.f);
-        land.set("limit", 12.f);
-        land.set("ring", .12f, .04f);
-        GLuint feedback = 0;
-        glGenBuffers(1, &feedback);
-        glBindBuffer(GL_TRANSFORM_FEEDBACK_BUFFER, feedback);
-        constexpr int samples = 120 * 116;
-        std::vector<float> out(samples * 3);
-        glBufferData(GL_TRANSFORM_FEEDBACK_BUFFER, out.size() * sizeof(float), nullptr, GL_STREAM_READ);
-        glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, feedback);
-        glEnable(GL_RASTERIZER_DISCARD);
-        double worst = 0., sum = 0.;
-        int count = 0;
-        for (Geo location : std::array<Geo, 6>{{{.002, .07},
-                                                {-1.141, -.0748},
-                                                {-pi + .00001, .52},
-                                                {-.79, -1.286},
-                                                {1.12, 1.49},
-                                                {pi - .000001, 0.}}}) {
-            V n = moonNormal(location);
-            MoonGround surface(n);
-            auto t = surface.frame;
-            anchorElevation(land, n);
-            land.frame("toMoon", t.x, t.y, t.z);
-            land.set("source", float(moonHeight(n)), 1.71f);
-            for (V eye : {V(0., 1.71, 0.), V(112., 12., -65.)}) {
-                land.set("eye", eye);
-                glBeginTransformFeedback(GL_POINTS);
-                glDrawArrays(GL_POINTS, 0, samples);
-                glEndTransformFeedback();
-                glGetBufferSubData(GL_TRANSFORM_FEEDBACK_BUFFER, 0, out.size() * sizeof(float), out.data());
-                for (int j = 0; j < samples; j++) {
-                    auto p = &out[j * 3];
-                    double error = surface.floor(p[0], p[2]) - p[1];
-                    require(std::isfinite(error), "Non-finite lunar ground");
-                    worst = std::max(worst, fabs(error));
-                    sum += error * error;
-                    ++count;
+        for (bool mars : {false, true, false}) {
+            r.moonMesh.prepare(true, true, mars);
+            glActiveTexture(GL_TEXTURE7);
+            glBindTexture(GL_TEXTURE_2D, r.moonMesh.height);
+            glActiveTexture(GL_TEXTURE0);
+            glBindVertexArray(r.moonMesh.vao);
+            land.set("terrain", 7);
+            land.set("around", 120);
+            land.frame("camera", {1., 0., 0.}, {0., 1., 0.}, {0., 0., -1.});
+            land.set("fov", 1.f, 1.f);
+            land.set("limit", 12.f);
+            land.set("ring", .12f, .04f);
+            GLuint feedback = 0;
+            glGenBuffers(1, &feedback);
+            glBindBuffer(GL_TRANSFORM_FEEDBACK_BUFFER, feedback);
+            constexpr int samples = 120 * 116;
+            std::vector<float> out(samples * 3);
+            glBufferData(GL_TRANSFORM_FEEDBACK_BUFFER, out.size() * sizeof(float), nullptr, GL_STREAM_READ);
+            glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, feedback);
+            glEnable(GL_RASTERIZER_DISCARD);
+            double worst = 0., sum = 0.;
+            int count = 0;
+            for (Geo location : std::array<Geo, 6>{{{.002, .07},
+                                                    {-1.141, -.0748},
+                                                    {-pi + .00001, .52},
+                                                    {-.79, -1.286},
+                                                    {1.12, 1.49},
+                                                    {pi - .000001, 0.}}}) {
+                V n = moonNormal(location);
+                MoonGround surface(n, mars);
+                auto t = surface.frame;
+                anchorElevation(land, n, mars);
+                land.frame("toMoon", t.x, t.y, t.z);
+                land.set("source", float(rockHeight(n, mars)), 1.71f);
+                for (V eye : {V(0., 1.71, 0.), V(112., 12., -65.)}) {
+                    land.set("eye", eye);
+                    glBeginTransformFeedback(GL_POINTS);
+                    glDrawArrays(GL_POINTS, 0, samples);
+                    glEndTransformFeedback();
+                    glGetBufferSubData(GL_TRANSFORM_FEEDBACK_BUFFER, 0, out.size() * sizeof(float), out.data());
+                    for (int j = 0; j < samples; j++) {
+                        auto p = &out[j * 3];
+                        double error = surface.floor(p[0], p[2]) - p[1];
+                        require(std::isfinite(error), "Non-finite lunar ground");
+                        worst = std::max(worst, fabs(error));
+                        sum += error * error;
+                        ++count;
+                    }
                 }
             }
+            glDisable(GL_RASTERIZER_DISCARD);
+            glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
+            glDeleteBuffers(1, &feedback);
+            glBindVertexArray(r.blank);
+            r.moonMesh.prepare(false, false);
+            log << (mars ? "Mars MOLA and dune probes " : "Lunar DEM and crater probes ") << count << " worst "
+                << worst << " m, rms " << sqrt(sum / count) << " m\n";
+            require(worst < .03, mars ? "Martian GPU height differs from collision"
+                                      : "Lunar GPU height differs from collision");
         }
-        glDisable(GL_RASTERIZER_DISCARD);
-        glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
-        glDeleteBuffers(1, &feedback);
-        glBindVertexArray(r.blank);
-        r.moonMesh.prepare(false, false);
-        log << "Lunar DEM and crater probes " << count << " worst " << worst << " m, rms " << sqrt(sum / count)
-            << " m\n";
-        require(worst < .03, "Lunar GPU height differs from collision");
         checkGL("LOLA transform feedback");
     }
     auto& g = app.game;

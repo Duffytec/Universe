@@ -6,24 +6,26 @@ constexpr int around = 320, bands = 368;
 Render::MoonMesh::~MoonMesh() {
     prepare(false, false);
 }
-void Render::MoonMesh::prepare(bool visible, bool immediate) {
-    if (!visible) {
+void Render::MoonMesh::prepare(bool visible, bool immediate, bool red) {
+    if (!visible || mars != red) {
         if (height) {
             glDeleteTextures(1, &height);
             glDeleteBuffers(1, &indices);
             glDeleteVertexArrays(1, &vao);
             height = indices = vao = rows = 0;
         }
-        return;
+        if (!visible)
+            return;
+        mars = red;
     }
-    if (rows == lolaRows)
+    const int width = mars ? molaWidth : lolaWidth, total = mars ? molaRows : lolaRows;
+    if (ready())
         return;
     glActiveTexture(GL_TEXTURE7);
     if (!height) {
         glGenTextures(1, &height);
         glBindTexture(GL_TEXTURE_2D, height);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, lolaWidth, lolaRows, 0, GL_RED_INTEGER, GL_UNSIGNED_INT,
-                     nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, width, total, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         // Every ring reuses vertex results. No vertex buffer or CPU mesh
@@ -43,20 +45,23 @@ void Render::MoonMesh::prepare(bool visible, bool immediate) {
         glBindVertexArray(0);
     } else
         glBindTexture(GL_TEXTURE_2D, height);
-    int count = std::min(immediate ? lolaRows : 60, lolaRows - rows);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, rows, lolaWidth, count, GL_RED_INTEGER, GL_UNSIGNED_INT,
-                    lolaBlocks() + 4 * size_t(lolaWidth) * rows);
+    int count = std::min(immediate ? total : (mars ? 90 : 60), total - rows);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, rows, width, count, GL_RED_INTEGER, GL_UNSIGNED_INT,
+                    (mars ? molaBlocks() : lolaBlocks()) + 4 * size_t(width) * rows);
     rows += count;
     glActiveTexture(GL_TEXTURE0);
 }
-void anchorElevation(const Program& pr, V n) {
+void anchorElevation(const Program& pr, V n, bool mars) {
+    pr.set("redPlanet", int(mars));
+    pr.set("R", float(rockRadius(mars)));
+    pr.set("duneStart", float(mars ? std::remainder(n.Dot(duneWave) * marsM, 2. * pi) : 0.));
     // Evaluate small displacements before adding a 1,737 km radius, on
     // both the surface and the chart. Each octave receives a lattice cell
     // and its own sub-cell fraction to keep centimetric detail continuous.
     constexpr double steps[9] = {532., 95., 14., 2.45, 1398., 247., 69., 15., 3.7};
     F base[9]{}, sub[9]{};
     for (int j = 0; j < 9; ++j) {
-        V q = n * (seleneM / steps[j]);
+        V q = n * (rockRadius(mars) / steps[j]);
         V integer(floor(q.x), floor(q.y), floor(q.z));
         base[j] = floats(integer);
         sub[j] = floats(q - integer);
@@ -67,7 +72,8 @@ void anchorElevation(const Program& pr, V n) {
     double x = geo.lon * (2880. / pi) + 2879.5, y = -geo.lat * (2880. / pi) + 1439.5;
     pr.set("zero", float(geo.lon), float(geo.lat));
     glUniform4f(pr.get("demCell"), float(floor(x)), float(floor(y)), float(x - floor(x)), float(y - floor(y)));
-    pr.set("poles", float(moonRelief({0., pi * .5})), float(moonRelief({0., -pi * .5})));
+    auto heights = mars ? marsRelief : moonRelief;
+    pr.set("poles", float(heights({0., pi * .5})), float(heights({0., -pi * .5})));
 }
 void lunarLamps(const Program& pr, const Game& g, V shift) {
     V origin, axis, filter, fire{0., -1.e6, 0.};
@@ -98,9 +104,10 @@ void Render::drawSelene(const Game& g, const View& v) {
     auto& pr = moonMesh.shader;
     auto loc = g.luna.anchor;
     auto base = moonTangent(loc);
-    double ground = moonHeight(loc);
+    bool mars = g.luna.mars;
+    double ground = rockHeight(loc, mars);
     double height = std::max(.24, v.pos.y - g.floorAt(v.pos));
-    double horizon = std::min(2.5e6, 265000. + 1.45 * sqrt(height * (2. * seleneM + height)));
+    double horizon = std::min(2.5e6, 265000. + 1.45 * sqrt(height * (2. * rockRadius(mars) + height)));
     double radius = std::max(.12, height * .037);
     double pitch = stats.quality == 2 ? .036 : stats.quality ? .043 : .057;
     int rings = std::min(bands, int(ceil(log1p(horizon / radius) / pitch)) + 1);
@@ -114,7 +121,10 @@ void Render::drawSelene(const Game& g, const View& v) {
     pr.set("ring", float(radius), float(pitch));
     pr.set("limit", float(horizon));
     pr.set("around", around);
-    anchorElevation(pr, loc);
+    anchorElevation(pr, loc, mars);
+    pr.set("planetLuma", 10);
+    pr.set("planetChroma", 11);
+    pr.set("observerHeight", float((v.pos.y + ground) * .001));
     pr.set("sourceTex", 15);
     pr.set("detail", lunarTiles.handle ? lunarTiles.level + 1 : -1);
     pr.set("noiseTex", 0);
@@ -122,7 +132,7 @@ void Render::drawSelene(const Game& g, const View& v) {
     pr.set("slope", 14);
     pr.set("sun", groundLight);
     lunarLamps(pr, g, {});
-    MoonPatch patch(loc);
+    MoonPatch patch(loc, mars);
     glUniform4f(pr.get("plane"), float(patch.xx.x), float(patch.xx.z), float(patch.zz.x), float(patch.zz.z));
     auto phase = [&](const char* name, double scale, bool rotate) {
         V p = patch.origin;

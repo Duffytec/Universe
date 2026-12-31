@@ -44,7 +44,7 @@ struct Program {
             glDeleteProgram(id);
     }
 };
-void anchorElevation(const Program&, V n);
+void anchorElevation(const Program&, V n, bool mars = false);
 void lunarLamps(const Program&, const Game&, V shift);
 struct PlanetMaps {
     CloudAtlas cloudsAbove;
@@ -178,11 +178,12 @@ struct Render {
     // Mutually exclusive skies share textures and uniform binding, but each
     // executable needs only the radiance paths visible in this view.
     struct Background {
-        enum Kind { Earth, Night, Red, Orbit, Cruise, Tunnel, Gloss, PortPatch, Tide, Count };
+        enum Kind { Earth, Night, Red, Orbit, Cruise, Tunnel, Gloss, Mars, PortPatch, Tide, Count };
         Program programs[Count];
         Program& screen(const Game& g) {
             return programs[g.transit()                 ? Tunnel
                             : g.deep()                  ? Cruise
+                            : g.nearMars()              ? Mars
                             : (g.orbit() || g.onRock()) ? Orbit
                             : g.system == 1             ? Night
                             : g.system == 2             ? Red
@@ -233,7 +234,9 @@ struct Render {
         Program shader, map;
         GLuint height = 0, vao = 0, indices = 0;
         int rows = 0;
-        void prepare(bool visible, bool immediate);
+        bool mars = false;
+        bool ready() const { return rows == (mars ? molaRows : lolaRows); }
+        void prepare(bool visible, bool immediate, bool red = false);
         ~MoonMesh();
     } moonMesh;
     void drawSelene(const Game&, const View&);
