@@ -1,6 +1,7 @@
 #include "ArtInput.h"
 #include "Render.h"
 #include "RearLens.h"
+#include "Windscreen.h"
 #include "TextureUpload.h"
 #include "NightStreets.h"
 #include "StreetSight.h"
@@ -2103,6 +2104,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         };
         if (detailed(k)) {
             match(s.bent, press);
+            if (k == s.bareScuttle.shape && !changes)
+                changed[changes++] = {s.bareScuttle.at, vao[k], nullptr, nullptr};
             if (k == s.axles.body.shape && !changes)
                 changed[changes++] = {s.axles.body.at, vao[k], nullptr, nullptr};
             for (unsigned i = 0; i < s.nearbyCount; ++i)
@@ -2235,6 +2238,10 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             if (!d.item)
                 continue;
             glBindVertexArray(d.array);
+            if (k == s.bareScuttle.shape && d.index == s.bareScuttle.at && apexScuttle > 0) {
+                draw(d.item, 1, apexScuttle, 0);
+                continue;
+            }
             if (!d.lod && k == s.axles.body.shape && d.index == s.axles.body.at) {
                 if (k == EarthMover) {
                     if (shoeRanges[1]) {
@@ -3470,7 +3477,22 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
     if (wetFrame) {
         glUniform4f(screen.get("drizzle"), float(g.rain.rate * weather.visible), float(g.rain.film),
                     float(std::fmod(g.proper, 256.)), float(shelter ? 1. : 0.));
-        screen.set("glass", V{g.panSurface, g.tiltSurface, std::abs(g.velocity)});
+        if (shelter) {
+            auto pane = Windscreen::fit(g);
+            auto rig = Windscreen::at(g);
+            const auto& blades = g.rain.blades;
+            screen.frame("carView", rig.local(v.x * v.sx), rig.local(v.y * v.sy), rig.local(v.z));
+            screen.set("head", rig.local(v.pos - g.driverEye()));
+            glUniform4f(screen.get("sill"), float(pane.centre), float(pane.halfWidth), float(pane.drop),
+                        float(pane.slant() / pane.rise));
+            glUniform4f(screen.get("rake"), float(pane.run / pane.rise), float(pane.base), float(pane.slant()),
+                        float(saturate(std::abs(g.velocity) / 32.)));
+            glUniform4f(screen.get("arms"), float(pane.pivot(0)), float(pane.pivot(1)), float(pane.parked()),
+                        float(1. / (pane.park() - pane.end())));
+            screen.set("sweep", V{pane.extension(), pane.recess(), double(blades.serial)});
+            glUniform4f(screen.get("stroke"), float(blades.elapsed < 0. ? 10. : blades.elapsed),
+                        float(blades.span), float(blades.previous), float(blades.gap));
+        }
         screen.set("offset", float(std::remainder(v.pos.x, 1024.)), float(std::remainder(v.pos.z, 1024.)));
     }
     sample(0, primary.tex);

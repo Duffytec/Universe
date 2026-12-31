@@ -106,6 +106,16 @@ void splitRunningGear(stockmesh::Reader& d, Shape shape, std::array<int, Scene::
     }
     for (auto& r : islands) {
         V a = r.lo, b = r.hi, c = (a + b) * .5;
+        if (shape == Apex) {
+            // The imported Apex has a pair of parked blades built into
+            // its cowl. Keep the complete assembly in the shared mesh.
+            // Only the occupied cab draws the reduced prefix, followed
+            // by the animated rig. The source blades are 146 islands.
+            if (a.x > -.616 && b.x < .541 && a.y > .765 && b.y < .859 && a.z > -1.416 && b.z < -1.252 &&
+                a.y <= b.y)
+                r.group = 1;
+            continue;
+        }
         if (shape != StreetCycle) {
             // Select complete islands using the original GLB hardpoints.
             // Rear bus wheels are duals, both rotate about the same shaft.
@@ -205,7 +215,11 @@ void Render::loadVehicles(const fs::path& assets) {
         expect(std::strcmp(record.name, vehicleInfo[i - firstVehicle].name) == 0);
         vertexCount[i - firstVehicle] = uint16_t(record.count);
         const auto base = record.close, mid = record.medium, far = record.far;
-        if (i == StreetCycle)
+        if (i == Apex) {
+            std::array<int, Scene::CycleRig::Parts> spans;
+            splitRunningGear(depot, Apex, spans);
+            apexScuttle = spans[0];
+        } else if (i == StreetCycle)
             splitRunningGear(depot, Shape(i), cycleRanges);
         else if (int kit = Scene::AxleRig::index(i); kit >= 0)
             splitRunningGear(depot, Shape(i), axleRanges[kit]);

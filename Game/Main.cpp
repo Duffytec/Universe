@@ -1,5 +1,6 @@
 #include "Hud.h"
 #include "Dashboard.h"
+#include "Windscreen.h"
 #include "RearLens.h"
 #include "Kerr.h"
 #include "RoadRequest.h"
@@ -26,7 +27,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 2077;
+constexpr int lastScene = 2155;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -319,6 +320,19 @@ Game scene(int n) {
             g.panSurface = .328;
         if (i == 7)
             g.tiltSurface = -.362;
+        return g;
+    }
+    if (n >= 2078 && n < 2156) {
+        const int i = n - 2078, pose = i / 13;
+        g = scene(1891 + i % 13);
+        g.rain.set(Rain::Shower, true);
+        auto& b = g.rain.blades;
+        static constexpr double position[] = {.121, .227, .382, .747, .335, .249};
+        b.elapsed = b.span * position[pose];
+        if (pose == 4)
+            g.panSurface = -1.18;
+        if (pose == 5)
+            g.panSurface = .718;
         return g;
     }
     if (n >= 2013 && n < 2078) {
@@ -6062,6 +6076,11 @@ struct Controller {
                     return;
                 }
             }
+        }
+        if (k == GLFW_KEY_SEMICOLON && game.rainZone() && game.roadSeat() && !game.cycling() &&
+            !game.airborneCamera()) {
+            game.say(game.rain.blades.change());
+            return;
         }
         if (k == GLFW_KEY_BACKSLASH && game.rainZone()) {
             game.rain.cycle();

@@ -13,6 +13,12 @@ if (which == int(Exercise::RainDrive)) {
     require(!r.wetFrame && !g.rain.active(), "dry post variant");
 } else if (which == int(Exercise::RainCab)) {
     require(!g.thirdPerson && r.wetFrame, "wet cab");
+    require(g.rain.blades.setting == Wipers::Auto, "automatic by default");
+    for (auto mode : {Wipers::Intermittent, Wipers::Fast, Wipers::Off, Wipers::Auto}) {
+        press(GLFW_KEY_SEMICOLON);
+        require(g.rain.blades.setting == mode, "wiper controls");
+        advance(4);
+    }
     press(GLFW_KEY_TAB);
     require(g.thirdPerson && r.wetFrame, "wet exterior");
 } else if (which == int(Exercise::RainBus)) {

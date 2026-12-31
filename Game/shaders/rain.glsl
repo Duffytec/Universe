@@ -1,7 +1,13 @@
 // Only the wet-weather variant of the screen pass includes this code.
 // Geometry and depth are reused. No second city render or reflection plane.
 uniform vec4 drizzle; // rain, road film, seconds, windscreen
-uniform vec3 glass; // pan, tilt, speed
+// Only the driver's view uses these uniforms, in physical cabin metres.
+uniform mat3 carView;
+uniform vec3 head,sweep; // head offset, blade extension and inset plus pass number
+uniform vec4 sill; // centre, half width, drop, slant factor
+uniform vec4 rake; // slope, base distance, height along glass, relative speed
+uniform vec4 arms; // left/right pivot, radius, inverse angular range
+uniform vec4 stroke; // clock, stroke duration, previous duration, dwell time
 uniform vec2 offset;
 float randomWet(vec2 p) {
     vec3 q=fract(p.xyx*vec3(.1031,.11369,.13787));
@@ -104,17 +110,74 @@ vec3 beads(vec2 pos,float scale,float wet,float seed){
     cover*=smoothstep(n-.09,n+.02,wet);
     return vec3(rim*cover,cover);
 }
-vec2 wipe(vec2 p,float time) {
-    float a=atan(p.x,p.y), r=length(p);
-    float clock=fract(time*(205./256.));
-    float ratio=.5-.5*cos(6.283185*clock);
-    float turn=mix(-1.395,.269,ratio);
-    float field=smoothstep(.04,.081,r)*(1.-smoothstep(.745,.776,r))*
-        smoothstep(-1.412,-1.36,a)*(1.-smoothstep(.245,.28,a));
-    float wet=1.-field*(1.-smoothstep(.015,.59,abs(a-turn))*.75);
-    float dw=abs(a-turn)*r;
-    float blade=(1.-smoothstep(.0036,.0068,dw))*smoothstep(.055,.064,r)*(1.-smoothstep(.751,.764,r));
-    return vec2(wet,blade);
+// Distance across the plane and elapsed time since the last blade contact.
+// Invert the eased motion analytically. The return stroke cannot dry a
+// region it has not reached yet, even when time is accelerated.
+void blade(vec2 p,float pivot,inout vec2 result) {
+    p-=vec2(pivot,-sweep.y);
+    float r2=dot(p,p);
+    if(r2<.000016||p.y<0.)return;
+    float r=arms.z+sweep.x*p.y*p.y/r2;
+    if(r2<.04*r*r||r2>r*r)return;
+    float a=(1.449-atan(p.x,p.y))*arms.w;
+    if(a<0.||a>1.)return;
+    float e=sqrt(.5*min(a,1.-a));
+    float outbound=(a<.5?e:1.-e)*.5;
+    float home=1.-outbound;
+    float age=stroke.x-stroke.y*home;
+    float pass=sweep.z*2.+1.;
+    if(age<0.) {
+        age=stroke.x-stroke.y*outbound;
+        pass-=1.;
+        if(age<0.) {
+            // Same number as the previous return pass, modulo 256 cycles.
+            age=stroke.x+stroke.w+stroke.z*outbound;
+            pass-=1.;
+        }
+    }
+    if(age<result.x)result.xy=vec2(age,mod(pass+512.,512.));
+}
+// Raycast the actual chassis plane in the existing screen pass. A ray
+// through the door has its own droplets and can never pick up a blade.
+// The depth gate rejects the dashboard, hands and inner mirror.
+vec3 glassView(vec3 c,vec2 xy,float z,float day) {
+    vec3 ray=carView*vec3(xy,1.);
+    vec3 origin=head+vec3(-sill.x,sill.z,0.);
+    float dist=(rake.y-origin.z-origin.y*rake.x)/max(.001,ray.z+rake.x*ray.y);
+    float side=(sill.y-sign(ray.x)*origin.x)/max(.001,abs(ray.x));
+    vec3 panel=origin+dist*ray;
+    vec2 p=vec2(panel.x,panel.y*sill.w);
+    bool mainPane=dist<side && p.y>=0. && p.y<rake.z;
+    float q=mainPane?dist:side;
+    if(q<=.01 || q+.012>z || (mainPane && z<1.26) || q>2.8)return c;
+    vec2 track=vec2(8.,0.);
+    if(mainPane) {
+        blade(p,arms.x,track);
+        if(arms.y!=arms.x)blade(p,arms.y,track);
+    } else {
+        vec3 door=origin+side*ray;
+        if(door.y<-.071||door.y>rake.z/sill.w+.145||door.z< -1.4||door.z>rake.y)return c;
+        p=vec2(door.z*sign(door.x)+1.8,door.y);
+    }
+    // A faster car receives more impinging drops. A fresh pass starts
+    // with a different bead population, leaving the glass briefly clear.
+    float wet=drizzle.x*(mainPane?.84+.16*rake.w:.78);
+    float age=track.x*(.47+.38*wet+.22*rake.w);
+    float drops=wet*smoothstep(.016,1.02,age);
+    if(drops>.006){
+        float shift=track.y*.357;
+        vec3 lens=beads(p,21.,drops,1.232+shift);
+        if(quality>0)lens+=.62*beads(p,48.,drops*.78,2.67+shift);
+        if(lens.z>.012){
+            vec2 st=uv-lens.xy*vec2(.0043,.0087);
+            vec3 ref=texture(image,st).rgb;
+            vec3 caustic=(.21+.19*day)*vec3(.82,.94,1.)*max(.0,-lens.y);
+            c=mix(c,ref+.043*day+caustic,.81*min(1.,lens.z));
+        }
+    }
+    float residue=(1.-smoothstep(.0,.31,track.x))*wet;
+    c+=vec3(.028,.036,.047)*residue*(.25+.75*day);
+    return c;
 }
 vec3 rainyView(vec3 c,vec2 xy,float alpha) {
     vec3 view=waterView*vec3(xy,1.);
@@ -127,19 +190,7 @@ vec3 rainyView(vec3 c,vec2 xy,float alpha) {
     float sky=smoothstep(1100.,6900.,z);
     c=mix(c,air,clamp(haze*(.924-.42*sky),0.,1.));
     c*=mix(vec3(1.),vec3(.902,.954,1.),day*drizzle.x);
-    if(drizzle.w>.5 && drizzle.x>.02 && z>1.37) {
-        float aspect=length(waterView[0])/length(waterView[1]);
-        vec2 p=(uv-.5)*vec2(aspect,1.)+glass.xy*vec2(.74,.81);
-        vec2 a=wipe(p+vec2(.226,.355),drizzle.z);
-        vec2 b=wipe(p+vec2(-.506,.355),drizzle.z);
-        float wet=min(a.x,b.x);
-        float drops=wet*drizzle.x*.885;
-        vec3 lens=beads(p,23.,drops,1.232)+.65*beads(p,45.,drops*.76,2.67);
-        if(lens.z>.014){
-            vec3 ref=texture(image,uv-lens.xy*vec2(.007,.014)).rgb;
-            c=mix(c,ref+.33*max(.0,-lens.y)+.054*day,.84*min(1.,lens.z));
-        }
-        c=mix(c,vec3(.027,.043,.061),max(a.y,b.y)*.929);
-    }
+    if(drizzle.w>.5 && drizzle.x>.012)
+        c=glassView(c,xy,z,day);
     return c;
 }

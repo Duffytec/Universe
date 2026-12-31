@@ -1299,6 +1299,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
 #include "RoadGlass.inl"
 #include "Pace.inl"
 #include "Passing.inl"
+#include "Wipers.inl"
                 auto& u = app.ui;
                 press(GLFW_KEY_M);
                 press(GLFW_KEY_SLASH);

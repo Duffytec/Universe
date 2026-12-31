@@ -2,6 +2,7 @@
 #include "Dashboard.h"
 #include "Steering.h"
 #include "CockpitGlove.h"
+#include "Windscreen.h"
 #include "RearLens.h"
 #include "Forecourt.h"
 #include "RoofPlant.h"
@@ -2186,6 +2187,33 @@ void monitorMount(Model m, const Game& g) {
         m.rod(foot - Y * .035, foot - Y * .048, .039, body);
     }
 }
+// Rear, aerial and lidar cameras never receive the cabin rig. Couple
+// each link and blade to the same chassis frame and sweep as the wet film.
+void windscreenRig(Model m, const Game& g) {
+    auto glass = Windscreen::fit(g);
+    auto basis = Windscreen::at(g);
+    auto& drive = g.rain.blades;
+    const double angle = glass.angle(drive);
+    const double sn = std::sin(angle), cs = std::cos(angle);
+    const double length = glass.reach(cs);
+    const V axis = X * sn + Y * cs, lateral = X * cs - Y * sn;
+    const V rubber{.054, .062, .073}, steel{.147, .163, .175};
+    m.u = basis.right;
+    m.v = (basis.up * glass.rise - basis.front * glass.run) / glass.slant();
+    m.w = m.u.Cross(m.v);
+    m.p = g.driverEye() + basis.right * glass.centre - basis.up * glass.drop + basis.front * glass.base;
+    for (int k = 0; k < (glass.single() ? 1 : 2); ++k) {
+        V pivot = X * glass.pivot(k) - Y * glass.recess();
+        V swivel = pivot + axis * (.559 * length);
+        V elbow = pivot + axis * (.46 * length) + lateral * (.036 - .011 * k);
+        V bearer = pivot + axis * (.6 * length);
+        m.put(bearer, lateral * .015, axis * (.8 * length), Z * .009, rubber, CabinTrim, Box);
+        m.put(bearer - Z * .006, lateral * .009, axis * (.693 * length), Z * .006, steel, CabinTrim, Box);
+        m.rod(pivot - Z * .028, elbow - Z * .026, .011, steel, CabinTrim, Box);
+        m.rod(elbow - Z * .026, swivel - Z * .021, .0085, steel, CabinTrim, Box);
+        m.put(swivel - Z * .015, lateral * .023, axis * .043, Z * .022, rubber, CabinTrim, Box);
+    }
+}
 void driverCluster(Model m, const Game& g) {
     auto p = Dashboard::at(g);
     m.p = p.centre;
@@ -2290,12 +2318,6 @@ void utilityCab(Model m, const Game& g) {
     m.box({centre, sill + .065, -glassZ + .08}, {wide * 2., .012, .019}, ink);
     if (!truck) {
         m.gem({centre, sill - .084, -glassZ - .419}, {1.86, .191, 1.018}, V(.439, .496, .53));
-    }
-    for (double s : {-1., 1.}) {
-        V anchor(centre + wide * (s * .427 - .207), sill + .064, -glassZ - .025);
-        V joint = anchor + V(.307, .055, -.042);
-        m.rod(anchor, joint, .013, ink, Metal, Box);
-        m.rod(joint - X * .233, joint + X * .301 + Y * .024, .011, black, Metal, Box);
     }
     m.gem({centre, -.592, -.929}, {wide * 2., .392, .504}, dash);
     m.gem({centre, -.427, -.962}, {wide * 2., .102, .457}, rubber);
@@ -4830,6 +4852,7 @@ void Scene::update(const Game& g, bool exterior) {
     nearbyCount = 0;
     cycle.active = false;
     axles.body = {};
+    bareScuttle = {};
     plants.clear();
     // Rebase before converting metres to GPU floats, including at sites
     // on the other side of the Earth.
@@ -5026,6 +5049,8 @@ void Scene::update(const Game& g, bool exterior) {
                 blinker = shell(g.roadSkin())[0];
             if (live && exterior && (g.roadSkin().bus() || g.roadSkin().body() == MotorSkin::Flatbed))
                 driveAxles(car, axles, shell(g.roadSkin())[0], g);
+            if (live && !exterior && !g.sensing() && !g.cycling() && g.roadSkin().body() == 0)
+                bareScuttle = shell(g.roadSkin())[0];
             if (live && exterior && g.roadSkin().plant())
                 driveBelts(car, axles, shell(g.roadSkin())[0], g);
             // Some one-piece utility meshes have no transparent cabin.
@@ -5041,8 +5066,10 @@ void Scene::update(const Game& g, bool exterior) {
                     driverCluster(car, g);
                     stockHands(car, g);
                 }
-                if (!g.sensing())
+                if (!g.sensing()) {
                     monitorMount(car, g);
+                    windscreenRig(car, g);
+                }
             }
         }
     }
@@ -5283,6 +5310,7 @@ double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& 
     nearbyCount = 0;
     cycle.active = false;
     axles.body = {};
+    bareScuttle = {};
     moving.origin = {};
     for (auto& v : moving)
         v.clear();
@@ -5362,6 +5390,7 @@ void Scene::vehicleView(const Game& g) {
         nearbyCount = 0;
         cycle.active = false;
         axles.body = {};
+        bareScuttle = {};
         moving.origin = {};
         for (auto& a : moving)
             a.clear();
@@ -5447,6 +5476,7 @@ void Scene::console(const Game& g, int width, int height) {
     nearbyCount = 0;
     cycle.active = false;
     axles.body = {};
+    bareScuttle = {};
     moving.origin = {};
     for (auto& a : moving)
         a.clear();

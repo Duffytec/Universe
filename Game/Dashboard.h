@@ -26,7 +26,11 @@ struct Dashboard {
     static Display monitor(const Game& g) {
         if (g.roadSkin().sealed()) {
             bool narrow = g.roadSkin().plant();
-            return {{narrow ? .401 : .508, narrow || g.roadSkin().bus() ? .249 : .191, -.922}, .331, .091};
+            // Keep the camera screen on the cabin side of the raked
+            // pickup windscreen at the same angular size.
+            if (!narrow && !g.roadSkin().bus())
+                return {{.40132, .15089, -.72838}, .26149, .07189};
+            return {{narrow ? .401 : .508, .249, -.922}, .331, .091};
         }
         if (g.coach == 0)
             return {{.379, .14, -.694}, .242, .07};
