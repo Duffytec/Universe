@@ -18,7 +18,8 @@ double stopSpeed(double distance, double v = 0., double decel = 2.55) {
 // Replace the discontinuous offset of a sharp junction by an arc
 // tangent to the two actual lanes. Aim from the rear axle, so the
 // control target remains on the curve while the car crosses its apex.
-bool corner(const RoadPlan& route, const RoadPlan::Turn& turn, V rear, double lane, double ahead, V& aim) {
+bool corner(const RoadPlan& route, const RoadPlan::Turn& turn, V rear, double lane, double ahead, V& aim,
+            V* preview = nullptr) {
     double s = turn.offset;
     auto centre = route.sample(s);
     V in = unit(plane(centre - route.sample(s - 5.6)));
@@ -42,6 +43,17 @@ bool corner(const RoadPlan& route, const RoadPlan::Turn& turn, V rear, double la
     V begin = apex - in * d, end = apex + out * d;
     V pivot = begin + normal(in) * (r * sign);
     double length = r * std::abs(a);
+    if (preview) {
+        // For a fixed station, map the corner's interval to the fillet.
+        // 'ahead' here is signed chainage relative to the turn centre.
+        double from = (begin - centre).Dot(in), to = (end - centre).Dot(out);
+        if (ahead < from || ahead > to || !(to - from > .01))
+            return false;
+        double sweep = a * ((ahead - from) / (to - from));
+        aim = pivot + forward(azimuth(begin - pivot) + sweep) * r;
+        *preview = forward(azimuth(in) + sweep);
+        return true;
+    }
     double before = (rear - begin).Dot(in), after = (rear - end).Dot(out);
     double u = sign * wrap(azimuth(rear - pivot) - azimuth(begin - pivot)) * r;
     if (before < 0. && (after <= 0. || flat(rear, begin) < flat(rear, end)))
@@ -63,6 +75,28 @@ double offset(double width) {
     return width > 7. ? Avenue::offset(0) : std::clamp(.473 * width, 1.288, 2.48);
 }
 } // namespace
+V RoadPilot::along(const RoadPlan& route, double s, V& axis) {
+    V p = route.sample(s);
+    axis = tangent(route, s, 1.08);
+    if (route.laneCentre || route.trail)
+        return p;
+    // Interpolate the lane at fixed stations. An abrupt width change
+    // at a wide intersection would otherwise step 75 cm sideways.
+    const double station = floor(s / 7.) * 7.;
+    const double a = offset(roadSample(route.sample(station)).width);
+    const double b = offset(roadSample(route.sample(station + 7.)).width);
+    double lane = a + (b - a) * smooth((s - station) / 7.);
+    auto first = std::lower_bound(route.turns.begin(), route.turns.end(), s - 26.,
+                                  [](auto& a, double progress) { return a.offset < progress; });
+    for (auto j = first; j != route.turns.end() && j->offset < s + 26.; ++j) {
+        if (std::abs(j->angle) < .45)
+            continue;
+        V goal;
+        if (corner(route, *j, {}, lane, s - j->offset, goal, &axis))
+            return goal;
+    }
+    return p + normal(axis) * lane;
+}
 const char* RoadPilot::status() const {
     switch (state) {
     case Cruise:

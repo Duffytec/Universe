@@ -529,7 +529,7 @@ struct Hud {
     };
     std::unordered_map<uint32_t, Glyph> glyph;
     std::vector<Point> points;
-    Program program, chart;
+    Program program, chart, roadGlass;
     Render* engine = nullptr;
     const Display* panelState = nullptr;
     void button(double x, double y, double w, double h, const std::string& label, int code,
@@ -644,7 +644,8 @@ struct Hud {
         std::vector<Roof> roofs;
     } inset;
     std::future<LocalPlan> insetTask;
-    void roadInset(const Game&, const Display&);
+    void roadInset(const Game&, const View&, const Display&);
+    void projectRoad(const Game&, const View&, const RoadPlan&, const RoadCue&);
     void roadCue(const Game& g, const RoadPlan& trip, const RoadCue& cue);
     void headingMarker(V centre, double yaw);
     void compass(double x, double y, double north, double radius);

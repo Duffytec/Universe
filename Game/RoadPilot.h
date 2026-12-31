@@ -12,6 +12,9 @@ struct RoadPilot {
     double progress = 0., target = 0., error = 0.;
     double lateral = 0., heading = 0., senseIn = 0., steerIn = 0.;
     int strokes = 0, indicator = 0;
+    // The steering controller and the optional projected directions use
+    // the same traffic side, lane width and circular junction fillets.
+    static V along(const RoadPlan&, double s, V& forward);
     static bool takeover(const Control& c);
     bool engaged() const { return state != Manual; }
     bool moving() const { return engaged() && state != Arrived && state != Blocked; }

@@ -108,7 +108,114 @@ Hud::LocalPlan collectLocal(V centre) {
 }
 } // namespace
 using namespace palette;
-void Hud::roadInset(const Game& g, const Display& ui) {
+// Project only short patches of road under the directions. Sampling depth
+// under the bounding rectangles makes parked cars, kerbs, an overpass or
+// the edge of a hill mask the marks without a second street render.
+void Hud::projectRoad(const Game& g, const View& v, const RoadPlan& route, const RoadCue& cue) {
+    if (v.spherical || !engine || !engine->primary.depth || cue.off > (route.trail ? 9. : 25.))
+        return;
+    constexpr int limit = 24;
+    GLfloat data[limit * 12];
+    int count = 0;
+    auto add = [&](double s, bool destination) {
+        auto gap = s - cue.progress;
+        double fade = destination ? 1. : smooth((gap - 1.25) / 3.7) * smooth((88. - gap) / 38.);
+        if (fade < .012)
+            return;
+        V dir;
+        V p = RoadPilot::along(route, s, dir);
+        if (flat(p, v.pos) < 1.8 || dir.Dot(dir) < .1)
+            return;
+        // Route stations are at fixed distances on the street. There is
+        // no drift when the vehicle steers or the player looks sideways.
+        p.y = route.trail ? earthFloor(p.x, p.z) : roadLevel(p);
+        V d = p - v.pos;
+        double z = d.Dot(v.z);
+        if (z < .15)
+            return;
+        const double size = destination ? 1.18 : (route.trail ? .94 : 1.07);
+        // Conservative screen bounds of a small box aligned to the world.
+        V lo(2., 2., 0.), hi(-2., -2., 0.);
+        const double extent = size * (destination ? 1. : 1.65);
+        for (double a : {-extent, extent})
+            for (double b : {-.35, .35})
+                for (double c : {-extent, extent}) {
+                    double x, y;
+                    v.project(p + V(a, b, c), x, y);
+                    lo.x = std::min(lo.x, x);
+                    lo.y = std::min(lo.y, y);
+                    hi.x = std::max(hi.x, x);
+                    hi.y = std::max(hi.y, y);
+                }
+        if (hi.x < -1. || hi.y < -1. || lo.x > 1. || lo.y > 1.)
+            return;
+        double hard = cue.angle && g.velocity > cue.curveSpeed + 1.
+                          ? smooth((18. - std::abs(gap - cue.distance)) / 14.)
+                          : 0.;
+        auto f = data + 12 * count++;
+        f[0] = float(d.x);
+        f[1] = float(d.y);
+        f[2] = float(d.z);
+        f[3] = float(fade);
+        f[4] = float(dir.x);
+        f[5] = float(dir.z);
+        f[6] = float(destination ? -size : size);
+        f[7] = float(hard);
+        f[8] = float(std::max(-1., lo.x));
+        f[9] = float(std::max(-1., lo.y));
+        f[10] = float(std::min(1., hi.x));
+        f[11] = float(std::min(1., hi.y));
+    };
+    constexpr double step = 4.8;
+    const double end = route.lengths.back();
+    double until = route.circuit ? cue.progress + std::min(end, 88.) : std::min(end - 2., cue.progress + 88.);
+    for (double s = std::ceil(cue.progress / step) * step; s < until && count < limit - 1; s += step)
+        add(s, false);
+    if (!route.circuit && end - cue.progress < 90.)
+        add(end, true);
+    // One upright direction at the actual junction. Limit the angular
+    // size in the cab, and let foreground traffic occlude the sign.
+    if (!route.trail && !cue.reverse && std::abs(cue.angle) > .52 && cue.distance > 5. && cue.distance < 145. &&
+        count < limit) {
+        V tangent;
+        auto p = RoadPilot::along(route, cue.progress + cue.distance, tangent);
+        p.y = roadLevel(p) + 1.28;
+        double x, y;
+        if (v.project(p, x, y)) {
+            double z = (p - v.pos).Dot(v.z);
+            double r = std::clamp(1.26 / z, .021, .037);
+            double w = r / v.sx, h = r / v.sy;
+            double fade = smooth((cue.distance - 5.) / 8.) * smooth((145. - cue.distance) / 72.);
+            auto f = data + 12 * count++;
+            f[0] = float(x);
+            f[1] = float(y);
+            f[2] = float(z);
+            f[3] = float(fade);
+            f[4] = float(w);
+            f[5] = float(h);
+            f[6] = 0.f;
+            f[7] = float(std::copysign(g.velocity > cue.curveSpeed + 1. ? 2. : 1., cue.angle));
+            f[8] = float(x - w);
+            f[9] = float(y - h);
+            f[10] = float(x + w);
+            f[11] = float(y + h);
+        }
+    }
+    if (!count)
+        return;
+    roadGlass.use();
+    roadGlass.frame("rays", v.x * v.sx, v.y * v.sy, v.z);
+    glUniform4fv(roadGlass.get("marks[0]"), count * 3, data);
+    sample(0, engine->primary.depth);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBindVertexArray(engine->blank);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
+    glDisable(GL_BLEND);
+}
+void Hud::roadInset(const Game& g, const View& view, const Display& ui) {
     const auto& car = g.car;
     const V centre = car.pos;
     // Keep the last plan registered during an update. A pending snapshot
@@ -180,6 +287,9 @@ void Hud::roadInset(const Game& g, const Display& ui) {
     const auto& trip = ui.road;
     if (trip.active()) {
         const auto cue = trip.cue(centre, ahead);
+        if (ui.expanded() && !g.airborneCamera() && !g.sensing() && !cue.arrived &&
+            ui.driver.state != RoadPilot::Departing)
+            projectRoad(g, view, trip, cue);
         roadCue(g, trip, cue);
         const auto& path = trip.line;
         // A binary search on cumulative distances keeps even transcontinental
@@ -287,7 +397,7 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
     bool truck = g.luna.landed || g.work.pilot;
     const bool road = ui.roadMode(g) && !truck;
     if (road)
-        roadInset(g, ui);
+        roadInset(g, v, ui);
     double speed = std::hypot(g.velocity, d.lateral) * 3.6;
     bool crawler = g.roadSeat() && g.roadSkin().plant();
     bool rest = speed < .8 && !ui.driver.moving() && (!crawler || std::abs(g.turnRate) < .023);

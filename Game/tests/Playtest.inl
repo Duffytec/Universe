@@ -1291,6 +1291,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
 #include "Gauges.inl"
 #include "Mirrors.inl"
 #include "ParkingCamera.inl"
+#include "RoadGlass.inl"
                 auto& u = app.ui;
                 press(GLFW_KEY_M);
                 press(GLFW_KEY_SLASH);

@@ -93,6 +93,36 @@ int main(int argc, char** argv) {
     loadRelief(argv[1]);
     bool all = argc > 2 && std::string(argv[2]) == "--all";
     std::cout << std::unitbuf;
+    // Check both turns from an actual multi-lane street. Marker geometry
+    // must follow the paved lane through an abrupt width transition.
+    size_t stations = 0;
+    double maxJump = 0.;
+    for (auto ex : {Exercise::AvenueDay, Exercise::AvenueNight, Exercise::AvenueWest}) {
+        Game g;
+        startExercise(g, ex);
+        V start = g.car.pos, axis = forward(g.car.yaw);
+        for (double side : {-1., 1.}) {
+            V target = start + axis * 52. + right(g.car.yaw) * (side * 106.);
+            auto route = pinStreet(start, axis, target);
+            check(route.active() && !route.turns.empty(), "guidance route");
+            V last{}, tangent{};
+            for (double s = 0.; s < route.lengths.back(); s += .1) {
+                V dir;
+                V q = RoadPilot::along(route, s, dir);
+                check(roadSample(q).paved(.2) && std::abs(length(dir) - 1.) < .001,
+                      "projected lane or tangent");
+                if (s > 0.) {
+                    maxJump = std::max(maxJump, flat(q, last));
+                    check(tangent.Dot(dir) > .994, "sudden guidance direction change");
+                }
+                last = q;
+                tangent = dir;
+                ++stations;
+            }
+        }
+    }
+    std::cout << "Lane projection " << stations << " points, max jump " << maxJump << " m per 10 cm\n";
+    check(stations > 8000 && maxJump < .15, "projected lane discontinuity");
     Trials test;
     for (auto e :
          {Exercise::Drive, Exercise::Causeway, Exercise::EastBank, Exercise::PortRoad, Exercise::AvenueDay,

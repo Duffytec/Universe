@@ -58,6 +58,7 @@ void Hud::init(const fs::path& assets, Render& render) {
     if (!f || f.peek() != EOF)
         throw std::runtime_error("Incorrect font atlas size");
     atlas = texture(GL_R8, GL_UNSIGNED_BYTE, GL_RED, w, h, pixels.data(), false, true);
+    roadGlass.init(assets / "shaders", "road_glass.vert", "road_glass.frag");
     program.init(assets / "shaders", "hud.vert", "hud.frag");
     program.use();
     program.set("atlas", 0);

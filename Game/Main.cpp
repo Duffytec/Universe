@@ -26,7 +26,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1982;
+constexpr int lastScene = 1993;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -208,6 +208,22 @@ void tourScene(Display& ui, Game& g, int n) {
         ui.query = n == firstTour + 4 ? "Shang" : "Lon";
     }
 }
+RoadPlan projectedTrip(const Game& g, int n) {
+    V start = g.car.pos, axis = forward(g.car.yaw);
+    if (n == 1987 || n == 1988 || n == 1992)
+        return localRoad({start, start + axis * 83.}, false);
+    if (n == 1989 || n == 1990 || n == 1993) {
+        V p = start + axis * (n == 1993 ? 14.9 : 34.9);
+        return pinnedRoad({start, p}, p, true);
+    }
+    if (n == 1991)
+        return garageCruise(g);
+    V target = start + axis * (n == 1983 || n == 1985 ? 52. : 51.) + right(g.car.yaw) * (n % 2 ? 106. : -99.);
+    auto planned = pinStreet(start, axis, target);
+    if (planned.active())
+        return planned;
+    return planRoad(start, axis, {}, true);
+}
 Game scene(int n) {
     if (isStreetMap(n))
         n = n >= 1370 ? 1362 : planViews[n - firstStreetMap].view;
@@ -215,6 +231,22 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1983 && n <= 1993) {
+        g = scene(n == 1985 || n == 1986 ? 1566 : n == 1991 ? 1893 : 1564);
+        g.thirdPerson = n != 1984 && n != 1986 && n != 1988 && n != 1990 && n != 1991;
+        if (!g.thirdPerson)
+            g.tiltSurface = -.04;
+        if (n == 1985 || n == 1986 || n == 1990 || n == 1992)
+            g.rain.set(Rain::Shower, true);
+        if (n == 1987 || n == 1988) {
+            V p = g.car.pos + forward(g.car.yaw) * 10.42;
+            g.traffic.fleet.rest.push_back({bayMotor(p, g.car.yaw, {0., 1., 0.}, 3), {}});
+        }
+        if (n == 1993)
+            g.tiltSurface = -.47;
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 1967 && n <= 1982) {
         int i = n - 1967;
         g = scene(i == 9    ? 1903
@@ -8775,6 +8807,12 @@ int main(int argc, char** argv) {
                         ui.exercise = int(Exercise::RainDrive) + (i - 1879) % 5;
                         ui.title = ui.practiceOpen = i >= 1884 && i <= 1888;
                         ui.trial = !ui.title;
+                    }
+                    if (i >= 1983 && i <= 1993) {
+                        ui.road = projectedTrip(g, i);
+                        if (!ui.road.active())
+                            throw std::runtime_error("Missing projected road");
+                        ui.glance = true;
                     }
                     if (i >= 1859 && i <= 1866) {
                         ui.road = garageCruise(g);
