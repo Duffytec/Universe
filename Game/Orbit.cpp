@@ -5,6 +5,8 @@
 
 namespace tide {
 double gravityKm(int world) {
+    if (world == marsGravity)
+        return marsMu;
     if (world == moonGravity)
         return lunarMu;
     return world == 2 ? 398600.435507 * 1.07 : 398600.435507;
@@ -13,6 +15,8 @@ double orbitalScale(int world) {
     return bodies[home(world)].radiusKm / radius;
 }
 double safeHeight(int world) {
+    if (world == marsGravity)
+        return marsFloor;
     if (world == moonGravity)
         return lunarFloor;
     return world == 2 ? 52. : world == 1 ? 90. : 100.;

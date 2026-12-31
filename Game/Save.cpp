@@ -24,7 +24,12 @@ bool Game::save(const fs::path& path, bool verify) const {
                                 [](auto& w) { return w.surface < -45. || w.surface > 55.; });
     bool damaged =
         std::any_of(panels.begin(), panels.end(), [](const Bodywork& car) { return car.peak() != 0; });
-    int version = !traffic.fleet.marks.empty() ? 38 : extended ? 37 : damaged ? 36 : launch.rangeId ? 35 : 34;
+    int version = (nearMars() || marsSurvey >= 0.) ? 39
+                  : !traffic.fleet.marks.empty()   ? 38
+                  : extended                       ? 37
+                  : damaged                        ? 36
+                  : launch.rangeId                 ? 35
+                                                   : 34;
     f << std::setprecision(17) << "FARTIDE " << version << "\n"
       << system << ' ' << stage << ' ' << 0 << ' ' << 0 << ' ' << taken << ' ' << trips << ' ' << sampled << ' '
       << returned << ' ' << boost << ' ' << toGate << ' ' << route << ' ' << survey << ' ' << lastDelivery
@@ -37,6 +42,8 @@ bool Game::save(const fs::path& path, bool verify) const {
       << entryNormal.x << ' ' << entryNormal.y << ' ' << entryNormal.z << ' ' << entryYaw << ' ' << entryPitch
       << ' ' << entrySpeed << '\n'
       << cruisePos.x << ' ' << cruisePos.y << ' ' << cruisePos.z << '\n';
+    if (version >= 39)
+        f << "MARS " << luna.mars << " " << flight.martian << " " << marsSurvey << "\n";
     f << "LUNA " << luna.landed << " " << lunarSurvey << "\n";
     if (onRock())
         luna.save(f);
@@ -223,7 +230,7 @@ bool Game::load(const fs::path& path) {
     Game g;
     std::string tag;
     int v, m, p, metal, cells;
-    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 38))
+    if (!(f >> tag >> v) || tag != "FARTIDE" || (v < 1 || v > 39))
         return false;
     if (!(f >> g.system >> g.stage >> metal >> cells >> g.taken >> g.trips >> g.sampled >> g.returned >>
           g.boost >> g.toGate))
@@ -289,10 +296,18 @@ bool Game::load(const fs::path& path) {
             g.body.pos.y = g.floorAt(g.body.pos);
         }
     }
+    if (v >= 39) {
+        if (!(f >> tag >> g.luna.mars >> g.flight.martian >> g.marsSurvey) || tag != "MARS" ||
+            (g.marsSurvey != -1. && !bounded(g.marsSurvey, scanTime)) ||
+            (g.flight.martian && (g.luna.mars || p != 2 || g.system || g.autoNav || g.toGate)))
+            return false;
+    }
     if (v >= 20) {
         if (!(f >> tag >> g.luna.landed >> g.lunarSurvey) ||
             (g.lunarSurvey != -1. && !bounded(g.lunarSurvey, scanTime)) || tag != "LUNA" ||
             (g.luna.landed && (p || m > 1)))
+            return false;
+        if (g.luna.mars && p != 8 && !g.luna.landed)
             return false;
         if (p == 8 || g.luna.landed) {
             if (!lunarData() || g.system || g.alpine || g.stage != 5 || g.autoNav || !g.luna.load(f, g.earth))
@@ -360,6 +375,11 @@ bool Game::load(const fs::path& path) {
     if (v >= 11) {
         if (!(f >> tag >> g.flight.lunar >> g.flight.transferWarp >> g.flight.returning) || tag != "PRIMARY" ||
             !bounded(g.flight.transferWarp, Route::horizon + 10. * 86400.))
+            return false;
+        if (g.flight.martian && (!g.flight.valid || g.flight.lunar || g.flight.transferWarp > 0. ||
+                                 g.flight.returning || g.flight.approach ||
+                                 !(length(g.orbitState().r) > bodies[4].radiusKm + marsFloor - .1 &&
+                                   length(g.orbitState().r) <= marsBoundary + .5)))
             return false;
         if (g.flight.lunar || g.flight.transferWarp > 0.) {
             if (p != 2 || g.system || !g.flight.valid || g.autoNav || !lunarData())
@@ -511,10 +531,11 @@ bool Game::load(const fs::path& path) {
         return false;
     if (v >= 32) {
         auto& d = g.drop;
-        if (!(f >> tag >> d.primary) || tag != "PROBE" || !bounded(d.primary, moonGravity))
+        if (!(f >> tag >> d.primary) || tag != "PROBE" ||
+            !bounded(d.primary, v >= 39 ? marsGravity : moonGravity))
             return false;
         if (d.primary) {
-            double clock = d.primary == moonGravity ? g.lunarSurvey : g.satellites[d.primary];
+            double clock = g.surveyClock(d.primary);
             if (clock < 0. || !(f >> d.bay >> d.orbital >> d.age >> d.frame.w) ||
                 !(bounded(d.age, d.orbital ? 156. : 10.) || (d.age == -1. && d.bay && !d.orbital)) ||
                 !vec(d.frame.v, 1.000001) || !vec(d.mount, 80.) || !vec(d.seed.r, 1.e9) ||

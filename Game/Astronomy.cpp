@@ -53,6 +53,9 @@ V targetDir(int s, double t) {
     return unit(positionOf(central(s), t) - positionOf(home(s), t));
 }
 double safeDistance(int s, int id) {
+    // The navigator circularises before handing off to the Mars planner.
+    if (!s && id == 4)
+        return bodies[4].radiusKm + 310.;
     // Keep vessels outside the photosphere, ring plane or station perimeter.
     return bodies[id].radiusKm * (id == 6 ? 3.7 : id == home(s) ? 1.3 : id == central(s) ? 3.8 : 2.55);
 }
@@ -80,11 +83,11 @@ V Game::catalogueAxis(V measured) const {
         d = surveyTangent(skyLocation()).global(d);
     if (system)
         return deep() ? d : remoteFrame(system, earth).global(d);
-    return catalogueRay(deep() ? d : earthFrame(parkingEpoch()).global(d));
+    return catalogueRay(deep() || flight.martian ? d : earthFrame(parkingEpoch()).global(d));
 }
 V Game::observedAxis(V eq) const {
     V d = system ? (deep() ? eq : remoteFrame(system, earth).local(eq)) : catalogueRay(eq);
-    if (!system && !deep())
+    if (!system && !deep() && !flight.martian)
         d = earthFrame(parkingEpoch()).local(d);
     if (system == 2 && !orbit())
         d = surveyTangent(skyLocation()).local(d);
@@ -282,6 +285,14 @@ bool Game::targetBody(int id) {
 V Game::positionKm() const {
     if (deep())
         return cruisePos;
+    if (flight.martian)
+        return positionOf(4, earth) + (ship.pos - core) * orbitScale();
+    if (onRock()) {
+        auto frame = rockFrame(earth, luna.mars);
+        return positionOf(luna.mars ? 4 : moonId, earth) +
+               (luna.landed ? frame.global(luna.anchor) * ((rockRadius(luna.mars) + luna.radar.ground) * .001)
+                            : luna.p.r);
+    }
     if (!system)
         return positionOf(3, earth) +
                earthFrame(parkingEpoch()).global(ship.pos - core) * (bodies[3].radiusKm / radius);
@@ -320,14 +331,14 @@ void Game::startCruise() {
     cruisePos = positionKm();
     auto park = parkingEpoch();
     auto local = [&](V v) {
-        return !system ? earthFrame(park).global(v) : remoteFrame(system, earth).global(v);
+        return flight.martian ? v : !system ? earthFrame(park).global(v) : remoteFrame(system, earth).global(v);
     };
     V aim = local(forward(ship.yaw, ship.pitch));
     V right = local(vessel().turn({1., 0., 0.}));
     V bodyRate = flight.omega;
     // Preserve the orbital tangent and the reference body's translation.
     // Echo coordinates already co-move with the water planet.
-    int originId = home(system);
+    int originId = flight.martian ? 4 : home(system);
     cruiseVector = flight.valid ? local(flight.velocity) : V{};
     if (flight.lunar)
         cruiseVector += local(lunarState(earth, park).v);
@@ -359,17 +370,25 @@ Game::LocalOrbit Game::localOrbit() const {
         return out;
     int planet = home(system);
     V from = cruisePos - positionOf(planet, earth);
+    if (!system && length(from) > 2.e6) {
+        planet = 4;
+        from = cruisePos - positionOf(planet, earth);
+        if (length(from) > marsBoundary)
+            return out;
+    }
     if (length(from) > 2.e6)
         return out;
     V relative = cruiseVector;
     if (system != 1)
         relative -= positionOf(planet, earth + .5) - positionOf(planet, earth - .5);
     auto local = [&](V u) {
-        return !system ? earthFrame(earth).local(u) : remoteFrame(system, earth).local(u);
+        return planet == 4 ? u : !system ? earthFrame(earth).local(u) : remoteFrame(system, earth).local(u);
     };
     out.p = {local(from), local(relative)};
     out.primary = system;
-    if (!system) {
+    if (planet == 4) {
+        out.primary = marsGravity;
+    } else if (!system) {
         auto moon = lunarState(earth, earth);
         if (length(out.p.r - moon.r) < lunarBoundary) {
             out.primary = moonGravity;
@@ -396,7 +415,9 @@ bool Game::resumeOrbit() {
         return false;
     }
     auto local = [&](V u) {
-        return !system ? earthFrame(earth).local(u) : remoteFrame(system, earth).local(u);
+        return link.primary == marsGravity ? u
+               : !system                   ? earthFrame(earth).local(u)
+                                           : remoteFrame(system, earth).local(u);
     };
     V dir = local(vessel().turn({0., 0., -1.})), horizontal = local(vessel().turn({1., 0., 0.}));
     auto q = Quaternion::view(azimuth(dir), asin(std::clamp(dir.y, -1., 1.)));
@@ -411,13 +432,16 @@ bool Game::resumeOrbit() {
     flight.attitude.normalize();
     syncAttitude();
     flight.lunar = link.primary == moonGravity;
+    flight.martian = link.primary == marsGravity;
     flight.velocity = link.p.v;
     velocity = length(link.p.v);
-    ship.pos = core + (link.p.r + (flight.lunar ? lunarState(earth, earth).r : V{})) / orbitalScale(system);
+    ship.pos = core + (link.p.r + (flight.lunar ? lunarState(earth, earth).r : V{})) / orbitScale();
     phase = Phase::Space;
     if (flight.lunar)
         focus = moonId;
-    toGate = !flight.lunar && drive.gateTarget;
+    if (flight.martian)
+        focus = 4;
+    toGate = !flight.lunar && !flight.martian && drive.gateTarget;
     autoNav = drive.gateTarget = false;
     drive.warp = 0;
     drive.command = 0.;
@@ -651,6 +675,17 @@ void Game::cruiseSlice(const Control& in, double dt, double elapsed, const Gravi
                 drift = positionOf(focus, earth + .5) - positionOf(focus, earth - .5);
             drift *= smooth((8.e6 - remaining) / 6.e6);
         }
+        // Accelerate towards the local circular tangent during approach.
+        // The drive stays force-limited and the pilot can interrupt at any tick.
+        const bool mars = !portal && !system && focus == 4;
+        if (mars && nearest >= 1. && remaining < 5000.) {
+            V outward = -unit(toward);
+            V track = marsFrame(earth).y.Cross(outward);
+            if (length(track) < .0001)
+                track = marsFrame(earth).x.Cross(outward);
+            drift += unit(track) * (sqrt(marsMu / std::max(length(toward), bodies[4].radiusKm)) *
+                                    smooth((5000. - remaining) / 3600.));
+        }
         const double accel = Drive::force[drive.gear] * 1.51 * boostFactor;
         double brake = 1. + allowance * .72 * accel / (lightSpeed * lightSpeed);
         double wanted = std::min(
@@ -664,13 +699,15 @@ void Game::cruiseSlice(const Control& in, double dt, double elapsed, const Gravi
             d = unit(desired);
         if (length(desired) > drive.top() && !final)
             desired = unit(desired) * drive.top();
-        if (final && length(cruiseVector - drift) < .12) {
+        if (final && length(cruiseVector - drift) < (mars ? .008 : .12)) {
             drive.active = 1.;
             drive.warp = 0;
             drive.command = 0.;
             autoNav = false;
             if (focus == home(system))
                 leaveCruise();
+            else if (mars)
+                say("已进入火星环绕轨道   /   O 变轨   L 下降   R 返航");
             else if (system == 1 && focus == 9)
                 say(rings[drive.ring] < stableOrbit ? "进入不稳定轨道   /   注意径向速度"
                                                     : "已进入观测轨道   /   R 返回夜海");

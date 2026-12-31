@@ -5,7 +5,9 @@ namespace tide {
 struct Game;
 // Keep the simulation's system index (Sun, Gargantua, Proxima) separate
 // from the primary of an individual Kepler arc.
-constexpr int moonGravity = 3;
+constexpr int moonGravity = 3, marsGravity = 4;
+constexpr double marsMu = 42828.3758157561;
+constexpr double marsBoundary = 577000., marsFloor = 125.; // km, hand-off into the atmospheric model
 constexpr double lunarMu = 4902.800118;
 constexpr double lunarBoundary = 66183.; // fixed Laplace sphere for the mean distance
 constexpr double lunarFloor = 10.;       // automated recovery limit, km above mean radius

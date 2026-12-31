@@ -288,7 +288,7 @@ const Scenery& siteScenery(int site) {
 }
 double Game::floorAt(V p) const {
     if (onRock())
-        return MoonGround(luna.anchor).floor(p.x, p.z);
+        return MoonGround(luna.anchor, luna.mars).floor(p.x, p.z);
     if (!site()) {
         if (p.x < -7. && p.x >= -22. && fabs(p.z - 16.) <= 2. &&
             (p.y >= .315 * (p.x + 7.) - 1.86 || p.x < -18.))
@@ -385,7 +385,11 @@ void Game::waitOnShore(double seconds) {
     say("已在高地等到所选时刻   /   M 查看潮汐");
 }
 void Game::sendSurvey(int primary) {
-    double& clock = primary == moonGravity ? lunarSurvey : satellites[primary];
+    if (primary <= 0 || primary > marsGravity)
+        return;
+    double& clock = primary == marsGravity   ? marsSurvey
+                    : primary == moonGravity ? lunarSurvey
+                                             : satellites[primary];
     if (clock >= 0.)
         return;
     clock = 0.;
@@ -432,7 +436,7 @@ void Game::releaseSurvey() {
     say(drop.primary == moonGravity ? "月面测绘已启动   /   M 查看覆盖" : "测绘卫星已释放   /   M 查看覆盖");
 }
 bool Game::surveyPosition(V& relative) const {
-    if (!drop.primary || (onRock() ? moonGravity : attractor()) != drop.primary)
+    if (!drop.primary || surveyBody() != drop.primary)
         return false;
     if (drop.age < 0.) {
         relative = rack.deck + V(0., .458, -.17);
@@ -457,7 +461,8 @@ void Game::stepSatellites(double dt, bool chart) {
     if (chart)
         stepHatch(dt);
     if (drop.primary && drop.age >= 0.) {
-        if (chart && drop.orbital && phase == Phase::Space && dt > 0. && dt < 2.) {
+        if (chart && drop.orbital && drop.primary == attractor() && phase == Phase::Space && dt > 0. &&
+            dt < 2.) {
             // The map pauses the parent ship. Move the conic's reference
             // with it while keeping the differential separation motion.
             const double mu = gravityKm(drop.primary);
@@ -474,6 +479,8 @@ void Game::stepSatellites(double dt, bool chart) {
         }
     }
     const int held = drop.age < 0. ? drop.primary : 0;
+    if (held != marsGravity && marsSurvey >= 0. && marsSurvey < scanTime)
+        marsSurvey = std::min(scanTime, marsSurvey + dt);
     if (held != moonGravity && lunarSurvey >= 0. && lunarSurvey < scanTime)
         lunarSurvey = std::min(scanTime, lunarSurvey + dt);
     for (int i = 1; i <= 2; ++i) {

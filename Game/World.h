@@ -44,6 +44,8 @@ constexpr int central(int system) {
 constexpr int home(int system) {
     if (system == moonGravity)
         return 13;
+    if (system == marsGravity)
+        return 4;
     return !system ? 3 : central(system) + 1;
 }
 struct Celestial {
@@ -410,6 +412,7 @@ struct Game {
     bool onMoon() const { return onRock() && !luna.mars; }
     bool landingMoon() const { return landingRock() && !luna.mars; }
     bool onMars() const { return onRock() && luna.mars; }
+    bool nearMars() const { return flight.martian || onMars(); }
     void moonTrial(double altitude = 100.);
     void moonPractice(int preset);
     void parkRock();
@@ -496,7 +499,7 @@ struct Game {
                flight.transferWarp > 0.;
     }
     V aimingPoint() const {
-        if (toEarth())
+        if (toEarth() || flight.martian)
             return core;
         if (toMoon())
             return core + lunarState(earth, flight.epoch).r / orbitalScale(0);
@@ -509,10 +512,15 @@ struct Game {
                           : gate)
                    : landing;
     }
-    int attractor() const { return flight.lunar ? moonGravity : system; }
+    int attractor() const { return flight.martian ? marsGravity : flight.lunar ? moonGravity : system; }
+    // The Earth-Moon patch uses a shared scene centred on Earth. The
+    // independent Mars scene is aligned with the J2000 ecliptic axes.
+    double orbitScale() const { return orbitalScale(flight.martian ? marsGravity : system); }
     // The lunar instrument reference is the instantaneous plane of
     // the Moon's orbit, transformed into the ship's parking coordinates.
     V orbitPole() const {
+        if (flight.martian)
+            return marsFrame(earth).y;
         if (flight.lunar) {
             auto s = lunarState(earth, parkingEpoch());
             return unit(s.r.Cross(s.v));
@@ -568,7 +576,7 @@ struct Game {
     void releaseSurvey();
     void stepHatch(double dt);
     bool surveyPosition(V& relative) const;
-    double lunarSurvey = -1.;
+    double lunarSurvey = -1., marsSurvey = -1.;
     std::array<double, 3> satellites{scanTime, -1., -1.};
     V entryNormal{0, 0, 1}, cruisePos{0, 0, 0};
     double entryYaw = 0, entryPitch = 0, entrySpeed = 0;
@@ -607,7 +615,11 @@ struct Game {
     Tide ocean() const { return tideAt(nightTime()); }
     int site() const { return onRock() ? 4 : alpine ? 3 : system; }
     bool streaming() const { return site() == 0 || site() == 2 || site() == 3; }
-    bool mapped() const { return ((onRock() || flight.lunar) ? lunarSurvey : satellites[system]) >= scanTime; }
+    int surveyBody() const { return onRock() ? (luna.mars ? marsGravity : moonGravity) : attractor(); }
+    double surveyClock(int primary) const {
+        return primary == marsGravity ? marsSurvey : primary == moonGravity ? lunarSurvey : satellites[primary];
+    }
+    bool mapped() const { return surveyClock(surveyBody()) >= scanTime; }
     bool transit() const { return phase == Phase::Transit; }
     bool deep() const { return phase == Phase::Cruise; }
     Passage passage;

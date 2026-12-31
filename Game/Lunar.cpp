@@ -128,7 +128,7 @@ LunarPatch findPatch(KeplerState p, double earth, double epoch, bool leaving, do
 MoonPass predictMoon(const Game& g, const Orbit& f, bool continuous) {
     MoonPass pred;
     pred.leaving = f.lunar;
-    if (g.system || !lunarData() || g.phase != Phase::Space ||
+    if (g.system || f.martian || !lunarData() || g.phase != Phase::Space ||
         !terminal(g, f, continuous, pred.injection, pred.start))
         return pred;
     pred.patch =
@@ -255,7 +255,8 @@ bool approach(const Game& g, Orbit& work, bool finite, const Window& window, dou
 } // namespace
 
 bool targetMoon(const Game& g, Orbit& work, bool finite, double altitude, MoonPass& pass) {
-    if (g.system || work.lunar || !lunarData() || g.phase != Phase::Space || altitude < 25. || altitude > 6000.)
+    if (g.system || work.lunar || work.martian || !lunarData() || g.phase != Phase::Space || altitude < 25. ||
+        altitude > 6000.)
         return false;
     auto p = g.orbitState();
     auto el = elements(p, earthMu);

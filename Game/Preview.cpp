@@ -77,7 +77,7 @@ bool Preview::refresh(const Game& g, bool continuous, bool requestMoon) {
         }
     }
     auto now = elements(p, mu), then = valid && route.count ? elements(out[route.count - 1], mu) : now;
-    bool reach = !g.system && (lunar || requested || !then.closed || then.high > 230000.);
+    bool reach = !g.system && !flight.martian && (lunar || requested || !then.closed || then.high > 230000.);
     // An inbound hyperbola already has an escape branch many hours
     // after periapsis. Fit the unedited view to the immediate encounter.
     if (lunar && p.r.Dot(p.v) < 0. && !now.closed && route.cost() < .01)

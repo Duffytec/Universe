@@ -406,7 +406,7 @@ double Game::ratio() const {
 }
 Goal Game::goal() const {
     if (onRock())
-        return {Target::Ship, {}, "月球着陆器"};
+        return {Target::Ship, {}, luna.mars ? "火星着陆器" : "月球着陆器"};
     if (alpine)
         return {Target::None, {}, "雪岭"};
     if (transit())
@@ -416,6 +416,8 @@ Goal Game::goal() const {
     if (phase == Phase::Space) {
         if (toEarth())
             return {Target::Gate, core, "地球"};
+        if (flight.martian)
+            return {Target::Land, core, "火星"};
         if (toMoon())
             return {Target::Gate, aimingPoint(), "月球"};
         if (flight.lunar)
@@ -662,6 +664,13 @@ void Game::command(Command c) {
             return;
         }
     }
+    if (c == Command::Satellite && nearMars()) {
+        if (marsSurvey < 0.)
+            sendSurvey(marsGravity);
+        else
+            say(marsSurvey >= scanTime ? "火星测绘数据已就绪" : "正在接收火星影像");
+        return;
+    }
     if (c == Command::Satellite && (onRock() || flight.lunar)) {
         if (lunarSurvey < 0.) {
             sendSurvey(moonGravity);
@@ -816,6 +825,16 @@ void Game::command(Command c) {
         return;
     }
     if (orbit()) {
+        if (flight.martian && c == Command::Pilot) {
+            if (descendRock())
+                landerControl(Lander::Guide);
+            return;
+        }
+        if (flight.martian && (c == Command::Recall || c == Command::Alternate)) {
+            startCruise();
+            command(c);
+            return;
+        }
         if (c == Command::Pilot) {
             setGuidance(!autoNav);
             say(autoNav ? "已开启自动领航" : "已切换手动飞行");
@@ -1335,13 +1354,14 @@ void Game::step(const Control& in, double dt) {
         bool firing = flight.plan.armed && flight.plan.continuous && flight.plan.program[0].wait <= 1.e-9;
         // Split warped coast exactly at the atmospheric interface. A shallow
         // orbit can dip below it and rise back above in one display frame.
-        if (!system && !autoNav && !firing && elapsed > 0. &&
+        if (!system && !flight.martian && !autoNav && !firing && elapsed > 0. &&
             (flight.lunar || length(ship.pos - core) > 18500.))
             elapsed = limitPatch(elapsed);
         if (!system && !flight.lunar && !autoNav && !firing && flight.throttle == 0. && !in.rcs &&
             elapsed > 0.) {
             auto p = orbitState();
-            double edge = bodies[3].radiusKm + safeHeight(0), mu = gravityKm(0);
+            double edge = bodies[home(attractor())].radiusKm + safeHeight(attractor()),
+                   mu = gravityKm(attractor());
             if (length(p.r) - edge < elapsed * (length(p.v) + .012 * elapsed) && p.r.Dot(p.v) < 0.) {
                 double hit;
                 if (interceptHeight(p, mu, edge, elapsed, hit))

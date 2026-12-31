@@ -175,7 +175,7 @@ namespace tide {
 // Only the small sector subtended by the throat can intersect. Minimise
 // distance there, bisect the inbound edge and convert true anomaly to time.
 bool encounter(KeplerState p, int system, double seconds, double& time, V& point) {
-    if (!system || system == moonGravity || seconds < 0.)
+    if (!system || system == moonGravity || system == marsGravity || seconds < 0.)
         return false;
     double mu = gravityKm(system), k = orbitalScale(system), R = throat * k;
     V centre = (gate - core) * k;

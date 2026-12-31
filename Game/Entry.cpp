@@ -334,7 +334,7 @@ bool interceptHeight(KeplerState p, double mu, double edge, double span, double&
     return true;
 }
 void Game::planReturn() {
-    if (flight.lunar)
+    if (flight.lunar || flight.martian)
         return;
     auto& plan = flight.plan;
     plan.reset();

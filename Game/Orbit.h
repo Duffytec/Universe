@@ -82,7 +82,7 @@ KeplerState burnPath(KeplerState p, V aim, double mass, double time, bool boost,
 struct Control;
 struct Orbit {
     Loadout kit;
-    bool valid = false, approach = false, lunar = false;
+    bool valid = false, approach = false, lunar = false, martian = false;
     bool returning = false;
     double transferWarp = 0.;
     double warpLimit() const { return transferWarp > 0. ? 21600. : 2400.; }

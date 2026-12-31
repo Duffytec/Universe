@@ -5,7 +5,7 @@ KeplerState Game::orbitState(double time) const {
         return descent.p;
     if (powered())
         return launch.p;
-    KeplerState p{(ship.pos - core) * orbitalScale(system), flight.velocity};
+    KeplerState p{(ship.pos - core) * orbitScale(), flight.velocity};
     if (flight.lunar)
         p.r -= lunarState(time < 0. ? earth : time, flight.epoch).r;
     if (!flight.valid) {
@@ -37,6 +37,11 @@ void Game::setGuidance(bool enabled) {
     approach.requested = false;
     if (!flight.valid)
         setParking();
+    if (enabled && flight.martian) {
+        if (descendRock())
+            landerControl(Lander::Guide);
+        return;
+    }
     if (enabled && !system && toGate && !flight.lunar) {
         pursueGate(true);
         return;
@@ -118,7 +123,7 @@ bool Game::armPlan(bool continuous) {
     flight.burn = 0;
     flight.returning = false;
     flight.transferWarp = 0.;
-    if (!system && lunarData()) {
+    if (!system && !flight.martian && lunarData()) {
         auto predicted = predictMoon(*this, flight, continuous);
         if (predicted.patch.found)
             flight.transferWarp = predicted.event() + 3.;
@@ -228,7 +233,7 @@ bool Game::orbitContact(V old, V q, bool managed) {
     return false;
 }
 void Game::coast(const Control& in, double dt) {
-    const double mu = gravityKm(attractor()), scale = orbitalScale(system);
+    const double mu = gravityKm(attractor()), scale = orbitScale();
     // The clocks have advanced; the stored position is still at the start.
     auto p = orbitState(earth - dt * ratio());
     const double stepRate = autoNav ? flight.coastRate : 1.;
@@ -291,7 +296,7 @@ void Game::coast(const Control& in, double dt) {
         }
     }
     flight.transferWarp = std::max(0., flight.transferWarp - dt);
-    if (!system && !autoNav && (flight.lunar || length(p.r) > 220000.) && applyPatch(p))
+    if (!system && !flight.martian && !autoNav && (flight.lunar || length(p.r) > 220000.) && applyPatch(p))
         return;
     velocity = length(p.v);
     V q = core + p.r / scale;
@@ -299,6 +304,14 @@ void Game::coast(const Control& in, double dt) {
     if (orbitContact(ship.pos, q, autoNav))
         return;
     ship.pos = q;
+    if (flight.martian) {
+        if (length(p.r) <= bodies[4].radiusKm + marsFloor) {
+            flight.plan.reset();
+            descendRock();
+        } else if (length(p.r) >= marsBoundary)
+            startCruise();
+        return;
+    }
     double altitude = length(p.r) - bodies[home(system)].radiusKm;
     if (!system && !autoNav && altitude <= safeHeight(0)) {
         startEntry(p);
