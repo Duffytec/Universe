@@ -116,6 +116,9 @@ class Landscape {
     explicit Landscape();
     void update(V eye, const Upload& upload, int site = 0);
     bool loading() const { return job.valid(); }
+    // Offline image sequences advance several seconds per rendered frame.
+    // Build their exact terrain cut before measuring the next sensor pose.
+    bool synchronous = false;
     V anchor{};
     std::vector<Tile> cache;
     std::vector<int> active;

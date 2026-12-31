@@ -8032,6 +8032,7 @@ int main(int argc, char** argv) {
             r.waterfront.enabled = !fullMirrors;
             r.useSight = !fullStreets;
             r.streamStreets = !syncStreets && !shots && !selftest && !recordFlight;
+            r.land.synchronous = shots || recordFlight;
             r.cityDraw.enabled = !directStreets && (GLEW_VERSION_4_3 || GLEW_ARB_multi_draw_indirect) &&
                                  (GLEW_VERSION_4_2 || GLEW_ARB_base_instance) && glMultiDrawArraysIndirect;
             r.quayDraw.enabled = r.cityDraw.enabled;

@@ -90,6 +90,13 @@ int main(int argc, char** argv) {
                   << " ms, unchanged uploads 0\n";
         land.update(v + V(32., 0., -32.), send, zone);
     }
+    land.synchronous = true;
+    for (int i = 0; i < 10; ++i) {
+        V p(3488. + 8. * i, 0., -2680. + 8. * i);
+        land.update(p, send, 2);
+        TEST(!land.loading() && land.anchor == p);
+    }
+    land.synchronous = false;
     // The last ring carrying road grading blends to the unmodified DEM at
     // the coarse edge. Exercise both sides of each shared edge, including
     // negative coordinates, irregular coastlines and the authored valley.

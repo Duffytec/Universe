@@ -934,7 +934,8 @@ void Landscape::update(V p, const Upload& upload, int site) {
     generated = 0;
     V q(8. * round(p.x / 8.), 0., 8. * round(p.z / 8.));
     if (job.valid()) {
-        if (job.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready && flat(p, anchor) < 56.)
+        if (!synchronous && job.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready &&
+            flat(p, anchor) < 56.)
             return;
         commit(job.get(), upload);
     }
@@ -965,7 +966,7 @@ void Landscape::update(V p, const Upload& upload, int site) {
         commit(std::move(batch), upload);
         return;
     }
-    if (!generation || flat(q, anchor) > 56.)
+    if (synchronous || !generation || flat(q, anchor) > 56.)
         commit(compute(std::move(batch)), upload);
     else
         job = std::async(std::launch::async, compute, std::move(batch));
