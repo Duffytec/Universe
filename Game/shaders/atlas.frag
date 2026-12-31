@@ -245,6 +245,31 @@ vec3 streets(vec2 p,out float coverage){
     col+=.021*hair(delta/(spacing*.2));
     return col;
 }
+// At the overview scale photospheric granules would be far below a
+// pixel. Use a filtered limb and a low-frequency plume on that scale.
+// The planet inspector and flight optics still resolve the detailed disc.
+vec3 chartSun(vec2 p,vec3 field,float radius,bool red){
+    float r=length(p);
+    float u=max(0.,r-1.);
+    vec3 edge=red?vec3(1.,.28,.065):vec3(1.,.53,.164);
+    vec3 core=red?vec3(1.,.761,.53):vec3(1.,.978,.862);
+    vec2 radial=p/max(r,.04);
+    float arm=fb(radial*.19+.017*u+.0008*time);
+    float stream=.44*arm+.56*fb(radial*.82+.047*arm+u*.1);
+    vec3 hot=mix(edge,core,.48);
+    field+=hot*(.72*exp(-u*19.)+.32*exp(-u*6.7)*stream);
+    field+=edge*(.15+.32*arm)*(.34+stream)*exp(-u*1.77);
+    if(r<1.14){
+        float mu=sqrt(max(0.,1.-r*r));
+        float plumes=fb(.061*p+vec2(.0016*time,.044));
+        float grain=fb(.118*p+plumes*.018);
+        vec3 disc=mix(edge,core,clamp(.02+.774*mu+.28*plumes+.192*(grain-.5),0.,1.));
+        disc+=hot*.157*exp(-abs(1.-r)*radius*1.77);
+        float cover=1.-smoothstep(-.68,.68,(r-1.)*radius);
+        field=mix(field,disc,cover);
+    }
+    return field;
+}
 vec3 stellarItem(int id,vec2 p,vec3 field,bool detail,float radius){
     if(id==9){
         vec3 x=normalize(cross(hole,vec3(0,1,0))),y=cross(x,hole);
@@ -254,6 +279,7 @@ vec3 stellarItem(int id,vec2 p,vec3 field,bool detail,float radius){
         axis=normalize(axis+vec3(.000001));
         return mix(field,detail?lensModel(ray,axis):lens(ray),w);
     }
+    if(layer==2&&radius<46.&&(id==0||id==11))return chartSun(p,field,radius,id==11);
     vec3 x=detail?basis[0]:vec3(1,0,0);
     vec3 y=detail?basis[1]:vec3(0,1,0);
     vec3 f=detail?-basis[2]:vec3(0,0,-1);
@@ -278,6 +304,21 @@ vec3 stellarItem(int id,vec2 p,vec3 field,bool detail,float radius){
     }
     if(id==13&&detail)l=moonLight;
     if(layer==10)l=vec3(noon.xy,-noon.z);
+    if(layer==2&&!portrait&&id!=0&&id!=11&&radius<44.){
+        float r=length(p);
+        float dist=(r-1.)*radius;
+        if(id!=6&&dist>1.5)return field;
+        vec2 q=vec2(p.x,-p.y);
+        if(id!=6&&r>1.)q*=.9999/r;
+        vec4 bodyMark=bodyDisc(id,q,l,x,y,f,radius);
+        float edge=exp(-abs(dist)*1.47);
+        vec3 atmosphere=id==3?vec3(.22,.617,1.):id==4?vec3(.92,.375,.202):
+                        id==7||id==8?vec3(.23,.516,.85):vec3(.737,.757,.74);
+        float face=clamp(.53+dot(x*q.x+y*q.y,l)*.44,.036,1.);
+        float coverage=id==6?bodyMark.a:1.-smoothstep(-.69,.69,dist);
+        vec3 disc=bodyMark.rgb*1.109+.025*atmosphere;
+        return mix(field,disc,coverage)+atmosphere*edge*(.093+.282*face);
+    }
     vec4 object=bodyDisc(id,vec2(p.x,-p.y),l,x,y,f,radius);
     return field*(1.-object.a)+object.rgb;
 }
@@ -360,12 +401,18 @@ void main(){
             float dust=fb(view.xz*.44+.16*fb(view.xy*.88));
             float haze=exp(-4.8*abs(.94*view.y+.61*view.x+.47*view.z+.26*dust));
             base+=mix(vec3(.013,.019,.048),vec3(.088,.162,.213),dust)*haze;
-            base+=textureLod(skyA,coord,0.).rgb*.44;
+            vec3 stars=textureLod(skyA,coord,0.).rgb;
+            base+=stars*(.38+.41*max(stars.r,stars.b));
+            // A soft boundary lets foreground controls float over the
+            // physical chart, without reducing the orbital field of view.
             base*=mix(.94,.125,smoothstep(targetScreen.x-215.,targetScreen.x-130.,p.x));
             if(p.x>targetScreen.x-151.){
                 vec2 d=(p-targetScreen.xy)/targetScreen.z;
                 float r=length(d);
-                base+=vec3(.033,.068,.098)*exp(-.86*r*r);
+                float frame=p.x-targetScreen.x+151.;
+                base+=vec3(.016,.032,.047)*(.41+.59*exp(-frame*.012));
+                base+=vec3(.027,.063,.097)*exp(-.79*r*r);
+                base+=vec3(.056,.108,.117)*max(0.,1.-abs(frame-1.));
                 if(r<3.8)base=stellarItem(selected,d,base,false,targetScreen.z);
                 pixel=vec4(base,1.);
                 return;
@@ -394,10 +441,12 @@ void main(){
                 vec2 a=(p-place[j].xy)/place[j].z;
                 if(id==0||id==11){
                     float v=length(a);
-                    base+=vec3(1.,.51,.173)*(.28*exp(-v*.74)+.23*exp(-abs(a.y)*13.-abs(a.x)*.36));
+                    base+=vec3(1.,.523,.194)*(.31*exp(-v*.72)+.21*exp(-abs(a.y)*15.-abs(a.x)*.36));
                     base+=vec3(.81,.817,.97)*.089*exp(-abs(a.y)*36.-abs(a.x)*.093);
                 }
-                if(dot(a,a)>(j==0?28.:id==6?6.:1.03))continue;
+                // Allow a 1.5 pixel filter footprint around small discs.
+                float limit=j==0?5.3:id==6?2.41:1.+1.5/place[j].z;
+                if(dot(a,a)>limit*limit)continue;
                 base=stellarItem(id,a,base,false,place[j].z);
             }
         }

@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1681;
+constexpr int lastScene = 1686;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -211,6 +211,8 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1682 && n <= 1686)
+        return scene(352);
     if (n >= 1678 && n <= 1681) {
         g = scene(n == 1678 ? 481 : n == 1679 ? 480 : n == 1680 ? 1661 : 479);
         g.earth = g.proper = n == 1678 ? 94650. : n == 1679 ? 107500. : n == 1680 ? 93000. : 51600.;
@@ -5127,6 +5129,14 @@ struct Controller {
     void click(int action) {
         if (!pointer())
             return;
+        if (action == GLFW_RELEASE && ui.ink.pending >= 0) {
+            int body = ui.ink.release(ui.pointerX * ui.canvasX, ui.pointerY * ui.canvasY);
+            if (ui.drag && ui.map && ui.layer(game) == 2 && body >= 0) {
+                ui.drag = false;
+                key(pickBody + body);
+                return;
+            }
+        }
         if (action == GLFW_RELEASE && ui.curve.active) {
             ui.curve.held = false;
             if (ui.curve.dirty)
@@ -5148,6 +5158,7 @@ struct Controller {
             ui.deck.pressed = 0;
         }
         if (action == GLFW_PRESS) {
+            ui.ink.pending = -1;
             int hit = ui.hit();
             if (hit) {
                 if (ui.title)
@@ -5184,6 +5195,8 @@ struct Controller {
                 return;
             }
             if (ui.map) {
+                if (ui.layer(game) == 2)
+                    ui.ink.press(ui.pointerX * ui.canvasX, ui.pointerY * ui.canvasY);
                 if (ui.layer(game) == 7) {
                     double y = ui.pointerY * ui.canvasY;
                     if (y < ui.canvasY - 297 || y > ui.canvasY - 78 ||
@@ -5256,6 +5269,14 @@ struct Controller {
                         turnModel(ui.table);
                 }
                 if (ui.map && ui.drag) {
+                    if (ui.ink.pending >= 0) {
+                        if (ui.ink.within(ui.pointerX * ui.canvasX, ui.pointerY * ui.canvasY)) {
+                            lastX = x;
+                            lastY = y;
+                            return;
+                        }
+                        ui.ink.pending = -1;
+                    }
                     double dx = (x - ui.dragX) / w, dy = (y - ui.dragY) / h;
                     if (ui.planning)
                         ui.planDrag(game, dx * ui.canvasX, dy * ui.canvasY);
@@ -6488,6 +6509,18 @@ int main(int argc, char** argv) {
                             ui.angle = 1.87;
                             ui.incline = .36;
                         }
+                    }
+                    if (i >= 1682 && i <= 1686) {
+                        ui.map = ui.trial = true;
+                        ui.resetView(g);
+                        int k = i - 1682;
+                        ui.gatePlot = i == 1682;
+                        g.targetBody(i == 1682 ? 6 : i - 1683);
+                        ui.angle = .22 + 1.13 * k;
+                        ui.incline = i == 1683 ? -.041 : k * .217;
+                        ui.epochFraction = i == 1682 ? 0. : .189 * k;
+                        ui.pointerX = .62;
+                        ui.pointerY = .41;
                     }
                     if (i == 77)
                         ui.incline = -.49;

@@ -32,10 +32,7 @@ std::string lightTime(double s) {
     return fmt(s < .1 ? "%.3f s" : "%.2f s", s);
 }
 using Tint = Hud::Color;
-struct Rect {
-    double x, y, w, h;
-    bool overlaps(Rect b) const { return x + w > b.x && b.x + b.w > x && y + h > b.y && b.y + b.h > y; }
-};
+using Rect = SkyInk::Rect;
 constexpr Tint planetHue[] = {{1.f, .78f, .39f, 1.f},
                               {.94f, .76f, .65f, 1.f},
                               {1.f, .85f, .5f, 1.f},
@@ -84,8 +81,14 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
     int focus = u.shownBody(g), selected = u.lunar ? int(focus == moonId) : focus - primary;
     bool portal = u.solarChart(g) && u.gatePlot && focus == 6;
     int rendered = layout == 1 ? 5 : count;
-    double pane = width - 296., cx = pane * .518, cy = (height - 74.) * .5;
+    double pane = width - 296., cx = pane * .509, cy = (height - 74.) * .5;
     double size = std::min((height - 116.) * .592, (pane - 42.) * .486) * u.zoom;
+    // Tilted views have more horizontal room. Expand the overview only,
+    // preserving the two linear AU scales and every physical position.
+    if (!g.system && !u.lunar && !layout)
+        size =
+            std::min((pane - 104.) * .475, (height - 209.) * .468 / std::max(.42, std::abs(sin(u.incline)))) *
+            u.zoom;
     double reference = g.system ? length(positionOf(home(g.system), epoch)) : 1.;
     const bool observing = g.system == 1 && focus == 9;
     if (g.system == 1) {
@@ -172,6 +175,24 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
         markers[k + 3] = float(q.Dot(toward));
         extent[j] = r * (body == 6 ? 1.98 : body == 9 ? 1.35 : 1.);
     }
+    if (u.solarChart(g)) {
+        // At conjunction or high inclination shrink the icons together,
+        // never their orbital radius. Tiny discs keep a separate label.
+        for (int i = 0; i < rendered; ++i)
+            for (int j = i + 1; j < rendered; ++j) {
+                double distance = length(screen[i] - screen[j]);
+                double sum = extent[i] + extent[j];
+                if (distance >= sum + 6.)
+                    continue;
+                double f = std::max(0., (distance - 5.) / sum);
+                for (int k : {i, j}) {
+                    double old = markers[k * 4 + 2];
+                    double r = std::min(old, std::max(old * f, k == 0 ? 6. : k == selected ? 4.75 : 2.78));
+                    extent[k] *= r / old;
+                    markers[k * 4 + 2] = float(r);
+                }
+            }
+    }
     // The right-hand portrait samples the actual planet textures in the
     // same full-screen pass. Off-camera planets never instantiate a scene.
     double fx = width - 151., fy = height * .301;
@@ -214,31 +235,62 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
         }
         return false;
     };
-    // Soft trailing arcs are keyed to the orbit parameter, so the bright
-    // segment follows its planet in every projection, including high tilt.
+    // Keep visible segments in virtual pixels and pick against the same
+    // gaps, projection and body occlusion used for drawing.
+    auto& ink = u.ink;
+    ink.begin({14., 64., pane - 27., height - 200.}, (rendered - 1) * pathSteps);
     for (int j = 1; j < rendered; ++j) {
         V last;
         bool was = false;
-        bool current = selected == j;
         for (int i = 0; i <= pathSteps; ++i) {
             V p = project(tracks.path[j - 1][i]);
-            bool draw = onScreen(p) && !covered(p);
-            if (was && draw) {
-                double phase = double(i) / pathSteps;
-                double tail = phase * phase * phase * phase;
-                auto tint = current ? ice : planetHue[bodyAt(j)];
-                if (current || tail > .776)
-                    glowLine(last, p, current ? 1.62 : 1.24, fade(tint, (current ? .53 : .19) + .43 * tail));
-                else
-                    line(last.x, last.y, p.x, p.y, 1.04, fade(ice, .136 + tail * .226));
-                if (i % 15 == 0 && current) {
-                    V v = unit(p - last);
-                    V a = p + V(-v.y, v.x, 0.) * 3.;
-                    line(a.x, a.y, p.x, p.y, 1., fade(tint, .67));
-                }
-            }
+            bool visible = onScreen(p) && !covered(p);
+            if (was && visible)
+                ink.lines.push_back(
+                    {float(last.x), float(last.y), float(p.x), float(p.y), uint16_t(i), uint16_t(bodyAt(j))});
+            was = visible;
             last = p;
-            was = draw;
+        }
+    }
+    int hover = u.drag ? -1 : ink.orbitAt(width * u.pointerX, height * u.pointerY);
+    for (int j = 0; j < rendered; ++j) {
+        auto p = screen[j];
+        double r = extent[j] + (j == selected ? 13. : 7.);
+        ink.occupy({p.x - r, p.y - r, 2. * r, 2. * r});
+        if (std::abs(p.x - width * u.pointerX) < r && std::abs(p.y - height * u.pointerY) < r)
+            hover = bodyAt(j);
+    }
+    // Trace age increases along the ephemeris. Direction arrows
+    // distinguish travel from the dashed bearing to the target.
+    for (const auto& segment : ink.lines) {
+        int body = segment.body, i = segment.step;
+        bool current = body == focus, hot = body == hover;
+        double phase = double(i) / pathSteps;
+        double tail = phase * phase * phase * phase;
+        V a(segment.x, segment.y, 0.), b(segment.u, segment.v, 0.);
+        auto tint = current ? ice : hot ? white : planetHue[body];
+        if (current || hot || tail > .778)
+            glowLine(a, b,
+                     current ? 1.76
+                     : hot   ? 1.54
+                             : 1.3,
+                     fade(tint, (current ? .58
+                                 : hot   ? .47
+                                         : .302) +
+                                    tail * .42));
+        else
+            line(a.x, a.y, b.x, b.y, 1.06, fade(Tint{.451f, .656f, .766f, 1.f}, .262 + .34 * tail));
+        if ((current || hot) && length(b - a) > 1.4) {
+            V v = unit(b - a), across(-v.y, v.x, 0.);
+            if (i % 60 == 29) {
+                for (int s : {-1, 1}) {
+                    V tip = b + v * 2., fin = b - v * 4. + across * (s * 3.2);
+                    line(fin.x, fin.y, tip.x, tip.y, 1.45, fade(tint, .94));
+                }
+            } else if (i % 15 == 0) {
+                V p = b + across * 3.7;
+                line(p.x, p.y, b.x, b.y, 1., fade(tint, .69));
+            }
         }
     }
     // Bearings are anchored to the live observer. Time preview moves
@@ -319,29 +371,47 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
                 line(a.x, a.y, b.x, b.y, 1.34, fade(amber, .81));
         }
     }
-    std::array<Rect, 28> labels{};
-    int used = 0;
-    for (int j = 0; j < rendered; ++j) {
-        auto p = screen[j];
-        double r = extent[j] + 7.;
-        labels[used++] = {p.x - r, p.y - r, 2 * r, 2 * r};
-    }
+    const bool shipVisible = (g.deep() || future) && onScreen(start) && (g.system == 1 || !covered(start));
+    if (shipVisible)
+        ink.occupy({start.x - 14., start.y - 14., 28., 28.});
+    if (g.system == 1)
+        ink.occupy({14., 64., 182., 97.});
+    if (layout || u.lunar)
+        ink.occupy({14., 64., 142., 46.});
+    auto caption = [&](V a, double r, const std::string& name, double font, Tint c, int code) {
+        Rect b = ink.caption(a.x, a.y, r, measure(name, font) + 14., cx, cy);
+        if (b.w == 0.)
+            return;
+        bool hot = hotspot(b.x, b.y, b.w, b.h, code) && code;
+        if (hot)
+            c = white;
+        V edge(std::clamp(a.x, b.x, b.x + b.w), std::clamp(a.y, b.y, b.y + b.h), 0.);
+        double gap = length(edge - a) - r;
+        if (gap > 16.) {
+            auto p = a + unit(edge - a) * (r + 4.);
+            line(p.x, p.y, edge.x, edge.y, 1., fade(c, .53));
+        }
+        // A local contrast falloff keeps the thin paths visible on either
+        // side of the glyphs, with no rectangular name plates.
+        double x = b.cx(), y = b.cy();
+        haze(x, y, b.w * .741, 18., hot ? .89 : .72);
+        label(name, x, y, font, c, .5);
+    };
+    if (shipVisible)
+        caption(start, 10., future ? "出发点" : "飞船", 14.4, amber, 0);
     if (u.solarChart(g) && layout != 1) {
         auto p = project(scaleDistance(saturnMouth(epoch)));
         if (onScreen(p)) {
             double dx = p.x < cx ? -1. : 1., dy = p.y < cy ? -1. : 1.;
             V a;
             Rect tag{};
-            for (double offset : {1., 1.43, 1.92}) {
-                bool fit = false;
+            bool fit = false;
+            for (double offset : {1., 1.43, 1.92, 2.46}) {
                 for (int k = 0; k < 4; ++k) {
                     double sx = (k & 1 ? -1. : 1.) * dx, sy = (k & 2 ? -1. : 1.) * dy;
                     a = p + V(sx * 51. * offset, sy * 48. * offset, 0.);
                     tag = {a.x + (sx < 0. ? -92. : -13.), a.y - 14., 105., 28.};
-                    if (tag.x < 10 || tag.y < 64 || tag.x + tag.w > pane - 5 || tag.y + tag.h > height - 129.)
-                        continue;
-                    if (std::any_of(labels.begin(), labels.begin() + used,
-                                    [&](Rect other) { return other.overlaps(tag); }))
+                    if (!ink.clear(tag, 3.))
                         continue;
                     dx = sx;
                     fit = true;
@@ -349,21 +419,24 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
                 }
                 if (fit)
                     break;
-                if (offset > 1.9) {
-                    dx = p.x > cx ? -1. : 1.;
-                    a = p + V(dx * 53., p.y < cy ? 47. : -47., 0.);
-                    tag = {a.x + (dx < 0. ? -92. : -13.), a.y - 14., 105., 28.};
-                }
             }
-            bool hot = hotspot(tag.x, tag.y, tag.w, tag.h, pickMouth);
-            labels[used++] = tag;
-            auto c = portal ? ice : violet;
-            auto from = p + unit(a - p) * (extent[6] * .89);
-            line(from.x, from.y, a.x, a.y, 1., fade(c, .8));
-            shadeEdge(tag.x - 10, tag.y, tag.w + 20, tag.h, fade(night, .92), fade(night, .61));
-            circle(a.x, a.y, 8., c, 1.35, 28);
-            circle(a.x, a.y, 4., fade(c, .8), 1., 18);
-            text("土星虫洞", a.x + dx * 18., a.y, 14., hot ? white : c, dx < 0. ? 1. : 0.);
+            if (fit)
+                ink.occupy(tag);
+            else {
+                tag = ink.caption(p.x, p.y, extent[6] + 35., 104., cx, cy);
+                dx = tag.cx() >= p.x ? 1. : -1.;
+                a = V(tag.cx() - dx * 39., tag.cy(), 0.);
+            }
+            if (tag.w > 0.) {
+                bool hot = hotspot(tag.x, tag.y, tag.w, tag.h, pickMouth);
+                auto c = portal ? ice : violet;
+                auto from = p + unit(a - p) * (extent[6] * .89);
+                line(from.x, from.y, a.x, a.y, 1., fade(c, .8));
+                haze(tag.cx(), tag.cy(), .787 * tag.w, 24., .91);
+                circle(a.x, a.y, 8., c, 1.35, 28);
+                circle(a.x, a.y, 4., fade(c, .8), 1., 18);
+                label("土星虫洞", a.x + dx * 18., a.y, 14.6, hot ? white : c, dx < 0. ? 1. : 0.);
+            }
         }
     }
 
@@ -379,46 +452,28 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
             continue;
         bool active = j == selected;
         double r = extent[j], hit = std::max(12., r + 7.);
-        bool hot = hotspot(a.x - hit, a.y - hit, 2 * hit, 2 * hit, pickBody + body);
+        bool hot = hotspot(a.x - hit, a.y - hit, 2 * hit, 2 * hit, pickBody + body) || hover == body;
         bool here = (g.flight.lunar ? moonId : home(g.system)) == body && !g.deep() && !future;
-        auto c = active ? ice : here ? amber : hot ? white : Tint{.81f, .86f, .91f, 1.f};
+        auto c = active ? ice : here ? amber : hot ? white : Tint{.807f, .864f, .904f, 1.f};
         if (active || hot) {
-            circle(a.x, a.y, r + 6., fade(c, .51), 1., 56);
-            double outer = r + 11.;
+            circle(a.x, a.y, r + 5., fade(c, .45), 1., 52);
+            double outer = r + 9.;
             for (int i = 0; i < 4; ++i) {
                 double v = pi * .5 * i + .57;
                 for (int b = 0; b < 6; ++b) {
                     double p = v + b * .07;
                     line(a.x + outer * cos(p), a.y + outer * sin(p), a.x + outer * cos(p + .07),
-                         a.y + outer * sin(p + .07), 1.68, c);
+                         a.y + outer * sin(p + .07), 1.84, c);
                 }
             }
         } else if (here)
-            circle(a.x, a.y, r + 5., fade(c, .85), 1.36);
+            circle(a.x, a.y, r + 4., fade(c, .76), 1.27);
         std::string name = bodies[body].name;
         if (here)
-            name += "   ·   当前";
-        double font = active ? 16. : 14.5;
-        double w = measure(name, font) + 12.;
-        for (auto offset : {V(0, 1, 0), V(1, 0, 0), V(0, -1, 0), V(-1, 0, 0), V(-1, 1, 0), V(1, -1, 0),
-                            V(1, 1, 0), V(-1, -1, 0), V(.7, 1.66, 0), V(-.7, -1.66, 0)}) {
-            double x = a.x + offset.x * (r + 18. + w * .5), y = a.y + offset.y * (r + 26.);
-            Rect b{x - w * .5, y - 12, w, 24};
-            bool busy = x - w * .5 < 9. || x + w * .5 > pane - 4. || y < 70. || y > height - 130.;
-            for (int i = 0; i < used && !busy; i++)
-                busy = b.overlaps(labels[i]);
-            if (busy)
-                continue;
-            labels[used++] = b;
-            if (fabs(offset.y) > 1.2)
-                line(a.x, a.y + std::copysign(r + 9., offset.y), x, y, 1., fade(c, .6));
-            text(name, x + 1, y + 1, font, night, .5);
-            text(name, x, y, font, c, .5);
-            hotspot(b.x, b.y, b.w, b.h, pickBody + body);
-            break;
-        }
+            name += "  ·  当前";
+        caption(a, r + (active ? 4. : 0.), name, active ? 16.9 : hot ? 15.9 : 14.8, c, pickBody + body);
     }
-    if ((g.deep() || future) && onScreen(start) && (g.system == 1 || !covered(start))) {
+    if (shipVisible) {
         V dir = coast && tracks.echoSamples > 1 ? unit(project(tracks.path[1][1]) - start) : unit(end - start);
         V side = V(-dir.y, dir.x, 0.);
         if (length(dir) < .1) {
@@ -433,11 +488,6 @@ void Hud::drawOrrery(const Game& g, const Display& u) {
             }
             glowLine(p, start + dir * 10., 1.6, amber);
             line(p.x, p.y, start.x - dir.x * 3., start.y - dir.y * 3., 1.4, amber);
-        }
-        if (start.y > 96 && start.y < height - 130.) {
-            if (g.system == 1)
-                text(future ? "出发点" : "飞船", start.x + 1., start.y - 22., 14., night, .5);
-            text(future ? "出发点" : "飞船", start.x, start.y - 23., 14., amber, .5);
         }
     }
     // Text tabs leave the sky unobstructed. All of these are real hit

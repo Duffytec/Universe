@@ -2449,6 +2449,85 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         require(u.epochFraction == 0. && u.map, "return to live sky");
         log << "Interactive ephemeris: drag and return to present, no elapsed mission time OK\n";
     }
+    {
+        auto& u = app.ui;
+        const auto sourceFocus=g.focus;
+        const bool sourcePortal=u.gatePlot;
+        const double angle=u.angle;
+        const auto savedPos=g.positionKm();
+        const double epoch=g.earth;
+        int ww,hh;
+        glfwGetWindowSize(w,&ww,&hh);
+        auto moveToArc=[&](int body) {
+            for(auto& arc:u.ink.lines) {
+                if(arc.body!=body)continue;
+                const double x=.5*(arc.x+arc.u),y=.5*(arc.y+arc.v);
+                if(x<160.||x>u.canvasX-375.||y<100.||y>u.canvasY-185.)continue;
+                app.mouse(x*ww/u.canvasX,y*hh/u.canvasY);
+                if(!u.hit() && u.ink.orbitAt(x,y)==body)return true;
+            }
+            return false;
+        };
+        int target=sourceFocus==5?4:5;
+        require(moveToArc(target),"orbital line reachable");
+        app.click(GLFW_PRESS);
+        require(u.drag&&u.ink.pending==target,"orbit press pending");
+        double x=u.pointerX*ww,y=u.pointerY*hh;
+        app.mouse(x+35.,y);
+        app.mouse(x,y);
+        app.click(GLFW_RELEASE);
+        require(!u.drag&&u.ink.pending<0&&g.focus==sourceFocus&&!u.detail,"drag on orbit does not select");
+        u.angle=angle;
+        paint();
+        require(moveToArc(target),"line after release");
+        app.click(GLFW_PRESS);app.click(GLFW_RELEASE);paint();
+        require(g.focus==target&&!u.detail&&u.map&&!g.deep()&&g.earth==epoch&&length(savedPos-g.positionKm())<1.e-5,
+                "orbital line changes only destination");
+        for(int id=0;id<9;++id){
+            bool hit=false;
+            for(const auto& box:u.actions)if(box.action==pickBody+id&&box.y<u.canvasY-121.&&box.h==24.&&box.w>24.){
+                app.mouse((box.x+box.w*.5)*ww/u.canvasX,(box.y+box.h*.5)*hh/u.canvasY);
+                hit|=u.hit()==box.action;
+            }
+            require(hit,"orbital caption hit region");
+        }
+        log<<"Direct orbit picking, drag cancellation and nine unobstructed solar labels OK, "
+           <<u.ink.lines.size()<<" projected segments\n";
+        const double oldTilt=u.incline,oldEpoch=u.epochFraction;
+        int poses=0,captions=0,minimum=9,centres=0;
+        for(double tilt:{-.18,0.,.083,.291,.561,1.28}){
+            for(int j=0;j<12;++j) {
+                u.angle=angle+j*.533;
+                u.incline=tilt;
+                u.epochFraction=j*.087;
+                paint();
+                int clear=0;
+                for(const auto& box:u.actions)if(box.action>=pickBody&&box.action<=pickBody+8&&box.y<u.canvasY-121.&&box.h==24.&&box.w>24.){
+                    app.mouse((box.x+box.w*.5)*ww/u.canvasX,(box.y+box.h*.5)*hh/u.canvasY);
+                    require(box.x>0.&&box.x+box.w<u.canvasX-296.&&box.y>59.,"overlapping chart panels");
+                    if (u.hit()!=box.action)
+                        log<<"blocked label "<<box.action<<" "<<box.w<<" x "<<box.h<<" at "<<box.x<<","<<box.y<<" by "<<u.hit()<<" tilt "<<tilt<<" angle "<<u.angle<<"\n";
+                    require(u.hit()==box.action,"obstructed solar caption");
+                    ++clear;
+                }
+                for(const auto& box:u.actions)if(box.action>=pickBody&&box.action<=pickBody+8&&box.w==box.h&&box.y<u.canvasY-121.){
+                    app.mouse((box.x+box.w*.5)*ww/u.canvasX,(box.y+box.h*.5)*hh/u.canvasY);
+                    if (u.hit()!=box.action) log<<"blocked disc "<<box.action<<" by "<<u.hit()<<" tilt "<<tilt<<"\n";
+                    require(u.hit()==box.action,"orbit disc centre not selectable");
+                    ++centres;
+                }
+                minimum=std::min(minimum,clear);
+                captions+=clear;
+                ++poses;
+            }
+        }
+        log<<poses<<" solar projections, "<<centres<<" disc centres, "<<captions<<" clickable captions, fewest in one view "<<minimum<<"\n";
+        require(minimum>=8,"solar labels too densely packed");
+        u.angle=angle;u.incline=oldTilt;u.epochFraction=oldEpoch;
+        g.targetBody(sourceFocus);
+        u.gatePlot=sourcePortal;
+        paint();
+    }
     clickAction(pickMouth);
     require(g.focus == 6 && app.ui.gatePlot, "choose Saturn wormhole");
     clickAction(GLFW_KEY_J);

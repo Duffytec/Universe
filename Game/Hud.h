@@ -8,6 +8,7 @@
 #include "Preview.h"
 #include "Practice.h"
 #include "Stick.h"
+#include "SkyInk.h"
 #include <string_view>
 namespace tide {
 struct HotArea {
@@ -287,6 +288,7 @@ struct Display {
     double panX = 0, panZ = 0, dragX = 0, dragY = 0, uiTime = 0;
     std::string query;
     mutable std::vector<HotArea> actions;
+    mutable SkyInk ink;
     mutable double canvasX = 1280., canvasY = 720.;
     mutable int starMatch = -1;
     bool siteKnown(const Game& g) const {
@@ -311,6 +313,8 @@ struct Display {
     void resetView(const Game& g) {
         zoom = 1.;
         panX = panZ = fraction = wheel = epochFraction = 0;
+        ink.pending = -1;
+        ink.lines.clear();
         settingEpoch = false;
         drag = false;
         search = false;
@@ -340,10 +344,25 @@ struct Display {
         }
     }
     int hit() const {
-        for (auto i = actions.rbegin(); i != actions.rend(); ++i)
-            if (i->has(pointerX * canvasX, pointerY * canvasY))
-                return i->action;
-        return 0;
+        double x = pointerX * canvasX, y = pointerY * canvasY;
+        double distance = 1.e30;
+        int closest = 0;
+        for (auto i = actions.rbegin(); i != actions.rend(); ++i) {
+            if (!i->has(x, y))
+                continue;
+            // At conjunction, the two minimum-size pointer targets can
+            // overlap. Pick the nearer disc instead of the last drawn.
+            if (i->action >= pickBody && i->action <= pickBody + moonId && i->w == i->h) {
+                double dx = x - i->x - i->w * .5, dy = y - i->y - i->h * .5;
+                double r = dx * dx + dy * dy;
+                if (r < distance) {
+                    distance = r;
+                    closest = i->action;
+                }
+            } else
+                return closest ? closest : i->action;
+        }
+        return closest;
     }
 };
 struct Hud {
