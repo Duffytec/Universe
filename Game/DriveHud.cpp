@@ -289,9 +289,9 @@ void Hud::groundVehicle(const Game& g, const View& v, const Display& ui) {
         roadInset(g, ui);
     double speed = std::abs(g.velocity) * 3.6;
     bool rest = speed < .8 && !ui.driver.moving();
-    const double fullScale = truck          ? std::max(60., 30. * std::ceil(speed / 30.))
-                             : speed > 240. ? std::max(320., 80. * std::ceil(speed / 80.))
-                                            : 240.;
+    const double fullScale = (truck || g.cycling()) ? std::max(60., 30. * std::ceil(speed / 30.))
+                             : speed > 240.         ? std::max(320., 80. * std::ceil(speed / 80.))
+                                                    : 240.;
     speedDial(speed, fullScale, d.drive * (g.velocity < -.1 ? -1. : 1.),
               g.velocity < -.1  ? 'R'
               : g.velocity > .1 ? 'D'

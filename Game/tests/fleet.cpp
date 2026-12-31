@@ -62,6 +62,36 @@ void drive(Game& g, int index) {
 int main(int argc, char** argv) {
     loadLunarStates(argc > 1 ? argv[1] : "Game/data");
     loadRelief(argc > 1 ? argv[1] : "Game/data");
+    {
+        Game rider;
+        auto bike = cycleMotor({166.094, 0., 33.}, 0.);
+        require(rider.takeWheel({bike}), "cycle");
+        require(rider.traffic.fleet.cycled(bike.pos) && !cityObstacle(bike.pos, .29, &rider.traffic.fleet),
+                "vacated cycle still colliding");
+        require(rider.inspect(scanEV).bill.mass() < 36., "rider must not be recycled");
+        rider.car.pos.x = 161.5;
+        Control input;
+        input.direct = true;
+        input.move = 1.;
+        double lean = 0.;
+        for (int i = 0; i < 353; ++i) {
+            if (i > 289)
+                input.strafe = .53;
+            rider.step(input);
+            lean = std::max(lean, std::abs(rider.motion.roll));
+        }
+        require(lean > .31 && rider.motion.tyres[0].normal > 1. && rider.motion.tyres[2].normal > 1. &&
+                    rider.motion.tyres[1].normal == 0. && rider.motion.tyres[3].normal == 0.,
+                "two wheel contact and lean");
+        resume(rider);
+        rider.command(Command::Car);
+        require(rider.mode == Mode::Foot, "dismount");
+        auto personal = rider.traffic.fleet.rest.front().car;
+        require(rider.takeWheel({personal}) && !rider.cycling(), "switch to personal car");
+        resume(rider);
+        require(rider.takeWheel({rider.traffic.fleet.rest.front().car}) && rider.cycling(), "cycle restored");
+        resume(rider);
+    }
     Game g;
     for (int index = 0; index < Traffic::count; index++) {
         drive(g, index);

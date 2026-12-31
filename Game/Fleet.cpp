@@ -22,6 +22,8 @@ DriveSpec MotorSkin::drive() const {
         {1820., 196., 4300., .613}, {2030., 224., 4820., .818}, {2490., 190., 5360., .951},
         {2690., 214., 5890., 1.04}, {1390., 230., 3910., .464}, {1080., 126., 2680., .398}};
     static_assert(std::size(tuning) == Game::coachCount);
+    if (bicycle()) // 29 kg electric cycle plus a suited 85 kg rider
+        return {114., 1.44, 132., .335};
     if (key.source == MotorSource::Terminal)
         return {11920., 398., 22920., 3.56};
     if (key.source == MotorSource::Salvage && key.id == 7)
@@ -29,6 +31,8 @@ DriveSpec MotorSkin::drive() const {
     return tuning[model];
 }
 V MotorSkin::size() const {
+    if (bicycle())
+        return {.625, 1.148, 1.871};
     if (key.source == MotorSource::Terminal)
         return {2.68, 3.11, 12.48};
     if (key.source == MotorSource::Salvage && key.id < nodes.size())
@@ -36,6 +40,8 @@ V MotorSkin::size() const {
     return {2.05, model == 5 || model == 6 ? 2.1 : model == 0 ? 1.26 : 1.54, 4.63};
 }
 const char* MotorSkin::name() const {
+    if (bicycle())
+        return "电助力单车";
     if (key.source == MotorSource::Terminal)
         return "港区接驳巴士";
     if (key.source == MotorSource::Salvage && key.id < nodes.size())
@@ -60,6 +66,9 @@ StreetMotor bayMotor(V pos, double yaw, V up, int model) {
                                {.204, .256, .285}, {.427, .163, .117}, {.731, .709, .629},
                                {.258, .297, .326}, {.176, .261, .359}, {.377, .229, .198}};
     return {{MotorID::stationary(pos), model, bodies[model]}, pos, wrap(yaw), up};
+}
+StreetMotor cycleMotor(V pos, double yaw) {
+    return {{MotorID::bicycle(pos), 8, V(1.)}, pos, wrap(yaw)};
 }
 StreetMotor busMotor(const Berth& b) {
     V pos = b.point(b.coach(), b.coachZ, .018);
@@ -171,7 +180,7 @@ MotorTarget Game::aimVehicle(const std::vector<StreetMotor>& bays, V eye, V ray)
         if (d2 > 2500. * 2500.)
             return;
         const bool near = mode == Mode::Foot && (a.pos - origin).GetSquaredLength() < 36.;
-        const double width = a.skin.key.source == MotorSource::Terminal ? 2.3 : 1.04;
+        const double width = a.skin.bicycle() ? .446 : a.skin.key.source == MotorSource::Terminal ? 2.3 : 1.04;
         const double lateral2 = std::max(0., d2 - z * z);
         const double cone = width + std::clamp(.054 * z, 0., 6.75);
         if (!near && (z < .32 || lateral2 > cone * cone))
@@ -256,6 +265,10 @@ bool Game::takeWheel(const MotorTarget& target) {
         if (key.id >= nodes.size() || !motorDonor(int(key.id)) || (taken & (1u << key.id)))
             return false;
         next = salvageMotor(int(key.id));
+    } else if (key.source == MotorSource::Cycle) {
+        if (key != MotorID::bicycle(next.pos))
+            return false;
+        next = cycleMotor(next.pos, next.yaw);
     } else if (!key.bay() || key != MotorID::stationary(next.pos, key.source == MotorSource::Terminal))
         return false;
     if (next.skin.model < 0 || next.skin.model >= coachCount || length(next.pos - target.unit.pos) > 15. ||
@@ -378,8 +391,9 @@ void Game::settleVehicles(double dt) {
         double k = std::max(0., 1. - 7.4 * dt / speed);
         V target = p + v * (.5 * dt * (1. + k));
         target.y = floorAt(target);
-        if (std::abs(p.y - target.y) > 1. || cityObstacle(target, 1., &traffic.fleet) ||
-            fieldObstacle(target, 1.)) {
+        if (std::abs(p.y - target.y) > 1. ||
+            cityObstacle(target, a.car.skin.bicycle() ? .32 : 1., &traffic.fleet) ||
+            fieldObstacle(target, a.car.skin.bicycle() ? .32 : 1.)) {
             a.coast = {};
             continue;
         }
@@ -401,12 +415,14 @@ void skinOut(std::ostream& s, const MotorSkin& a) {
 }
 bool skinIn(std::istream& s, MotorSkin& a, bool empty) {
     int type;
-    if (!(s >> type >> a.key.id >> a.model) || type < (empty ? 0 : 1) || type > int(MotorSource::Salvage) ||
+    if (!(s >> type >> a.key.id >> a.model) || type < (empty ? 0 : 1) || type > int(MotorSource::Cycle) ||
         a.model < 0 || a.model >= Game::coachCount || !vectorIn(s, a.finish, 2.) || a.finish.x < 0. ||
         a.finish.y < 0. || a.finish.z < 0.)
         return false;
     a.key.source = MotorSource(type);
     switch (a.key.source) {
+    case MotorSource::Cycle:
+        return a.model == 8;
     case MotorSource::Harbour:
         return a.key.id < Traffic::count;
     case MotorSource::Service:

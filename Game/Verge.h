@@ -1,5 +1,6 @@
 #pragma once
 #include "Greenway.h"
+#include "Fleet.h"
 #include "Streetfront.h"
 #include "Landscape.h"
 
@@ -183,7 +184,7 @@ struct Verge {
     }
     // Resolve the same piecewise-linear top line used by the instanced
     // walls. Never walk the whole street when a wheel is near one bay.
-    double probe(V p, double radius, bool landing, double best) const {
+    double probe(V p, double radius, bool landing, double best, const Fleet* fleet = nullptr) const {
         const V delta = p - origin;
         double across = delta.Dot(outward), along = delta.Dot(axis);
         if (across < treeLine - .671 - radius || across > lampLine + lampRadius + radius ||
@@ -210,7 +211,8 @@ struct Verge {
             auto d = along - slot(k);
             if ((stalls & bit) && std::abs(across - treeLine) < radius + .53 && std::abs(d) < radius + 1.) {
                 Fixture item;
-                if (furnishing(k, item)) {
+                if (furnishing(k, item) &&
+                    !(item.kind == FixtureKind::Cycle && fleet && fleet->cycled(item.pos))) {
                     V gap = p - item.pos, box = item.dimensions();
                     if (std::abs(gap.x) <= box.x * .5 + radius && std::abs(gap.z) <= box.z * .5 + radius)
                         touch(item.pos.y, item.pos.y + box.y);

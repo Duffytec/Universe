@@ -17,8 +17,8 @@ bool Game::save(const fs::path& path) const {
         return false;
     // Older slots stay readable by the previous release until a transfer
     // or an extended drivetrain state actually needs new data.
-    bool extended = freeDrive || traffic.fleet.aboard || traffic.withdrawn || !traffic.fleet.rest.empty() ||
-                    traffic.fleet.current.key.source != MotorSource::Personal ||
+    bool extended = std::abs(motion.drive) > 12. || freeDrive || traffic.fleet.aboard || traffic.withdrawn ||
+                    !traffic.fleet.rest.empty() || traffic.fleet.current.key.source != MotorSource::Personal ||
                     std::any_of(motion.tyres.begin(), motion.tyres.end(),
                                 [](auto& w) { return w.surface < -45. || w.surface > 55.; });
     bool damaged =
@@ -179,7 +179,7 @@ void unstickStreets(Game& g) {
         d.velocity.y = 0.;
     }
     auto place = [&](V& p, Mode mode) {
-        if (!embedded(p, mode == Mode::Car ? 1.15 : .32))
+        if (!embedded(p, mode == Mode::Car ? (g.cycling() ? .318 : 1.15) : .32))
             return false;
         // At most 32 metres to exit the largest podium. Test nearby
         // ground before trying an adjacent street. Only run on restore.
@@ -368,11 +368,11 @@ bool Game::load(const fs::path& path) {
         if (!(f >> tag >> d.drive >> d.lateral >> d.accel >> d.jerk >> d.heave >> d.heaveRate >> d.pitch >>
               d.pitchRate >> d.roll >> d.rollRate >> d.tireSlip) ||
             tag != "WHEELS" ||
-            !(std::abs(d.drive) <= 12. && std::abs(d.lateral) <= 48. &&
+            !(std::abs(d.drive) <= (v >= 37 ? 65. : 12.) && std::abs(d.lateral) <= 48. &&
               std::abs(d.accel) <= (v >= 21 ? 1100. : 22.) && std::abs(d.jerk) <= 15000. &&
               std::abs(d.heave) < .4 && std::abs(d.heaveRate) < 8. && std::abs(d.pitch) < .5 &&
-              std::abs(d.pitchRate) < 8. && std::abs(d.roll) < .5 && std::abs(d.rollRate) < 8. &&
-              d.tireSlip >= 0. && d.tireSlip <= 3.2))
+              std::abs(d.pitchRate) < 8. && std::abs(d.roll) < (v >= 37 ? 1.1 : .5) &&
+              std::abs(d.rollRate) < 8. && d.tireSlip >= 0. && d.tireSlip <= 3.2))
             return false;
     }
     if (v >= 21) {

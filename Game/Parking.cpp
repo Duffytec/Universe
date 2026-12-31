@@ -102,7 +102,8 @@ struct ExitSearch {
     double base, step;
     static constexpr double angle = pi / 9.;
     explicit ExitSearch(const Departure& d, const std::atomic_bool* flag)
-        : from(d), stop(flag), start(d.car.pos), base(2. * d.axle / 1.044), step(std::max(1.81, base * .641)) {}
+        : from(d), stop(flag), start(d.car.pos), base(2. * d.axle / 1.044),
+          step(d.fleet.current.bicycle() ? .872 : std::max(1.81, base * .641)) {}
     struct Node {
         V rear;
         double yaw, cost;
@@ -122,14 +123,16 @@ struct ExitSearch {
     std::vector<Join> entries;
     bool clear(V p, double yaw) const {
         V axis = forward(yaw);
-        for (double offset : {0., 1.16, -1.16}) {
+        const bool bike = from.fleet.current.bicycle();
+        const double half = bike ? .57 : 1.16, r = bike ? .34 : 1.19;
+        for (double offset : {0., half, -half}) {
             V test = p + axis * offset;
             test.y += .036;
-            if (cityObstacle(test, 1.19, &from.fleet) || from.fleet.blocks(test, 1.19) ||
-                fieldObstacle(test, 1.19) || blockedByDonor(test, 1.19, 1.74, from.taken))
+            if (cityObstacle(test, r, &from.fleet) || from.fleet.blocks(test, r) || fieldObstacle(test, r) ||
+                blockedByDonor(test, r, 1.74, from.taken))
                 return false;
             for (const auto& b : from.blocks)
-                if (inside(b, test, 1.73))
+                if (inside(b, test, bike ? .44 : 1.73))
                     return false;
         }
         return true;
@@ -174,7 +177,7 @@ struct ExitSearch {
                 joined = true;
                 return 0.;
             }
-            d = std::min(d, sqrt(d2) + angle * 4.5);
+            d = std::min(d, sqrt(d2) + angle * std::min(4.5, base * 1.64));
         }
         return d;
     }
@@ -238,7 +241,7 @@ struct ExitSearch {
                     }
                     if (n.cost > 130.)
                         continue;
-                    open.push({n.cost + 1.51 * h, int(list.size())});
+                    open.push({n.cost + (from.fleet.current.bicycle() ? 1.95 : 1.51) * h, int(list.size())});
                     list.push_back(n);
                 }
         }
@@ -248,7 +251,7 @@ struct ExitSearch {
 } // namespace
 RoadPlan Departure::plan(V target, bool pick, const std::atomic_bool* stop) const {
     auto id = fleet.current.key;
-    const bool town = id.source == MotorSource::Bay;
+    const bool town = id.source == MotorSource::Bay || id.source == MotorSource::Cycle;
     if (id.source == MotorSource::Terminal && pick) {
         auto* port = nearbyBerth(car.pos);
         if (port && flat(busMotor(*port).pos, car.pos) < 4.)
@@ -288,6 +291,7 @@ RoadPlan Departure::plan(V target, bool pick, const std::atomic_bool* stop) cons
 Control RoadPilot::exitBay(const Game& g, const RoadPlan& route, double dt) {
     const auto& path = route.departure;
     Control c;
+    c.lowRange = g.cycling();
     const double base = 2. * g.runningGear().halfBase;
     auto f = forward(g.car.yaw), r = right(g.car.yaw);
     auto rear = g.car.pos - f * (.522 * base);
@@ -388,7 +392,12 @@ Control RoadPilot::exitBay(const Game& g, const RoadPlan& route, double dt) {
         c.brake = .77;
     else if (accel < -.06)
         c.brake = saturate(-accel / 9.64);
-    else
+    else if (g.cycling()) {
+        // Low range for crossing small kerbs, including a reverse start
+        // against a grade. Compensate the actual rear hub reduction.
+        double demand = accel + std::max(0., gear * 9.81 * sin(g.roadPitch) - 1.4);
+        c.move = gear * saturate(demand / (gear > 0 ? 4.19 : 2.965));
+    } else
         c.move = gear * saturate(accel / (gear > 0 ? 4.1 : 2.95));
     stuck = v > .65 && speed < .1 ? stuck + dt : 0.;
     stopped = speed < .1 ? stopped + dt : 0.;

@@ -297,7 +297,7 @@ Part Game::inspect(int id) const {
             return inspect(scanDonor - int(skin.key.id));
         bool own = skin.key.source == MotorSource::Personal;
         Part car{own ? "07 号无人车" : skin.name(), own ? roadSize() : skin.size(), 0., roadDisplacement, {}};
-        double scale = own ? 1. : skin.drive().kg / roadMass;
+        double scale = own ? 1. : (skin.bicycle() ? 29. : skin.drive().kg) / roadMass;
         car.displacement *= scale;
         for (auto& sub : roadMaterials) {
             car.litres += sub.litres * scale;

@@ -73,6 +73,7 @@ uniform vec4 lampGrid;
 uniform float lantern;
 uniform float crossingTime;
 uniform vec4 streetCars[10];
+uniform vec2 drivenExtent;
 out vec4 pixel;
 float hash(vec2 s){
     vec3 p=fract(vec3(s.xyx)*vec3(.1031,.1030,.0973));
@@ -1215,7 +1216,7 @@ void main(){
             vec4 c=contacts[2*k];
             vec2 d=P.xz-c.xy;
             float lift=abs(P.y-c.z);
-            if(lift>.66 || (c.w<0. && dot(d,d)>10.))continue;
+            if(lift>.66)continue;
             vec4 axes=contacts[2*k+1];
             vec2 q=vec2(dot(d,axes.xy),dot(d,axes.zw));
             if(c.w<0.) {
@@ -1270,14 +1271,15 @@ void main(){
             float clip=1.-smoothstep(.71,1.17,u*u*.167+v*v*.661);
             blocked=max(blocked,.727*origin.w*clip*(1.-smoothstep(.26,.97,abs(.72+h))));
             if(dim>.01){
-                float d=max(.0,u-2.);
-                float lateral=abs(abs(v)-.723)/(.51+.266*d);
+                vec2 beam=origin.w<0.?drivenExtent:vec2(.723,2.32);
+                float d=max(.0,u-beam.y+.32);
+                float lateral=abs(abs(v)-beam.x)/(.51+.266*d);
                 float spread=1.-smoothstep(.49,1.05,lateral);
                 float dy=(h+.061*d)/(.39+.139*d);
                 float cone=(1.-smoothstep(.16,.87,dy))*(1.-smoothstep(.83,1.76,-dy));
                 float attenuation=smoothstep(.0,2.41,d)*(1.-smoothstep(21.,48.,d))/(1.+.00435*d*d);
-                pool+=vec3(.91,.977,1.)*(spread*cone*attenuation*origin.w);
-                float trail=exp(-.88*abs(u+2.56)-.81*abs(abs(v)-.727)-1.21*abs(h+.38));
+                pool+=vec3(.91,.977,1.)*(spread*cone*attenuation*abs(origin.w));
+                float trail=exp(-.88*abs(u+beam.y+.24)-.81*abs(abs(v)-beam.x)-1.21*abs(h+.38));
                 pool+=vec3(1.,.081,.014)*trail*axis.w;
             }
         }

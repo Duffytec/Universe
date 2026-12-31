@@ -220,6 +220,12 @@ struct Scene {
         size_t at = 0;
     };
     std::array<CarPart, 2> bent{};
+    // One active rig. Parked cycles keep the shared static draw call.
+    struct CycleRig {
+        enum { Fixed, Bars, Front, Rear, Crank, Parts };
+        std::array<Instance, Parts> part{};
+        bool active = false;
+    } cycle;
     void noteDamage(const Game&);
     std::vector<Plant> plants, avenue;
     struct Urban {

@@ -807,8 +807,13 @@ void Game::groundForces(const Control& in, double dt) {
     if ((!site() || alpine) && !work.stripped) {
         Pilot& ev = work.pilot ? roadCar : car;
         V old = ev.pos;
+        const auto skin = roadSkin();
+        const bool mounted = driving && !work.pilot;
+        const double mass = skin.bicycle() && !mounted ? 29. : skin.drive().kg;
+        const V box = skin.special() || skin.bicycle() ? skin.size() : V{1.92, 1.52, 4.52};
+        const V mid(0., .5 * box.y, 0.);
         if ((driving && !work.pilot) || streetSpeed.Dot(streetSpeed) > .000001 || ev.pos.y < -.2) {
-            Probe q = sample(sea, ev.pos + V(0, .76, 0), {1.92, 1.52, 4.52}, ev.yaw);
+            Probe q = sample(sea, ev.pos + mid, box, ev.yaw);
             if (driving && !work.pilot) {
                 bool grounded = ev.pos.y - floorAt(ev.pos) < .018 && streetSpeed.y < .06 && q.wet < .06;
                 driveGround(ev, in, q.wet, 1., dt);
@@ -819,10 +824,13 @@ void Game::groundForces(const Control& in, double dt) {
                     streetSpeed.y = std::clamp(tangent, -22., 22.);
                 }
             }
-            integrate(streetSpeed, q, roadMass, roadDisplacement, {1.92, 1.52, 4.52}, dt);
+            integrate(streetSpeed, q, mass, roadDisplacement * mass / roadMass, box, dt,
+                      skin.bicycle() ? (mounted ? .378 : .129) : -1.);
             moveSurface(ev.pos, {streetSpeed.x * dt, 0, streetSpeed.z * dt}, Mode::Car);
             if (!site() && (!driving || work.pilot) &&
-                traffic.contact(ev.pos, ev.yaw, 1.038, 2.314, 1.77, roadMass, streetSpeed, nullptr,
+                traffic.contact(ev.pos, ev.yaw, skin.bicycle() || skin.special() ? .5 * box.x : 1.038,
+                                skin.bicycle() || skin.special() ? .5 * box.z : 2.314,
+                                skin.bicycle() || skin.special() ? box.y : 1.77, mass, streetSpeed, nullptr,
                                 &panels[coach]) > 0.)
                 ++water.contacts;
             ev.pos.y += streetSpeed.y * dt;
@@ -833,7 +841,8 @@ void Game::groundForces(const Control& in, double dt) {
             if (q.wet > .01)
                 water.add(eye(), ev.pos, 1.4, .9, (ev.pos - old) / dt - q.flow, WaterFrame::Contact, q.surface);
         }
-        nearby.add(-2, old + V(0, .76, 0), ev.pos + V(0, .76, 0), {1.7, .76, 1.7});
+        double r = skin.bicycle() ? .72 : skin.special() ? .5 * box.z : 1.7;
+        nearby.add(-2, old + mid, ev.pos + mid, {r, mid.y, r});
     }
     if (work.pieces.empty())
         return;
@@ -1018,8 +1027,16 @@ void Game::groundForces(const Control& in, double dt) {
             return {&body.pos, &s.v, .33, .88, 1. / 91., (body.pos - start) / dt - s.v};
         if (i == -2) {
             Pilot& ev = work.pilot ? roadCar : car;
-            return {&ev.pos, &streetSpeed,  1.52,
-                    .76,     1. / roadMass, driving && !work.pilot ? forward(ev.yaw) * velocity : V{}};
+            auto skin = roadSkin();
+            bool ride = driving && !work.pilot;
+            return {&ev.pos,
+                    &streetSpeed,
+                    skin.bicycle()   ? .65
+                    : skin.special() ? .37 * skin.size().z
+                                     : 1.52,
+                    skin.bicycle() || skin.special() ? .5 * skin.size().y : .76,
+                    1. / (skin.bicycle() && !ride ? 29. : skin.drive().kg),
+                    ride ? forward(ev.yaw) * velocity : V{}};
         }
         const auto& child = all[i];
         auto& p = all[child.base];

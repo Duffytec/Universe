@@ -48,7 +48,7 @@ class RoadRequest {
         next = {origin, face, target, automatic, onMap, preview, {}};
         if (vehicle && vehicle->roadSeat() && !vehicle->site() && std::abs(vehicle->velocity) < 1.9) {
             auto key = vehicle->roadSkin().key;
-            if (key.bay() || key.source == MotorSource::Salvage)
+            if (key.bay() || key.source == MotorSource::Cycle || key.source == MotorSource::Salvage)
                 next.departure = std::make_shared<Departure>(*vehicle);
         }
         if (job.valid()) {

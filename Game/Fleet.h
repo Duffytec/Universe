@@ -6,7 +6,7 @@
 namespace tide {
 // Never use a draw-list offset as an identity. Street batches are built on
 // another thread. Lanes and intercity services also reorder while driving.
-enum class MotorSource : uint8_t { None, Personal, Harbour, Street, Service, Bay, Terminal, Salvage };
+enum class MotorSource : uint8_t { None, Personal, Harbour, Street, Service, Bay, Terminal, Salvage, Cycle };
 struct MotorID {
     MotorSource source = MotorSource::None;
     uint64_t id = 0;
@@ -14,6 +14,7 @@ struct MotorID {
     bool operator!=(MotorID b) const { return !(*this == b); }
     bool traffic() const { return source >= MotorSource::Harbour && source <= MotorSource::Service; }
     bool bay() const { return source == MotorSource::Bay || source == MotorSource::Terminal; }
+    static MotorID bicycle(V p) { return {MotorSource::Cycle, stationary(p).id}; }
     static MotorID stationary(V p, bool bus = false) {
         auto cell = [](double x) { return uint64_t(uint32_t(int64_t(std::round(x * 16.)))); };
         return {bus ? MotorSource::Terminal : MotorSource::Bay, (cell(p.x) << 32) | cell(p.z)};
@@ -29,6 +30,7 @@ struct MotorSkin {
     V finish{};
     // The three salvage machines and the full-length terminal bus retain
     // their own mesh, dimensions and centres of mass when driven.
+    bool bicycle() const { return key.source == MotorSource::Cycle; }
     bool special() const {
         return key.source == MotorSource::Terminal ||
                (key.source == MotorSource::Salvage && (key.id == 2 || key.id == 7 || key.id == 11));
@@ -65,12 +67,14 @@ struct Fleet {
     bool aboard = false;
     bool has(MotorID key) const;
     bool moved(V p, bool bus = false) const { return has(MotorID::stationary(p, bus)); }
+    bool cycled(V p) const { return has(MotorID::bicycle(p)); }
     bool blocks(V p, double margin) const;
     void save(std::ostream& out) const;
     bool load(std::istream& in);
 };
 V coachPaint(int index);
 StreetMotor bayMotor(V pos, double yaw, V up, int model);
+StreetMotor cycleMotor(V pos, double yaw);
 StreetMotor busMotor(const struct Berth& berth);
 StreetMotor salvageMotor(int id);
 bool motorDonor(int id);

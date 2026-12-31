@@ -1446,7 +1446,11 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         if ((!g.site() || g.alpine) && !g.work.stripped) {
             const auto& car = g.work.pilot ? g.roadCar : g.car;
             const V box = g.roadSkin().size();
-            stamp(car.pos, car.yaw, .65 * box.x, .603 * box.z, -.75);
+            if (g.roadSkin().bicycle()) {
+                for (double end : {-.56, .56})
+                    stamp(car.pos + forward(car.yaw) * end, car.yaw, .122, .271, .55);
+            } else
+                stamp(car.pos, car.yaw, .65 * box.x, .603 * box.z, -.66);
         }
         if (g.mode != Mode::Car || flat(g.body.pos, g.car.pos) > 1.6)
             stamp(g.body.pos, g.body.yaw, .55, .47, .62);
@@ -1498,6 +1502,7 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     // One six-float lamp pair per nearby vehicle, packed into two vec4s.
     // No full-scene light pass for traffic, and no draw lists for far cars.
     std::array<float, 40> motors{};
+    float drivenHalfWidth = .723f, drivenHalfLength = 2.32f;
     int numPoles = 0;
     float lantern = !g.site() && g.streaming() ? NightStreets::power(light.y) : 0.f;
     bool streetGlow =
@@ -1539,8 +1544,16 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             out[7] = float(rear);
             ++lamps;
         };
-        if (g.mode == Mode::Car)
-            headlights(g.car, g.roadPitch + g.motion.pitch, 1.24, g.brakeLights() ? 1. : .16);
+        // A negative intensity means that contact shadows were already
+        // submitted. Omit the player's beam entirely in full daylight.
+        if (g.mode == Mode::Car && light.y < .17) {
+            auto box = g.work.pilot ? V{2.25, 1.9, 3.79} : g.roadSkin().size();
+            drivenHalfLength = float(.5 * box.z);
+            drivenHalfWidth = g.cycling() ? 0.f : float(.355 * box.x);
+            headlights(g.car, g.roadPitch + g.motion.pitch, g.cycling() ? -.73 : -1.24,
+                       (g.brakeLights() ? 1. : .16) * (g.cycling() ? .43 : 1.));
+            motors[1] += float(g.cycling() ? .27 : std::clamp(box.y * .41 - .61, 0., .42));
+        }
         if (!g.site() && (flat(v.pos, initial) < 252. || g.traffic.total() > Traffic::count)) {
             std::array<std::pair<double, int>, Traffic::capacity> list;
             int n = 0;
@@ -1709,8 +1722,11 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                 if (&pr == &vehicle)
                     pr.set("streetDetail", stats.quality);
                 pr.set("streetLamps", lamps);
-                if (lamps)
+                if (lamps) {
                     glUniform4fv(pr.get("streetCars[0]"), lamps * 2, motors.data());
+                    if (motors[3] < 0.f)
+                        glUniform2f(pr.get("drivenExtent"), drivenHalfWidth, drivenHalfLength);
+                }
             }
             GLint pos = pr.get("contacts[0]");
             if (pos >= 0) {
@@ -1900,7 +1916,8 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             } else
                 submit(k, obj, c, radius);
         }
-        if (!dented && b.empty() && reduced[k][0].objects.empty() && reduced[k][1].objects.empty())
+        const bool rider = k == StreetCycle && s.cycle.active;
+        if (!dented && !rider && b.empty() && reduced[k][0].objects.empty() && reduced[k][1].objects.empty())
             continue;
         if (k >= FirstDesign)
             design(k, g);
@@ -1954,6 +1971,17 @@ void Render::geometry(const Game& g, const View& v, int pass) {
             ++stats.calls;
         };
         draw(b.data(), b.size(), meshCount[k], 0);
+        if (rider) {
+            int first = 0;
+            for (int part = 0; part < Scene::CycleRig::Parts; ++part) {
+                int count = cycleRanges[part] - first;
+                if (count > 0) {
+                    draw(&s.cycle.part[part], 1, count, size_t(first) * 2);
+                    stats.fullFaces -= (meshCount[k] - count) / 3;
+                }
+                first = cycleRanges[part];
+            }
+        }
         for (auto& level : reduced[k]) {
             draw(level.objects.data(), level.objects.size(), level.count, level.offset);
             level.objects.clear();

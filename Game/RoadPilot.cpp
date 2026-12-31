@@ -290,7 +290,7 @@ void RoadPilot::follow(const Game& g, const RoadPlan& route, const RoadCue& cue)
     double speed = std::abs(g.velocity), base = 2. * g.runningGear().halfBase;
     double stop = std::clamp(route.lengths.back() * .069, 3., 12.51);
     double left = route.circuit ? 1.e6 : cue.remaining - stop;
-    double vmax = std::min(limit, stopSpeed(left - .33 * speed));
+    double vmax = std::min(g.cycling() ? std::min(limit, 9.4) : limit, stopSpeed(left - .33 * speed));
     if (left < 4.)
         vmax = std::min(vmax, std::max(0., left * .98));
     double angle = 0., ahead = 1.e6;

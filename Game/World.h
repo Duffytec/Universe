@@ -740,6 +740,7 @@ struct Game {
     const char* coachName() const;
     V driverEye() const;
     bool roadSeat() const { return mode == Mode::Car && !work.pilot && !system && !onMoon(); }
+    bool cycling() const { return !work.pilot && !luna.landed && traffic.fleet.current.bicycle(); }
     void changeCoach(int delta);
     double wheelAngle = 0., wheelSpin = 0., turnRate = 0., lateralG = 0., longG = 0., roadPitch = 0.,
            roadBank = 0.;
@@ -763,6 +764,8 @@ struct Game {
     RunningGear runningGear() const {
         if (!luna.landed && !work.pilot) {
             auto key = traffic.fleet.current.key;
+            if (key.source == MotorSource::Cycle)
+                return {.56, 0., .351, 0., 0.};
             if (key.source == MotorSource::Terminal)
                 return {3.08, 1.02, .51, 0., 0.};
             if (key.source == MotorSource::Salvage && key.id == 7)
@@ -777,6 +780,7 @@ struct Game {
         std::array<Tyre, 6> tyres{};
         bool initialized = false, assist = true, pedalBrake = false;
         double intervention = 0., sliding = 0., skid = 0., shock = 0.;
+        double crank = 0.;
         double drive = 0., lateral = 0., accel = 0., jerk = 0., heave = 0., heaveRate = 0., pitch = 0.,
                pitchRate = 0., roll = 0., rollRate = 0., tireSlip = 0.;
     } motion;

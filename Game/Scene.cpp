@@ -1643,7 +1643,7 @@ void promenade(Lists& all, std::vector<Plant>& avenue) {
             f.stockPart(StopGlass);
             break;
         case Q::Cycle:
-            f.stockPart(StreetCycle);
+            // Racks stay here. Individual cycles live in the published bay list.
             break;
         case Q::Bin:
             f.stockPart(StreetBin);
@@ -1833,7 +1833,10 @@ void vergeModel(Lists& draft, Scene::Urban& cache, PlantFn& plant, const Quarter
                 Fixture item;
                 if (v.furnishing(k, item)) {
                     Model curb(draft, item.pos, item.quarter * pi * .5);
-                    curb.stockPart(streetStock[int(item.kind)]);
+                    if (item.kind == FixtureKind::Cycle)
+                        cache.bays.push_back(cycleMotor(item.pos, azimuth(-curb.w)));
+                    else
+                        curb.stockPart(streetStock[int(item.kind)]);
                 }
             }
             if (v.trees & bit) {
@@ -2142,6 +2145,10 @@ void courierEV(Model frame, const Game* g, double advance, double angle, V shade
 // front of the camera and its inspection mesh. No model swap on transfer.
 void roadVehicle(Model frame, MotorSkin skin, const Game* live, double spin, double steer, bool brake,
                  bool lamps, double distance) {
+    if (skin.bicycle()) {
+        frame.stockPart(StreetCycle);
+        return;
+    }
     if (!skin.special()) {
         courierEV(frame, live, spin, steer, skin.paint(), brake, lamps, skin.model, distance);
         return;
@@ -2183,7 +2190,10 @@ void streetItems(Scene::Urban& cache, Lists& draft, const Town& t, const Block& 
         if (f.kind == K::Car) {
             parkedCar(cache, item, f, d);
         } else {
-            item.stockPart(streetStock[int(f.kind)]);
+            if (f.kind == K::Cycle)
+                cache.bays.push_back(cycleMotor(item.p, azimuth(-item.w)));
+            else
+                item.stockPart(streetStock[int(f.kind)]);
             if (f.kind == K::Stop)
                 item.stockPart(StopGlass);
             if (f.kind == K::Cycle && quality > 0) {
@@ -2315,10 +2325,14 @@ void part(Model& m, const Piece& p, double distance, double spin, double steerin
 }
 // The suit and its limbs share the production primitives. Articulation is
 // evaluated only for an observable avatar, with no per-frame skinned mesh.
-void explorer(Model& root, const Game& g) {
+const V frontHub{0., .352, -.56}, backHub{0., .352, .56}, bottomBracket{0., .284, .101};
+Quaternion fork(const Game& g) {
+    return Quaternion::axis(unit({0., 1., .323}) * (-g.wheelAngle));
+}
+void explorer(Model& root, const Game& g, bool cycling = false) {
     const auto& s = g.swim;
-    const double swim = g.sailing() ? 0. : smooth((s.wet - .32) / .40);
-    double stroke = g.helm, gait = g.gait * (1. - swim), step = g.bob;
+    const double swim = (cycling || g.sailing()) ? 0. : smooth((s.wet - .32) / .40);
+    double stroke = g.helm, gait = cycling ? 0. : g.gait * (1. - swim), step = g.bob;
     double lean = -swim * (.31 + .54 * g.gait) - gait * .09;
     const V fabric(.807, .843, .836), trim(.936, .38, .086), rubber(.06, .078, .093), shell(.956, .963, .936);
     auto body = root;
@@ -2345,6 +2359,13 @@ void explorer(Model& root, const Game& g) {
         body.v = unit(root.axis({lean, 1., -.259 - .008 * g.velocity}));
         body.w = unit(root.u.Cross(body.v));
         body.u = body.v.Cross(body.w);
+    }
+    if (cycling) {
+        // Keep the seated hip on the saddle as the torso leans forward.
+        double curl = .355 + .12 * smooth(std::abs(g.velocity) / 11.);
+        body.v = root.axis({0., std::cos(curl), -std::sin(curl)});
+        body.w = body.u.Cross(body.v);
+        body.p = root.p + root.axis({0., 1.066, .318}) + body.v * .561;
     }
     auto local = [&](V p) {
         auto v = p - body.p;
@@ -2430,6 +2451,15 @@ void explorer(Model& root, const Game& g) {
             boot = local(root.p + root.axis({.349 * side, .047, .148}));
             knee = local(root.p + root.axis({.277 * side, .384, -.076}));
         }
+        if (cycling) {
+            V pedal =
+                bottomBracket + Quaternion::axis(-X * g.motion.crank).turn({.166 * side, 0., -.169 * side});
+            boot = local(root.p + root.axis(pedal + V{0., .116, .035}));
+            auto chord = boot - hip;
+            V along = unit(chord);
+            auto bend = unit(-Z + along * along.z);
+            knee = hip + chord * .513 + bend * std::sqrt(std::max(.002, .423 * .423 - .25 * chord.Dot(chord)));
+        }
         body.rod(hip, knee, .107, fabric);
         body.rod(mix(hip, knee, .18), mix(hip, knee, .29), .112, trim);
         sphere(body, knee, {.207, .209, .214}, rubber);
@@ -2474,6 +2504,14 @@ void explorer(Model& root, const Game& g) {
             elbow = neck + chord * .51 +
                     unit(out - aim * out.Dot(aim)) * sqrt(std::max(.003, .114 - chord.Dot(chord) * .25));
         }
+        if (cycling) {
+            V grip{.268 * side, 1.112, -.15};
+            hand = local(root.p + root.axis(frontHub + fork(g).turn(grip - frontHub)));
+            V chord = hand - neck, along = unit(chord), out{.74 * side, -.51, .56};
+            elbow = neck + chord * .51 +
+                    unit(out - along * along.Dot(out)) *
+                        std::sqrt(std::max(.003, .339 * .339 - .25 * chord.Dot(chord)));
+        }
         body.rod(neck, elbow, .086, fabric);
         sphere(body, neck, {.215, .239, .243}, white);
         body.rod(mix(neck, elbow, .27), mix(neck, elbow, .52), .096, trim);
@@ -2482,6 +2520,39 @@ void explorer(Model& root, const Game& g) {
         body.rod(mix(elbow, hand, .77), hand, .084, ink);
         sphere(body, hand, {.149, .192, .157}, pewter);
     }
+}
+void rideCycle(Model bike, Scene::CycleRig& rig, const Game& g, bool exterior) {
+    using R = Scene::CycleRig;
+    V f = forward(0., g.roadPitch + g.motion.pitch * .42);
+    double bank = g.roadBank + g.motion.roll;
+    const auto axes = bike;
+    V x = X * std::cos(bank) + X.Cross(f) * std::sin(bank);
+    bike.u = bike.axis(x);
+    bike.w = axes.u * (-f.x) + axes.v * (-f.y) + axes.w * (-f.z);
+    bike.v = bike.w.Cross(bike.u);
+    bike.p += Y * g.motion.heave;
+    auto section = [&](int k, V anchor, Quaternion q) {
+        Model part = bike;
+        part.p += bike.axis(anchor - q.turn(anchor));
+        part.u = bike.axis(q.turn(X));
+        part.v = bike.axis(q.turn(Y));
+        part.w = bike.axis(q.turn(Z));
+        part.stockPart(StreetCycle);
+        auto& batch = part.list[StreetCycle];
+        rig.part[k] = batch.back();
+        batch.pop_back();
+    };
+    rig.active = true;
+    section(R::Fixed, {}, {});
+    section(R::Bars, frontHub, fork(g));
+    section(R::Front, frontHub, fork(g) * Quaternion::axis(-X * g.motion.tyres[0].spin));
+    section(R::Rear, backHub, Quaternion::axis(-X * g.motion.tyres[2].spin));
+    section(R::Crank, bottomBracket, Quaternion::axis(-X * g.motion.crank));
+    // Tail lamp and the slim rear hub battery belong only to the e-bike.
+    bike.gem({0., .692, .579}, {.11, .11, .337}, ink);
+    bike.gem({0., .699, .792}, {.116, .043, .018}, g.brakeLights() ? red : V(.43, .026, .015), Light);
+    if (exterior)
+        explorer(bike, g, true);
 }
 void droneView(Model& d, double t, const Quad& q, bool live = false) {
     const auto& a = q.spec();
@@ -3269,6 +3340,11 @@ struct CityBuilder {
         cache.lights.clear();
         cache.parking.clear();
         cache.bays.clear();
+        if (flat(eye, initial) < 696.)
+            Esplanade::visit([&](const Esplanade::Part& a) {
+                if (a.kind == Esplanade::Cycle)
+                    cache.bays.push_back(cycleMotor(a.base, a.yaw));
+            });
         cache.roofDocks.clear();
         cache.yard = {};
         double litRange = 509.;
@@ -3794,8 +3870,11 @@ struct CityBuilder {
                                         if (std::abs(f - door) > path * .5 + .65) {
                                             const auto& m = stock(kind);
                                             V pt(f, .02, -z * .5 - 1.48);
-                                            home.box(pt + m.centre, m.span, V(.953), Finish, kind,
-                                                     kind == StreetCycle ? .48 : .0);
+                                            if (kind == StreetCycle)
+                                                cache.bays.push_back(
+                                                    cycleMotor(home.p + home.axis(pt), azimuth(-home.w) + .48));
+                                            else
+                                                home.box(pt + m.centre, m.span, V(.953), Finish, kind);
                                             if (kind == StreetBin && lot.id & 1u)
                                                 home.box(pt + m.centre + V(-side * .658, 0., 0.), m.span,
                                                          V(.843), Finish, kind);
@@ -3831,7 +3910,7 @@ struct CityBuilder {
                             save(k);
                         for (int k = StreetCottage; k <= StreetDepot; ++k)
                             save(k);
-                        for (int k : {StreetCycle, StreetBin, StreetPost})
+                        for (int k : {StreetBin, StreetPost})
                             save(k);
                         for (int k = RoofTanks; k <= RoofVents; ++k)
                             save(k);
@@ -4032,7 +4111,10 @@ struct CityBuilder {
                             }
                             if (close && plan.furniture(lot.id, f)) {
                                 Model item(draft, lot.base + f.pos, f.quarter * pi * .5);
-                                item.stockPart(streetStock[int(f.kind)]);
+                                if (f.kind == FixtureKind::Cycle)
+                                    cache.bays.push_back(cycleMotor(item.p, azimuth(-item.w)));
+                                else
+                                    item.stockPart(streetStock[int(f.kind)]);
                             }
                         }
                         if (!plan.cargo && (lot.id & 7u) != 1) {
@@ -4228,7 +4310,7 @@ void Scene::landingShadow(const Game& g) {
         }
 }
 void Scene::noteDamage(const Game& g) {
-    if (!g.panels[g.coach].peak())
+    if (g.roadSkin().bicycle() || !g.panels[g.coach].peak())
         return;
     const auto& c = coaches[g.coach];
     bent[0] = {int(c.body), moving[c.body].size()};
@@ -4236,6 +4318,7 @@ void Scene::noteDamage(const Game& g) {
 }
 void Scene::update(const Game& g, bool exterior) {
     bent = {};
+    cycle.active = false;
     plants.clear();
     // Rebase before converting metres to GPU floats, including at sites
     // on the other side of the Earth.
@@ -4427,7 +4510,9 @@ void Scene::update(const Game& g, bool exterior) {
             if (!g.roadSkin().special())
                 noteDamage(g);
             // Some one-piece utility meshes have no transparent cabin.
-            if (!live || exterior || !g.roadSkin().special())
+            if (live && g.cycling())
+                rideCycle(car, cycle, g, exterior);
+            else if (!live || exterior || !g.roadSkin().special())
                 roadVehicle(car, g.roadSkin(), live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0.,
                             false, true, flat(ev.pos, eye));
         }
@@ -4646,6 +4731,7 @@ void Scene::update(const Game& g, bool exterior) {
 double Scene::exhibit(const Game& g, int id, Order a, const std::vector<Piece>& assembly, const Loadout* choice,
                       int focus, V& centre) {
     bent = {};
+    cycle.active = false;
     moving.origin = {};
     for (auto& v : moving)
         v.clear();
@@ -4716,6 +4802,7 @@ void Scene::vehicleView(const Game& g) {
     const bool placed = g.padStack();
     if (!placed) {
         bent = {};
+        cycle.active = false;
         moving.origin = {};
         for (auto& a : moving)
             a.clear();
@@ -4798,6 +4885,7 @@ void Scene::vehicleView(const Game& g) {
 // Cockpit coordinates are camera-relative, with x/y scaled by the view frustum.
 void Scene::console(const Game& g, int width, int height) {
     bent = {};
+    cycle.active = false;
     moving.origin = {};
     for (auto& a : moving)
         a.clear();

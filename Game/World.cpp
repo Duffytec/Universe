@@ -177,6 +177,8 @@ V Game::driverEye() const {
         auto box = roadSkin().size();
         p = {-.22 * box.x, .78 * box.y, -.36 * box.z};
     }
+    if (cycling())
+        p = {0., 1.798, -.119};
     double bank = roadBank + motion.roll;
     V f = forward(car.yaw, roadPitch + motion.pitch), u = right(car.yaw);
     V side = u * cos(bank) + u.Cross(f) * sin(bank);
@@ -286,11 +288,12 @@ Pilot Game::observer() const {
                          : mode == Mode::Drone              ? .0245 * quad.spec().boom
                                                             : .028,
                          0.);
-    double lengthM = (roadSeat() && roadSkin().special() ? 5.1 + roadSkin().size().z * .94
-                      : seat                             ? 7.85
-                      : mode == Mode::Foot               ? 3.96
-                      : mode == Mode::Drone              ? quad.spec().boom
-                                                         : 1.14) *
+    double lengthM = (mode == Mode::Car && cycling()       ? 4.85
+                      : roadSeat() && roadSkin().special() ? 5.1 + roadSkin().size().z * .94
+                      : seat                               ? 7.85
+                      : mode == Mode::Foot                 ? 3.96
+                      : mode == Mode::Drone                ? quad.spec().boom
+                                                           : 1.14) *
                      distanceFactor;
     const V target = center;
     if (mode == Mode::Drone) {
@@ -1082,7 +1085,9 @@ bool Game::clearSurface(V v, V p, Mode mode) const {
                 v.y - pad().y > std::max(4., flight.kit.body().span.y + .28)) ||
                !hullBlocks(v, .4);
     }
-    double clearance = mode == Mode::Car ? 1.15 : mode == Mode::Drone ? quad.spec().clearance : .32;
+    double clearance = mode == Mode::Car     ? (cycling() ? .318 : 1.15)
+                       : mode == Mode::Drone ? quad.spec().clearance
+                                             : .32;
     if (RangeDeck::blocks(v, clearance, 104.))
         return false;
     if ((outpost() || (stage == 5 && flight.kit.imported())) &&
@@ -1103,7 +1108,7 @@ bool Game::clearSurface(V v, V p, Mode mode) const {
         return false;
     for (const auto& b : blocks)
         if (inside(b, v,
-                   mode == Mode::Car     ? 1.7
+                   mode == Mode::Car     ? (cycling() ? .42 : 1.7)
                    : mode == Mode::Drone ? clearance
                                          : .42) &&
             (mode != Mode::Drone || v.y < 4.))

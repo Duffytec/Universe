@@ -87,6 +87,64 @@ void Render::loadWalls(const fs::path& assets) {
     glActiveTexture(GL_TEXTURE0);
     checkGL("building materials");
 }
+namespace {
+// Split only the highest LOD into rigid subranges, once at upload. The
+// original draw of the combined index buffer still serves all parked bikes.
+// Components, not single vertex cuts, keep tyres and spokes intact.
+void cycleParts(stockmesh::Reader& d, std::array<int, Scene::CycleRig::Parts>& ranges) {
+    using R = Scene::CycleRig;
+    const auto count = d.current.count, total = d.current.close;
+    struct Island {
+        V lo{2.}, hi{-2.};
+        int parent = 0, group = 0;
+    };
+    std::vector<Island> islands(count);
+    for (unsigned k = 0; k < count; ++k)
+        islands[k].parent = int(k);
+    auto root = [&](int i) {
+        while (i != islands[i].parent) {
+            islands[i].parent = islands[islands[i].parent].parent;
+            i = islands[i].parent;
+        }
+        return i;
+    };
+    auto& idx = d.indices;
+    for (unsigned k = 0; k < total; k += 3) {
+        int a = root(idx[k]);
+        for (int j = 1; j < 3; ++j)
+            islands[root(idx[k + j])].parent = a;
+    }
+    const auto& rig = stock(StreetCycle);
+    for (unsigned k = 0; k < count; ++k) {
+        int16_t q[3];
+        std::memcpy(q, d.vertices.data() + stockmesh::stride * k, sizeof(q));
+        V p = rig.centre + V(q[0] * rig.span.x, q[1] * rig.span.y, q[2] * rig.span.z) / 65534.;
+        auto& r = islands[root(int(k))];
+        r.lo = V(std::min(r.lo.x, p.x), std::min(r.lo.y, p.y), std::min(r.lo.z, p.z));
+        r.hi = V(std::max(r.hi.x, p.x), std::max(r.hi.y, p.y), std::max(r.hi.z, p.z));
+    }
+    for (auto& r : islands) {
+        V a = r.lo, b = r.hi, c = (a + b) * .5;
+        if (b.y < .711 && std::max(std::abs(a.x), std::abs(b.x)) < .033 &&
+            std::abs(std::abs(c.z) - .56) < .268 && std::abs(c.y - .352) < .318)
+            r.group = c.z < 0. ? R::Front : R::Rear;
+        else if ((c.z < -.376 && b.z < -.12) || (a.y > .74 && b.z < .032))
+            r.group = R::Bars;
+        else if (a.y > .179 && b.y < .394 && a.z > -.127 && b.z < .30 && (a.x > .038 || b.x < -.038))
+            r.group = R::Crank;
+    }
+    ranges.fill(0);
+    std::vector<uint16_t> all;
+    all.reserve(total);
+    for (int group = 0; group < R::Parts; ++group) {
+        for (unsigned i = 0; i < total; i += 3)
+            if (islands[root(idx[i])].group == group)
+                all.insert(all.end(), idx.begin() + i, idx.begin() + i + 3);
+        ranges[group] = int(all.size());
+    }
+    std::copy(all.begin(), all.end(), idx.begin());
+}
+} // namespace
 void Render::loadVehicles(const fs::path& assets) {
     ArtInput input(assets / "data" / "vehicles.bin");
     auto expect = [](bool ok) {
@@ -109,6 +167,8 @@ void Render::loadVehicles(const fs::path& assets) {
         expect(std::strcmp(record.name, vehicleInfo[i - firstVehicle].name) == 0);
         vertexCount[i - firstVehicle] = uint16_t(record.count);
         const auto base = record.close, mid = record.medium, far = record.far;
+        if (i == StreetCycle)
+            cycleParts(depot, cycleRanges);
         glBindVertexArray(vao[i]);
         glBindBuffer(GL_ARRAY_BUFFER, mesh[i]);
         glBufferData(GL_ARRAY_BUFFER, buffer.size(), buffer.data(), GL_STATIC_DRAW);

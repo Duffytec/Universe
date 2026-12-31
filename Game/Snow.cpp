@@ -258,7 +258,7 @@ void Game::snowStep(V start, V startCar, double dt) {
         if (!powder(car.pos) || speed < 1e-6 || speed > .56 || car.pos.y > floorAt(car.pos) + .12)
             return;
         V mid = (old + car.pos) * .5;
-        for (int i = 0; i < (work.pilot ? 6 : 4); ++i) {
+        for (int i = 0; i < (work.pilot ? 6 : 4); i += cycling() ? 2 : 1) {
             int end = i < 2 ? 1 : i < 4 ? -1 : 0;
             const V hub = runningGear().hub(i);
             V c = mid + side * hub.x - dir * hub.z;

@@ -3292,11 +3292,11 @@ template <bool overhead = false> double probe(V p, double radius, bool landing, 
                 bool z = std::abs(local.z) > std::abs(local.x);
                 auto face = Greenway::face(local, z);
                 if ((a.city->edges(bin) & (1u << face)) != 0)
-                    best = Verge(*quarter, origin, face).probe(p, radius, landing, best);
+                    best = Verge(*quarter, origin, face).probe(p, radius, landing, best, fleet);
                 if (std::min(std::abs(local.x), std::abs(local.z)) + radius > 40.82) {
                     face = Greenway::face(local, !z);
                     if ((a.city->edges(bin) & (1u << face)) != 0)
-                        best = Verge(*quarter, origin, face).probe(p, radius, landing, best);
+                        best = Verge(*quarter, origin, face).probe(p, radius, landing, best, fleet);
                 }
             }
             if (quarter->courts)
@@ -3355,7 +3355,8 @@ template <bool overhead = false> double probe(V p, double radius, bool landing, 
                     continue;
                 if (q.y < 2.46 && outside > -.4) {
                     Fixture item;
-                    if (Forecourt(*quarter, n, a.city->edges(bin)).furniture(lot.id, item)) {
+                    if (Forecourt(*quarter, n, a.city->edges(bin)).furniture(lot.id, item) &&
+                        !(item.kind == FixtureKind::Cycle && fleet && fleet->cycled(lot.base + item.pos))) {
                         V gap = q - item.pos, box = item.dimensions();
                         if (std::abs(gap.x) <= box.x * .5 + radius && std::abs(gap.z) <= box.z * .5 + radius) {
                             double h = lot.base.y + item.pos.y + box.y;
@@ -3423,6 +3424,8 @@ template <bool overhead = false> double probe(V p, double radius, bool landing, 
                             continue;
                         if (f.kind == FixtureKind::Stop && d.y < 2.25 && std::abs(u) < 1.79 - radius &&
                             v * (f.quarter ? -1. : 1.) < .43 - radius)
+                            continue;
+                        if (f.kind == FixtureKind::Cycle && fleet && fleet->cycled(f.pos))
                             continue;
                         if (f.kind == FixtureKind::Car && fleet && fleet->moved(f.pos))
                             continue;

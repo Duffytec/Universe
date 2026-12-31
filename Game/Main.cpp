@@ -22,7 +22,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1661;
+constexpr int lastScene = 1667;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -211,6 +211,40 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1662 && n <= 1667) {
+        g.stage = 2;
+        g.freeDrive = true;
+        V start{166.094, 0., 33.};
+        auto unit = cycleMotor(start, 0.);
+        g.body = {start + V{2.61, 0., 1.885}, azimuth(V{-2.61, 0., -1.885}), -.27};
+        if (n != 1662) {
+            if (!g.takeWheel({unit}))
+                throw std::runtime_error("Cycle pickup");
+            if (n == 1663)
+                g.panSurface = pi * .419;
+            if (n >= 1664) {
+                g.car.pos = {161.5, 0., 36.0};
+                g.car.yaw = 0.;
+                Control c;
+                c.direct = true;
+                c.move = 1.;
+                for (int f = 0; f < 361; ++f) {
+                    c.strafe = f >= 309 && n != 1667 ? .387 : 0.;
+                    g.step(c);
+                }
+                if (n == 1665)
+                    g.panSurface = -1.92;
+                if (n == 1666)
+                    g.panSurface = pi;
+                if (n == 1667) {
+                    g.thirdPerson = false;
+                    g.tiltSurface = -.413;
+                }
+            }
+        }
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 1657 && n <= 1661) {
         startExercise(g, n < 1659 ? Exercise::Rover : n < 1661 ? Exercise::RedRover : Exercise::Ski);
         if (n == 1661) {

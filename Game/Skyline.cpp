@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "Wharf.h"
+#include "Fleet.h"
 namespace tide {
 namespace {
 // A city column contains a few simple convex solids. The grid is built once
@@ -16,6 +17,8 @@ namespace {
 struct Solid {
     float x, z, halfX, halfZ, bottom, top;
     bool circle;
+    bool cycle = false;
+    bool vacant(const Fleet* fleet) const { return cycle && fleet && fleet->cycled({x, bottom, z}); }
     bool covers(V p, double r) const {
         double dx = std::abs(p.x - x), dz = std::abs(p.z - z);
         if (dx > halfX + r || dz > halfZ + r)
@@ -93,6 +96,7 @@ struct Skyline {
             V size = item.span(), p = item.base;
             add(p.x, p.z, size.x * .5, size.z * .5, p.y + size.y, p.y,
                 item.kind == Esplanade::Tree || item.kind == Esplanade::Lantern);
+            solids.back().cycle = item.kind == Esplanade::Cycle;
             if (item.kind == Esplanade::Lantern) {
                 // The short outreach points over the walk, clear of traffic.
                 V lamp = p + forward(item.yaw) * .629;
@@ -185,7 +189,7 @@ bool cityObstacle(V p, double radius, const Fleet* fleet) {
     if (homeBerth().probe(p, radius, false, fleet) > -1.e5)
         return true;
     return skyline().test(p, radius, [&](const Solid& s) {
-        return s.top > .15 && p.y < s.top && p.y + std::min(radius, .24) > s.bottom;
+        return s.top > .15 && p.y < s.top && p.y + std::min(radius, .24) > s.bottom && !s.vacant(fleet);
     });
 }
 // A service bay sits flush on each stepped roof. Resolve its lot by
@@ -224,7 +228,7 @@ double citySupport(V p, const Fleet* fleet) {
         return districtSupport(p, fleet);
     h = homeBerth().probe(p, 0., true, fleet);
     skyline().test(p, 0., [&](const Solid& s) {
-        if (s.top <= p.y + .46)
+        if (s.top <= p.y + .46 && !s.vacant(fleet))
             h = std::max(h, double(s.top));
         return false;
     });
