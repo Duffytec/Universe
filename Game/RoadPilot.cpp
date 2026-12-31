@@ -66,8 +66,10 @@ double offset(double width) {
 const char* RoadPilot::status() const {
     switch (state) {
     case Cruise:
-        return "自动驾驶";
+        return trail ? "地形巡航" : "自动驾驶";
     case Departing:
+        if (trail)
+            return backing ? "倒车调整" : "调整方向";
         return waitForGap > .05 ? "出库让行" : backing ? "倒车出库" : "驶离车位";
     case Manoeuvre:
         return backing ? "倒车调整" : "掉头";
@@ -93,6 +95,12 @@ bool RoadPilot::engage(const Game& g, const RoadPlan& route) {
     release();
     if (!route.active() || g.mode != Mode::Car || g.site() || g.phase != Phase::Ground)
         return false;
+    trail = route.trail;
+    if (trail) {
+        auto end = route.line.back();
+        if (!g.roadSeat() || !g.clearSurface(end, end, Mode::Car) || g.waterAt(end) > end.y + .29)
+            return false;
+    }
     auto& car = g.car;
     auto cue = route.cue(car.pos, forward(car.yaw));
     if (route.departure.size() > 1 &&
@@ -102,14 +110,14 @@ bool RoadPilot::engage(const Game& g, const RoadPlan& route) {
         lane = route.laneCentre ? 0. : offset(roadSample(cue.closest).width);
         return true;
     }
-    if (cue.off > 26.)
+    if (cue.off > (trail ? 9. : 26.))
         return false;
     progress = cue.progress;
     state = Cruise;
     auto p = roadSample(car.pos);
     lane = route.laneCentre ? 0. : offset(p.width);
     auto d = tangent(route, progress, 5.);
-    if (d.Dot(forward(car.yaw)) < -.42 && cue.remaining > 15.) {
+    if (!(trail && g.roadSkin().plant()) && d.Dot(forward(car.yaw)) < -.42 && cue.remaining > 15.) {
         // Turn across the lane, then reverse at the other edge. All
         // movement still comes from traction at the four contact patches.
         state = Manoeuvre;
@@ -158,6 +166,10 @@ void RoadPilot::observe(const Game& g, const RoadPlan& route, const RoadCue& cue
             : width < 3.1 ? 10.6
             : width < 4.3 ? 19.4
                           : 23.7;
+    if (trail) {
+        auto pitch = std::abs(g.roadPitch), bank = std::abs(g.roadBank);
+        limit = std::clamp(13. - pitch * 25. - bank * 16., 3., g.roadSkin().plant() ? 7.4 : 13.);
+    }
     obstacle = Cruise;
     caution = 60.;
     auto restrict = [&](double mps, State why) {
@@ -342,7 +354,26 @@ void RoadPilot::follow(const Game& g, const RoadPlan& route, const RoadCue& cue)
     double look = std::clamp(3.64 + speed * .564, 4.73, 18.);
     if (std::abs(angle) > .98 && ahead < 10.)
         look = std::min(look, 5.12);
-    double back = rover ? 0. : .522 * base;
+    const bool crawler = trail && g.roadSkin().plant();
+    if (trail) {
+        auto previous = std::lower_bound(route.lengths.begin(), route.lengths.end(), progress - 3.);
+        for (size_t k = std::max<size_t>(1, previous - route.lengths.begin());
+             k + 1 < route.line.size() && route.lengths[k] < progress + 56.; ++k) {
+            double a = std::abs(
+                wrap(azimuth(route.line[k + 1] - route.line[k]) - azimuth(route.line[k] - route.line[k - 1])));
+            if (a < .032)
+                continue;
+            double approach = route.lengths[k] - progress - 3.6 - speed * .52;
+            vmax = std::min(vmax, stopSpeed(approach,
+                                            std::clamp(std::sqrt((crawler ? 2.8 : 4.8) / std::max(.02, a)),
+                                                       crawler ? 1.42 : 2., 9.),
+                                            crawler ? 1.83 : 2.3));
+        }
+        look = std::clamp(1.57 * base + .253 * speed, 2.75, 8.8);
+    }
+    if (crawler)
+        look = std::clamp(2.68 + speed * .46, 2.68, 5.84);
+    double back = rover || crawler ? 0. : .522 * base;
     double at = progress + look - back;
     V d = tangent(route, at, 1.56);
     // On sharp switchbacks the normal lane offset plus the inside
@@ -373,6 +404,14 @@ void RoadPilot::follow(const Game& g, const RoadPlan& route, const RoadCue& cue)
         corner(route, *bend, pos - head * back, bendLane, 4.42, goal);
     V to = plane(goal - pos) + head * back;
     double k = 2. * side.Dot(to) / std::max(3., to.Dot(to));
+    if (crawler) {
+        vmax = std::min(vmax, stopSpeed(left - .69 * speed, .0, 1.27));
+        double slip = std::clamp(std::atan2(g.motion.lateral, std::max(1., speed)), -.62, .62);
+        double delta = wrap(azimuth(to) - g.car.yaw - .82 * slip);
+        k = 2. * std::sin(std::clamp(delta, -1.48, 1.48)) / std::max(1.8, length(to));
+        double available = std::clamp(1.87 - 9.81 * std::abs(g.roadBank), .48, 1.87);
+        vmax = std::min(vmax, std::sqrt(available / std::max(.004, std::abs(k))));
+    }
     double turn = atan(k * base / (rover ? 2. : 1.));
     double rate = (rover ? .635 : .56) / (1. + g.velocity * g.velocity * .0041);
     steer = std::clamp(turn / rate, -1., 1.);
@@ -442,6 +481,30 @@ Control RoadPilot::update(const Game& g, const RoadPlan& route, Control manual, 
         return exitBay(g, route, dt);
     Control cmd;
     cmd.tilt = manual.tilt;
+    if (trail && g.roadSkin().plant() && moving()) {
+        // Independent track motors can align the machine on the spot.
+        // Keep both pedals released until the heading and the yaw rate settle.
+        if (reversing || (std::abs(g.velocity) < 1.49 && std::abs(target) < 4.2)) {
+            auto fix = route.cue(g.car.pos, forward(g.car.yaw));
+            double err = wrap(azimuth(route.sample(fix.progress + 3.) - g.car.pos) - g.car.yaw);
+            if (fix.remaining > 2.2 && std::abs(err) > (reversing ? .092 : .41)) {
+                reversing = true;
+                target = 0.;
+                state = Manoeuvre;
+                cmd.lowRange = true;
+                cmd.strafe = std::clamp(2.18 * err - .43 * g.turnRate, -1., 1.);
+                slow += dt;
+                if (slow > 7.)
+                    state = Blocked;
+                return cmd;
+            }
+            if (reversing) {
+                state = Cruise;
+                reversing = false;
+                steerIn = senseIn = slow = 0.;
+            }
+        }
+    }
     if (moving()) {
         senseIn -= dt;
         steerIn -= dt;
@@ -470,6 +533,7 @@ Control RoadPilot::update(const Game& g, const RoadPlan& route, Control manual, 
         cmd.brake = 1.;
         return cmd;
     }
+    cmd.lowRange = trail;
     cmd.indicator = state == Manoeuvre ? (direction > 0. ? 1 : -1) : indicator;
     cmd.strafe = steer;
     double v = g.velocity;
@@ -482,6 +546,8 @@ Control RoadPilot::update(const Game& g, const RoadPlan& route, Control manual, 
     } else if (accel < -.04) {
         cmd.brake = std::clamp(-accel / 9.64, .035, 1.);
     } else if (accel > .026) {
+        if (trail && (g.roadSkin().plant() || g.roadSkin().bus()) && g.roadPitch > .065)
+            cmd.sprint = true;
         cmd.move =
             sign * std::clamp(accel / (g.work.pilot ? 4.65 : std::min(4.301, 72. / std::max(1., std::abs(v)))),
                               0., 1.);

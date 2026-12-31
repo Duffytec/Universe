@@ -24,7 +24,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 1844;
+constexpr int lastScene = 1849;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -213,6 +213,14 @@ Game scene(int n) {
     g.proper = 23;
     g.earth = 23;
     g.toastTime = 0;
+    if (n >= 1845 && n <= 1849) {
+        startSurvey(g, n == 1845 ? 0 : n == 1849 ? 5 : 1, true);
+        g.freeDrive = true;
+        if (auto* error = g.chooseRide(3, {.73, .372, .095}))
+            throw std::runtime_error(error);
+        g.toastTime = 0.;
+        return g;
+    }
     if (n >= 1839 && n <= 1844) {
         if (n <= 1840) {
             equipTrial(g);
@@ -3633,10 +3641,9 @@ struct Controller {
         }
         const auto& pilot = game.active();
         bool roads = game.roadSeat() && !game.alpine && ui.roadMode(game);
-        bool offroad = roads && !roadSample(pilot.pos).paved() && !roadSample(waypoint).paved();
-        if (roads && !offroad) {
+        if (roads) {
             if (flat(pilot.pos, waypoint) < 8.) {
-                game.say("请选择 8 米以外的街道");
+                game.say("请选择 8 米以外的地面");
                 return;
             }
             ui.scout.release();
@@ -3654,7 +3661,7 @@ struct Controller {
                 ui.drill.progress = 0.;
             }
             game.say("正在规划至扫描点的路线");
-        } else if (ScoutPilot::available(game) || offroad) {
+        } else if (ScoutPilot::available(game)) {
             auto& scout = ui.scout;
             if (auto error = scout.engage(game, waypoint)) {
                 game.say(error);
@@ -3735,11 +3742,11 @@ struct Controller {
         if (ui.driver.engage(game, ui.road)) {
             if (ui.map)
                 closeMap();
-            game.say("自动驾驶    WASD 或刹车接管");
+            game.say(ui.road.trail ? "地形巡航    WASD 或刹车接管" : "自动驾驶    WASD 或刹车接管");
         } else {
             ui.roadFailed = ui.uiTime;
             ui.roadLimited = false;
-            game.say("请驶回公路或重新选路");
+            game.say(ui.road.trail ? "无法进入越野路线    M 重新选点" : "请驶回公路或重新选路");
         }
     }
     void toggleDriver(bool onMap) {
@@ -3751,7 +3758,7 @@ struct Controller {
             return;
         }
         if (ui.streetPick && !roadSearch.busy()) {
-            game.say("M    请选择可达街道");
+            game.say("M    请选择可通行的地面");
             return;
         }
         if (!onMap && !roadSearch.busy() && !ui.road.active() && inherited.active() && game.roadSeat() &&
@@ -3783,7 +3790,7 @@ struct Controller {
             ui.pointAway = false;
             ui.panX = ui.panZ = 0.;
             ui.actions.clear();
-            game.say("已取消街道选点");
+            game.say("已取消选点");
             return;
         }
         ui.streetPick = false;
@@ -3810,7 +3817,7 @@ struct Controller {
             roadSearch.cancel();
             ui.streetPick = false;
             ui.road = {};
-            game.say("已结束公路导航");
+            game.say("已结束导航");
             return;
         }
         roadSearch.submit(pilot.pos, forward(pilot.yaw), cursor, pick, onMap, false, &game);
@@ -3868,7 +3875,8 @@ struct Controller {
         if (!plan.active()) {
             ui.roadFailed = ui.uiTime;
             ui.roadLimited = plan.limit;
-            game.say(ui.streetPick ? "没有通路    M    请点选车前 8 至 2500 米内的街道"
+            ui.roadNote = plan.refusal();
+            game.say(ui.streetPick ? ui.roadNote
                      : plan.limit  ? "路线搜索到达上限    M    请分段选点"
                                    : "附近没有连通的公路    M    移动准星选择城镇");
             return;
@@ -3885,7 +3893,8 @@ struct Controller {
         if (requested && game.mode == Mode::Car)
             startDriver();
         else
-            game.say(("公路导航    " + ui.road.destination + "    J 自动驾驶").c_str());
+            game.say(ui.road.trail ? "越野航点    J 地形巡航"
+                                   : ("公路导航    " + ui.road.destination + "    J 自动驾驶").c_str());
     }
     int prepared = -1, runningExercise = -1;
     unsigned visits = unsigned(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -7788,6 +7797,31 @@ int main(int argc, char** argv) {
                         ui.resetView(g);
                         if (i == 685)
                             ui.incline = 1.1;
+                    }
+                    if (i >= 1845 && i <= 1849) {
+                        ui.title = ui.practiceOpen = ui.roaming = ui.flatMap = ui.alternate = ui.search = false;
+                        ui.trial = true;
+                        ui.driver = {};
+                        ui.scout = {};
+                        ui.streetPick = false;
+                        ui.map = i <= 1846;
+                        ui.resetView(g);
+                        V pin = g.car.pos + forward(g.car.yaw + (i == 1845   ? pi
+                                                                 : i == 1848 ? pi * .25
+                                                                             : 0.)) *
+                                                (i == 1845 ? 254. : 110.);
+                        ui.road = Departure(g).acrossCountry(pin);
+                        if (!ui.road.active())
+                            throw std::runtime_error("Missing off-road map fixture");
+                        if (ui.map) {
+                            ui.zoom = 2.74;
+                            ui.frameRoute(g);
+                        } else {
+                            if (!ui.driver.engage(g, ui.road))
+                                throw std::runtime_error("Off-road departure");
+                            for (int k = 0; k < (i == 1848 ? 132 : 1067); ++k)
+                                g.step(ui.driver.update(g, ui.road));
+                        }
                     }
                     if (i >= 1687 && i <= 1692) {
                         ui.title = ui.roaming = ui.practiceOpen = ui.search = ui.flatMap = ui.alternate = false;

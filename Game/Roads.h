@@ -55,10 +55,13 @@ struct RoadPlan {
     };
     std::vector<Span> bounds, sections;
     std::vector<Vertex> outline;
+    enum Reason { None, Distance, Sea, Occupied, Grade, Nowhere, Turning } reason = None;
+    const char* refusal() const;
     bool limit = false;
     bool laneCentre = false; // Sampled from an actual marked travel lane.
     bool circuit = false;
     bool pinned = false;
+    bool trail = false; // Use off-road speed and clearance constraints.
     V pin{}; // Requested map location before snapping to the drivable road.
     // Signed segments for a slow manoeuvre, sampled at the rear axle.
     // Absent on ordinary itineraries. The destination line stays unchanged.

@@ -229,6 +229,7 @@ struct Display {
     }
     double roadFailed = -100.;
     bool roadLimited = false;
+    const char* roadNote = "";
     bool roadMode(const Game& g) const {
         return g.phase == Phase::Ground && !g.site() &&
                ((g.mode == Mode::Car && !g.work.pilot && !scout.current(g)) ||

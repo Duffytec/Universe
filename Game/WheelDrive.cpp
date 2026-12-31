@@ -119,7 +119,10 @@ Patch tracks(Game::RoadMotion& d, double total, double track, double halfLength,
         double grip = mu * w.normal;
         // Soil is sheared sideways by the sliding length of each belt.
         // A friction circle reserves only the remaining grip for drive.
-        double fy = -.63 * grip * std::tanh(2.37 * cross / (1. + .094 * std::abs(u)));
+        // Grouser faces also oppose sideways motion of the whole track.
+        // This part produces no extra yaw resistance in a neutral turn.
+        double fy =
+            -grip * (.63 * std::tanh(2.37 * cross / (1. + .094 * std::abs(u))) + .29 * std::tanh(5.7 * v));
         capacity[side] += sqrt(std::max(0., grip * grip - fy * fy));
         normal[side] += w.normal;
         net.lateral += fy;
@@ -129,10 +132,25 @@ Patch tracks(Game::RoadMotion& d, double total, double track, double halfLength,
     // Request opposite forces at the two final drives, countering the
     // measured scrub torque. Prioritise steering over full acceleration.
     double delta = ((yawGoal - r) * inertia * 7.64 - net.moment) * (.5 / track);
-    double differential = std::clamp(delta, -.5 * cap, .5 * cap);
+    // At parking pace reserve thrust against rollback before differential
+    // steering consumes both motors, especially while crossing a slope.
+    double spare =
+        cap - (brake ? 0. : std::min(cap * .72, std::abs(demand)) * (1. - smooth(std::abs(u) / 1.8)));
+    double differential = std::clamp(delta, -.5 * spare, .5 * spare);
     double common =
         brake ? demand * .5
               : std::clamp(demand * .5, -.5 * cap + std::abs(differential), .5 * cap - std::abs(differential));
+    if (brake && std::abs(u) > std::abs(r) * track + .14) {
+        // On a traverse the uphill belt may carry far less load. Keep the
+        // braking sum within the two friction circles before allocating
+        // yaw. Steering transfers force without weakening the total brake.
+        double total = std::min(std::abs(demand), capacity[0] + capacity[1]);
+        double lo = std::max(-capacity[0], total - capacity[1]),
+               hi = std::min(total + capacity[1], capacity[0]);
+        double left = std::clamp(.5 * total - (u > 0. ? differential : -differential), lo, std::max(lo, hi));
+        common = .5 * total;
+        differential = (u > 0. ? 1. : -1.) * (common - left);
+    }
     for (int i = 0; i < 2; ++i) {
         auto& w = d.tyres[i];
         auto& rear = d.tyres[i + 2];
@@ -347,7 +365,8 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
             double hold = smooth((1.91 - speed) / 1.46);
             aim += (steering * (direct ? 1.19 : .894) - aim) * hold;
             // Hold the average belt speed near zero during a neutral turn.
-            traction += hold * std::clamp(-mass * 4.1 * u, -.35 * normal, .35 * normal);
+            traction += hold * std::clamp(mass * (gravity * sin(grade) * contact - 5.4 * u), -.43 * normal,
+                                          .43 * normal);
             // The travel drive can use its low reduction in a neutral
             // turn. Per-motor power and the contact limits still apply.
             cap *= 1. + .45 * hold * (1. - lowGear);
@@ -441,7 +460,12 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
     V allowed = travel;
     if (!rover && !site() && travel.Dot(travel) > 1.e-12) {
         double offset = bike ? .58 : heavy ? roadSkin().size().z * .5 - 1.16 : 1.12;
-        V lead = p + dir * (w >= 0. ? offset : -offset);
+        // The centre and bumper sit on the same chassis plane, not the
+        // same horizontal plane. At a coach's 5 m overhang a normal
+        // 11% slope otherwise looks like a kerb taller than 57 cm.
+        double arm = w >= 0. ? offset : -offset;
+        V lead = p + dir * arm;
+        lead.y += arm * std::tan(grade);
         if (!clearSurface(lead + travel, lead, Mode::Car) && clearSurface(lead, lead, Mode::Car)) {
             V clipped = lead;
             moveSurface(clipped, travel, Mode::Car);
@@ -505,6 +529,8 @@ void Game::driveGround(Pilot& seat, const Control& in, double wet, double power,
         V sweep = forward(seat.yaw + turnRate * dt);
         for (double end : {-1.26, 1.26}) {
             V a = seat.pos + dir * end, b = seat.pos + sweep * end;
+            a.y += end * std::tan(grade);
+            b.y = a.y;
             if (!clearSurface(b, a, Mode::Car) && clearSurface(a, a, Mode::Car)) {
                 turnRate = 0.;
                 break;

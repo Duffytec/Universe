@@ -2,6 +2,7 @@
 #include "RoadPilot.h"
 #include "Wharf.h"
 #include "Landscape.h"
+#include "RangeDeck.h"
 #include <queue>
 #include <unordered_map>
 
@@ -125,11 +126,12 @@ RoadPlan straight(StartLane road, int side) {
 // a constant-curvature bicycle arc forward or in reverse. The grid is for
 // dominance checks only. Pose and contact samples stay in world metres.
 struct ExitSearch {
+    bool dirt = false;
     const Departure& from;
     const std::atomic_bool* stop;
     V start;
     double base, step;
-    static constexpr double angle = pi / 9.;
+    double angle = pi / 9.;
     explicit ExitSearch(const Departure& d, const std::atomic_bool* flag)
         : from(d), stop(flag), start(d.car.pos), base(2. * d.axle / 1.044),
           step(d.fleet.current.bicycle() ? .872 : std::max(1.81, base * .641)) {}
@@ -153,9 +155,19 @@ struct ExitSearch {
     bool clear(V p, double yaw) const {
         V axis = forward(yaw);
         const bool bike = from.fleet.current.bicycle();
-        const double half = bike ? .57 : 1.16, r = bike ? .34 : 1.19;
-        for (double offset : {0., half, -half}) {
+        bool coach = dirt && from.fleet.current.bus();
+        const double half = bike ? .57 : coach ? 5.08 : 1.16;
+        const double r = coach ? 2.48 : (bike ? .34 : 1.19) + (dirt ? .34 : 0.);
+        double offsets[] = {0., half, -half, half * .5, -half * .5};
+        for (int i = 0; i < (coach ? 5 : 3); ++i) {
+            double offset = offsets[i];
             V test = p + axis * offset;
+            if (dirt) {
+                test.y = earthFloor(test.x, test.z);
+                if (test.y < -1.46 || RangeDeck::blocks(test, r, 104.) ||
+                    (coach && std::abs(p.y - test.y) > .25 + std::abs(offset) * .228))
+                    return false;
+            }
             test.y += .036;
             if (cityObstacle(test, r, &from.fleet) || from.fleet.blocks(test, r) || fieldObstacle(test, r) ||
                 blockedByDonor(test, r, 1.74, from.taken))
@@ -176,7 +188,8 @@ struct ExitSearch {
             next.yaw = wrap(next.yaw + dy);
             V p = next.rear + forward(next.yaw) * from.axle;
             p.y = earthFloor(p.x, p.z);
-            if (p.y < -.52 || std::abs(p.y - next.rear.y) > .437 || !clear(p, next.yaw))
+            if (p.y < (dirt ? -1.45 : -.52) || std::abs(p.y - next.rear.y) > (dirt ? .422 * step / 3. : .437) ||
+                !clear(p, next.yaw))
                 return false;
             next.rear.y = p.y;
         }
@@ -210,6 +223,96 @@ struct ExitSearch {
         }
         return d;
     }
+    // The coach is longer than many gaps on an ordinary car route.
+    // Search steering arcs directly. Keep the search bounded in both
+    // distance and memory, release all scratch state with the worker.
+    RoadPlan coachTrail(V goal) {
+        dirt = true;
+        const double reach = flat(start, goal);
+        auto centre = [&](const Node& n) { return n.rear + forward(n.yaw) * from.axle; };
+        auto code = [&](const Node& n) {
+            V p = n.rear - start;
+            auto cell = [](double x) { return uint64_t(16384 + std::lround(x * .73)) & 32767u; };
+            return cell(p.x) | (cell(p.z) << 15) |
+                   (uint64_t((36 + int(std::lround(n.yaw / (pi / 18.)))) % 36) << 30) |
+                   (uint64_t(n.gear < 0) << 36);
+        };
+        std::priority_queue<Candidate> open;
+        std::unordered_map<uint64_t, double> best;
+        std::vector<Node> nodes;
+        nodes.reserve(1536);
+        best.reserve(1536);
+        nodes.push_back({start - forward(from.car.yaw) * from.axle, from.car.yaw, 0.});
+        open.push({0., 0});
+        const double stride = step;
+        const int budget = std::min(5200, 750 + int(reach * 7.));
+        int expanded = 0;
+        while (!open.empty() && expanded++ < budget) {
+            auto v = open.top();
+            open.pop();
+            auto n = nodes[v.index];
+            if (cancelled(stop))
+                return {};
+            if (n.parent >= 0 && n.cost > best[code(n)] + .05)
+                continue;
+            double distance = flat(centre(n), goal);
+            step = std::clamp(distance, 1.8, stride);
+            angle = (pi / 18.) * step / stride;
+            for (int gear : {1, -1}) {
+                if (gear < 0 && n.cost > 42.)
+                    continue;
+                for (int turn : {0, 1, -1, 2, -2}) {
+                    Node next;
+                    if (!drive(n, gear, turn, next))
+                        continue;
+                    next.parent = v.index;
+                    V delta = goal - centre(next);
+                    double d = std::hypot(delta.x, delta.z);
+                    double error = std::abs(wrap(azimuth(delta) - next.yaw));
+                    if (d < .88 && gear > 0) {
+                        std::vector<Node> path;
+                        for (;;) {
+                            path.push_back(next);
+                            if (next.parent < 0)
+                                break;
+                            next = nodes[next.parent];
+                        }
+                        std::reverse(path.begin(), path.end());
+                        size_t first = 0;
+                        for (size_t i = 1; i < path.size(); ++i)
+                            if (path[i].gear < 0)
+                                first = i;
+                        std::vector<V> line;
+                        for (size_t i = first; i < path.size(); ++i)
+                            line.push_back(centre(path[i]));
+                        auto result = pinnedRoad(std::move(line), goal, true);
+                        if (!result.active())
+                            continue;
+                        if (first) {
+                            // Use one forward arc to finish repositioning.
+                            for (size_t k = 0; k <= first + 1; ++k)
+                                result.departure.push_back({path[k].rear, path[k].yaw, path[k].gear});
+                        }
+                        result.trail = true;
+                        result.destination = "越野航点";
+                        return result;
+                    }
+                    if (next.cost > reach * 1.78 + 145. || d > reach + 76.)
+                        continue;
+                    auto [where, inserted] = best.emplace(code(next), next.cost);
+                    if (!inserted && where->second <= next.cost + .08)
+                        continue;
+                    where->second = next.cost;
+                    open.push({next.cost + 1.64 * d + std::min(9., .81 * d) * error, int(nodes.size())});
+                    nodes.push_back(next);
+                }
+            }
+        }
+        RoadPlan refusal;
+        refusal.reason = RoadPlan::Nowhere;
+        refusal.limit = !open.empty();
+        return refusal;
+    }
     bool connect(RoadPlan& plan) {
         if (!plan.active() || cancelled(stop))
             return false;
@@ -218,8 +321,8 @@ struct ExitSearch {
         auto near = plan.cue(start, forward(from.car.yaw));
         if (near.off > 90.)
             return false;
-        for (double s = std::max(0., near.progress - 26.); s <= std::min(max - 12., near.progress + 41.);
-             s += .84) {
+        for (double s = std::max(0., near.progress - 26.);
+             s <= std::min(max - (dirt ? 2. : 12.), near.progress + 41.); s += .84) {
             V q = plan.sample(s);
             double yaw = azimuth(planar(plan.sample(s + 1.) - plan.sample(s - 1.)));
             if (!plan.laneCentre)
@@ -278,6 +381,18 @@ struct ExitSearch {
     }
 };
 } // namespace
+RoadPlan Departure::coachTrail(V goal, const std::atomic_bool* stop) const {
+    return ExitSearch(*this, stop).coachTrail(goal);
+}
+bool Departure::alignTrail(RoadPlan& route, const std::atomic_bool* stop) const {
+    // Use the same measured rear axle and swept forward/reverse arcs
+    // as a parking exit. Reverse to turn, never to cover the whole trip.
+    if (fleet.current.plant() || std::abs(wrap(azimuth(route.sample(5.) - car.pos) - car.yaw)) < .42)
+        return true;
+    ExitSearch search(*this, stop);
+    search.dirt = true;
+    return search.connect(route);
+}
 RoadPlan Departure::plan(V target, bool pick, const std::atomic_bool* stop, bool pinned) const {
     auto id = fleet.current.key;
     const bool town = id.source == MotorSource::Bay || id.source == MotorSource::Cycle;
@@ -337,7 +452,7 @@ RoadPlan Departure::plan(V target, bool pick, const std::atomic_bool* stop, bool
 Control RoadPilot::exitBay(const Game& g, const RoadPlan& route, double dt) {
     const auto& path = route.departure;
     Control c;
-    c.lowRange = g.cycling();
+    c.lowRange = g.cycling() || route.trail;
     const double base = 2. * g.runningGear().halfBase;
     auto f = forward(g.car.yaw), r = right(g.car.yaw);
     auto rear = g.car.pos - f * (.522 * base);

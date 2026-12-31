@@ -12,7 +12,7 @@ namespace tide {
 class RoadRequest {
     struct Query {
         V origin, face, target;
-        bool automatic = false, onMap = false, preview = false, pinned = false;
+        bool automatic = false, onMap = false, preview = false, pinned = false, pullOut = false;
         std::shared_ptr<const Departure> departure;
     } next;
     struct Result {
@@ -28,10 +28,12 @@ class RoadRequest {
         stop = std::make_shared<std::atomic_bool>(false);
         job = std::async(std::launch::async, [q = next, flag = stop] {
             Result result{q,
-                          q.departure ? q.departure->plan(q.target, q.automatic, flag.get(), q.pinned)
-                          : q.pinned  ? pinStreet(q.origin, q.face, q.target, flag.get())
-                                      : planRoad(q.origin, q.face, q.target, q.automatic, flag.get()),
+                          q.pullOut  ? q.departure->plan(q.target, q.automatic, flag.get(), q.pinned)
+                          : q.pinned ? pinStreet(q.origin, q.face, q.target, flag.get())
+                                     : planRoad(q.origin, q.face, q.target, q.automatic, flag.get()),
                           {}};
+            if (q.pinned && q.departure && !result.plan.active() && !flag->load(std::memory_order_relaxed))
+                result.plan = q.departure->acrossCountry(q.target, flag.get());
             // Some islands have no through-road. Offer a drive to the local
             // centre if there is no reachable outlying junction ahead.
             if (q.preview && q.automatic && !result.plan.active())
@@ -46,10 +48,13 @@ class RoadRequest {
     ~RoadRequest() { cancel(); }
     void submit(V origin, V face, V target, bool automatic, bool onMap, bool preview = false,
                 const Game* vehicle = nullptr, bool pinned = false) {
-        next = {origin, face, target, automatic, onMap, preview, pinned, {}};
-        if (vehicle && vehicle->roadSeat() && !vehicle->site() && std::abs(vehicle->velocity) < 1.9) {
+        next = {origin, face, target, automatic, onMap, preview, pinned, false, {}};
+        if (vehicle && vehicle->roadSeat() && !vehicle->site()) {
             auto key = vehicle->roadSkin().key;
-            if (key.bay() || key.source == MotorSource::Cycle || key.source == MotorSource::Salvage)
+            next.pullOut =
+                std::abs(vehicle->velocity) < 1.9 &&
+                (key.bay() || key.source == MotorSource::Cycle || key.source == MotorSource::Salvage);
+            if (pinned || next.pullOut)
                 next.departure = std::make_shared<Departure>(*vehicle);
         }
         if (job.valid()) {

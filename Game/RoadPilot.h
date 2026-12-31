@@ -8,7 +8,7 @@ namespace tide {
 struct RoadPilot {
     enum State { Manual, Cruise, Manoeuvre, Lights, Following, Crossing, Arrived, Blocked, Departing };
     State state = Manual;
-    bool queued = false;
+    bool queued = false, trail = false;
     double progress = 0., target = 0., error = 0.;
     double lateral = 0., heading = 0., senseIn = 0., steerIn = 0.;
     int strokes = 0, indicator = 0;

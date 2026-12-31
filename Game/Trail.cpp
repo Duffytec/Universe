@@ -1,6 +1,9 @@
 #include "ScoutPilot.h"
 #include "Landscape.h"
+#include "Parking.h"
+#include "RangeDeck.h"
 #include <queue>
+#include <type_traits>
 
 namespace tide {
 namespace {
@@ -66,6 +69,63 @@ bool ScoutPilot::parkingSpot(const Game& g, V& dest) {
     }
     return false;
 }
+// The worker owns only an immutable snapshot of the parked bodies. Moving
+// traffic and the instantaneous sea state are checked again at the wheel.
+// Keep roughly half a metre above mean sea level in the route preview.
+struct EarthProbe {
+    const Departure& from;
+    const Pilot& car;
+    static constexpr bool alpine = false;
+    V goal;
+    double radius;
+    explicit EarthProbe(const Departure& d, V end)
+        : from(d), car(d.car), goal(end), radius(d.fleet.current.bicycle() ? 1.2
+                                                 : d.fleet.current.bus()   ? 4.15
+                                                                           : 2.68) {}
+    double floorAt(V q) const { return RangeDeck::surface(q, earthFloor(q.x, q.z)); }
+    bool free(V q, double r) const {
+        double margin = std::min(flat(q, car.pos), flat(q, goal));
+        r = std::min(r, (from.fleet.current.bicycle() ? .83 : 1.94) + .34 * margin);
+        if (!std::isfinite(q.y) || q.y < -1.46 || RangeDeck::blocks(q, r, 104.) ||
+            cityObstacle(q, r, &from.fleet) || from.fleet.blocks(q, r) || fieldObstacle(q, r) ||
+            blockedByDonor(q, r, 1.74, from.taken))
+            return false;
+        for (const auto& b : from.blocks)
+            if (inside(b, q, r + .55))
+                return false;
+        return true;
+    }
+    RoadPlan::Reason parking(V q) const {
+        if (q.y < -1.46)
+            return RoadPlan::Sea;
+        if (!free(q, radius))
+            return RoadPlan::Occupied;
+        for (int k = 0; k < 8; ++k) {
+            V foot = q + forward(k * pi * .25) * 1.56;
+            if (std::abs(floorAt(foot) - q.y) > .568)
+                return RoadPlan::Grade;
+        }
+        return RoadPlan::None;
+    }
+    // A straight field crossing needs no grid. Keep the turning envelope
+    // wide enough for the live steering controller to follow the line.
+    bool traverse(V a, V b, const std::atomic_bool* stop = nullptr) const {
+        double d = flat(a, b);
+        int n = std::max(1, int(std::ceil(d / 1.36)));
+        double last = a.y;
+        for (int i = 1; i <= n; ++i) {
+            if (stop && stop->load(std::memory_order_relaxed))
+                return false;
+            V at = mix(a, b, double(i) / n);
+            at.y = floorAt(at);
+            if (std::abs(at.y - last) > .41 * d / n || !free(at, radius))
+                return false;
+            last = at.y;
+        }
+        return true;
+    }
+};
+
 // A short, oriented grid around difficult slopes. It is allocated only
 // during planning and released as soon as the polyline is available.
 // Work is split across physics ticks so that a ridge cannot block a frame.
@@ -98,12 +158,13 @@ struct TrailChart {
         std::reverse(route.begin(), route.end());
         return 1;
     }
-    TrailChart(const Game& g, V dest, V request) : wanted(request) {
+    template <typename Ground> TrailChart(const Ground& g, V dest, V request) : wanted(request) {
         p = g.car.pos;
         double angle = azimuth(dest - p);
         double range = flat(dest, p);
-        acceptable = std::min(30., flat(wanted, p) * .52);
-        int count = std::clamp(int(std::ceil(range / 2.42)), 1, 75);
+        constexpr bool earth = std::is_same_v<Ground, EarthProbe>;
+        acceptable = earth ? 0. : std::min(30., flat(wanted, p) * .52);
+        int count = std::clamp(int(std::ceil(range / 2.42)), 1, earth ? 1034 : 75);
         spacing = range / count;
         axis = forward(angle) * spacing;
         side = right(angle) * spacing;
@@ -122,16 +183,19 @@ struct TrailChart {
         v.y = cells[i].h;
         return v;
     }
-    bool sample(const Game& g, int i) {
+    template <typename Ground> bool sample(const Ground& g, int i) {
         auto& c = cells[i];
         if (c.known)
             return c.open;
         V q = position(i);
         q.y = c.h = g.floorAt(q);
         c.known = true;
-        if (!g.clearSurface(q, q, Mode::Car))
+        if constexpr (std::is_same_v<Ground, EarthProbe>) {
+            if (!g.free(q, g.radius))
+                return false;
+        } else if (!g.clearSurface(q, q, Mode::Car))
             return false;
-        double maxSlope = g.alpine ? .49 : .585;
+        double maxSlope = std::is_same_v<Ground, EarthProbe> ? .43 : g.alpine ? .49 : .585;
         V dx{1.22, 0., 0.}, dz{0., 0., 1.22};
         double x = g.floorAt(q + dx) - g.floorAt(q - dx), z = g.floorAt(q + dz) - g.floorAt(q - dz);
         c.grade = std::hypot(x, z) / 2.44;
@@ -139,7 +203,8 @@ struct TrailChart {
         return c.open;
     }
     // Return 0 while planning, 1 when complete, -1 for a disconnected goal.
-    int advance(const Game& g, std::vector<V>& route) {
+    template <typename Ground> int advance(const Ground& g, std::vector<V>& route) {
+        constexpr bool earth = std::is_same_v<Ground, EarthProbe>;
         constexpr int directions[]{-1, 0, 1};
         for (int budget = 0; budget < 12 && !frontier.empty(); ++budget) {
             int i = frontier.top().id;
@@ -162,7 +227,7 @@ struct TrailChart {
                     miss = d0;
                 }
             }
-            if (++expanded > 2400)
+            if (++expanded > (earth ? 11700 : 2400))
                 return trace(best, route);
             for (int y : directions)
                 for (int x : directions) {
@@ -182,6 +247,10 @@ struct TrailChart {
                         cost += .34;
                     if (cost >= cell.cost)
                         continue;
+                    if constexpr (earth) {
+                        if (!g.traverse(position(i), position(j)))
+                            continue;
+                    }
                     cell.cost = cost;
                     cell.parent = i;
                     double h = std::hypot(j % width - centre, j / width - goal / width);
@@ -191,6 +260,88 @@ struct TrailChart {
         return frontier.empty() ? trace(best, route) : 0;
     }
 };
+const char* RoadPlan::refusal() const {
+    switch (reason) {
+    case Distance:
+        return "请在 8 至 2500 米内选点";
+    case Sea:
+        return "目标在水中，请点选陆地";
+    case Occupied:
+        return "停靠空间不足，请挪开选点";
+    case Grade:
+        return "目标太陡，请选平缓地面";
+    case Turning:
+        return "调头空间不足，请先手动驶离";
+    case Nowhere:
+        return limit ? "搜索到达上限，请分段选点" : "附近没有通路，请换方向";
+    default:
+        return "无法抵达，请换一处平地";
+    }
+}
+RoadPlan Departure::acrossCountry(V pin, const std::atomic_bool* stop) const {
+    double range = flat(car.pos, pin);
+    auto aborted = [&] { return stop && stop->load(std::memory_order_relaxed); };
+    RoadPlan refusal;
+    if (aborted())
+        return {};
+    if (!(range >= 8. && range <= 2500.)) {
+        refusal.reason = RoadPlan::Distance;
+        return refusal;
+    }
+    EarthProbe ground(*this, pin);
+    V goal = pin;
+    goal.y = ground.floorAt(goal);
+    // Never replace a blocked selection with an unrelated free-roam trip.
+    refusal.reason = ground.parking(goal);
+    if (refusal.reason != RoadPlan::None)
+        return refusal;
+    if (fleet.current.bus())
+        return coachTrail(goal, stop);
+    std::vector<V> path;
+    if (ground.traverse(car.pos, goal, stop))
+        path = {car.pos, goal};
+    else {
+        if (aborted())
+            return {};
+        TrailChart chart(ground, goal, goal);
+        int result = 0;
+        while (!aborted() && !result)
+            result = chart.advance(ground, path);
+        if (aborted())
+            return {};
+        if (result != 1) {
+            refusal.reason = RoadPlan::Nowhere;
+            refusal.limit = !chart.frontier.empty();
+            return refusal;
+        }
+        // Shorten the polyline only along visible, swept ground. Keep the
+        // furthest reachable point before each bend, including the exact pin.
+        std::vector<V> line{car.pos};
+        for (size_t i = 0; i < path.size();) {
+            if (aborted())
+                return {};
+            size_t j = std::min(path.size() - 1, i + 11);
+            while (j > i && !ground.traverse(line.back(), path[j], stop))
+                --j;
+            line.push_back(path[j]);
+            i = j + 1;
+        }
+        path = std::move(line);
+    }
+    if (aborted())
+        return {};
+    auto plan = pinnedRoad(std::move(path), pin, true);
+    if (plan.active()) {
+        plan.trail = true;
+        plan.destination = "越野航点";
+        if (!alignTrail(plan, stop)) {
+            refusal.reason = RoadPlan::Turning;
+            return refusal;
+        }
+    }
+    return plan;
+}
+
 void ScoutPilot::surveyTrail(const Game& g) {
     if (!chart) {
         if ((g.site() != 2 && !g.alpine) || distance < 12. || distance > 181. || std::abs(g.velocity) > 1.3)

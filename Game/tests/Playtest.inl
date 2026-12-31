@@ -716,6 +716,7 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
 #include "Field.inl"
 #include "MovingScan.inl"
 #include "Quick.inl"
+#include "Overland.inl"
     {
         auto previous=std::make_unique<Game>(g);
         auto before=std::make_unique<Display>(app.ui);

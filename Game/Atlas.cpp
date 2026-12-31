@@ -1342,14 +1342,13 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                     bool street = u.streetTap(g);
                     button(x0, g.mode == Mode::Car ? 401. : 485., 269, 39,
                            stop       ? "N    结束导航"
-                           : street   ? "N    规划街道路线"
+                           : street   ? "N    规划路线"
                            : selected ? "N    导航至附近城镇"
                                       : "N    沿公路探索",
                            GLFW_KEY_N, false);
                     if (g.mode == Mode::Car) {
                         if (u.streetPick)
-                            text(u.roadFailed < -50. ? "正在规划路线" : "附近没有可达街道，重新点选", x0, 471.,
-                                 15., gold);
+                            text(u.roadFailed < -50. ? "正在规划路线" : u.roadNote, x0, 471., 15., gold);
                         else if (u.uiTime - u.roadFailed < 3.)
                             text(u.roadLimited ? "路线搜索到达上限，请分段选点" : "附近没有连通的公路", x0,
                                  471., 15., gold);
@@ -1359,20 +1358,20 @@ void Hud::drawAtlas(const Game& g, const Catalog& cat, const Display& u) {
                             if (u.road.pinned && flat(u.road.pin, u.road.line.back()) > 2.)
                                 text(f("距选点 %.0f m", flat(u.road.pin, u.road.line.back())), r, 474., 14.,
                                      gold, 1.);
-                            pair(509, "沿公路剩余",
+                            pair(509, u.road.trail ? "越野距离" : "沿公路剩余",
                                  cue.remaining < 1000. ? f("%.0f m", cue.remaining)
                                                        : f("%.2f km", cue.remaining * .001),
                                  mint);
                             button(x0, 531., 107., 39., "F   全览", GLFW_KEY_F);
                         } else
-                            text(span < 5000. ? "点击街道选点    拖动平移" : "点城镇或港口    滚轮查看街道", x0,
-                                 471., 14., muted);
+                            text(span < 5000. ? "点选街道或空地    拖动平移" : "点城镇或港口    滚轮查看街道",
+                                 x0, 471., 14., muted);
                         bool shortKey = u.road.active() && u.uiTime - u.roadFailed >= 3.;
                         button(x0 + (shortKey ? 116. : 0.), 531., shortKey ? 153. : 269., 39.,
                                u.driver.engaged()       ? "J    手动接管"
                                : u.driver.queued        ? "J    取消启动"
-                               : shortKey               ? "J    自动驾驶"
-                               : street || u.streetPick ? "J    驶向选定街道"
+                               : shortKey               ? (u.road.trail ? "J    地形巡航" : "J    自动驾驶")
+                               : street || u.streetPick ? "J    驶向选点"
                                : selected               ? "J    自动驶向附近城镇"
                                                         : "J    沿路自动驾驶",
                                GLFW_KEY_J, !u.driver.engaged());

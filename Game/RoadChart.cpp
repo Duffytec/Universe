@@ -1034,9 +1034,10 @@ void Hud::roadCue(const Game& g, const RoadPlan& trip, const RoadCue& cue) {
     };
     auto& p = g.active();
     double x = 32., y = 25.;
-    bool missed = cue.off > 22. && !cue.arrived;
-    bool wrong = !missed && cue.reverse && !cue.arrived;
-    bool turn = cue.angle && cue.distance < 560. && !wrong && !missed;
+    bool missed = cue.off > (trip.trail ? 9. : 22.) && !cue.arrived;
+    double guideDistance = trip.trail ? cue.remaining : cue.distance;
+    bool wrong = !trip.trail && !missed && cue.reverse && !cue.arrived;
+    bool turn = !trip.trail && cue.angle && cue.distance < 560. && !wrong && !missed;
     bool warn =
         turn &&
         cue.distance < 25. + std::max(0., (g.velocity * g.velocity - cue.curveSpeed * cue.curveSpeed) / 5.3);
@@ -1055,7 +1056,7 @@ void Hud::roadCue(const Game& g, const RoadPlan& trip, const RoadCue& cue) {
     haze(x + 63., y + 35., 147., 93., .72);
     double centre = x + 25., mid = y + 31.;
     circle(centre, mid, 24.7, fade(white, .29), 1.45, 40);
-    arc(centre, mid, 24.7, -pi * .5, 2. * pi * saturate(1. - cue.distance / 175.), 2.7, c);
+    arc(centre, mid, 24.7, -pi * .5, 2. * pi * saturate(1. - guideDistance / 175.), 2.7, c);
     auto trace = [&](double u, double v, double a, double b) {
         line(centre + u, mid + v, centre + a, mid + b, 3.4, c);
     };
@@ -1073,15 +1074,28 @@ void Hud::roadCue(const Game& g, const RoadPlan& trip, const RoadCue& cue) {
         for (int s : {-1, 1})
             trace(10., 10., 10. + s * 7., 2.);
     } else {
-        double angle = missed ? wrap(azimuth(cue.closest - p.pos) - p.yaw)
-                       : turn ? std::copysign(std::clamp(std::abs(cue.angle), .77, pi * .51), cue.angle)
-                              : 0.;
+        double angle =
+            missed ? wrap(azimuth(cue.closest - p.pos) - p.yaw)
+            : trip.trail
+                ? wrap(azimuth(trip.sample(cue.progress + std::clamp(std::abs(g.velocity) * 1.7, 7., 24.)) -
+                               p.pos) -
+                       p.yaw)
+            : turn ? std::copysign(std::clamp(std::abs(cue.angle), .77, pi * .51), cue.angle)
+                   : 0.;
         double dx = sin(angle), dy = -cos(angle);
-        if (!missed)
+        if (!missed && !trip.trail)
             trace(0., 18., 0., 0.);
+        if (trip.trail)
+            trace(-dx * 14., -dy * 14., 0., 0.);
         trace(0., 0., dx * 18., dy * 18.);
         for (int k : {-1, 1})
             trace(dx * 18., dy * 18., dx * 10. + k * dy * 7., dy * 10. - k * dx * 7.);
+    }
+    if (trip.trail) {
+        auto label1 = cue.arrived ? std::string("到达航点") : distance(missed ? cue.off : guideDistance);
+        label(label1, x + 67., y + 17., 21.4, white);
+        label(missed ? "偏离路线" : title, x + 67., y + 47., 14., missed ? amber : white);
+        return;
     }
     std::string instruction = cue.arrived ? "到达目的地"
                               : missed    ? "返回公路"
