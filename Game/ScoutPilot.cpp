@@ -194,6 +194,22 @@ const char* ScoutPilot::engage(Game& g, V point) {
     altitude = std::max(p.y, target.y);
     distance = d;
     course = azimuth(target - p);
+    if (carrier == Mode::Skiff && !g.site()) {
+        // The inside channel ends at the pier. A ray fan would see free
+        // water on alternate sides of the ferry berth and turn back into
+        // the dead end. Keep both outside corners until the stern clears.
+        const auto& jet = *g.helmPod();
+        double beam = std::clamp(g.work.pieces[jet.base].radius(), 1.18, 3.2);
+        double quay = ShuttleBoat::dockZ, track = ShuttleBoat::berthX;
+        if ((start.z - quay) * (target.z - quay) < 0. && std::min(start.x, target.x) > track &&
+            std::max(start.x, target.x) < -6.) {
+            double side = target.z > start.z ? 1. : -1.;
+            double outer = track - ShuttleBoat::halfBeam - beam - 7.9;
+            double north = ShuttleBoat::berthZ - ShuttleBoat::halfLength - beam - 6.2;
+            double south = quay + beam + 10.1;
+            waypoints = {{outer, 0., side > 0 ? north : south}, {outer, 0., side > 0 ? south : north}, target};
+        }
+    }
     if (carrier == Mode::Car)
         surveyTrail(g);
     return nullptr;
@@ -272,7 +288,15 @@ void ScoutPilot::boat(const Game& g, bool scan) {
         input.brake = 1.;
         return;
     }
-    double bearing = azimuth(target - p);
+    if (next + 1 < waypoints.size() && flat(p, waypoints[next]) < 5.5) {
+        ++next;
+        holdSide = 0;
+        scan = true;
+    }
+    bool turn = next + 1 < waypoints.size();
+    V guide = turn ? waypoints[next] : target;
+    double leg = turn ? flat(p, guide) : distance;
+    double bearing = azimuth(guide - p);
     if (scan) {
         double beam = std::clamp(hull.radius(), 1.18, 3.2);
         auto reach = [&](double yaw, double extent) {
@@ -285,7 +309,7 @@ void ScoutPilot::boat(const Game& g, bool scan) {
             }
             return 1.e4;
         };
-        double range = std::min(39., distance);
+        double range = std::min(39., leg);
         clear = reach(pod.yaw, range);
         // The forward ray limits speed. Test other headings only
         // when the route actually passes through a shoal. A short
@@ -318,7 +342,7 @@ void ScoutPilot::boat(const Game& g, bool scan) {
         } else if (holdSide > 0.)
             --holdSide;
         if (state != Shoal) {
-            double encounter = ferryConflict(g, p, forward(course), u, beam, distance);
+            double encounter = ferryConflict(g, p, forward(course), u, beam, leg);
             if (encounter > 0.)
                 waitUntil = std::max(waitUntil, age + std::clamp(encounter * .62, 1.1, 3.));
         }
@@ -337,8 +361,17 @@ void ScoutPilot::boat(const Game& g, bool scan) {
         speed = 0.;
         return;
     }
-    double space = std::min(clear - 3.5, distance - 1.7);
+    double space = std::min(clear - 3.5, leg - 1.7);
     speed = std::min({6.65, stopping(space - .95 * std::max(0., u), 1.44), std::max(.0, space * .97)});
+    // A narrow roll radius of gyration (< 0.5 m) leaves little margin
+    // for the pilot. Account for the actual assembly, even if a small
+    // deck accessory is attached in place of stabilising outriggers.
+    // Slow *before* the gate and ease off when roll is still developing.
+    if (hull.inertia.z < .50 * .50 * hull.mass()) {
+        double lean = std::abs(hull.bank + .28 * jet.roll);
+        double reserve = 1. - smooth((lean - .16) / .52);
+        speed = std::min(speed, (turn ? 3.42 : 5.15) * (.55 + .45 * reserve));
+    }
     speed *= saturate((std::cos(err) - .29) * 1.47);
     double steer = wrap(err - std::clamp(side / std::max(2., u) * .59, -.32, .32));
     input.strafe = std::clamp(steer * 1.66 - jet.turn * 1.06, -1., 1.);
