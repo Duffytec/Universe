@@ -96,10 +96,13 @@ struct WaterFrame {
         V speed{};
         Source source = Contact;
         double surface = -1.e7;
+        // Inverse horizontal radii in the object's own frame. Zero for jets.
+        F footprint{};
     };
     std::array<Wake, 8> wakes{};
     int count = 0, moving = 0, sleeping = 0, submerged = 0, contacts = 0;
-    void add(V eye, V p, double width, double level, V speed, Source source = Contact, double surface = -1.e7) {
+    void add(V eye, V p, double width, double level, V speed, Source source = Contact, double surface = -1.e7,
+             F footprint = {}) {
         if (level < .01 || length(eye - p) > 85.)
             return;
         int i = count;
@@ -107,7 +110,7 @@ struct WaterFrame {
             if (i < 8)
                 wakes[i] = wakes[i - 1];
         if (i < 8)
-            wakes[i] = {p, width, level, speed, source, surface};
+            wakes[i] = {p, width, level, speed, source, surface, footprint};
         count = std::min(count + 1, 8);
     }
 };

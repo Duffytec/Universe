@@ -148,7 +148,8 @@ void landedShip(Game& g, const Sea& sea, double dt) {
     m.free = true;
     m.wet = wet;
     if (spray > .08)
-        g.water.add(g.eye(), hit, std::clamp(width, .8, 2.), spray, slip, WaterFrame::Bow, waterline);
+        g.water.add(g.eye(), hit, std::clamp(width, .8, 2.), spray, slip, WaterFrame::Bow, waterline,
+                    F{float(1. / std::max(.61, width)), 0.f, 1.f});
     m.velocity += (acceleration - up * gravity) * dt;
     m.spin = (m.spin + angular(torque) * dt) * std::exp(-dt * (.087 + 1.2 * wet));
     double speed = length(m.velocity), rate = length(m.spin);
@@ -956,10 +957,16 @@ void Game::cargoForces(const Sea& sea, const Control& in, double dt, V start, bo
         p.p += p.v * dt;
         if (q.wet > .01) {
             ++water.submerged;
-            if (q.surface - p.p.y < half + .39)
+            if (!waiting && q.surface - p.p.y < half + .39) {
+                F mark{};
+                if (sea.site == 1 && flat(viewer, p.p) < 65.) {
+                    double w = .53 * box.x + .05, d = .53 * box.z + .05;
+                    mark = F{float(cos(p.yaw) / w), float(sin(p.yaw) / w), float(w / d)};
+                }
                 water.add(viewer, p.p, r, std::min(1., .09 + length(p.v - q.flow) * .17 + length(p.v) * .071),
                           p.v - q.flow + p.v * .17, p.helm >= 0 ? WaterFrame::Bow : WaterFrame::Contact,
-                          q.surface);
+                          q.surface, mark);
+            }
         }
         if (auto boat = nearFerry(p.p)) {
             V keel = p.p - V(0., half, 0.);

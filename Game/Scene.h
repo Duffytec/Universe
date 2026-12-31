@@ -59,7 +59,9 @@ enum Material {
     HalfCourt = 60,
     ServiceDeck = 61,
     AvenuePaint = 62,
-    SpeedCluster = 63
+    SpeedCluster = 63,
+    Buoy = 64,
+    Mooring = 65
 };
 enum Shape {
     Box,
@@ -71,6 +73,8 @@ enum Shape {
     Gable,
     Hip,
     Cable,
+    Basalt,
+    Canister,
     Sedan,
     Suv,
     Van,

@@ -136,11 +136,15 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
         glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, feedback);
         glEnable(GL_RASTERIZER_DISCARD);
         double error = 0.;
+        double contactError=0.,squared=0.;
+        int contacts=0;
+        Game reference;
+        shoreTrial(reference,false);
         int count = 0;
         for (double time : {8., 36., 44., 48., 49.74, 50., 52., 52.3, 53.5, 55.86, 58., 65.999, 66.001, tideAt(0).period * .5}) {
             Tide t = tideAt(time);
             grid.set("seaLevel", float(t.height));
-            grid.set("time", float(time));
+            grid.set("time", float(std::fmod(time,8192.)));
             grid.set("tide", V(t.centre, t.amplitude, t.speed));
             glBeginTransformFeedback(GL_POINTS);
             glDrawArrays(GL_POINTS, 0, vertices);
@@ -155,8 +159,38 @@ void verify(GLFWwindow* w, Render& r, Hud& hud, const Catalog& cat, int width, i
                 error = std::max(error, std::abs(delta));
                 ++count;
             }
+            // Interpolate both faces in exactly the index order submitted in
+            // Render. Probe the same quarter-metre survey grid regardless of
+            // tessellation. Vertex equality alone misses a floating boat.
+            reference.proper = time;
+            reference.earth = time * reference.ratio();
+            auto node = [&](int i) {
+                auto p = values.data() + 5 * i;
+                return V{p[0],p[1],p[2]};
+            };
+            int row=0;
+            for(int iz=0;iz<=104;++iz) {
+                double z=-17.+iz*.25;
+                while(row<223 && node((row+1)*193).z<z) ++row;
+                int col=0;
+                for(int ix=0;ix<=96;++ix) {
+                    double x=-12.+ix*.25;
+                    while(col<191 && node(col+1).x<x) ++col;
+                    int k=193*row+col;
+                    V a=node(k), b=node(k+1), c=node(k+193), d=node(k+194);
+                    double u=(x-a.x)/(b.x-a.x), v=(z-a.z)/(c.z-a.z);
+                    double h=u+v<=1. ? a.y+(b.y-a.y)*u+(c.y-a.y)*v :
+                                         d.y+(c.y-d.y)*(1.-u)+(b.y-d.y)*(1.-v);
+                    double gap=std::abs(reference.waterAt({x,h,z})-h);
+                    contactError=std::max(contactError,gap);
+                    squared+=gap*gap;
+                    ++contacts;
+                }
+            }
             require(values.front() < -1000 && values[vertices * 5 - 3] > 1500, "ocean mesh extent");
         }
+        log<<"Night sea interior probes "<<contacts<<" maximum "<<contactError<<" m rms "<<std::sqrt(squared/contacts)<<" m\n";
+        require(contacts==142590 && contactError<.027 && std::sqrt(squared/contacts)<.003,"landing cut interpolation");
         Game ripple;
         V world(13776592.6, -2., -474847.21);
         V offset(std::round(world.x / 4096.) * 4096., 0., std::round(world.z / 4096.) * 4096.);

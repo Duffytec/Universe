@@ -30,6 +30,10 @@ uniform float inThroat,seaLevel;
 uniform vec2 resolution;
 uniform int wakeCount;
 uniform vec2 wakeFlow[8];
+#ifdef SKY_TIDE
+uniform vec4 keel[8];
+float contactOcclusion=0.;
+#endif
 uniform vec4 wake[8]; // x,z, effective radius and recently transferred momentum
 uniform vec4 systemBody[10];
 uniform mat3 lunarBasis;
@@ -730,6 +734,17 @@ float disturbance(vec2 p, float distanceToEye, inout vec2 slope){
         }
         float radius=wave.z+6.;
         if(r>=radius*radius)continue;
+#ifdef SKY_TIDE
+        // Reuse the near-wake loop. Only a wet collider at this elevation
+        // can occlude light, even when a large crest passes behind the hull.
+        if(r<8. && keel[i].z>0.){
+            vec4 b=keel[i];
+            vec2 e=vec2(dot(q,b.xy),dot(q,b.yx*vec2(-1.,1.))*b.z);
+            float dx=dot(e,e);
+            float wet=1.-smoothstep(.12,1.32,abs(wavePos.y-b.w));
+            contactOcclusion=max(contactOcclusion,(1.-smoothstep(.29,2.65,dx))*wet);
+        }
+#endif
         vec2 v=wakeFlow[i];
         float speed=length(v);
         vec2 f=v/max(.001,speed);
@@ -908,6 +923,9 @@ void main() {
     }
     color=mix(color,vec3(.882,.904,.875)*(.54+.48*swash)+vec3(.32,.156,.03)*scatter,froth);
     color+=vec3(1.,.86,.691)*.32*pow(saturate(dot(reflected,sun)),327.);
+#ifdef SKY_TIDE
+    color*=1.-.63*contactOcclusion;
+#endif
     color=mix(color,vec3(.205,.237,.265),smoothstep(520.,1930.,dist));
     float edge=length(p)/1310.;
     if(edge>.61)

@@ -1457,15 +1457,23 @@ void Render::geometry(const Game& g, const View& v, int pass) {
         }
         if (g.mode != Mode::Car || flat(g.body.pos, g.car.pos) > 1.6)
             stamp(g.body.pos, g.body.yaw, .55, .47, .62);
-        if (g.stage >= 3 && g.site() != 3)
-            stamp(g.pad(), 0., 3.62, 3.48, .68);
+        if (g.stage >= 3 && g.site() != 3) {
+            if (g.site() == 1) {
+                auto span = g.flight.kit.body().span;
+                V feet = g.pad();
+                if (g.wash.free && g.wash.quiet > .025)
+                    feet.y = g.floorAt(feet);
+                stamp(feet, g.approach.yaw, .64 * span.x, .60 * span.z, .81);
+            } else
+                stamp(g.pad(), 0., 3.62, 3.48, .68);
+        }
         if (g.mode == Mode::Drone && g.quad.live && v.exterior) {
             const auto& quad = g.quad.spec();
             stamp(g.drone.pos - V{0., quad.skids, 0.}, g.drone.yaw, quad.clearance * 1.09,
                   quad.clearance * 1.26, .742);
         }
         for (const auto& part : g.work.pieces) {
-            if (footprints >= 4)
+            if (footprints >= (g.site() == 1 ? 8 : 4))
                 break;
             if (part.site == g.site() && part.root() && part.radius() > .16)
                 stamp(part.p - V(0., .5 * part.size.y, 0.), part.yaw, .62 * part.size.x + .09,
@@ -1789,6 +1797,9 @@ void Render::geometry(const Game& g, const View& v, int pass) {
     const V origin = pass == 2 ? lightCenter : v.pos;
     const double limit = pass == 2 ? s.staticRadius + 1.74 * shadowExtent.x : s.staticReach;
     const bool nearby = pass != 3 && origin.x * origin.x + origin.z * origin.z <= limit * limit;
+    // The night ocean is opaque. Even at neap tide the analytic wind and
+    // displacement field cannot open a gap this far below mean water.
+    const bool aboveSea = g.site() == 1 && v.pos.y > waterline + .62 && pass != 3 && eyeDepth <= 0.;
     const bool port = nearby && !g.site() && shift == V{} &&
                       quayDraw.prepare(s.staticObjects.data(), s.staticBoxes, 1, mesh[Box]);
     if (nearby)
@@ -1822,6 +1833,9 @@ void Render::geometry(const Game& g, const View& v, int pass) {
                     if ((p - v.pos).GetSquaredLength() > maxD * maxD)
                         continue;
                 }
+                if (aboveSea && (chunk.shape == Stone || chunk.shape == Basalt) &&
+                    p.y + .51 * s.staticObjects[i].y.y < waterline - 1.67)
+                    continue;
                 if (port && chunk.shape == Box) {
                     quayDraw.submit(i, 1, meshCount[Box]);
                     continue;
@@ -2612,13 +2626,13 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
         }
         prog.set("wakeCount", n);
         if (n && prog.get("wake[0]") >= 0) {
-            GLfloat foam[32], velocities[16];
+            GLfloat foam[32], velocities[16], marks[32];
             for (int j = 0; j < n; ++j) {
                 auto& a = g.water.wakes[j];
                 V source = a.p;
                 double radius = a.source == WaterFrame::Downwash ? -a.width : a.width;
                 if (a.source == WaterFrame::Bow) {
-                    radius = .525;
+                    radius = g.site() == 1 ? std::clamp(.85 * a.width, .525, 1.55) : .525;
                     source += a.speed * std::min(.21, .74 / std::max(.01, length(a.speed)));
                 }
                 foam[j * 4] = float(source.x - shift.x);
@@ -2627,9 +2641,15 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
                 foam[j * 4 + 3] = float(a.source == WaterFrame::Nozzle ? -a.level : a.level);
                 velocities[j * 2] = float(a.speed.x);
                 velocities[j * 2 + 1] = float(a.speed.z);
+                marks[j * 4] = a.footprint.x;
+                marks[j * 4 + 1] = a.footprint.y;
+                marks[j * 4 + 2] = a.footprint.z;
+                marks[j * 4 + 3] = float(a.surface);
             }
             glUniform4fv(prog.get("wake[0]"), n, foam);
             glUniform2fv(prog.get("wakeFlow[0]"), n, velocities);
+            if (g.site() == 1 && prog.get("keel[0]") >= 0)
+                glUniform4fv(prog.get("keel[0]"), n, marks);
         }
     };
     if (weather.visible > 0.) {
@@ -2903,7 +2923,7 @@ void Render::draw(const Game& g, int width, int height, const Pilot* camera, boo
             a[4] = float(burst.v.x);
             a[5] = float(burst.v.z);
             a[6] = waterVisible ? burst.amount * 1.42f : burst.amount;
-            a[7] = float(burst.seed);
+            a[7] = waterVisible && burst.amount > .54 ? -float(burst.seed + 1u) : float(burst.seed);
         }
         if (count) {
             spray.use();

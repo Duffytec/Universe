@@ -229,6 +229,24 @@ vec3 silicon(vec3 base,vec3 ref,float edge) {
 }
 void main(){
     mat=vec4(paintedSurface.rgb,floor(paintedSurface.a+.5));
+    if(mat.w==64. || mat.w==65.) {
+        // Moulded end collars and recessed filling plug. The narrow
+        // reflective ring on a fixed buoy is readable without a HUD.
+        float z=abs(modelPos.z);
+        float aa=max(.003,min(.16,fwidth(z)*.53));
+        float collar=1.-smoothstep(.057-aa,.057+aa,abs(z-.69));
+        float stripe=1.-smoothstep(.016-aa,.016+aa,abs(z-.591));
+        float cap=smoothstep(.946-aa,.962+aa,z);
+        float d=length(modelPos.xy);
+        float plug=1.-smoothstep(.25-aa,.29+aa,d);
+        float rubber=1.-smoothstep(.031-aa,.031+aa,abs(d-.69));
+        vec3 alloy=mat.w==65.?vec3(.71,.83,.78):vec3(.206,.231,.255);
+        vec3 outer=mix(mat.rgb*.91,vec3(.043,.059,.069),collar);
+        outer=mix(outer,alloy,stripe);
+        vec3 inner=mix(mat.rgb*.39,vec3(.06,.072,.09),clamp(.81*rubber+plug,0.,1.));
+        inner=mix(inner,alloy,1.-smoothstep(.106-aa,.106+aa,d));
+        mat=vec4(mix(outer,inner,cap),0.);
+    }
     if(mat.w==63.) {
         pixel=vec4(speedDisplay(mat.rgb),1.);
         return;
@@ -1114,6 +1132,21 @@ void main(){
                 base*=mix(vec3(1.),.262+2.17*fleck,close);
                 wet=max(wet,.34*close*smoothstep(.18,.716,fine+.41*bands));
             }
+            if(kind==7 && dist>=41.) {
+                // Two intersecting joint families, in world metres. Project
+                // down the cliff rather than stretching a top view over it.
+                float u=dot(rock,vec2(.707,-.707))+.095*P.y;
+                float v=dot(rock,vec2(.707,.707))-.18*P.y;
+                vec2 cleft=texture(noiseMap,vec2(u,v)*.025+P.y*vec2(.003,.004)).rg;
+                vec2 seam=texture(noiseMap,vec2(v,u)*.112+P.y*vec2(-.019,.012)).rg;
+                float fracture=smoothstep(.006,.087,abs(.61*cleft.x+.39*seam.x-.514));
+                float vein=smoothstep(.12,.56,seam.y+.11*cleft.y);
+                float coast=smoothstep(-18.,7.,P.y+mix(-8.,8.,cleft.y));
+                float strength=smoothstep(41.,92.,dist);
+                base*=mix(1.,(.27+1.23*cleft.y)*(.56+.31*vein+.42*fracture)*(.61+.49*coast),strength);
+                n=normalize(n+strength*(vec3(cleft.x,seam.y,cleft.y)-.5)*.59);
+                ndl=max(dot(n,sun),0.);ref=reflect(ray,n);
+            }
             base*=1.-.37*wet;
             spec=.19+.41*wet;shine=36.;
             if(film>.007){
@@ -1340,6 +1373,7 @@ void main(){
         float excess=max(0.,peak-.713);
         result*=1.-excess*excess/((excess+.281)*max(peak,.001));
     }
+    if(world==1)result+=brine;
     if(footprints>0 && dist<44. && n.y>.48 && (kind==62 || kind==61 || kind==45 || kind==15 || kind==4 || kind==5 || kind==19 || kind==12 || kind==7)){
         float ao=0.;
         for (int k=0;k<footprints;k++) {
@@ -1417,7 +1451,6 @@ void main(){
         result*=1.-min(.91,blocked)*fade;
         result+=(.04+base)*pool*fade*dim*1.69;
     }
-    if(world==1)result+=brine;
     if(world==1 && dist<91.){
         float ring=exp(-6.1*abs(dot(ref,normalize(vec3(.095,1.,-.53)))));
         float back=smoothstep(.0,.81,dot(sun,ray));

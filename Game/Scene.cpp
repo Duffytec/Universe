@@ -2416,14 +2416,9 @@ void part(Model& m, const Piece& p, double distance, double spin, double steerin
               pi);
     else if (id == DroneBay)
         m.box({}, size, V(1.), distance < 26. ? RoadCoat : Metal, distance < 26. ? PowerUnit : Generator);
-    else if (id == Float) {
-        double z = .5 * size.z;
-        m.rod(-Z * z, Z * z, .5 * size.x, color);
-        for (int sign : {-1, 1}) {
-            m.rod(Z * (z * .61 * sign), Z * (z * .71 * sign), .507 * size.x, ink);
-            m.rod(Z * (z * sign), Z * (z * 1.004 * sign), .29 * size.x, color * .75);
-        }
-    } else if (id == Girder) {
+    else if (id == Float)
+        m.box({}, size, color, p.fixed() ? Mooring : Buoy, Canister);
+    else if (id == Girder) {
         for (double sign : {-1., 1.})
             m.box(Y * (.109 * sign * p.order.scale), V(.18, .022, 1.8) * p.order.scale, color);
         m.box({}, V(.016, .196, 1.8) * p.order.scale, color);
@@ -3260,7 +3255,7 @@ void Scene::build(int id) {
     } else {
         const auto& scenery = siteScenery(system);
         for (auto& b : scenery.rock)
-            m.box(b.p, b.size, b.color, Rock, Stone, b.angle);
+            m.box(b.p, b.size, b.color, Rock, system == 1 && b.size.y > 23. ? Basalt : Stone, b.angle);
         // The base valley and streamed slopes now share the same mesh,
         // directional canopy and fade distance. Bake the transforms once.
         for (const auto& t : scenery.fir)
@@ -5210,7 +5205,78 @@ std::array<std::vector<Vertex>, Count> meshes() {
             tri(a, b, c);
             tri(a, c, d);
         };
-        if (k == Cable) {
+        if (k == Canister) {
+            // One instanced shell instead of five overlapping closed drums.
+            // The hard, recessed end caps have an independent face normal.
+            constexpr int sides = 16;
+            V r[sides];
+            for (int j = 0; j < sides; ++j)
+                r[j] = V(cos(2. * pi * j / sides), sin(2. * pi * j / sides), 0.);
+            auto emit = [&](int j, double z, double radius, double tilt) {
+                V d = r[j % sides];
+                V p = d * radius + Z * z;
+                V n = unit(d * (1. - std::abs(tilt)) + Z * tilt);
+                out[k].push_back({floats(p), floats(n)});
+            };
+            for (int j = 0; j < sides; ++j) {
+                auto band = [&](double z1, double r1, double n1, double z2, double r2, double n2) {
+                    emit(j, z1, r1, n1);
+                    emit(j + 1, z1, r1, n1);
+                    emit(j + 1, z2, r2, n2);
+                    emit(j, z1, r1, n1);
+                    emit(j + 1, z2, r2, n2);
+                    emit(j, z2, r2, n2);
+                };
+                band(-.5, .407, -1., -.479, .476, -.48);
+                band(-.479, .476, -.48, -.435, .5, 0.);
+                band(-.435, .5, 0., .435, .5, 0.);
+                band(.435, .5, 0., .479, .476, .48);
+                band(.479, .476, .48, .5, .407, 1.);
+                for (int sign : {-1, 1}) {
+                    int a = sign > 0 ? j : j + 1, b = sign > 0 ? j + 1 : j;
+                    emit(a, .5 * sign, .407, sign);
+                    emit(b, .5 * sign, .407, sign);
+                    emit(j, .5 * sign, 0., sign);
+                }
+            }
+        } else if (k == Basalt) {
+            // A closed shelf with eroded vertical joints and two unequal
+            // benches. Tilt and depth vary across the existing instances.
+            // All meridians share positions to avoid light leaks.
+            constexpr int sides = 18;
+            V rim[sides][5];
+            for (int j = 0; j < sides; ++j) {
+                double a = 2 * pi * j / sides;
+                V radial = right(a);
+                double fault = sin(3. * a - .78) * .44 + sin(7. * a + .43) * .31 + .25 * sin(11. * a);
+                double joint = .5 + .5 * cos(7. * a + .41);
+                double h = .36 + .051 * cos(2. * a) + fault * .104 + .026 * joint;
+                double toe = .471 + .032 * fault;
+                double shelf = .354 + .059 * fault + .024 * joint;
+                V bias = X * .088 - Z * .036;
+                rim[j][0] = radial * (toe * .76) - Y * .46;
+                rim[j][1] = radial * toe + Y * (-.132 + .064 * fault);
+                rim[j][2] = radial * (toe - .048 - .025 * joint) + Y * (.096 + fault * .073) + bias * .36;
+                rim[j][3] = radial * shelf + Y * (h - .066 - .082 * joint) + bias * .58;
+                rim[j][4] = radial * (shelf * .69) + bias + Y * h;
+            }
+            auto facet = [&](V a, V b, V c) {
+                V normal = unit((b - a).Cross(c - a));
+                for (auto p : {a, b, c}) {
+                    V soft = unit(normal * .68 + unit(p) * .32);
+                    out[k].push_back({floats(p), floats(soft)});
+                }
+            };
+            for (int j = 0; j < sides; ++j) {
+                V *a = rim[j], *b = rim[(j + 1) % sides];
+                for (int s = 0; s < 4; ++s) {
+                    facet(a[s], a[s + 1], b[s + 1]);
+                    facet(a[s], b[s + 1], b[s]);
+                }
+                facet(a[4], {.14, .478, -.061}, b[4]);
+                facet(a[0], b[0], -Y * .5);
+            }
+        } else if (k == Cable) {
             // A shared strip. Only the chord, transverse diameter and sag
             // differ between spans. No per-frame construction or upload.
             constexpr int pieces = 16;

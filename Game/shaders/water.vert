@@ -44,11 +44,15 @@ void main(){
         return;
     }
     vec2 id=vec2(gl_VertexID%193,gl_VertexID/193);
-    vec2 a=(id-vec2(96.,80.))/vec2(96.,144.);
-    vec2 p=a*(vec2(102.,181.)+vec2(1210.,1360.)*a*a);
-    // Extend the back rows offshore. Keep the surf-line spacing unchanged.
-    float tail=max(0.,(-p.y-100.)/234.);
-    p.y-=1134.*tail*tail;
+    // Reallocate the existing 43,425 vertices. Keep the entire inundated
+    // landing cut within 37 cm cells; spread the rest offshore. A different
+    // exponent in the lee retains the old coverage behind the ridge.
+    vec2 d=id-vec2(96.,80.);
+    vec2 q=max(abs(d)-vec2(34.,37.),0.)/vec2(62.,d.y<0.?43.:107.);
+    vec2 sq=q*q;
+    float z=q.y*sq.y;
+    vec2 p=d*vec2(.362,.37)-vec2(0.,4.);
+    p+=sign(d)*vec2(1277.248*sq.x*sq.x,d.y<0.?1436.*z*z:1491.72*z);
     float m=coast(p);
     float gradient=tide.y*(coast(p+vec2(0,.6))-m)/.6;
     float gx=tide.y*(coast(p+vec2(.6,0))-m)/.6;
