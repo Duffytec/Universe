@@ -26,7 +26,7 @@
 
 using namespace tide;
 namespace {
-constexpr int lastScene = 2012;
+constexpr int lastScene = 2077;
 void capture(const std::string& name, int w, int h) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     std::vector<unsigned char> rgb(w * h * 3);
@@ -319,6 +319,13 @@ Game scene(int n) {
             g.panSurface = .328;
         if (i == 7)
             g.tiltSurface = -.362;
+        return g;
+    }
+    if (n >= 2013 && n < 2078) {
+        int i = n - 2013;
+        g = scene(1891 + i % 13);
+        static constexpr double steering[] = {0., .039, -.054, .247, -.61};
+        g.wheelAngle = steering[i / 13];
         return g;
     }
     if (n >= 1933 && n <= 1958) {

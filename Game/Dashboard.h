@@ -9,6 +9,7 @@ struct Dashboard {
     V centre, side, up, normal;
     double width, height, spacing, trim;
     bool round;
+    V cabinBack = normal;
     static constexpr double ratio = 12.7;
     static V spindle(int kind) {
         // Best fit normal of the outer rim of each shipped steering mesh.
@@ -41,7 +42,7 @@ struct Dashboard {
     static Quaternion fork(const Game& g) { return Quaternion::axis(unit({0., 1., .323}) * (-g.wheelAngle)); }
     static V frontHub() { return {0., .352, -.56}; }
     static Dashboard at(const Game& g) {
-        const V forwardAxis = forward(g.car.yaw, g.roadPitch + g.motion.pitch * (g.cycling() ? .42 : 1.));
+        V forwardAxis = forward(g.car.yaw, g.roadPitch + g.motion.pitch * (g.cycling() ? .42 : 1.));
         V axle = right(g.car.yaw);
         const double roll = g.roadBank + g.motion.roll;
         V x = axle * cos(roll) + axle.Cross(forwardAxis) * sin(roll);
@@ -63,7 +64,9 @@ struct Dashboard {
             double incline, width, height, spacing, trim;
         };
         static const Mount fitting[] = {{{.005, .674, -1.158}, .381, .314, .079, 0., 0.},
-                                        {{-.002, .907, -.812}, -.026, .247, .117, 0., 0.},
+                                        // Mount on the scuttle, below the camera stalk. The old centre
+                                        // console is directly behind the driver's wrist under left lock.
+                                        {{.077, 1.128, -.912}, .218, .26, .107, 0., 0.},
                                         {{-.414, .862, -.296}, .195, .143, .143, .142, .085},
                                         {{-.398, .964, -.454}, .168, .143, .143, .137, .085},
                                         {{-.410, 1.078, -.310}, .186, .144, .144, .141, .084},
@@ -75,14 +78,28 @@ struct Dashboard {
         auto& f = fitting[g.coach];
         V p = f.position;
         V centre = g.car.pos + V{0., g.motion.heave, 0.} + x * p.x + y * p.y - forwardAxis * p.z;
+        const V driverBack = -forwardAxis;
+        if (g.coach == 1) {
+            V back = driverBack - x * .315;
+            x = unit(y.Cross(back));
+            forwardAxis = y.Cross(x);
+        }
         V up = unit(y + forwardAxis * f.incline);
         V front = x.Cross(up);
         bool round = f.spacing != 0.;
-        return {
-            centre + front * (round ? .008 : .002), x, up, front, f.width, f.height, f.spacing, f.trim, round};
+        return {centre + front * (round ? .008 : .002),
+                x,
+                up,
+                front,
+                f.width,
+                f.height,
+                f.spacing,
+                f.trim,
+                round,
+                driverBack};
     }
     template <class Camera> bool readable(const Camera& v, double screen) const {
-        if (v.exterior || v.z.Dot(normal) > -.51)
+        if (v.exterior || v.z.Dot(normal) > -.51 || v.z.Dot(cabinBack) > -.51)
             return false;
         // Measure both vertical edges in screen pixels. Measuring the
         // diagonal gives different answers when rolling left versus right.

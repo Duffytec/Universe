@@ -401,7 +401,57 @@ void main(){
     float warm=terra?smoothstep(-.215,-.035,sun.y)*(1.-smoothstep(.015,.245,sun.y)):0.;
     vec3 light=vec3(0);
 #ifndef HEIGHTFIELD
-    if(kind==64) {
+    if(kind>=69 && kind<=71) {
+        if(kind==70) {
+            // Local millimetres. One mirrored pattern fits either hand.
+            vec3 p=modelPos*vec3(120.*mat.x,120.,120.);
+            float u=p.z-.28*p.y-.16*p.x;
+            float aa=clamp(fwidth(u)*.52,.31,2.9);
+            vec3 hide=vec3(.113,.144,.177);
+            vec3 weave=vec3(.282,.341,.378);
+            float top=smoothstep(9.,35.,p.z);
+            float fabric=smoothstep(-14.,3.,p.x)*top;
+            float seam=1.-smoothstep(.47-aa,.7+aa,abs(u-62.));
+            float zone=smoothstep(-7.,3.,p.x);
+            float seamMask=zone*smoothstep(29.,41.,p.z);
+            float pad=length(vec2((p.z-24.)*.84,mod(p.y-1.,20.1)-10.05));
+            float raised=(1.-smoothstep(6.-aa,7.+aa,pad))*smoothstep(22.,36.,p.x);
+            float rim=1.-smoothstep(.63-aa,.88+aa,abs(pad-7.3));
+            base=mix(hide,weave,fabric);
+            base=mix(base,vec3(.056,.077,.093),raised*.84);
+            base+=rim*smoothstep(23.,40.,p.x)*vec3(.059,.074,.086);
+            float panelArea=smoothstep(28.,38.,u)*(1.-smoothstep(49.-aa,50.+aa,u))*zone;
+            base*=1.-.412*panelArea;
+            float thread=smoothstep(-.67,.04,cos(2.2*(p.x+.24*p.y)));
+            base=mix(base,vec3(.832,.911,.898),seamMask*seam*(.36+.497*thread));
+            float stripe=1.-smoothstep(1.53-aa,1.76+aa,abs(u-54.));
+            base=mix(base,vec3(.992,.419,.113),stripe*seamMask);
+            float edge=1.-smoothstep(.68-aa,.81+aa,abs(p.x-.16*p.z+9.));
+            base=mix(base,vec3(.083,.118,.132),edge*top);
+            float detail=smoothstep(.24,1.43,1./aa);
+            base*=1.+.063*detail*sin(2.1*p.z+1.7*p.y)*sin(1.923*p.z-1.632*p.y);
+        } else if(kind==71) {
+            // Narrow woven seam, reflective tape and locking ring. The
+            // coordinates run down the forearm and survive steering.
+            float y=.5+.5*modelPos.y;
+            float x=mat.x*modelPos.x;
+            float aa=clamp(.56*fwidth(y),.0007,.009);
+            float a=smoothstep(.598-aa,.598+aa,y);
+            float b=smoothstep(.724-aa,.724+aa,y);
+            float cuff=smoothstep(.806-aa,.806+aa,y);
+            float seal=1.-smoothstep(.007-aa,.007+aa,abs(y-.837));
+            float piping=1.-smoothstep(.003-aa,.003+aa,abs(y-.676));
+            float edge=1.-smoothstep(.013,.035,abs(x-.31));
+            float rib=sin(612.*y)*smoothstep(.34,.91,modelPos.z);
+            base=mix(vec3(.674,.708,.717),vec3(.371,.453,.493),smoothstep(.496,.531,x));
+            base*=1.-.364*edge;
+            base=mix(base,vec3(.862,.306,.076),a);
+            base=mix(base,vec3(.983,.744,.355),piping);
+            base=mix(base,vec3(.092,.134,.149),b);
+            base=mix(base,vec3(.183,.217,.245),cuff);
+            base+=vec3(.321,.422,.516)*seal;
+            base*=1.+.041*rib*(1.-smoothstep(.002,.004,aa));
+        }
         // Soft interior fill from the windshield and roof lining.
         float viewSky=clamp(.61+.38*n.y+.17*abs(n.x),.21,1.);
         vec3 fill=mix(vec3(.072,.111,.142),vec3(.65,.742,.831),day)*viewSky;

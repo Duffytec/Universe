@@ -1,5 +1,7 @@
 #include "Scene.h"
 #include "Dashboard.h"
+#include "Steering.h"
+#include "CockpitGlove.h"
 #include "RearLens.h"
 #include "Forecourt.h"
 #include "RoofPlant.h"
@@ -2117,7 +2119,7 @@ void courierEV(Model frame, const Game* g, double advance, double angle, V shade
         const auto& h = stock(info.hand);
         auto q = Quaternion::axis(Dashboard::spindle(index) * (-angle * Dashboard::ratio));
         // Tilt-column trim. Leave the scale visible through the rim.
-        double rise = index == 2 ? .034 : index == 7 ? .022 : 0.;
+        double rise = Steering::lift(index);
         body.put(h.centre + Y * rise, q.turn(X) * h.span.x, q.turn(Y) * h.span.y, q.turn(Z) * h.span.z, V(1.),
                  state, info.hand);
     }
@@ -2192,6 +2194,10 @@ void driverCluster(Model m, const Game& g) {
     m.w = p.normal;
     auto data = wheelReadings(g);
     if (!p.round) {
+        if (!g.cycling() && !g.roadSkin().sealed() && g.coach == 1) {
+            m.gem({0., -.062, -.052}, {.237, .049, .084}, ink, CabinTrim);
+            m.gem({0., .051, -.027}, {.265, .014, .069}, ink, CabinTrim);
+        }
         m.gem(-Z * .010, {p.width + .012, p.height + .012, .018}, {.031, .043, .052});
         m.box({}, {p.width, p.height, .002}, data, SpeedCluster);
         return;
@@ -2202,6 +2208,33 @@ void driverCluster(Model m, const Game& g) {
         auto surface = side < 0 ? TorqueGauge : side > 0 ? SlipGauge : RoadGauge;
         m.put(face, X * d, Z * .0025, -Y * d, data, surface, Tube);
     }
+}
+// Only the occupied cabin gets two hand instances. Their cuffs meet the
+// same two-link solve in a bend, on a bank, or under braking.
+void drivingHands(Model m, const Game& g, const Steering& column) {
+    if (g.sensing() || !(g.traffic.fleet.aboard || g.freeDrive))
+        return;
+    V toEye = g.driverEye() - m.p;
+    V eye{toEye.Dot(m.u), toEye.Dot(m.v), toEye.Dot(m.w)};
+    for (int s : {-1, 1}) {
+        auto h = column.hold(s);
+        auto wrist = h.wrist(s), elbow = Steering::elbow(eye, wrist, s);
+        V arm = wrist - elbow;
+        V side = unit(arm.Cross(eye - wrist));
+        V back = unit(side.Cross(arm));
+        m.put((elbow + wrist) * .5, side * .136, arm, back * .136, {double(s), 0., 0.}, Cuff, Sleeve);
+        m.put(h.palm, h.side * .24, h.along * .24, h.back * .24, {double(s), h.release, 0.}, HandWear,
+              s == 1 ? RightGrip : LeftGrip);
+    }
+}
+void stockHands(Model m, const Game& g) {
+    V f = forward(g.car.yaw, g.roadPitch + g.motion.pitch), x = right(g.car.yaw);
+    double roll = g.roadBank + g.motion.roll;
+    m.u = x * cos(roll) + x.Cross(f) * sin(roll);
+    m.w = -f;
+    m.v = m.w.Cross(m.u);
+    m.p = g.car.pos + Y * g.motion.heave;
+    drivingHands(m, g, Steering::road(g.coach, stock(coaches[g.coach].hand).centre, g.wheelAngle));
 }
 // Utility and bus exteriors are sealed one-piece models. Draw the cab
 // from the driver's physical position, in the same pitch, roll and yaw
@@ -2293,19 +2326,20 @@ void utilityCab(Model m, const Game& g) {
     }
     Shape rim = plant ? CargoVanHand : bus ? MinibusHand : ScoutHand;
     auto& part = stock(rim);
-    V hub(0., truck ? -.43 : -.437, truck ? -.477 : -.454);
-    V axle = unit(V{0., truck ? .90 : .45, 1.});
-    auto q = Quaternion::axis(axle * (-g.wheelAngle * 12.7));
+    auto column = Steering::utility(skin, g.wheelAngle);
+    V hub = column.hub, axle = column.normal;
+    auto q = Quaternion::axis(axle * column.turn);
     m.rod(hub - axle * .252, hub, .077, ink);
     m.put(hub, q.turn(X) * part.span.x, q.turn(Y) * part.span.y, q.turn(Z) * part.span.z, V(1.), Finish, rim);
     auto interior = [&](Shape k, size_t begin) {
         for (size_t i = begin; i < m.list[k].size(); ++i)
             if (m.list[k][i].mat == float(Metal))
-                m.list[k][i].mat = 64.f;
+                m.list[k][i].mat = float(CabinTrim);
     };
     interior(Box, firstBox);
     interior(Bevel, firstCurve);
     interior(Tube, firstTube);
+    drivingHands(m, g, column);
 }
 
 // The workshop's survey conversion reuses a complete road car, leaving
@@ -5003,8 +5037,10 @@ void Scene::update(const Game& g, bool exterior) {
                 roadVehicle(car, g.roadSkin(), live ? &g : nullptr, g.wheelSpin, live ? g.wheelAngle : 0.,
                             false, live, flat(ev.pos, eye));
             if (live && !exterior && !g.cycling()) {
-                if (!g.roadSkin().sealed())
+                if (!g.roadSkin().sealed()) {
                     driverCluster(car, g);
+                    stockHands(car, g);
+                }
                 if (!g.sensing())
                     monitorMount(car, g);
             }
@@ -5592,7 +5628,11 @@ std::array<std::vector<Vertex>, Count> meshes() {
             tri(a, b, c);
             tri(a, c, d);
         };
-        if (k == Canister) {
+        if (k == Sleeve) {
+            cockpitSleeve(out[k]);
+        } else if (k == LeftGrip || k == RightGrip) {
+            cockpitGlove(out[k], k == LeftGrip ? -1 : 1);
+        } else if (k == Canister) {
             // One instanced shell instead of five overlapping closed drums.
             // The hard, recessed end caps have an independent face normal.
             constexpr int sides = 16;

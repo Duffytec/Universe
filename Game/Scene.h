@@ -65,7 +65,10 @@ enum Material {
     Mooring = 65,
     RoadGauge = 66,
     TorqueGauge = 67,
-    SlipGauge = 68
+    SlipGauge = 68,
+    CabinTrim = 69,
+    HandWear = 70,
+    Cuff = 71
 };
 enum Shape {
     Box,
@@ -80,6 +83,9 @@ enum Shape {
     Basalt,
     Canister,
     BrakePanel,
+    LeftGrip,
+    RightGrip,
+    Sleeve,
     Sedan,
     Suv,
     Van,
