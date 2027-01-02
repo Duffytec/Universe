@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="119" height="21" viewBox="0 0 119 21" role="img" aria-label="OpenGL 3.3 Core">
+  <title>OpenGL 3.3 Core</title>
+  <rect width="119" height="21" rx="3" fill="#303940"/>
+  <path d="M58 0h58q3 0 3 3v15q0 3-3 3H58z" fill="#198344"/>
+  <g font-family="Verdana,DejaVu Sans,sans-serif" font-size="11" text-anchor="middle" fill="#fff">
+    <text x="29" y="14.5">OpenGL</text>
+    <text x="88.5" y="14.5">3.3 Core</text>
+  </g>
+</svg>

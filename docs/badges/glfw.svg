@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="92" height="21" viewBox="0 0 92 21" role="img" aria-label="GLFW 3.5.0">
+  <title>GLFW 3.5.0</title>
+  <rect width="92" height="21" rx="3" fill="#303940"/>
+  <path d="M47 0h42q3 0 3 3v15q0 3-3 3H47z" fill="#198344"/>
+  <g font-family="Verdana,DejaVu Sans,sans-serif" font-size="11" text-anchor="middle" fill="#fff">
+    <text x="23.5" y="14.5">GLFW</text>
+    <text x="69.5" y="14.5">3.5.0</text>
+  </g>
+</svg>
